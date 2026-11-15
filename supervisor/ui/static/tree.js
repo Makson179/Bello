@@ -127,9 +127,10 @@ export class TreeView {
 
   render() {
     const model = this.model;
+    if (model.setCompact(this.box.clientWidth < 700)) { this.rowEls.forEach((entry) => entry.el.remove()); this.rowEls.clear(); this.headsKey = ''; }
     const view = model.view();
     const textX = model.textX();
-    const width = Math.max(this.box.clientWidth, textX + 560);
+    const width = Math.max(this.box.clientWidth, textX + (model.compact ? 200 : 560));
     this.inner.style.height = view.height + 'px';
     this.inner.style.width = width + 'px';
     this.renderHeads();
@@ -176,10 +177,11 @@ export class TreeView {
 
   renderHeads() {
     const model = this.model;
-    const key = model.maxLane + '|' + model.filters.watch + '|' + model.filters.subagents;
+    const key = model.maxLane + '|' + model.filters.watch + '|' + model.filters.subagents + '|' + model.compact;
     if (this.headsKey === key) return;
     this.headsKey = key;
     this.heads.replaceChildren();
+    if (model.compact) { this.heads.replaceChildren(); return; }
     if (model.filters.watch) this.heads.appendChild(el('span', { class: 'laneHead', style: { left: model.laneX(0) + 'px' }, text: 'WATCH' }));
     this.heads.appendChild(el('span', { class: 'laneHead', style: { left: model.laneX(1) + 'px' }, text: 'CODER' }));
     if (model.maxLane >= 2 && model.filters.subagents) {

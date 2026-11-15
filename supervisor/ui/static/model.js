@@ -117,13 +117,22 @@ export class MapModel {
     return true;
   }
 
+  // Compact lanes for narrow screens: labels keep most of the row.
+  setCompact(compact) {
+    if (this.compact === compact) return false;
+    this.compact = compact;
+    return true;
+  }
+
   laneX(lane) {
+    if (this.compact) return !lane ? 18 : 46 + (lane - 1) * 26;
     if (!lane) return LANE_WATCH;
     return LANE_CODER + (lane - 1) * LANE_PITCH;
   }
 
   textX() {
     const lanes = Math.min(Math.max(this.maxLane, 1), MAX_VISIBLE_LANES + 1);
+    if (this.compact) return Math.max(this.laneX(lanes) + 22, 84);
     return Math.max(this.laneX(lanes) + 40, 192);
   }
 

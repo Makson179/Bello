@@ -195,6 +195,7 @@ button { font: inherit; color: inherit; }
   .top, .chips, .toolbar { padding-left: 12px; padding-right: 12px; }
   .rowText { right: 8px; gap: 6px; }
   .pill { display: none; }
-  .pill.keep { display: inline; }
+  .pill.keep { display: inline; flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .rowTitle { min-width: 45%; }
   .rowClock { display: none; }
 }

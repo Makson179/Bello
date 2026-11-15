@@ -178,7 +178,7 @@ class AgentState:
 
     def wire(self) -> dict[str, Any]:
         return {"id": self.id, "role": self.role, "name": self.name, "tag": self.tag, "lane": self.lane,
-                "order": self.order, "model": self.model, "engine": self.engine, "effort": self.effort,
+                "order": self.order, "model": self.model, "engine": engine_name(self.engine, self.model), "effort": self.effort,
                 "state": self.state, "doing": self.doing, "ctx": self.ctx, "ctxLimit": self.ctx_limit,
                 "nodes": self.nodes, "closed": self.closed, "hidden": self.hidden, "parent": self.parent,
                 "roleText": ROLE_TEXT.get(self.role, ""), "taskVersion": self.task_version}
@@ -2375,6 +2375,16 @@ def _display_file(name: str) -> str:
     if text.startswith(("/", "~")) and "/workspace/" not in text:
         return text.replace("\\", "/").rstrip("/").split("/")[-1]
     return L.short_path(text)
+
+
+_ENGINE_NAMES = {"codex": "Codex", "claude-code": "Claude Code", "pi": "Pi"}
+
+
+def engine_name(engine: Any, model: Any = None) -> str | None:
+    """Display name of an engine id ("claude-code" -> "Claude Code")."""
+    if isinstance(engine, str) and engine:
+        return _ENGINE_NAMES.get(engine, engine)
+    return L_engine(model)
 
 
 def L_engine(model: Any) -> str | None:
