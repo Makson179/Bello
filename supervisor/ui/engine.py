@@ -26,6 +26,23 @@ RUN_FILES = {
 }
 
 
+def _bounded(value: Any, *, depth: int = 0) -> Any:
+    """Cap strings, lists and nesting so one large packet stays readable and small."""
+
+    if depth > 6:
+        return "…"
+    if isinstance(value, str):
+        return value if len(value) <= 2000 else value[:2000] + f"… [{len(value) - 2000:,} more characters]"
+    if isinstance(value, list):
+        items = [_bounded(item, depth=depth + 1) for item in value[:40]]
+        if len(value) > 40:
+            items.append(f"… [{len(value) - 40} more items]")
+        return items
+    if isinstance(value, dict):
+        return {str(key): _bounded(item, depth=depth + 1) for key, item in list(value.items())[:80]}
+    return value
+
+
 def pid_alive(pid: Any) -> bool | None:
     """Whether a process exists, without signalling it. ``None`` when unknown."""
 
@@ -81,12 +98,16 @@ class Engine:
         self._new_model()
 
     # -- model -------------------------------------------------------------------
-    def _task_text(self) -> str | None:
-        data = self.files.read_project_file("TASK.md")
+    def _project_file(self, name: str) -> bytes | None:
+        data = self.files.read_project_file(name)
         if data is None and self.sample_layout:
             # Recorded samples keep the project files under project/.
             sample = RunFiles(self.files.state_dir, project_root=self.files.project_root / "project")
-            data = sample.read_project_file("TASK.md")
+            data = sample.read_project_file(name)
+        return data
+
+    def _task_text(self) -> str | None:
+        data = self._project_file("TASK.md")
         return data.decode("utf-8", errors="replace") if data else None
 
     def _new_model(self) -> None:
@@ -230,11 +251,24 @@ class Engine:
 
     def node_details(self, node_id: str) -> dict[str, Any] | None:
         with self.cond:
-            return self.builder.node_details(node_id)
+            detail = self.builder.node_details(node_id)
+            node = self.builder.nodes.get(node_id.partition("#")[0])
+        if detail is not None and node is not None and node.get("a") == "bello":
+            report = self.run_file("final_report") or {}
+            if report.get("text"):
+                detail["blocks"].insert(0, {"type": "quote", "label": "Final report", "text": report["text"][:20000]})
+        return detail
 
     def agent_details(self, agent_id: str) -> dict[str, Any] | None:
         with self.cond:
-            return self.builder.agent_details(agent_id)
+            detail = self.builder.agent_details(agent_id)
+            goal = bool(self.builder.run.get("goal"))
+        if detail is not None and goal and agent_id in {"coder", "revision"}:
+            goal_map = self.run_file("goal_map") or {}
+            if goal_map.get("text"):
+                detail["blocks"].append({"type": "quote", "label": "Goal map (GOAL_MAP.md, as the coder keeps it)",
+                                         "text": goal_map["text"][:20000]})
+        return detail
 
     def run_file(self, name: str) -> dict[str, Any] | None:
         if name not in RUN_FILES:
@@ -250,7 +284,7 @@ class Engine:
                     finished = self.builder.done_node is not None
                 data = None if finished else self.files.read_snapshot_goal_map(snapshot_root)
                 if data is None:
-                    data = self.files.read_project_file("GOAL_MAP.md")
+                    data = self._project_file("GOAL_MAP.md")
             else:
                 data = self.files.read(RUN_FILES[name] or "", limit=FILE_LIMIT)
         except UnsafePath:
@@ -258,6 +292,23 @@ class Engine:
         if data is None:
             return {"name": name, "text": None}
         return {"name": name, "text": data.decode("utf-8", errors="replace"), "truncated": len(data) >= FILE_LIMIT}
+
+    def wake_record(self, offset: int) -> dict[str, Any] | None:
+        """One full wake record, read lazily and bounded (only offsets the map recorded)."""
+
+        with self.cond:
+            known = offset in set(self.normalizer.wake_offsets.values())
+        if not known:
+            return None
+        try:
+            record = self.reader.read_wake(offset)
+        except (UnsafePath, OSError):
+            return None
+        if record is None:
+            return None
+        return {"offset": offset, "use_case": record.get("use_case"), "wake": record.get("wake_sequence"),
+                "status": record.get("status"), "packet": _bounded(record.get("packet")),
+                "decision": _bounded(record.get("decision"))}
 
     def replay_control(self, action: str, value: Any) -> dict[str, Any] | None:
         replay = self.replay

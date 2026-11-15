@@ -2582,6 +2582,8 @@ def describe(builder: MapBuilder, node: dict[str, Any], info: dict[str, Any], *,
             blocks.append({"type": "members", "label": f"What it ran ({len(steps)})",
                            "items": [{"title": step["title"] + (f" · exit {step['exit']}" if isinstance(step.get("exit"), int) else ""),
                                       "clock": _clock(step.get("ts"), builder.run.get("started"))} for step in steps[-30:]]})
+        if info.get("wake_offset") is not None:
+            blocks.append({"type": "packet", "offset": info["wake_offset"], "label": "What the reviewer read"})
         meta = []
         if info.get("wake") is not None:
             meta.append(["Wake", f"#{info['wake']}"])

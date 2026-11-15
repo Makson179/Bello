@@ -45,6 +45,7 @@ class MapEngine(Protocol):  # pragma: no cover - typing only
     def agent_details(self, agent_id: str) -> dict[str, Any] | None: ...
     def run_file(self, name: str) -> dict[str, Any] | None: ...
     def replay_control(self, action: str, value: Any) -> dict[str, Any] | None: ...
+    def wake_record(self, offset: int) -> dict[str, Any] | None: ...
 
 
 def _static_bytes(name: str) -> bytes | None:
@@ -160,6 +161,14 @@ class _Handler(BaseHTTPRequestHandler):
                 self._error(HTTPStatus.NOT_FOUND, "no such agent")
             else:
                 self._json(HTTPStatus.OK, detail)
+            return
+        if path.startswith("/api/wake/"):
+            raw = path[len("/api/wake/"):]
+            record = self.engine.wake_record(int(raw)) if raw.isdigit() and len(raw) <= 12 else None
+            if record is None:
+                self._error(HTTPStatus.NOT_FOUND, "no such review record")
+            else:
+                self._json(HTTPStatus.OK, record, compress=True)
             return
         if path.startswith("/api/file/"):
             name = unquote(path[len("/api/file/"):])

@@ -231,6 +231,23 @@ export class Panel {
       return wrap;
     }
     if (b.type === 'text') return el('div', { class: 'block' }, b.label ? h(b.label) : null, el('p', { class: 'ptext', text: b.text }));
+    if (b.type === 'packet') {
+      const wrap = el('div', { class: 'block' }, h(b.label || 'Review packet'));
+      const out = el('pre', { class: 'quote mono', style: { fontSize: '11.5px', display: 'none' } });
+      const button = el('button', { type: 'button', class: 'tbtn btBtn', style: { alignSelf: 'flex-start' } }, 'Show the review packet');
+      button.addEventListener('click', async () => {
+        if (out.style.display !== 'none') { out.style.display = 'none'; button.textContent = 'Show the review packet'; return; }
+        button.textContent = 'Loading…';
+        try {
+          const record = await this.handlers.fetchWake(b.offset);
+          out.textContent = JSON.stringify(record.packet, null, 1);
+          out.style.display = 'block';
+          button.textContent = 'Hide the review packet';
+        } catch (err) { button.textContent = 'Not available'; }
+      });
+      wrap.append(button, out);
+      return wrap;
+    }
     return null;
   }
 

@@ -289,6 +289,7 @@ async function boot() {
     onJump: (id) => jumpTo(id),
     fetchNode: (id) => api('/api/node/' + encodeURIComponent(id)),
     fetchAgent: (id) => api('/api/agent/' + encodeURIComponent(id)),
+    fetchWake: (offset) => api('/api/wake/' + encodeURIComponent(offset)),
   });
   wireToolbar();
   model.on(() => {
