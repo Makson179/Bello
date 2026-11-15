@@ -175,6 +175,7 @@ class ReplayReader:
     All records are loaded once and released in timestamp order. ``speed``
     multiplies the recorded pace (``0`` releases everything at once);
     documents are released at their final state, before the first record.
+    ``until`` opens the replay paused at that run time; Play continues it.
     """
 
     def __init__(self, files: RunFiles, *, speed: float = 30.0, until: float | None = None,
@@ -201,6 +202,10 @@ class ReplayReader:
         self.index = 0
         self.playing = True
         self.position = 0.0  # seconds of run time already released
+        if self.until is not None:
+            # Open at that moment, paused, instead of playing up to it.
+            self.position = min(max(0.0, self.until - self.start_ts), self.duration)
+            self.playing = False
         self._wall = clock()
         self._docs_sent = False
 

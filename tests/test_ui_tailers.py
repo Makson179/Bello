@@ -1425,6 +1425,26 @@ def test_replay_until_stops_and_stays_paused_there(recorded: RunFiles) -> None:
     assert run["status"] == "running"  # the outcome stays hidden
 
 
+def test_until_opens_the_replay_paused_at_that_moment(recorded: RunFiles) -> None:
+    clock = _FakeClock(1000.0)
+    replay = ReplayReader(recorded, speed=1, until=100, clock=clock)
+    start = replay.start_ts
+    _premise(replay.end_ts - start > 100, "the recording is longer than 100 s")
+    released = [record for record in replay.poll().records if record.source != "doc"]  # no time has passed
+    assert released == [record for record in replay.records if record.ts <= start + 100]
+    assert replay.playing is False and replay.current_ts() == pytest.approx(start + 100)
+    beyond = ReplayReader(recorded, speed=1, until=10 ** 6, clock=clock)
+    beyond.poll()
+    assert beyond.finished() and beyond.current_ts() == pytest.approx(beyond.end_ts)
+
+    engine = Engine(recorded, replay=ReplayReader(recorded, speed=1, until=100, clock=_FakeClock(1000.0)))
+    engine.step()
+    snapshot = engine.snapshot()
+    assert snapshot["run"]["replay"]["playing"] is False
+    assert snapshot["run"]["replay"]["t"] == pytest.approx(start + 100)
+    assert snapshot["rows"] and max(row["t0"] for row in snapshot["rows"] if row.get("t0") is not None) <= start + 100
+
+
 def test_play_after_the_until_stop_continues_the_replay(recorded: RunFiles) -> None:
     clock = _FakeClock(1000.0)
     replay = ReplayReader(recorded, speed=10, until=100, clock=clock)
