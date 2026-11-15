@@ -281,7 +281,7 @@ export class TreeView {
     if (current && (n.a === 'bello' || this.model.run.ended)) current += ':' + (this.model.run.status || '') + (this.model.run.ended ? ':ended' : '');
     const groupOpen = n.g ? (this.model.expanded.has(n.id) ? 'o' : 'c') : '';
     return [n._v || 0, current, this.matches.has(n.id) ? 'm' : '',
-      this.model.isFresh(n.id) ? 'f' : '', groupOpen, this.model.textX(), item.h, item.member ? 'mb' : ''].join('|');
+      groupOpen, this.model.textX(), item.h, item.member ? 'mb' : ''].join('|');
   }
 
   renderHeads() {
@@ -337,6 +337,7 @@ export class TreeView {
     if (selected) classes.push('selected');
     if (n.dn) classes.push('denied');
     if (this.matches.has(n.id)) classes.push('match');
+    // The fade-in plays once on the row it was built on; its end needs no rebuild (that could eat a click).
     if (model.isFresh(n.id)) classes.push('fresh');
     const row = el('button', {
       type: 'button', class: classes.join(' '), 'aria-pressed': selected ? 'true' : 'false',

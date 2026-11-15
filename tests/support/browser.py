@@ -145,6 +145,8 @@ class Browser:
         self.proc = subprocess.Popen(
             [self.executable, "--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check",
              "--disable-extensions", "--disable-background-networking", "--disable-sync", "--mute-audio",
+             # Wheel and key scrolls land at once instead of animating, so a slow machine cannot race the checks.
+             "--disable-smooth-scrolling",
              f"--user-data-dir={self.profile}", "--remote-debugging-port=0", f"--window-size={self.width},{self.height}",
              "about:blank"],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)

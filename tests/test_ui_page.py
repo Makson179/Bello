@@ -276,9 +276,8 @@ def test_scrolling_up_turns_follow_off_and_jump_to_now_turns_it_on(browser: Brow
         start = page.eval(top)
         page.wheel(x, y, -400)
         page.wait_for(f"{FOLLOW} === 'false'", message="a wheel scroll up to turn Follow off")
-        assert page.eval(top) < start
         # New rows do not pull the view back while Follow is off.
-        page.wait_for(f"{top} < {start} - 100", message="the wheel scroll to settle")
+        page.wait_for(f"{top} < {start} - 100", message="the wheel scroll to move the view up")
         parked = page.eval(top)
         rows = page.eval("window.__belloMap.model.rows.length")
         page.click("#replayControls .tbtn")  # Play
