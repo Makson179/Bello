@@ -47,6 +47,7 @@ KIND_LABEL = {
     "triage": "triage", "alert": "runtime", "review": "review", "attack": "attack", "approval": "approval",
     "deny": "denied", "error": "error", "restart": "restart", "goal": "goal", "report": "report",
     "revision": "revision coder", "partial": "not recorded", "unknown": "event", "phase": "phase", "gap": "time gap",
+    "look": "reading",
 }
 LOOK_KINDS = {"read", "search", "list"}
 DOC_KINDS = {"run.config", "run.journal", "run.health", "run.metrics", "run.final_report", "run.handoff", "run.phase"}
@@ -89,16 +90,39 @@ def _ktok(value: float | None) -> str:
     return f"{value / 1000:.1f}k" if value >= 1000 else str(int(round(value)))
 
 
-# Common test-runner summaries, read from the recorded output tail only.
+# Common test-runner summaries, read from the recorded output tail only. The
+# specific formats come first; pytest's comma list is the fallback.
 _TEST_PATTERNS = [
-    (re.compile(r"(\d+) passed(?:, (\d+) failed)?"), "pytest"),
-    (re.compile(r"Tests?:\s+(?:(\d+) failed, )?(\d+) passed, (\d+) total"), "jest"),
+    (re.compile(r"Tests?:\s+([^\n]*?)(\d+) total"), "jest"),
+    (re.compile(r"test result: \w+\. (\d+) passed; (\d+) failed"), "cargo"),
     (re.compile(r"# pass (\d+)\s*\n# fail (\d+)"), "tap"),
     (re.compile(r"ℹ pass (\d+)\s*\nℹ fail (\d+)"), "node"),
     (re.compile(r"(\d+) passing(?:.*?\n\s*(\d+) failing)?", re.S), "mocha"),
-    (re.compile(r"test result: \w+\. (\d+) passed; (\d+) failed"), "cargo"),
-    (re.compile(r"Ran (\d+) tests? in [\d.]+s\s*\n+\s*(OK|FAILED \((?:failures|errors)=(\d+)\))"), "unittest"),
+    (re.compile(r"Ran (\d+) tests? in [\d.]+s\s*\n+\s*(OK|FAILED \(([^)]*)\))"), "unittest"),
 ]
+_PYTEST_PART = re.compile(r"(\d+) (passed|failed|errors?|skipped|deselected|xfailed|xpassed|warnings?|rerun)")
+_PYTEST_TIME = re.compile(r"\s+in [\d.]+s\b.*$")
+
+
+def _pytest_summary(output: str) -> tuple[int, int] | None:
+    """pytest's last summary line: comma-separated counts in any order ("1 failed, 3 passed in 0.12s")."""
+
+    for line in reversed(output.splitlines()):
+        text = _PYTEST_TIME.sub("", line.strip().strip("=").strip())
+        parts = [part.strip() for part in text.split(",")] if text else []
+        matches = [_PYTEST_PART.fullmatch(part) for part in parts]
+        if not parts or not all(matches):
+            continue
+        counts: dict[str, int] = {}
+        for match in matches:
+            word = match.group(2)
+            word = "error" if word.startswith("error") else word
+            counts[word] = counts.get(word, 0) + int(match.group(1))
+        if "passed" not in counts and "failed" not in counts:
+            continue
+        passed = counts.get("passed", 0)
+        return passed, passed + counts.get("failed", 0) + counts.get("error", 0)
+    return None
 
 
 def test_summary(output: str | None) -> tuple[int, int] | None:
@@ -111,12 +135,11 @@ def test_summary(output: str | None) -> tuple[int, int] | None:
         if not match:
             continue
         try:
-            if kind == "pytest":
-                passed, failed = int(match.group(1)), int(match.group(2) or 0)
-                return passed, passed + failed
             if kind == "jest":
-                failed, passed, total = int(match.group(1) or 0), int(match.group(2)), int(match.group(3))
-                return passed, total
+                passed = re.search(r"(\d+) passed", match.group(1))
+                if passed is None:
+                    continue
+                return int(passed.group(1)), int(match.group(2))
             if kind in {"tap", "node", "cargo"}:
                 passed, failed = int(match.group(1)), int(match.group(2))
                 return passed, passed + failed
@@ -125,11 +148,11 @@ def test_summary(output: str | None) -> tuple[int, int] | None:
                 return passed, passed + failed
             if kind == "unittest":
                 total = int(match.group(1))
-                failed = int(match.group(3) or 0) if match.group(2) != "OK" else 0
-                return total - failed, total
+                failed = sum(int(number) for number in re.findall(r"(?:failures|errors)=(\d+)", match.group(3) or ""))
+                return max(total - failed, 0), total
         except (TypeError, ValueError):
             continue
-    return None
+    return _pytest_summary(output)
 
 
 @dataclass
@@ -2275,7 +2298,7 @@ class MapBuilder:
             "key": "distiller", "label": "Log distiller",
             "recorded": bool(s["distiller_events"]) or bool(activity), "estimate": bool(s["distiller_events"]),
             "tokens": int(round(distill_tokens)),
-            "text": (f"The distiller cut {s['distiller_events']} command outputs by {s['distiller_bytes']:,} bytes before the coder read them."
+            "text": (f"The distiller cut {L.plural(s['distiller_events'], 'command output')} by {s['distiller_bytes']:,} bytes before the coder read them."
                      if s["distiller_events"] else ("No output was distilled in this run." if activity else
                                                     "Not recorded by this Bello version.")),
             "formula": "tokens ≈ bytes removed ÷ 4" if s["distiller_events"] else None,
@@ -2284,7 +2307,7 @@ class MapBuilder:
             "key": "nnfc", "label": "No Need For Context",
             "recorded": bool(s["nnfc_events"]) or bool(activity) or bool(self.run.get("nnfc")), "estimate": False,
             "tokens": int(s["nnfc_tokens"]),
-            "text": (f"{s['nnfc_events']} compressions removed {s['nnfc_tokens']:,} tokens from the context (before minus after, as recorded)."
+            "text": (f"{L.plural(s['nnfc_events'], 'compression')} removed {s['nnfc_tokens']:,} tokens from the context (before minus after, as recorded)."
                      if s["nnfc_events"] else "No context compression in this run."),
             "formula": "sum of (tokens before − tokens after)" if s["nnfc_events"] else None,
         })

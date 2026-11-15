@@ -63,8 +63,7 @@ def _join_names(names: list[str], total: int | None = None) -> str:
         return names[0]
     if total == 2 and len(names) >= 2:
         return f"{names[0]} and {names[1]}"
-    if total == 3 and len(names) >= 3:
-        return f"{names[0]}, {names[1]} and {names[2]}"
+    # DESIGN.md: "Write index.html, styles.css and 1 more"; the panel lists every file.
     shown = names[:2]
     return f"{', '.join(shown)} and {total - len(shown)} more"
 
@@ -318,8 +317,21 @@ def command_shape(command: str) -> CommandShape:
             following = next((arg for arg in args[1:] if not arg.startswith("-")), None)
             short = f"{program} {first}" + (f" {short_path(following)}" if following else "")
         else:
-            short = f"{program} {short_path(first) if ('/' in first or '.' in first) else first}"
+            short = f"{program} {_arg_word(first)}"
+            if first in _RUNNER_SUBCOMMANDS:
+                # `npm run lint` and `npm run build` are different commands, not a rerun.
+                following = next((arg for arg in args[1:] if not arg.startswith("-")), None)
+                if following:
+                    short += f" {_arg_word(following)}"
     return CommandShape("run", program, _clip(short, 56))
+
+
+# Subcommands that only say "run the next word": keep that word in the title.
+_RUNNER_SUBCOMMANDS = {"run", "run-script", "exec", "compose", "task", "x", "dlx"}
+
+
+def _arg_word(arg: str) -> str:
+    return short_path(arg) if ("/" in arg or "." in arg) else arg
 
 
 def command_title(command: str | None, *, rerun: bool = False) -> Label:
@@ -406,18 +418,27 @@ def plan_title(steps: list[dict[str, str]] | None) -> Label:
 _SENTENCE_END = re.compile(r"(?<=[.!?])\s+(?=[A-Z0-9\"'(`])")
 
 
+_JSON_START = re.compile(r'^[\[{]\s*(?:"|\{|\[|$)')
+
+
 def message_title(text: str | None, *, limit: int = 90) -> Label:
     """The agent's own short statement, or its first sentence."""
 
-    raw = plain(str(text or "")).strip()
-    if not raw:
+    original = str(text or "").strip()
+    if not plain(original).strip():
         return Label("Message", "template:message-empty")
-    # Skip Markdown headings and list markers; take the first meaningful line.
-    lines = [line.strip() for line in raw.splitlines() if line.strip()]
+    # A JSON body, bare or in a code fence, is a structured answer (previews may be cut, so no parsing).
+    body = re.sub(r"^```[\w-]*[ \t]*\n?", "", original) if original.startswith("```") else original
+    if _JSON_START.match(body):
+        return Label("Structured answer", "template:message-structured")
+    # Skip Markdown headings, list markers and fences; take the first meaningful line.
+    lines = [line.strip() for line in original.splitlines() if line.strip()]
     first = ""
     for line in lines:
-        candidate = re.sub(r"^(#+|[-*]|\d+[.)])\s*", "", line).strip().strip("*_`").strip()
-        if candidate and not candidate.startswith("```") and not candidate.startswith("{"):
+        if line.startswith("```"):
+            continue
+        candidate = re.sub(r"^(#+|[-*]|\d+[.)])\s*", "", plain(line).strip()).strip().strip("*_`").strip()
+        if candidate and not candidate.startswith("{"):
             first = candidate
             break
     if not first:

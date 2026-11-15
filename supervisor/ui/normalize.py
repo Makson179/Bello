@@ -494,7 +494,7 @@ class Normalizer:
             role = "coder"
         severity = "warn" if event_type.startswith(("provider/", "integrity/")) or "denied" in event_type else "info"
         summary = f"{event_type}: {reason}" if reason else event_type
-        return self.event(raw, "controller." + event_type.replace("/", "."), thread=event.get("thread_id"), seq=seq, role=role,
+        return self.event(raw, "controller." + _kind_part(event_type), thread=event.get("thread_id"), seq=seq, role=role,
                           severity=severity, summary=summary,
                           data={"event_type": event_type, "decision": decision if not isinstance(decision, dict) else None,
                                 "decision_detail": decision if isinstance(decision, dict) else None,
@@ -777,3 +777,15 @@ def _item_summary(data: dict[str, Any]) -> str:
     if kind == "agentMessage":
         return _short(data.get("text"), 120) or "message"
     return str(kind or "item")
+
+
+def _kind_part(event_type: str) -> str:
+    """An event type as dotted kind words that fit the schema: ``provider/http_429_retry`` → ``provider.http_retry``."""
+
+    words = []
+    for word in str(event_type).lower().split("/"):
+        word = re.sub(r"[^a-z_]+", "_", word.replace("-", "_"))
+        word = re.sub(r"_+", "_", word).strip("_")
+        if word:
+            words.append(word)
+    return ".".join(words)[:100] or "unknown"
