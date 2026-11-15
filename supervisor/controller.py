@@ -1167,10 +1167,13 @@ class BelloController:
             return
         owner = getattr(self, "_durable_run", None)
         restored = bool(owner is not None and getattr(owner, "restored", False))
+        # Bello initializes every start without --overwrite in "resume" mode, the first run of a
+        # project too; only a run that continues recorded events is a resume for the map.
+        resumed = not self.overwrite_state and getattr(self, "_sequence", 0) > 0
         try:
             activity.arm(
                 run_id=getattr(owner, "run_id", None),
-                mode="restored" if restored else ("fresh" if self.overwrite_state else "resume"),
+                mode="restored" if restored else ("resume" if resumed else "fresh"),
                 generation=self.store.get_bello_config().generation,
                 first_seq=self._sequence,
             )

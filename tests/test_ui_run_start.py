@@ -15,7 +15,7 @@ from supervisor.schemas import BelloConfig
 from supervisor.state import ACTIVITY, StateStore
 
 
-def _controller(tmp_path: Path, *, overwrite: bool, restored: bool) -> BelloController:
+def _controller(tmp_path: Path, *, overwrite: bool, restored: bool, sequence: int = 7) -> BelloController:
     task = tmp_path / "TASK.md"
     task.write_text("# Task\n", encoding="utf-8")
     store = StateStore(tmp_path)
@@ -24,7 +24,7 @@ def _controller(tmp_path: Path, *, overwrite: bool, restored: bool) -> BelloCont
     controller.project_root = tmp_path
     controller.store = store
     controller.overwrite_state = overwrite
-    controller._sequence = 7
+    controller._sequence = sequence
     controller._durable_run = SimpleNamespace(run_id="11111111-2222-3333-4444-555555555555", restored=restored)
     observed = []
     controller.client = SimpleNamespace(set_activity_observer=lambda callback: observed.append(callback))
@@ -34,16 +34,20 @@ def _controller(tmp_path: Path, *, overwrite: bool, restored: bool) -> BelloCont
     return controller
 
 
-@pytest.mark.parametrize(("overwrite", "restored", "mode"), [(True, False, "fresh"), (False, False, "resume"),
-                                                              (False, True, "restored")])
-def test_arming_writes_one_identifying_line_and_connects_the_runtime_observer(tmp_path, overwrite, restored, mode):
-    controller = _controller(tmp_path, overwrite=overwrite, restored=restored)
+@pytest.mark.parametrize(("overwrite", "restored", "sequence", "mode"), [
+    (True, False, 7, "fresh"),
+    (False, False, 7, "resume"),
+    (False, False, 0, "fresh"),  # the first run of a project: Bello starts it in "resume" mode, with nothing to resume
+    (False, True, 7, "restored"),
+])
+def test_arming_writes_one_identifying_line_and_connects_the_runtime_observer(tmp_path, overwrite, restored, sequence, mode):
+    controller = _controller(tmp_path, overwrite=overwrite, restored=restored, sequence=sequence)
     controller._arm_activity_log()
     records = list(iter_records(controller.store.path(ACTIVITY).read_text(encoding="utf-8").splitlines()))
     assert len(records) == 1
     meta = records[0]
     assert meta["kind"] == "run.meta" and meta["mode"] == mode
-    assert meta["run_id"] == "11111111-2222-3333-4444-555555555555" and meta["first_seq"] == 7
+    assert meta["run_id"] == "11111111-2222-3333-4444-555555555555" and meta["first_seq"] == sequence
     assert controller._observed and callable(controller._observed[0])
 
 
