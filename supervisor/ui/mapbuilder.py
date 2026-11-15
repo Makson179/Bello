@@ -242,6 +242,7 @@ class MapBuilder:
         self.distill_unattributed = 0
         self.wake_offsets: dict[str, int] = {}
         self.adversary_runs = 0
+        self.unknown_thread_items: dict[str, int] = {}
         self.ready_seq: int | None = None
         self.approvals_by_command: list[tuple[str, ItemRef]] = []
         self._fix_phase_pending = False
@@ -346,6 +347,10 @@ class MapBuilder:
 
     def _bind_thread(self, thread: str, agent_id: str, actor: dict[str, Any] | None = None) -> str:
         self.thread_agent[thread] = agent_id
+        pending = self.unknown_thread_items.pop(thread, 0)
+        if pending and (agent_id in {"coder", "revision"} or agent_id.startswith("sub:")):
+            self.unrecorded[agent_id] = self.unrecorded.get(agent_id, 0) + pending
+            self.unrecorded_total += pending
         agent = self._ensure_agent(agent_id)
         if thread not in agent.threads:
             agent.threads.append(thread)
@@ -790,7 +795,12 @@ class MapBuilder:
 
     # --- items
     def _on_item_unrecorded(self, event: dict[str, Any]) -> None:
-        agent_id = self._agent_for_thread((event.get("actor") or {}).get("thread"), event)
+        thread = (event.get("actor") or {}).get("thread")
+        agent_id = self._agent_for_thread(thread, event)
+        if agent_id is None and thread:
+            # Not attributable yet; counted once the thread's role is known.
+            self.unknown_thread_items[thread] = self.unknown_thread_items.get(thread, 0) + 1
+            return
         if agent_id is None or not (agent_id in {"coder", "revision"} or agent_id.startswith("sub:")):
             return
         self.unrecorded[agent_id] = self.unrecorded.get(agent_id, 0) + 1
@@ -860,6 +870,10 @@ class MapBuilder:
             if item_id:
                 self.item_nodes[key] = ItemRef(node_id, member if member >= 0 else None)
             return
+        if kind in LOOK_KINDS:
+            details["family"] = "look"
+        elif kind == "web" and data.get("type") == "webSearch":
+            details["family"] = "websearch"
         node_id = self._add_node(agent_id, kind, label, ts, status=status, icon=icon, pills=pills, details=details, t1=t1,
                                  muted=(data.get("src") in {"events"}))
         if item_id:
@@ -1093,13 +1107,14 @@ class MapBuilder:
 
     def _try_group(self, agent_id: str, kind: str, label: L.Label, ts: float | None, data: dict[str, Any],
                    finished: bool) -> tuple[str, int] | None:
-        if kind not in LOOK_KINDS:
+        family = "look" if kind in LOOK_KINDS else ("websearch" if kind == "web" and data.get("type") == "webSearch" else None)
+        if family is None:
             return None
         agent = self.agents.get(agent_id)
         if agent is None or agent.last_node is None:
             return None
         last = self.nodes.get(agent.last_node)
-        if last is None or last.get("k") not in LOOK_KINDS | {"look"}:
+        if last is None or self.details.get(last["id"], {}).get("family") != family:
             return None
         if last["id"] not in self.rows[-GROUP_WINDOW_ROWS:]:
             return None
@@ -1130,8 +1145,8 @@ class MapBuilder:
         group = {"n": group["n"] + 1, "m": members}
         title = self._group_title(group)
         running = any(m.get("st") == "run" for m in members)
-        self._update_node(last["id"], g=group, t=title.title, ts=title.source, k="look", i="read",
-                          st="run" if running else "ok", t1=None if running else ts)
+        self._update_node(last["id"], g=group, t=title.title, ts=title.source, k="look" if family == "look" else "web",
+                          i="read" if family == "look" else "web", st="run" if running else "ok", t1=None if running else ts)
         self.details[last["id"]].setdefault("member_details", {})[len(members) - 1] = self._item_details(agent_id, data, {"seq": None})
         return last["id"], len(members) - 1
 
@@ -1145,7 +1160,7 @@ class MapBuilder:
     def _group_title(self, group: dict[str, Any]) -> L.Label:
         members = group.get("m") or []
         reads: list[str] = []
-        unnamed_reads = searches = lists = 0
+        unnamed_reads = searches = lists = web = 0
         for member in members:
             kind = member.get("k")
             if kind == "read":
@@ -1158,6 +1173,14 @@ class MapBuilder:
                 searches += 1
             elif kind == "list":
                 lists += 1
+            elif kind == "web":
+                web += 1
+        if web and not (reads or unnamed_reads or searches or lists):
+            queries = [m.get("t", "").removeprefix("Search the web for ") for m in members if m.get("t", "").startswith("Search the web for ")]
+            if queries and len(queries) == len(members):
+                return L.Label(f"Search the web for {L._clip(queries[0], 40)} and {L.plural(len(members) - 1, 'more search', 'more searches')}",
+                               "template:group")
+            return L.Label(f"Search the web {len(members)} times", "template:group")
         parts: list[str] = []
         read_count = len(reads) + unnamed_reads
         if read_count == 1 and reads:

@@ -565,6 +565,11 @@ class Normalizer:
                                refs={"item": joined.get("item") if joined else None})]
         thread = joined.get("thread") if joined else self.config.get("coder_thread_id")
         item_id = joined.get("item") if joined else None
+        if thread and self.roles.get(thread) is None:
+            # Bello writes trace rows only for the root coder's actions, so this
+            # thread is a coder (older runs keep no thread journal).
+            self.roles[thread] = "coder"
+            self.coder_threads.add(thread)
         if item_id:
             self.pending_unknown.pop(item_id, None)
         kind = row.get("action_kind")

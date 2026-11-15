@@ -15,7 +15,7 @@ from typing import Any
 from .mapbuilder import MapBuilder
 from .normalize import Normalizer
 from .safe_files import RunFiles, UnsafePath
-from .sources import ReadBatch, ReplayReader, RunReader
+from .sources import RawRecord, ReadBatch, ReplayReader, RunReader
 
 POLL_SECONDS = 0.3
 LIVENESS_SECONDS = 2.0
@@ -128,7 +128,13 @@ class Engine:
                 self._stopped.wait(self.poll_seconds)
 
     def _read_all(self) -> ReadBatch:
-        """First load: read every file to the end, then sort globally."""
+        """First load: read every file to the end, then order it like a replay.
+
+        Documents describe the current state. Identity documents (config with
+        its status masked, the thread journal, engine transcripts) come first so
+        every record is attributed; the real status and the checkpoint come
+        last, after the history they summarize.
+        """
 
         combined = ReadBatch()
         for _ in range(100000):
@@ -137,7 +143,24 @@ class Engine:
             combined.new_run = combined.new_run or batch.new_run
             if not batch.more or self.replay is not None:
                 break
-        combined.records.sort()
+        if self.replay is not None:
+            combined.records.sort()
+            return combined
+        docs = [record for record in combined.records if record.source == "doc"]
+        history = sorted(record for record in combined.records if record.source != "doc")
+        first = history[0].ts if history else 0.0
+        last = history[-1].ts if history else 0.0
+        early, late = [], []
+        for record in docs:
+            if record.name == "config" and isinstance(record.data, dict):
+                early.append(RawRecord(first - 1, record.rank, record.offset, "doc",
+                                       {**record.data, "status": "running"}, record.name))
+                late.append(RawRecord(last, record.rank, record.offset, "doc", record.data, record.name))
+            elif record.name in {"journal", "claude_threads", "sessions"}:
+                early.append(RawRecord(first - 1, record.rank, record.offset, "doc", record.data, record.name))
+            else:
+                late.append(RawRecord(last, record.rank, record.offset, "doc", record.data, record.name))
+        combined.records = early + history + late
         return combined
 
     def step(self) -> bool:
