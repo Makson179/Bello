@@ -15,16 +15,19 @@ const MARK_COLORS = {
   adversary: '#FF7A8C', restart: '#FFD08A', error: '#FF8E9C', deny: '#FF8E9C', ready: '#63DB98',
 };
 
+// The end of the run is green only when the run completed.
+function endedWell(model) { return !model.run.status || model.run.status === 'complete'; }
+
 export function agentColor(model, agentId) {
   if (agentId === 'task') return COLORS.task;
-  if (agentId === 'bello') return COLORS.bello;
+  if (agentId === 'bello') return endedWell(model) ? COLORS.bello : COLORS.error;
   const agent = model.agents.get(agentId);
   return agent ? (COLORS[agent.role] || COLORS.system) : COLORS.system;
 }
 
 export function agentTag(model, agentId) {
   const agent = model.agents.get(agentId);
-  if (agentId === 'bello') return 'DONE';
+  if (agentId === 'bello') return endedWell(model) ? 'DONE' : 'ENDED';
   return agent ? agent.tag : String(agentId || '').toUpperCase();
 }
 
@@ -169,7 +172,9 @@ export class TreeView {
 
   stampFor(item) {
     const n = item.n;
-    const current = this.model.currentAgents(n.id).map((a) => a + ':' + (this.model.now[a].waiting ? 1 : 0)).join(',');
+    let current = this.model.currentAgents(n.id).map((a) => a + ':' + (this.model.now[a].waiting ? 1 : 0)).join(',');
+    if (current && this.model.run.alive === false) current += ':stopped';
+    if (current && (n.a === 'bello' || this.model.run.ended)) current += ':' + (this.model.run.status || '') + (this.model.run.ended ? ':ended' : '');
     const groupOpen = n.g ? (this.model.expanded.has(n.id) ? 'o' : 'c') : '';
     return [n._v || 0, current, this.selected === n.id ? 's' : '', this.matches.has(n.id) ? 'm' : '',
       this.model.isFresh(n.id) ? 'f' : '', groupOpen, this.model.textX(), item.h, item.member ? 'mb' : ''].join('|');
@@ -235,12 +240,16 @@ export class TreeView {
       const agentId = current[0];
       const cc = agentColor(model, agentId);
       const waiting = !!(model.now[agentId] && model.now[agentId].waiting);
-      const pulse = el('span', { class: 'pulse', 'aria-hidden': 'true' });
-      Object.assign(pulse.style, { left: x + 'px', background: hexA(cc, 0.35) });
-      if (waiting) pulse.style.animationDuration = '3s';
       const ring = el('span', { class: 'ring', 'aria-hidden': 'true' });
       Object.assign(ring.style, { left: x + 'px', border: '2px ' + (waiting ? 'dashed' : 'solid') + ' ' + cc });
-      row.append(pulse, ring);
+      // Nothing pulses once the run cannot move (finished, or its controller is gone).
+      if (model.run.alive !== false && !model.run.ended) {
+        const pulse = el('span', { class: 'pulse', 'aria-hidden': 'true' });
+        Object.assign(pulse.style, { left: x + 'px', background: hexA(cc, 0.35) });
+        if (waiting) pulse.style.animationDuration = '3s';
+        row.appendChild(pulse);
+      }
+      row.appendChild(ring);
     }
     row.appendChild(this.buildDot(n, x, color, selected, item.member));
     const text = el('span', { class: 'rowText' });

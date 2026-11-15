@@ -32,6 +32,12 @@ export const PILL = {
 
 export function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
 
+// An agent counts as busy only while the run can still move.
+const BUSY_STATES = new Set(['working', 'waiting']);
+export function isBusy(run, agent) {
+  return !!agent && BUSY_STATES.has(agent.state) && run.alive !== false && !run.ended;
+}
+
 export function hexA(hex, a) {
   const n = parseInt(String(hex).slice(1), 16);
   return 'rgba(' + ((n >> 16) & 255) + ', ' + ((n >> 8) & 255) + ', ' + (n & 255) + ', ' + a + ')';

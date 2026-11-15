@@ -1738,7 +1738,7 @@ class MapBuilder:
         if forward and count == 0:
             label = L.Label(f"Adversary: no findings, {L.plural(observations, 'observation')} to check" if observations
                             else "Adversary: observations sent to the coder", "template:adversary-observations")
-            pill = [L.plural(observations, "observation") if observations else "observations", "adversary"]
+            pill = [L.plural(observations, "observation") if observations else "observations", "warn"]
             self.pending_signal.append((review.node, "adversary", "signal", event["ts"]))
             self._fix_phase_label = "Follow-up"
         elif forward:
@@ -2043,7 +2043,8 @@ class MapBuilder:
                                        "text": f"The result of {child.name} arrived."})
         self._edge(last, recv, "result", "subagent")
         child.result_delivered = True
-        self._set_agent(child_agent, doing="Delivered its result" if not child.closed else "Closed after delivering the result")
+        self._set_agent(child_agent, state="closed" if child.closed else "idle",
+                        doing="Delivered its result" if not child.closed else "Closed after delivering the result")
 
     def _on_subagent_closed(self, event: dict[str, Any]) -> None:
         agent_id = self.thread_agent.get(event["data"].get("child") or "")

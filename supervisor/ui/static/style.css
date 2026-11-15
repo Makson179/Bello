@@ -43,11 +43,11 @@ button { font: inherit; color: inherit; }
 /* Header */
 .top, .chips, .toolbar { flex: none; }
 .top { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 28px; padding: 12px 24px; border-bottom: 1px solid var(--b1); }
-.brand { display: flex; flex-direction: column; min-width: 0; max-width: 100%; }
+.brand { display: flex; flex-direction: column; min-width: 0; max-width: 100%; flex: 1 1 260px; }
 .brandName { font-size: 15px; font-weight: 600; color: var(--strong); display: flex; gap: 10px; align-items: baseline; min-width: 0; }
 .brandProject { font-size: 12.5px; font-weight: 500; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .brandTask { font-size: 12.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.spacer { flex: 1 1 40px; }
+.spacer { flex: 0 0 0; }
 .statusBox { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
 .statusChip { display: inline-flex; align-items: center; gap: 8px; padding: 5px 12px; border-radius: 999px; font-size: 12.5px; font-weight: 500; }
 .statusDot { width: 7px; height: 7px; border-radius: 50%; }
@@ -113,17 +113,22 @@ button { font: inherit; color: inherit; }
 .overview .view { position: absolute; left: 0; right: 0; border-radius: 6px; background: rgba(255, 255, 255, .07); border: 1px solid rgba(255, 255, 255, .1); }
 
 /* Toolbar */
-.toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 24px; border-top: 1px solid var(--b1); }
-.tbtn { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 14px; border-radius: 10px; border: 1px solid var(--b3); background-color: var(--card2); color: var(--text); font-size: 13px; cursor: pointer; }
-.tbtn.ghost { border-color: var(--b2); background-color: transparent; color: var(--body); font-size: 12.5px; padding: 0 11px; }
-.tbtn.speed { min-width: 44px; padding: 0 10px; color: var(--body); font-family: var(--mono); font-size: 12.5px; justify-content: center; }
+.toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 10px 24px; border-top: 1px solid var(--b1); }
+.tbtn { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 12px; border-radius: 10px; border: 1px solid var(--b3); background-color: var(--card2); color: var(--text); font-size: 13px; cursor: pointer; }
+.tbtn.ghost { border-color: var(--b2); background-color: transparent; color: var(--body); font-size: 12.5px; padding: 0 10px; }
+.tbtn.speed { min-width: 44px; padding: 0 8px; color: var(--body); font-family: var(--mono); font-size: 12.5px; justify-content: center; }
 .tbtn[aria-pressed="true"] { border-color: #5EC8FF; color: var(--strong); }
-.tsep { width: 1px; height: 22px; background: var(--b3); margin: 0 4px; }
+.seg { display: inline-flex; border: 1px solid var(--b3); border-radius: 10px; overflow: hidden; }
+.seg .tbtn { border: 0; border-radius: 0; background-color: transparent; min-height: 42px; }
+.seg .tbtn + .tbtn { border-left: 1px solid var(--b2); }
+.seg .tbtn[aria-pressed="true"] { background-color: rgba(94, 200, 255, .14); }
+.replayPos { font-family: var(--mono); font-size: 11.5px; color: var(--muted); padding: 0 4px; white-space: nowrap; }
+.tsep { width: 1px; height: 22px; background: var(--b3); margin: 0 2px; }
 .tlabel { font-size: 12px; color: var(--muted); }
-.field { min-height: 44px; padding: 0 12px; border-radius: 10px; border: 1px solid var(--b3); background: var(--card2); color: var(--text); font-size: 13px; width: 180px; min-width: 120px; flex: 0 1 180px; }
+.field { min-height: 44px; padding: 0 12px; border-radius: 10px; border: 1px solid var(--b3); background: var(--card2); color: var(--text); font-size: 13px; width: auto; min-width: 96px; max-width: 220px; flex: 1 1 100px; margin-left: auto; }
 .field::placeholder { color: var(--muted); }
 .searchCount { font-family: var(--mono); font-size: 11.5px; color: var(--muted); min-width: 48px; }
-.tfill { flex: 1 1 24px; }
+.searchCount:empty { display: none; }
 
 /* Details panel */
 .panel { flex: 1 1 340px; min-width: 0; max-width: 100%; padding: 22px 24px 28px; border-left: 1px solid var(--b1); background: var(--panel); overflow: auto; height: 100%; }

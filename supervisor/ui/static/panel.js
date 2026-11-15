@@ -1,11 +1,9 @@
 // Details panel: "Right now" (default), a selected node, an agent card, or the
 // savings breakdown. Every value is rendered with textContent.
 
-import { COLORS, PILL, clamp, clock, dur, el, hexA, kTok, num } from './fmt.js';
+import { COLORS, PILL, clamp, clock, dur, el, hexA, isBusy, kTok, num } from './fmt.js';
 import { icon } from './icons.js';
 import { agentColor } from './tree.js';
-
-const BUSY = new Set(['working', 'waiting', 'reviewing', 'attacking', 'checking']);
 
 export class Panel {
   constructor(model, root, handlers) {
@@ -42,11 +40,11 @@ export class Panel {
   renderNow(force) {
     const model = this.model;
     const agents = [...model.agents.values()].filter((a) => !a.hidden);
-    const key = 'now|' + agents.map((a) => a.id + a.state + a.doing).join('|') + '|' + (model.run.status || '');
+    const key = 'now|' + agents.map((a) => a.id + a.state + a.doing).join('|') + '|' + (model.run.status || '') + '|' + model.run.alive + '|' + !!model.run.ended;
     if (!force && key === this.renderedKey) return;
     this.renderedKey = key;
     const list = el('div', { class: 'nowList' });
-    const ranked = agents.map((a) => ({ a, rank: BUSY.has(a.state) ? 0 : (a.state === 'closed' ? 2 : 1) }))
+    const ranked = agents.map((a) => ({ a, rank: isBusy(model.run, a) ? 0 : (a.state === 'closed' ? 2 : 1) }))
       .sort((x, y) => x.rank - y.rank || (x.a.order || 0) - (y.a.order || 0));
     for (const { a, rank } of ranked.slice(0, 40)) {
       const color = COLORS[a.role] || COLORS.system;
@@ -62,6 +60,9 @@ export class Panel {
       el('div', { class: 'block', style: { gap: '4px' } }, el('h2', { class: 'h2', text: 'Right now' }),
         el('p', { class: 'hint', text: 'Click any node in the tree to see what happened there.' })),
       list);
+    if (model.run.alive === false && !model.run.ended) {
+      stack.insertBefore(el('p', { class: 'partialNote', text: 'The controller of this run is not running, so nothing is happening right now: this is the last recorded state. Resume the run with bello to continue it.' }), list);
+    }
     const notes = model.run.notes || [];
     for (const note of notes) stack.appendChild(el('p', { class: 'partialNote', text: note }));
     stack.appendChild(this.legend());
@@ -123,7 +124,7 @@ export class Panel {
     const t0 = d.t0 != null ? d.t0 : node.t0;
     const t1 = d.t1 != null ? d.t1 : node.t1;
     const running = t1 == null && (d.status === 'running' || node.st === 'run');
-    if (t0 != null && start != null) meta.appendChild(el('span', { text: clock(t0 - start) + ' → ' + (running ? 'now' : (t1 != null ? clock(t1 - start) : '–')) }));
+    if (t0 != null && start != null) meta.appendChild(el('span', { text: clock(t0 - start) + (running ? ' → now' : (t1 != null && t1 > t0 ? ' → ' + clock(t1 - start) : '')) }));
     if (t0 != null) {
       const nowT = model.run.clock || (Date.now() / 1000);
       if (running) meta.appendChild(el('span', { text: dur(nowT - t0) + ' so far' }));
@@ -272,7 +273,7 @@ export class Panel {
       if (this.renderedKey !== key) return;
     }
     const color = COLORS[agent.role] || COLORS.system;
-    const busy = BUSY.has(agent.state);
+    const busy = isBusy(model.run, agent);
     const stack = el('div', { class: 'stack node' });
     stack.appendChild(el('div', { class: 'panelHead' },
       el('span', { class: 'agentLabel', style: { color } }, el('span', { class: 'chipDot', style: { background: color } }), 'Agent'), this.closeButton()));

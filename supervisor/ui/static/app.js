@@ -1,6 +1,6 @@
 // Bello run map: page bootstrap. Talks only to its own server.
 
-import { COLORS, PILL, clock, el, hexA, kTok, num } from './fmt.js';
+import { COLORS, PILL, clock, el, hexA, isBusy, kTok, num } from './fmt.js';
 import { icon } from './icons.js';
 import { MapModel } from './model.js';
 import { TreeView, agentColor } from './tree.js';
@@ -69,7 +69,7 @@ function nowSeconds() {
   const run = model.run;
   if (run.replay && run.replay.t) return run.replay.t;
   if (run.ended) return run.ended;
-  if (!run.live && run.lastTs) return run.lastTs;
+  if ((!run.live || run.alive === false) && run.lastTs) return run.lastTs;
   return Date.now() / 1000;
 }
 
@@ -91,8 +91,8 @@ function renderHeader() {
   const items = [];
   if ((run.generation || 0) > 0 || (run.restarts || 0) > 0) items.push(['gen ' + (run.generation || 0) + ' · ' + (run.restarts || 0) + ' restart' + (run.restarts === 1 ? '' : 's'), 'Generation and restart count']);
   if (run.goal) items.push(['Goal', 'Goal mode is on']);
-  if (run.nnfc) items.push(['NNFC ' + (run.nnfcThreshold ? kTok(run.nnfcThreshold) : 'on'), 'No Need For Context compresses context at this many tokens']);
-  if (run.rateLimit != null) items.push(['limit ' + Math.round(run.rateLimit) + '%', 'Subscription rate limit used (primary window)']);
+  if (run.nnfc) items.push([run.nnfcThreshold ? 'NNFC at ' + kTok(run.nnfcThreshold) : 'NNFC on', 'No Need For Context compresses context at this many tokens']);
+  if (run.rateLimit != null) items.push(['rate limit ' + Math.round(run.rateLimit) + '% used', 'Subscription rate limit used in the primary window, as last reported by the engine']);
   if (run.activity === false) items.push(['older Bello: partial data', 'This run has no activity log; some details were not recorded']);
   const key = JSON.stringify(items);
   if (badges.dataset.key !== key) {
@@ -112,7 +112,6 @@ function renderHeader() {
 }
 
 // ---- agent chips -----------------------------------------------------------------
-const BUSY = new Set(['working', 'waiting']);
 function renderChips() {
   const nav = $('chips');
   const agents = [...model.agents.values()].filter((a) => !a.hidden).sort((a, b) => (a.order || 0) - (b.order || 0));
@@ -121,17 +120,17 @@ function renderChips() {
   let shownSubs = subs;
   let hiddenSubs = 0;
   if (!showAllSubs && subs.length > 8) {
-    const ranked = subs.slice().sort((a, b) => (BUSY.has(b.state) ? 1 : 0) - (BUSY.has(a.state) ? 1 : 0));
+    const ranked = subs.slice().sort((a, b) => (isBusy(model.run, b) ? 1 : 0) - (isBusy(model.run, a) ? 1 : 0));
     shownSubs = ranked.slice(0, 8).sort((a, b) => (a.order || 0) - (b.order || 0));
     hiddenSubs = subs.length - 8;
   }
   const list = [...others.filter((a) => a.role === 'coder' || a.role === 'revision'), ...shownSubs, ...others.filter((a) => a.role !== 'coder' && a.role !== 'revision')];
-  const key = JSON.stringify(list.map((a) => [a.id, a.name, a.state, a.doing])) + selection.mode + selection.target + hiddenSubs + showAllSubs;
+  const key = JSON.stringify(list.map((a) => [a.id, a.name, a.state, a.doing])) + model.run.alive + !!model.run.ended + selection.mode + selection.target + hiddenSubs + showAllSubs;
   if (nav.dataset.key === key) return;
   nav.dataset.key = key;
   const chips = list.map((a) => {
     const color = COLORS[a.role] || COLORS.system;
-    const busy = BUSY.has(a.state);
+    const busy = isBusy(model.run, a);
     const off = a.state === 'sleeping' || a.state === 'closed' || a.state === 'done';
     const picked = selection.mode === 'agent' && selection.target === a.id;
     const button = el('button', { type: 'button', class: 'chip btBtn', 'aria-pressed': picked ? 'true' : 'false', onclick: () => select('agent', a.id) });
@@ -166,14 +165,14 @@ function renderToolbar() {
     const play = el('button', { type: 'button', class: 'tbtn btBtn', onclick: () => replayControl(playing ? 'pause' : 'play') },
       icon(playing ? 'pause' : 'play', 14), el('span', { text: playing ? 'Pause' : 'Play' }));
     const restart = el('button', { type: 'button', class: 'tbtn btBtn', onclick: () => replayControl('restart') }, 'Restart');
-    const speeds = [1, 10, 30, 100].map((s) => el('button', {
+    const speeds = el('span', { class: 'seg', role: 'group', 'aria-label': 'Replay speed' }, ...[1, 10, 30, 100].map((s) => el('button', {
       type: 'button', class: 'tbtn speed btBtn', 'aria-pressed': Math.abs(replay.speed - s) < 0.01 ? 'true' : 'false',
       onclick: () => replayControl('speed', s), title: s + ' times the recorded pace',
-    }, s + '×'));
-    const position = el('span', { class: 'searchCount', id: 'replayPos' });
-    box.replaceChildren(play, restart, el('span', { class: 'tsep', 'aria-hidden': 'true' }), ...speeds, position, el('span', { class: 'tsep', 'aria-hidden': 'true' }));
+    }, s + '×')));
+    const position = el('span', { class: 'replayPos', id: 'replayPos' });
+    box.replaceChildren(play, restart, speeds, position, el('span', { class: 'tsep', 'aria-hidden': 'true' }));
     box.style.display = 'inline-flex';
-    box.style.gap = '8px';
+    box.style.gap = '6px';
     box.style.alignItems = 'center';
     box.style.flexWrap = 'wrap';
   }
