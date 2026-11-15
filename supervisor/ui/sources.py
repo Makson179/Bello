@@ -143,15 +143,18 @@ class RunReader:
                 self._last_ts = max(self._last_ts, ts)
                 batch.records.append(RawRecord(ts, SOURCE_RANK[source], offset, source, data))
             batch.more = batch.more or result.more
+        # Documents carry no time of their own: stamp them with the newest record
+        # seen, or with now before the run has written anything.
+        doc_ts = self._last_ts or time.time()
         for key, watcher in self.docs.items():
             changed, value = watcher.poll()
             if changed:
                 self._doc_counter += 1
-                batch.records.append(RawRecord(self._last_ts, SOURCE_RANK["doc"], self._doc_counter, "doc", value, key))
+                batch.records.append(RawRecord(doc_ts, SOURCE_RANK["doc"], self._doc_counter, "doc", value, key))
         try:
             if self.journal.poll():
                 self._doc_counter += 1
-                batch.records.append(RawRecord(self._last_ts, SOURCE_RANK["doc"], self._doc_counter, "doc",
+                batch.records.append(RawRecord(doc_ts, SOURCE_RANK["doc"], self._doc_counter, "doc",
                                                self.journal.threads, "journal"))
         except UnsafePath:
             pass

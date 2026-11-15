@@ -32,6 +32,14 @@ class Label:
         return {"title": self.title, "source": self.source}
 
 
+_MARKDOWN = re.compile(r"(\*\*|__|`)")
+
+
+def plain(text: str) -> str:
+    """Drop inline Markdown markers (backticks, bold) so titles read as plain words."""
+    return _MARKDOWN.sub("", str(text or ""))
+
+
 def _clip(text: str, limit: int = TITLE_LIMIT) -> str:
     text = " ".join(str(text or "").split())
     if len(text) <= limit:
@@ -90,7 +98,7 @@ def task_title(task_text: str | None, fallback: str | None = None) -> Label:
         heading = stripped.lstrip("#").strip()
         if heading.lower() in {"task", "the task", "goal"}:
             continue
-        return Label(f"Task: {_lower_first(_clip(heading, 88))}", "task")
+        return Label(f"Task: {_lower_first(_clip(plain(heading), 88))}", "task")
     if fallback:
         return Label(f"Task: {fallback}", "template:task-file")
     return Label("Task", "template:task")
@@ -100,7 +108,7 @@ def task_heading(task_text: str | None) -> str:
     for line in (task_text or "").splitlines():
         stripped = line.strip().lstrip("#").strip()
         if stripped and stripped.lower() not in {"task", "the task", "goal"}:
-            return _clip(stripped, 120)
+            return _clip(plain(stripped), 120)
     return ""
 
 
@@ -387,7 +395,7 @@ _SENTENCE_END = re.compile(r"(?<=[.!?])\s+(?=[A-Z0-9\"'(`])")
 def message_title(text: str | None, *, limit: int = 90) -> Label:
     """The agent's own short statement, or its first sentence."""
 
-    raw = str(text or "").strip()
+    raw = plain(str(text or "")).strip()
     if not raw:
         return Label("Message", "template:message-empty")
     # Skip Markdown headings and list markers; take the first meaningful line.

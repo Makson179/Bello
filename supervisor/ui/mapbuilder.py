@@ -49,6 +49,7 @@ KIND_LABEL = {
     "revision": "revision coder", "partial": "not recorded", "unknown": "event", "phase": "phase", "gap": "time gap",
 }
 LOOK_KINDS = {"read", "search", "list"}
+DOC_KINDS = {"run.config", "run.journal", "run.health", "run.metrics", "run.final_report", "run.handoff", "run.phase"}
 WORDS_ING = {
     "Write": "Writing", "Read": "Reading", "Run": "Running", "Rerun": "Rerunning", "Search": "Searching",
     "Spawn": "Spawning", "Fetch": "Fetching", "Update": "Updating", "Use": "Using", "Compress": "Compressing",
@@ -477,7 +478,7 @@ class MapBuilder:
             self._set_phase("Coding", ts)
         if getattr(self, "_fix_phase_pending", False) and agent_id in {"coder", "revision"} and lane != WATCH:
             self._fix_phase_pending = False
-            self._set_phase("Fixes", ts)
+            self._set_phase(getattr(self, "_fix_phase_label", "Fixes"), ts)
         self._before_row(ts, agent_id, kind)
         node_id = self._new_id()
         if shape is None:
@@ -545,7 +546,8 @@ class MapBuilder:
         for event in events:
             self.events_seen += 1
             ts = event.get("ts")
-            if isinstance(ts, (int, float)):
+            if isinstance(ts, (int, float)) and event["kind"] not in DOC_KINDS:
+                # Only recorded history starts the clock; documents have no time of their own.
                 if self.run["started"] is None:
                     self.run["started"] = ts
                     self._op(["run", {"started": ts}])
@@ -630,6 +632,10 @@ class MapBuilder:
             self._finish_run(status, event.get("ts"))
 
     def _finish_run(self, status: str, ts: float | None) -> None:
+        for agent in list(self.agents.values()):
+            if agent.role == "subagent" and not agent.closed:
+                self._set_agent(agent.id, closed=True, state="closed",
+                                doing="Delivered its result" if agent.result_delivered else "Ended with the run")
         if self.done_node is None and self.final_status_node is None and self.root is not None:
             words = L.status_words(status)
             kind = "done" if status == "complete" else "error"
@@ -1239,6 +1245,29 @@ class MapBuilder:
             self._edge(source, node_id, kind, color)
         self.pending_signal = remaining
 
+    def _reviewer_compaction(self, agent_id: str, data: dict[str, Any], *, failed: bool) -> None:
+        """A supervision agent's own context compression: shown on its review node."""
+
+        use_case = {"runtime": "runtime", "triage": "triage", "completion": "completion", "adversary": "adversary"}.get(agent_id)
+        review = (self.active_reviews.get(use_case) or self.last_review.get(use_case)) if use_case else None
+        if review is None:
+            return
+        info = self.details[review.node]
+        entries = info.setdefault("compactions", [])
+        entries.append({"before": data.get("before"), "after": data.get("after"), "failed": failed,
+                        "category": data.get("category")})
+        done = [entry for entry in entries if not entry["failed"] and entry["before"] and entry["after"] is not None]
+        node = self.nodes[review.node]
+        pills = [pill for pill in node.get("p", []) if not pill[0].startswith("NNFC")]
+        if done:
+            pills.append([f"NNFC ×{len(done)}" if len(done) > 1 else f"NNFC {_ktok(done[0]['before'])} → {_ktok(done[0]['after'])}", "nnfc"])
+        self._update_node(review.node, p=pills)
+        if not failed and data.get("before") and data.get("after") is not None and data["before"] > data["after"]:
+            self.savings["nnfc_tokens"] += data["before"] - data["after"]
+            self.savings["nnfc_events"] += 1
+            self._push_savings()
+            self._mark(review.node, "compaction", "NNFC")
+
     def _on_item_plan(self, event: dict[str, Any]) -> None:
         agent_id = self._agent_for_thread((event.get("actor") or {}).get("thread"), event)
         if agent_id is None or agent_id in {"runtime", "triage", "completion", "adversary"}:
@@ -1309,6 +1338,7 @@ class MapBuilder:
         before, after = data.get("before"), data.get("after")
         lane_agent = agent_id if agent_id in self.agents and self.agents[agent_id].lane != WATCH else None
         if lane_agent is None:
+            self._reviewer_compaction(agent_id, data, failed=failed)
             return
         if failed:
             category = data.get("category") or data.get("failure") or data.get("stage")
@@ -1504,6 +1534,12 @@ class MapBuilder:
             self.details[review.node]["packet_chars"] = data["packet_chars"]
         self._set_agent("triage", state="idle", doing="Waiting for a trigger")
 
+    def _kept_pills(self, node_id: str) -> list[list[Any]]:
+        """Pills a review keeps when its outcome changes: NNFC and step counts."""
+        node = self.nodes.get(node_id, {})
+        return [pill for pill in node.get("p", []) if str(pill[0]).startswith("NNFC")
+                or str(pill[0]).endswith(" step") or str(pill[0]).endswith(" steps")]
+
     def _gap_before_update(self, ts: float | None, label: str) -> None:
         """A long review that ends without new rows still gets its time-gap marker."""
         if ts is None or self.last_row_ts is None or ts - self.last_row_ts < GAP_SECONDS or not self.rows:
@@ -1558,8 +1594,8 @@ class MapBuilder:
         pill = {"intervene": ["sent to the coder", "runtime"], "restart": ["restart", "runtime"], "pause": ["paused the run", "runtime"],
                 "noop": ["no action", "muted"], "approve": ["approved", "ok"], "deny": ["denied", "fail"],
                 "complete": ["complete", "ok"]}.get(str(decision), [str(decision), "muted"])
-        self._update_node(review.node, t=label.title, ts=label.source, st="ok", p=[pill], t1=event["ts"], i=icon,
-                          muted=1 if decision == "noop" else None)
+        self._update_node(review.node, t=label.title, ts=label.source, st="ok", p=[pill] + self._kept_pills(review.node),
+                          t1=event["ts"], i=icon, muted=1 if decision == "noop" else None)
         if decision in {"intervene", "restart", "pause"}:
             self._mark(review.node, "intervention", label.title)
             if decision == "intervene":
@@ -1602,7 +1638,8 @@ class MapBuilder:
         attempt = data.get("attempt") or self.details[review.node].get("attempt")
         label = L.completion_title(decision, attempt)
         pill = {"accept": ["accept", "completion"], "return": ["send back", "warn"], "restart": ["restart", "runtime"]}.get(decision, [decision, "muted"])
-        self._update_node(review.node, t=label.title, ts=label.source, st="ok", p=[pill], t1=event["ts"])
+        self._update_node(review.node, t=label.title, ts=label.source, st="ok", p=[pill] + self._kept_pills(review.node),
+                          t1=event["ts"])
         self._mark(review.node, "review", label.title)
         if decision == "accept":
             self._set_agent("completion", state="done", doing=f"Accepted{f' attempt {attempt}' if attempt else ''}")
@@ -1665,7 +1702,8 @@ class MapBuilder:
         findings = data.get("findings")
         label = L.Label("Adversary: possible findings, checking them" if findings else "Adversary: no findings",
                         "template:adversary-report")
-        self._update_node(review.node, t=label.title, ts=label.source, p=[["checking the report", "adversary", 1]] if findings else [["no findings", "muted"]],
+        self._update_node(review.node, t=label.title, ts=label.source,
+                          p=([["checking the report", "adversary", 1]] if findings else [["no findings", "muted"]]) + self._kept_pills(review.node),
                           st="run" if findings else "ok", t1=None if findings else event["ts"])
         if not findings:
             review.finished = True
@@ -1692,21 +1730,33 @@ class MapBuilder:
         info["normalizer_reason"] = data.get("reason")
         info["report_to_coder"] = data.get("message")
         forward = data.get("forward")
+        if forward is None and data.get("message"):
+            forward = True
         count = _finding_count(data.get("reason"))
-        if forward:
+        observations = _observation_count(data.get("reason"))
+        info["finding_count"] = count
+        if forward and count == 0:
+            label = L.Label(f"Adversary: no findings, {L.plural(observations, 'observation')} to check" if observations
+                            else "Adversary: observations sent to the coder", "template:adversary-observations")
+            pill = [L.plural(observations, "observation") if observations else "observations", "adversary"]
+            self.pending_signal.append((review.node, "adversary", "signal", event["ts"]))
+            self._fix_phase_label = "Follow-up"
+        elif forward:
             label = L.adversary_title(count if count is not None else None)
             if count is None:
                 label = L.Label("Adversary: findings sent to the coder", "template:adversary")
-            pill = [f"{L.plural(count, 'finding')}" if count else "findings", "adversary"]
+            pill = [L.plural(count, "finding") if count else "findings", "adversary"]
             self.pending_signal.append((review.node, "adversary", "signal", event["ts"]))
             self._mark(review.node, "adversary", label.title)
+            self._fix_phase_label = "Fixes"
         else:
             label = L.adversary_title(0)
             pill = ["no findings", "muted"]
         review.finished = True
         review.decision = "findings" if forward else "none"
         self.active_reviews.pop("adversary", None)
-        self._update_node(review.node, t=label.title, ts=label.source, st="ok", p=[pill], t1=event["ts"])
+        self._update_node(review.node, t=label.title, ts=label.source, st="ok", p=[pill] + self._kept_pills(review.node),
+                          t1=event["ts"])
         run, max_runs = info.get("run"), info.get("max_runs")
         self._set_agent("adversary", state="done", doing=f"Done, {run} of {max_runs} runs used" if run and max_runs else "Done")
         if forward:
@@ -1864,7 +1914,7 @@ class MapBuilder:
         coder = "revision" if "revision" in self.agents and self.agents["revision"].threads and self.agents["revision"].state != "sleeping" else "coder"
         if getattr(self, "_fix_phase_pending", False) and source in {"completion", "adversary"}:
             self._fix_phase_pending = False
-            self._set_phase("Fixes", event["ts"])
+            self._set_phase(getattr(self, "_fix_phase_label", "Fixes"), event["ts"])
         node_id = self._add_node(coder, "recv", L.Label(title, "template:deliver"), event["ts"], shape="ring", status="ok", icon="recv",
                                  details={"message": text, "message_chars": data.get("chars"), "source": source,
                                           "new_turn": data.get("new_turn"),
@@ -1892,6 +1942,8 @@ class MapBuilder:
         completion = self.last_review.get("completion")
         adversary = self.last_review.get("adversary")
         if adversary and matches(adversary.node, "report_to_coder", "message"):
+            if self.details.get(adversary.node, {}).get("finding_count") == 0:
+                return "adversary", "Read the adversary's observations", "adversary"
             return "adversary", "Read the adversary's findings", "adversary"
         if completion and matches(completion.node, "message"):
             return "completion", "Read the review's notes", "completion"
@@ -2214,6 +2266,9 @@ class MapBuilder:
         s = self.savings
         activity = self.run.get("activity")
         parts = []
+        distiller_off = self.config.get("log_distiller") is False
+        triage_off = self.config.get("cheap_runtime") is False or self.config.get("runtime_enabled") is False
+        nnfc_off = (self.config.get("nnfc") or {}).get("enabled") is False and not s["nnfc_events"]
         distill_tokens = s["distiller_bytes"] / 4.0
         parts.append({
             "key": "distiller", "label": "Log distiller",
@@ -2246,6 +2301,11 @@ class MapBuilder:
             "estimate": bool(s["triage_measured"]), "tokens": int(round(triage_tokens)), "text": text,
             "formula": "tokens ≈ skipped packet characters ÷ 4 (input only; the runtime's own output is not counted)" if s["triage_measured"] else None,
         })
+        for part, off, text in ((parts[0], distiller_off and not s["distiller_events"], "The log distiller is off for this run."),
+                                (parts[1], nnfc_off, "No Need For Context is off for this run."),
+                                (parts[2], triage_off and not s["triage_noops"], "Cheap triage is off for this run.")):
+            if off:
+                part.update({"off": True, "recorded": True, "estimate": False, "tokens": 0, "text": text, "formula": None})
         total = sum(part["tokens"] for part in parts if part["recorded"])
         return {"total": total, "parts": parts}
 
@@ -2329,6 +2389,14 @@ def L_engine(model: Any) -> str | None:
 
 
 _FINDINGS = re.compile(r"(\d+)\s+(?:valid\s+|confirmed\s+|kept\s+)?findings?", re.I)
+_OBSERVATIONS = re.compile(r"(\d+)\s+(?:raw\s+)?observations?", re.I)
+
+
+def _observation_count(reason: Any) -> int | None:
+    if not isinstance(reason, str):
+        return None
+    match = _OBSERVATIONS.search(reason)
+    return int(match.group(1)) if match else None
 
 
 def _finding_count(reason: Any) -> int | None:

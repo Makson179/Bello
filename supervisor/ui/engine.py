@@ -148,8 +148,9 @@ class Engine:
             return combined
         docs = [record for record in combined.records if record.source == "doc"]
         history = sorted(record for record in combined.records if record.source != "doc")
-        first = history[0].ts if history else 0.0
-        last = history[-1].ts if history else 0.0
+        now = time.time()
+        first = history[0].ts if history else now
+        last = history[-1].ts if history else now
         early, late = [], []
         for record in docs:
             if record.name == "config" and isinstance(record.data, dict):

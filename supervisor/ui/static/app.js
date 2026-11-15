@@ -105,6 +105,7 @@ function renderHeader() {
   $('savedValue').textContent = parts.length && !anyRecorded && run.activity === false ? '—' : num(savings.total || 0);
   $('savedBreak').textContent = parts.map((p) => {
     const name = p.key === 'nnfc' ? 'NNFC' : p.key;
+    if (p.off) return name + ' off';
     if (!p.recorded) return name + ' not recorded';
     return name + ' ' + (p.estimate ? '≈' : '') + kTok(p.tokens || 0);
   }).join(' · ');
