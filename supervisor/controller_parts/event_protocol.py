@@ -140,9 +140,44 @@ def _bounded_context_event_payload(params: dict[str, compat.Any]) -> dict[str, c
     return payload
 
 
+# Pi reports both outcomes as one ``thread/contextCompaction`` notification with
+# its own field names. Map them onto the same bounded counters the Claude receipts
+# use, so a Pi compaction is journalled like a Claude one instead of as ``{}``.
+_PI_CONTEXT_EVENT = "thread/contextCompaction"
+_PI_CONTEXT_STATUSES = frozenset({"completed", "failed", "interrupted"})
+
+
+def _bounded_pi_context_event_payload(params: dict[str, compat.Any]) -> dict[str, compat.Any]:
+    status = params.get("status")
+    if status not in _PI_CONTEXT_STATUSES:
+        return {}
+    mapped: dict[str, compat.Any] = {
+        "configuredThresholdTokens": params.get("requestedThresholdTokens"),
+        "effectiveThresholdTokens": params.get("effectiveThresholdTokens"),
+        "previousTokens": params.get("tokensBefore"),
+        # Pi checks only its token threshold; it has no input-limit trigger.
+        "trigger": "threshold",
+    }
+    if status == "completed":
+        mapped["freshTokens"] = params.get("tokensAfter")
+    else:
+        mapped["projectedTokens"] = params.get("tokensBefore")
+        mapped["retryAtTokens"] = params.get("nextCheckTokens")
+        mapped["originalContextContinues"] = True
+        if status == "failed":
+            mapped["stage"] = "replacement" if params.get("checkpointRolledBack") is True else "summary"
+        if params.get("failureReason") == "summary_timeout":
+            mapped["category"] = "timeout"
+    payload = _bounded_fields(mapped, _CONTEXT_INTS, _CONTEXT_BOOLS, _CONTEXT_LABELS)
+    payload["status"] = status
+    return payload
+
+
 def _bounded_subagent_event_payload(method: str, params: dict[str, compat.Any]) -> dict[str, compat.Any]:
     if method in _CONTEXT_EVENTS:
         return _bounded_context_event_payload(params)
+    if method == _PI_CONTEXT_EVENT:
+        return _bounded_pi_context_event_payload(params)
     if method == "thread/started":
         thread = params.get("thread")
         if not isinstance(thread, dict) or not isinstance(thread.get("parentThreadId"), str):
