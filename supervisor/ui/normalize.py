@@ -56,6 +56,8 @@ def _clip_keep(text: Any, limit: int = 400) -> str | None:
 
 
 def _engine_of(model: str | None) -> str | None:
+    if isinstance(model, str) and "/" not in model and model.startswith(("gpt-", "o3", "o4", "codex-")):
+        return "codex"
     if not isinstance(model, str) or "/" not in model:
         return None
     provider = model.split("/", 1)[0]

@@ -2378,6 +2378,8 @@ def _display_file(name: str) -> str:
 
 
 def L_engine(model: Any) -> str | None:
+    if isinstance(model, str) and "/" not in model and model.startswith(("gpt-", "o3", "o4", "codex-")):
+        return "Codex"  # Bello's unqualified ids are Codex models
     if not isinstance(model, str) or "/" not in model:
         return None
     provider = model.split("/", 1)[0]
