@@ -2,7 +2,7 @@
 // so runs with tens of thousands of nodes scroll smoothly. Geometry, sizes and
 // edge paths follow edgeView() and renderVals() in the prototype.
 
-import { BG, COLORS, PILL, clamp, clock, el, hexA } from './fmt.js';
+import { BG, COLORS, PILL, clamp, clock, el, hexA, isStopped } from './fmt.js';
 import { icon } from './icons.js';
 import { ROW_H } from './model.js';
 
@@ -32,6 +32,9 @@ export function agentTag(model, agentId) {
   if (marker && marker.stopped) return 'STOPPED';
   return agent ? agent.tag : String(agentId || '').toUpperCase();
 }
+
+// The halo every node has, plus the white ring of the selected node.
+function dotRing(selected) { return selected ? '0 0 0 3px ' + BG + ', 0 0 0 5px #F2F4F7' : '0 0 0 3px ' + BG; }
 
 // Markers and tags of a stopped run are gray: nothing there is moving.
 function markerColor(model, agentId) {
@@ -69,20 +72,19 @@ export class TreeView {
     this.emptyEl = el('div', { class: 'empty', hidden: true });
     this.inner.appendChild(this.emptyEl);
     const intent = () => { this.userIntentAt = performance.now(); };
-    for (const name of ['wheel', 'touchstart', 'touchmove']) box.addEventListener(name, intent, { passive: true });
+    // A wheel turn up is a scroll up even while an automatic smooth scroll swallows it.
+    box.addEventListener('wheel', (event) => { intent(); if (event.deltaY < 0) this.leaveNewest(); }, { passive: true });
+    box.addEventListener('touchstart', (event) => { intent(); this.touchY = event.touches[0] ? event.touches[0].clientY : null; }, { passive: true });
+    box.addEventListener('touchmove', (event) => {
+      intent();
+      const y = event.touches[0] ? event.touches[0].clientY : null;
+      if (y != null && this.touchY != null && y > this.touchY + 8) this.leaveNewest();
+    }, { passive: true });
     // A press on the box itself (not on a row) is its scrollbar; dragging can take a while.
     box.addEventListener('pointerdown', (event) => { if (event.target === box) { this.pointerDown = true; intent(); } }, { passive: true });
     window.addEventListener('pointerup', () => { if (this.pointerDown) { this.pointerDown = false; intent(); } }, { passive: true });
     window.addEventListener('pointercancel', () => { this.pointerDown = false; }, { passive: true });
-    box.addEventListener('keydown', (event) => {
-      if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(event.key)) intent();
-      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-        if (this.selected && (event.target === box || event.target.classList.contains('row'))) {
-          event.preventDefault();
-          this.moveSelection(event.key === 'ArrowDown' ? 1 : -1);
-        }
-      }
-    });
+    box.addEventListener('keydown', (event) => this.onKey(event));
     box.addEventListener('scroll', () => this.onScroll(), { passive: true });
     window.addEventListener('resize', () => this.schedule());
     this.overview.addEventListener('click', (event) => this.onOverviewClick(event));
@@ -91,6 +93,24 @@ export class TreeView {
   schedule() {
     if (this.frame) return;
     this.frame = requestAnimationFrame(() => { this.frame = 0; this.render(); });
+  }
+
+  // Keys aimed at the tree: from the tree itself, or from the page when nothing else has focus.
+  onKey(event) {
+    const key = event.key;
+    if (!['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(key)) return;
+    this.userIntentAt = performance.now();
+    if ((key === 'ArrowDown' || key === 'ArrowUp') && this.selected) {
+      event.preventDefault();
+      this.moveSelection(key === 'ArrowDown' ? 1 : -1);
+      return;
+    }
+    if (key === 'PageUp' || key === 'Home' || key === 'ArrowUp' || (key === ' ' && event.shiftKey)) this.leaveNewest();
+  }
+
+  // The person moves up, away from the newest row: stop following it.
+  leaveNewest() {
+    if (this.follow && this.box.scrollTop > 0) this.setFollow(false);
   }
 
   onScroll() {
@@ -102,7 +122,7 @@ export class TreeView {
     this.lastTop = top;
     const byUser = this.pointerDown || now - this.userIntentAt < 1000;
     // A person who scrolls during an automatic scroll wins over it.
-    const automatic = now < this.programmaticUntil && this.userIntentAt < this.programmaticAt;
+    const automatic = !this.pointerDown && now < this.programmaticUntil && this.userIntentAt < this.programmaticAt;
     if (this.follow && movedUp && !shrank && byUser && !automatic) this.setFollow(false);
     this.schedule();
   }
@@ -146,16 +166,35 @@ export class TreeView {
   moveSelection(step) {
     const view = this.model.view();
     let index = view.indexOf.get(this.selected);
-    if (index == null) return;
+    if (index == null) {
+      // The selected node is hidden: a member of a collapsed group lands on its group,
+      // a filtered node on the nearest visible row in that direction.
+      const hash = this.selected.indexOf('#');
+      const base = hash > 0 ? this.selected.slice(0, hash) : this.selected;
+      let target = hash > 0 ? view.indexOf.get(base) : null;
+      if (target == null) {
+        const rows = this.model.rows;
+        for (let pos = rows.findIndex((r) => r.id === base) + step; pos >= 0 && pos < rows.length; pos += step) {
+          const at = view.indexOf.get(rows[pos].id);
+          if (at != null && !['ph', 'gap'].includes(rows[pos].h)) { target = at; break; }
+        }
+      }
+      if (target != null) this.selectIndex(target);
+      return;
+    }
     do { index += step; } while (index >= 0 && index < view.items.length && ['ph', 'gap'].includes(view.items[index].n.h));
     if (index < 0 || index >= view.items.length) return;
-    const node = view.items[index].n;
-    this.handlers.onSelect(node.id, { keyboard: true });
+    this.selectIndex(index);
+  }
+
+  selectIndex(index) {
+    const view = this.model.view();
     const item = view.items[index];
+    this.handlers.onSelect(item.n.id, { keyboard: true, keep: true });
     if (item.y < this.box.scrollTop + 50 || item.y + item.h > this.box.scrollTop + this.box.clientHeight - 20) {
       // Moving the selection out of view is navigating: stop following the newest row.
       this.setFollow(false);
-      this.scrollToNode(node.id);
+      this.scrollToNode(item.n.id);
     }
   }
 
@@ -188,10 +227,15 @@ export class TreeView {
       const stamp = this.stampFor(item);
       if (!entry || entry.stamp !== stamp) {
         const elNew = this.buildRow(item, textX);
+        const focused = entry && document.activeElement === entry.el;
         if (entry) entry.el.replaceWith(elNew); else this.inner.appendChild(elNew);
-        entry = { el: elNew, stamp };
+        if (focused) elNew.focus({ preventScroll: true });
+        entry = { el: elNew, stamp, selected: elNew.classList.contains('selected') };
         this.rowEls.set(key, entry);
       }
+      // Selection is patched in place: rebuilding would drop keyboard focus and break double clicks.
+      const selected = this.selected === key;
+      if (entry.selected !== selected) { this.markSelected(entry.el, selected); entry.selected = selected; }
       entry.el.style.top = item.y + 'px';
     }
     for (const [key, entry] of this.rowEls) {
@@ -199,7 +243,7 @@ export class TreeView {
     }
     this.renderEdges(i0, i1, top, bottom, width);
     this.renderOverview();
-    if (this.follow && view.items.length !== this.lastCount) this.scrollToNewest(false);
+    if (this.follow && !this.pointerDown && view.items.length !== this.lastCount) this.scrollToNewest(false);
     this.lastCount = view.items.length;
   }
 
@@ -207,10 +251,10 @@ export class TreeView {
     const n = item.n;
     const markers = this.model.markers();
     let current = this.model.currentAgents(n.id).map((a) => a + ':' + (markers[a].waiting ? 1 : 0)).join(',');
-    if (current && this.model.run.alive === false) current += ':stopped';
+    if (current && isStopped(this.model.run)) current += ':stopped';
     if (current && (n.a === 'bello' || this.model.run.ended)) current += ':' + (this.model.run.status || '') + (this.model.run.ended ? ':ended' : '');
     const groupOpen = n.g ? (this.model.expanded.has(n.id) ? 'o' : 'c') : '';
-    return [n._v || 0, current, this.selected === n.id ? 's' : '', this.matches.has(n.id) ? 'm' : '',
+    return [n._v || 0, current, this.matches.has(n.id) ? 'm' : '',
       this.model.isFresh(n.id) ? 'f' : '', groupOpen, this.model.textX(), item.h, item.member ? 'mb' : ''].join('|');
   }
 
@@ -228,6 +272,14 @@ export class TreeView {
       const center = (model.laneX(2) + model.laneX(Math.max(2, last))) / 2;
       this.heads.appendChild(el('span', { class: 'laneHead', style: { left: Math.max(center, model.laneX(2) + 20) + 'px' }, text: 'SUBAGENTS' }));
     }
+  }
+
+  markSelected(row, selected) {
+    if (!row.classList.contains('row') && !row.classList.contains('divider')) return;
+    row.classList.toggle('selected', selected);
+    if (row.classList.contains('row')) row.setAttribute('aria-pressed', selected ? 'true' : 'false');
+    const dot = row.querySelector('.dot');
+    if (dot) dot.style.boxShadow = dotRing(selected);
   }
 
   buildRow(item, textX) {
@@ -267,9 +319,12 @@ export class TreeView {
     row.style.height = ROW_H + 'px';
     row.addEventListener('click', (event) => {
       if (n.g && event.target.closest && event.target.closest('.groupToggle')) { model.toggleGroup(n.id); return; }
+      // The second click of a double click belongs to the double click (it opens or closes a group).
+      if (event.detail > 1) return;
       this.handlers.onSelect(n.id);
     });
-    row.addEventListener('dblclick', () => { if (n.g) model.toggleGroup(n.id); });
+    // Its first click may have closed the details of an already selected row: keep the row selected.
+    row.addEventListener('dblclick', () => { if (n.g) { model.toggleGroup(n.id); this.handlers.onSelect(n.id, { keep: true }); } });
     if (current.length) {
       const agentId = current[0];
       const cc = markerColor(model, agentId);
@@ -278,7 +333,7 @@ export class TreeView {
       const ring = el('span', { class: 'ring', 'aria-hidden': 'true' });
       Object.assign(ring.style, { left: x + 'px', border: '2px ' + (waiting ? 'dashed' : 'solid') + ' ' + cc });
       // Nothing pulses once the run cannot move (finished, or its controller is gone).
-      if (model.run.alive !== false && !model.run.ended) {
+      if (!isStopped(model.run) && !model.run.ended) {
         const pulse = el('span', { class: 'pulse', 'aria-hidden': 'true' });
         Object.assign(pulse.style, { left: x + 'px', background: hexA(cc, 0.35) });
         if (waiting) pulse.style.animationDuration = '3s';
@@ -327,11 +382,10 @@ export class TreeView {
     if (shape === 'diamond') { size = 11; radius = '2px'; rot = 'rotate(45deg)'; }
     if (shape === 'diamond-sm') { size = 8; radius = '2px'; rot = 'rotate(45deg)'; }
     if (member) size = Math.min(size, 7);
-    const ring = selected ? '0 0 0 3px ' + BG + ', 0 0 0 5px #F2F4F7' : '0 0 0 3px ' + BG;
     const dot = el('span', { class: 'dot', 'aria-hidden': 'true' });
     Object.assign(dot.style, {
       left: (x - size / 2) + 'px', top: (22 - size / 2) + 'px', width: size + 'px', height: size + 'px',
-      background: fill, border, borderRadius: radius, transform: rot, boxShadow: ring,
+      background: fill, border, borderRadius: radius, transform: rot, boxShadow: dotRing(selected),
     });
     return dot;
   }
@@ -404,6 +458,7 @@ export class TreeView {
     const boxTop = this.box.offsetTop;
     const h = this.box.clientHeight;
     strip.style.top = (boxTop + 4) + 'px';
+    strip.style.right = (this.box.offsetWidth - this.box.clientWidth + 2) + 'px';
     strip.style.height = Math.max(0, h - 8) + 'px';
     const stripH = Math.max(1, h - 8);
     const key = view.items.length + '|' + model.marks.length + '|' + stripH + '|' + view.height;

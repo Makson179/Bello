@@ -267,6 +267,14 @@ class Browser:
         self.call("Input.dispatchMouseEvent", type="mousePressed", x=x, y=y, button="left", buttons=1, clickCount=1)
         self.call("Input.dispatchMouseEvent", type="mouseReleased", x=x, y=y, button="left", buttons=0, clickCount=1)
 
+    def double_click(self, selector: str) -> None:
+        rect = self.rect(selector)
+        x, y = rect["x"], rect["y"]
+        self.call("Input.dispatchMouseEvent", type="mouseMoved", x=x, y=y)
+        for count in (1, 2):
+            self.call("Input.dispatchMouseEvent", type="mousePressed", x=x, y=y, button="left", buttons=1, clickCount=count)
+            self.call("Input.dispatchMouseEvent", type="mouseReleased", x=x, y=y, button="left", buttons=0, clickCount=count)
+
     def click(self, selector: str) -> None:
         rect = self.rect(selector)
         self.click_at(rect["x"], rect["y"])

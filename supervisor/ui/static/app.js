@@ -59,6 +59,7 @@ function statusView(run) {
   if (s === 'paused') return ['paused', '#FFB547', false];
   const prefix = run.replay ? 'replay · ' : 'live · ';
   if (run.alive === false) return ['controller not running', '#9AA3B2', false];
+  if (run.replay && run.replay.finished) return ['replay · end of the recording', '#9AA3B2', false];
   if (s === 'restarting') return [prefix + 'restarting', '#FFB547', true];
   const phase = run.livePhase || 'coding';
   const color = phase === 'completion review' ? '#63DB98' : phase === 'adversary' ? '#FF7A8C' : phase === 'starting' ? '#9AA3B2' : '#5EC8FF';
@@ -101,7 +102,7 @@ function renderHeader() {
   }
   const savings = model.savings || {};
   const parts = savings.parts || [];
-  const anyRecorded = parts.some((p) => p.recorded && (p.tokens > 0 || p.key !== 'triage'));
+  const anyRecorded = parts.some((p) => p.recorded && !p.off && (p.tokens > 0 || p.key !== 'triage'));
   $('savedValue').textContent = parts.length && !anyRecorded && run.activity === false ? '—' : num(savings.total || 0);
   $('savedBreak').textContent = parts.map((p) => {
     const name = p.key === 'nnfc' ? 'NNFC' : p.key;
@@ -125,7 +126,7 @@ function renderChips() {
     hiddenSubs = subs.length - 8;
   }
   const list = [...others.filter((a) => a.role === 'coder' || a.role === 'revision'), ...shownSubs, ...others.filter((a) => a.role !== 'coder' && a.role !== 'revision')];
-  const key = JSON.stringify(list.map((a) => [a.id, a.name, a.state, a.doing])) + model.run.alive + !!model.run.ended + selection.mode + selection.target + hiddenSubs + showAllSubs;
+  const key = JSON.stringify(list.map((a) => [a.id, a.name, a.state, a.doing])) + isStopped(model.run) + !!model.run.ended + selection.mode + selection.target + hiddenSubs + showAllSubs;
   if (nav.dataset.key === key) return;
   nav.dataset.key = key;
   const chips = list.map((a) => {
@@ -200,6 +201,7 @@ function wireToolbar() {
       const on = !model.filters[name];
       model.setFilter(name, on);
       $(id).setAttribute('aria-pressed', on ? 'true' : 'false');
+      runSearch(search.value);  // hits hidden by a filter do not count
     });
   }
   const search = $('search');
@@ -212,6 +214,8 @@ function wireToolbar() {
     if (event.target && (event.target.tagName === 'INPUT' || event.target.tagName === 'TEXTAREA')) return;
     if (event.key === '/') { event.preventDefault(); search.focus(); }
     if (event.key === 'Escape' && selection.mode !== 'now') select('now', '');
+    // With focus on the page itself (a clicked row left the DOM), the tree still takes its keys.
+    if (event.target === document.body || event.target === document.documentElement) tree.onKey(event);
   });
   $('savedBtn').addEventListener('click', () => select(selection.mode === 'savings' ? 'now' : 'savings', 'savings'));
 }
@@ -223,6 +227,7 @@ function runSearch(query) {
   tree.matches = new Set();
   if (q) {
     for (const node of model.rows) {
+      if (!model.visible(node)) continue;
       const text = ((node.t || '') + ' ' + (node.p || []).map((p) => p[0]).join(' ')).toLowerCase();
       if (text.includes(q)) { searchHits.push(node.id); tree.matches.add(node.id); }
       if (node.g && node.g.m) for (const m of node.g.m) if ((m.t || '').toLowerCase().includes(q) && !tree.matches.has(node.id)) { searchHits.push(node.id); tree.matches.add(node.id); }
@@ -251,6 +256,11 @@ function select(mode, target, opts) {
   tree.schedule();
   panel.show(mode, target);
   renderChips();
+  // Stacked layout (narrow screens): bring the details into view, or a click seems to do nothing.
+  if (mode !== 'now' && !(opts && opts.keyboard)) {
+    const top = $('panel').getBoundingClientRect().top;
+    if (top > window.innerHeight - 120) $('panel').scrollIntoView({ block: 'start' });
+  }
 }
 
 function jumpTo(id) {
@@ -286,6 +296,9 @@ async function boot() {
   });
   wireToolbar();
   model.on(() => {
+    // A replay restart (or a new run) can take the selected node or agent away.
+    if ((selection.mode === 'node' && !model.hasNode(selection.target)) ||
+        (selection.mode === 'agent' && !model.agents.has(selection.target))) select('now', '');
     renderHeader();
     renderChips();
     renderToolbar();

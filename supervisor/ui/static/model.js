@@ -2,6 +2,8 @@
 // operations and derives what the page shows: the visible rows (filters,
 // expanded groups), their positions, and the lane segments between nodes.
 
+import { isStopped } from './fmt.js';
+
 export const ROW_H = 44;
 export const THIN_H = 30;
 export const TOP = 70;            // center of the first row (prototype TOP)
@@ -109,7 +111,8 @@ export class MapModel {
   agentRole(id) { const agent = this.agents.get(id); return agent ? agent.role : ''; }
 
   visible(node) {
-    if (node.h === 'div') return true;
+    // Dividers, phase headers and time gaps belong to the whole run, not to a lane.
+    if (node.h === 'div' || node.h === 'ph' || node.h === 'gap') return true;
     const role = this.agentRole(node.a);
     if (!this.filters.subagents && role === 'subagent') return false;
     if (!this.filters.watch && node.l === 0) return false;
@@ -148,9 +151,10 @@ export class MapModel {
       if (!this.visible(node)) continue;
       const thin = node.h === 'ph' || node.h === 'gap';
       if (thin && previousVisibleThin) {
-        // Never show two thin rows in a row (filters can make them adjacent).
+        // Never show two thin rows of a kind in a row (filters can make them adjacent):
+        // the later one wins, so an emptied phase gives way to the next phase.
         const last = items[items.length - 1];
-        if (last && last.n.h === node.h) continue;
+        if (last && last.n.h === node.h) { items.pop(); tops.pop(); indexOf.delete(last.n.id); y -= last.h; }
       }
       previousVisibleThin = thin;
       const h = rowHeight(node);
@@ -178,7 +182,9 @@ export class MapModel {
       const key = node.a === 'bello' ? 'coder' : node.a;
       const prev = lastOfAgent.get(key);
       if (prev != null && items[prev].n.l === node.l) {
-        lanes.push({ from: prev, to: i, agent: key, wait: !!items[prev].n.w, cx: node.cx });
+        // The line leaving a node carries that node's context, so it thins right after an NNFC compression.
+        const cx = items[prev].n.cx != null ? items[prev].n.cx : node.cx;
+        lanes.push({ from: prev, to: i, agent: key, wait: !!items[prev].n.w, cx });
       }
       lastOfAgent.set(key, i);
     }
@@ -247,11 +253,27 @@ export class MapModel {
   // Now-markers as drawn. With the controller gone and the run not ended, one marker
   // shows where the run stopped (the coder's last step) instead of agents that look active.
   markers() {
-    if (this.run.alive !== false || this.run.ended) return this.now;
+    if (!isStopped(this.run)) return this.now;
     const id = ['revision', 'coder'].find((a) => this.now[a] && this.now[a].node) ||
       Object.keys(this.now).filter((a) => this.now[a] && this.byId.has(this.now[a].node))
         .sort((a, b) => this.rows.indexOf(this.byId.get(this.now[b].node)) - this.rows.indexOf(this.byId.get(this.now[a].node)))[0];
     return id ? { [id]: { node: this.now[id].node, waiting: false, stopped: true } } : {};
+  }
+
+  hasNode(id) {
+    if (this.byId.has(id)) return true;
+    const hash = id.indexOf('#');
+    const parent = hash > 0 ? this.byId.get(id.slice(0, hash)) : null;
+    return !!(parent && parent.g && parent.g.m && parent.g.m.some((m) => m.id === id));
+  }
+
+  // The agent's latest step in the tree (its group row when the step is grouped).
+  lastNodeOf(agentId) {
+    for (let i = this.rows.length - 1; i >= 0; i--) {
+      const node = this.rows[i];
+      if (node.a === agentId && node.h !== 'ph' && node.h !== 'gap') return node.id;
+    }
+    return null;
   }
 
   currentAgents(nodeId) {

@@ -132,9 +132,18 @@ def test_chips_rows_filters_search_and_closing_the_panel(browser: Browser, tmp_p
             page.wait_for(f"{PANEL_TITLE} === {json.dumps(name)} && !!document.querySelector('#panel .grid2')",
                           message=f"the card of {name}")
             assert page.eval("document.querySelector('#panel .agentLabel').textContent") == "Agent"
+            # A finished run has no now-markers; every card still leads to the agent's last step.
+            assert page.eval("[...document.querySelectorAll('#panel .tbtn')].map((b) => b.textContent)") == ["Show its last step"]
             assert page.eval(f"document.querySelector('#chips .chip:nth-child({index + 1})').getAttribute('aria-pressed')") == "true"
         page.click(f"#chips .chip:nth-child({len(names)})")
         page.wait_for(f"{PANEL_TITLE} === 'Right now'", message="the toggled chip to close the card")
+        page.click("#chips .chip:nth-child(1)")
+        page.wait_for(f"{PANEL_TITLE} === {json.dumps(names[0])}", message="the coder card again")
+        page.click("#panel .tbtn")
+        last = page.eval("window.__belloMap.model.lastNodeOf('coder')")
+        page.wait_for(f"window.__belloMap.tree.selected === {json.dumps(last)} && !!document.querySelector('#panel .closeBtn')",
+                      message="Show its last step to select the coder's last step")
+        page.key("Escape")
 
         # A row opens its details; the close button and Escape go back to "Right now".
         rows = page.eval("""[...document.querySelectorAll('#treeInner .row')]
@@ -158,6 +167,33 @@ def test_chips_rows_filters_search_and_closing_the_panel(browser: Browser, tmp_p
         page.wait_for(f"{PANEL_TITLE} === 'Right now'", message="Escape")
         assert page.eval("document.querySelectorAll('#treeInner .row.selected').length") == 0
 
+        # Arrow keys work right after a mouse click on a row: the row keeps focus when it is drawn as selected.
+        page.click(f"#treeInner .row[aria-label={json.dumps(rows[0])}]")
+        first_id = page.wait_for("window.__belloMap.tree.selected", message="the clicked row selected")
+        order = "window.__belloMap.model.view().items.filter((i) => !['ph', 'gap'].includes(i.n.h)).map((i) => i.n.id)"
+        page.key("ArrowDown")
+        second_id = page.eval(f"{order}[{order}.indexOf({json.dumps(first_id)}) + 1]")
+        page.wait_for(f"window.__belloMap.tree.selected === {json.dumps(second_id)}", message="ArrowDown after a click")
+        page.key("ArrowDown")
+        page.key("ArrowUp")
+        page.wait_for(f"window.__belloMap.tree.selected === {json.dumps(second_id)}", message="ArrowDown, ArrowUp")
+        page.key("Escape")
+
+        # A double click opens a group and leaves it selected; another one closes it again.
+        group = page.eval("(window.__belloMap.model.view().items.find((i) => i.n.g && i.n.g.m && i.n.g.m.length > 1) || {n: {}}).n.id")
+        if group:
+            page.eval(f"window.__belloMap.tree.scrollToNode({json.dumps(group)}); 0")
+            page.wait_for("new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))")
+            label = page.eval(f"window.__belloMap.model.byId.get({json.dumps(group)}).t")
+            selector = f"#treeInner .row[aria-label^={json.dumps(label + ',')}] .rowTitle"
+            page.double_click(selector)
+            page.wait_for(f"window.__belloMap.model.expanded.has({json.dumps(group)}) && window.__belloMap.tree.selected === {json.dumps(group)}",
+                          message="a double click to open the group and keep it selected")
+            page.double_click(selector)
+            page.wait_for(f"!window.__belloMap.model.expanded.has({json.dumps(group)}) && window.__belloMap.tree.selected === {json.dumps(group)}",
+                          message="a second double click to close it")
+            page.key("Escape")
+
         # Filters hide and show subagent and supervision rows.
         roles_shown = "[...new Set(window.__belloMap.model.view().items.map((i) => window.__belloMap.model.agentRole(i.n.a)))]"
         assert "subagent" in page.eval(roles_shown)
@@ -166,15 +202,23 @@ def test_chips_rows_filters_search_and_closing_the_panel(browser: Browser, tmp_p
         assert page.eval("document.getElementById('fltSubagents').getAttribute('aria-pressed')") == "false"
         page.click("#fltSubagents")
         page.wait_for(f"{roles_shown}.includes('subagent')", message="subagents shown again")
-        lanes_shown = "window.__belloMap.model.view().items.some((i) => i.n.l === 0 && i.n.h !== 'div')"
+        lanes_shown = "window.__belloMap.model.view().items.some((i) => i.n.l === 0 && !['div', 'ph', 'gap'].includes(i.n.h))"
+        thin_rows = "window.__belloMap.model.view().items.filter((i) => ['ph', 'gap'].includes(i.n.h)).length"
         assert page.eval(lanes_shown)
+        phases = page.eval(thin_rows)
         page.click("#fltWatch")
         page.wait_for(f"!{lanes_shown} && !document.querySelector('#laneHeads').textContent.includes('WATCH')",
                       message="supervision hidden")
+        assert 0 < page.eval(thin_rows) <= phases  # phase headers and gaps stay (an emptied phase gives way)
         page.click("#fltWatch")
         page.wait_for(lanes_shown, message="supervision shown again")
         page.click("#fltTriage")
         page.wait_for(f"!{roles_shown}.includes('triage')", message="triage hidden")
+        # Search does not count rows a filter hides.
+        page.click("#search")
+        page.type("Triage:")
+        page.wait_for("document.getElementById('searchCount').textContent === 'none'", message="no hits among hidden rows")
+        page.key("Escape")
         page.click("#fltTriage")
         page.wait_for(f"{roles_shown}.includes('triage')", message="triage shown again")
 
@@ -240,6 +284,18 @@ def test_scrolling_up_turns_follow_off_and_jump_to_now_turns_it_on(browser: Brow
         page.wait_for(f"{FOLLOW} === 'false'", message="PageUp to turn Follow off")
         back_to_now()
 
+        # PageUp right after a mouse click on a row.
+        low = page.eval("""[...document.querySelectorAll('#treeInner .row')].map((r) => [r.getBoundingClientRect(), r])
+            .filter(([b]) => b.bottom < document.getElementById('treeBox').getBoundingClientRect().bottom - 10)
+            .sort(([a], [b]) => b.top - a.top)[0][1].getAttribute('aria-label')""")
+        page.click(f"#treeInner .row[aria-label={json.dumps(low)}]")
+        page.wait_for("window.__belloMap.tree.selected", message="a row selected")
+        assert page.eval(FOLLOW) == "true"
+        page.key("PageUp")
+        page.wait_for(f"{FOLLOW} === 'false'", message="PageUp after a row click to turn Follow off")
+        page.key("Escape")
+        back_to_now()
+
         # Touch.
         page.call("Input.synthesizeScrollGesture", x=x, y=y, yDistance=300, gestureSourceType="touch", speed=2000)
         page.wait_for(f"{FOLLOW} === 'false'", message="a touch scroll up to turn Follow off")
@@ -267,6 +323,9 @@ def test_the_agent_card_and_the_panel_fit_a_phone(browser: Browser, tmp_path: Pa
         page.click("#chips .chip:nth-child(1)")
         page.wait_for(f"{PANEL_TITLE} === {json.dumps(name)}", message="the card on a phone")
         assert page.eval("document.documentElement.scrollWidth <= innerWidth")
+        # The stacked panel comes into view, or the tap would seem to do nothing.
+        page.wait_for("document.querySelector('#panel h2').getBoundingClientRect().top < innerHeight - 40",
+                      message="the stacked panel in view")
 
 
 def test_a_run_whose_controller_is_gone_reads_as_stopped(browser: Browser, tmp_path: Path) -> None:
@@ -299,3 +358,17 @@ def test_a_run_whose_controller_is_gone_reads_as_stopped(browser: Browser, tmp_p
         page.click(f"#chips .chip:nth-child({[chip['name'] for chip in chips].index(name) + 1})")
         page.wait_for(f"{PANEL_TITLE} === {json.dumps(name)}", message="the card of a stopped agent")
         assert page.eval("document.querySelector('#panel .nowCard').lastChild.textContent").startswith("Stopped")
+
+
+def test_a_replay_that_ends_before_the_outcome_reads_as_stopped_at_its_end(browser: Browser, tmp_path: Path) -> None:
+    project = tmp_path / "unfinished"
+    write_run(project)
+    state = project / ".supervisor"
+    config = json.loads((state / "config.json").read_text())
+    (state / "config.json").write_text(json.dumps({**config, "status": "running"}))
+    with serving(project) as url, opened(browser, url) as page:
+        page.wait_for("document.getElementById('statusText').textContent === 'replay · end of the recording'",
+                      message="the end-of-recording status")
+        assert page.eval("document.querySelectorAll('#treeInner .pulse').length") == 0
+        assert page.eval("[...document.querySelectorAll('#treeInner .tag')].map((t) => t.textContent)") in ([], ["STOPPED"])
+        assert "The recording ends here" in page.eval("document.getElementById('panel').innerText")

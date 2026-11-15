@@ -40,7 +40,7 @@ export class Panel {
   renderNow(force) {
     const model = this.model;
     const agents = [...model.agents.values()].filter((a) => !a.hidden);
-    const key = 'now|' + agents.map((a) => a.id + a.state + a.doing).join('|') + '|' + (model.run.status || '') + '|' + model.run.alive + '|' + !!model.run.ended;
+    const key = 'now|' + agents.map((a) => a.id + a.state + a.doing).join('|') + '|' + (model.run.status || '') + '|' + isStopped(model.run) + '|' + !!model.run.ended;
     if (!force && key === this.renderedKey) return;
     this.renderedKey = key;
     const list = el('div', { class: 'nowList' });
@@ -60,8 +60,10 @@ export class Panel {
       el('div', { class: 'block', style: { gap: '4px' } }, el('h2', { class: 'h2', text: 'Right now' }),
         el('p', { class: 'hint', text: 'Click any node in the tree to see what happened there.' })),
       list);
-    if (model.run.alive === false && !model.run.ended) {
-      stack.insertBefore(el('p', { class: 'partialNote', text: 'The controller of this run is not running, so nothing is happening right now: this is the last recorded state. Resume the run with bello to continue it.' }), list);
+    if (isStopped(model.run)) {
+      stack.insertBefore(el('p', { class: 'partialNote', text: model.run.alive === false
+        ? 'The controller of this run is not running, so nothing is happening right now: this is the last recorded state. Resume the run with bello to continue it.'
+        : 'The recording ends here, before the run finished: this is its last recorded state.' }), list);
     }
     const notes = model.run.notes || [];
     for (const note of notes) stack.appendChild(el('p', { class: 'partialNote', text: note }));
@@ -86,7 +88,7 @@ export class Panel {
   // ---- Node -------------------------------------------------------------------
   async renderNode(force) {
     const node = this.model.byId.get(this.target) || this.findMember(this.target);
-    if (!node) { this.root.replaceChildren(el('p', { class: 'hint', text: 'This node is not part of the current map.' })); return; }
+    if (!node) { this.renderedKey = ''; this.root.replaceChildren(el('p', { class: 'hint', text: 'This node is not part of the current map.' })); return; }
     const key = 'node|' + node.id + '|' + (node._v || 0);
     if (!force && key === this.renderedKey) return;
     this.renderedKey = key;
@@ -264,7 +266,7 @@ export class Panel {
     const agent = this.model.agents.get(this.target);
     if (!agent) { this.root.replaceChildren(el('p', { class: 'hint', text: 'This agent is not part of the current map.' })); return; }
     const run = this.model.run;
-    const key = 'agent|' + agent.id + '|' + agent.state + '|' + agent.doing + '|' + agent.nodes + '|' + agent.ctx + '|' + run.alive + '|' + !!run.ended;
+    const key = 'agent|' + agent.id + '|' + agent.state + '|' + agent.doing + '|' + agent.nodes + '|' + agent.ctx + '|' + isStopped(run) + '|' + !!run.ended;
     if (!force && key === this.renderedKey) return;
     this.renderedKey = key;
     let detail = this.cache.get('a|' + agent.id + '|' + agent.taskVersion);
@@ -290,9 +292,12 @@ export class Panel {
     if (agent.ctx != null) stack.appendChild(this.gauge(agent.ctx, agent.ctxLimit, color));
     for (const block of detail.blocks || []) { const v = this.block(block); if (v) stack.appendChild(v); }
     if (detail.task) stack.appendChild(el('div', { class: 'block' }, el('h3', { class: 'h3', text: detail.taskLabel || 'Task' }), el('p', { class: 'quote', text: detail.task })));
-    const nowNode = this.model.now[agent.id];
-    if (nowNode && nowNode.node) {
-      stack.appendChild(el('button', { type: 'button', class: 'tbtn btBtn', style: { alignSelf: 'flex-start' }, onclick: () => this.handlers.onJump(nowNode.node) }, isStopped(run) ? 'Show its last step' : 'Show where it is now'));
+    // Where it is now while the run moves; otherwise (finished, stopped, sleeping) its last step.
+    const marker = this.model.markers()[agent.id];
+    const live = marker && marker.node && !marker.stopped && !run.ended;
+    const target = live ? marker.node : this.model.lastNodeOf(agent.id);
+    if (target) {
+      stack.appendChild(el('button', { type: 'button', class: 'tbtn btBtn', style: { alignSelf: 'flex-start' }, onclick: () => this.handlers.onJump(target) }, live ? 'Show where it is now' : 'Show its last step'));
     }
     this.root.replaceChildren(stack);
   }
@@ -309,7 +314,8 @@ export class Panel {
     stack.appendChild(el('p', { class: 'ptext', text: 'Recorded numbers only. A part that had to be estimated says so, with its formula. A part with nothing recorded says "not recorded".' }));
     for (const part of s.parts || []) {
       const lines = el('div', { class: 'job' },
-        el('span', { class: 'jobResult', style: { color: part.recorded ? '#7BE3AA' : '#A9B1BC' }, text: part.recorded ? num(part.tokens) + ' tok' + (part.estimate ? ' (estimate)' : '') : 'not recorded' }),
+        el('span', { class: 'jobResult', style: { color: part.recorded && !part.off ? '#7BE3AA' : '#A9B1BC' },
+          text: part.off ? 'off' : part.recorded ? num(part.tokens) + ' tok' + (part.estimate ? ' (estimate)' : '') : 'not recorded' }),
         el('span', { class: 'jobNote', text: part.text || '' }));
       if (part.formula) lines.appendChild(el('span', { class: 'jobNote mono', style: { fontSize: '11.5px' }, text: part.formula }));
       stack.appendChild(el('div', { class: 'block' }, el('h3', { class: 'h3', text: part.label }), lines));
