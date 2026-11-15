@@ -74,6 +74,32 @@ class RuntimeClient(AppServerClient):
         self._distiller = None
         self._distiller_path: Path | None = None
         self._distiller_auto = False
+        # UI-only observer (supervisor/activity.py). Never part of any model input.
+        self._activity_observer = None
+
+    def set_activity_observer(self, observer) -> None:
+        self._activity_observer = observer
+
+    def _observe(self, kind: str, payload: dict[str, Any]) -> None:
+        observer = self._activity_observer
+        if observer is None:
+            return
+        try:
+            observer(kind, payload)
+        except Exception:
+            pass
+
+    def thread_identity(self, thread_id: str) -> dict[str, Any] | None:
+        """Read-only identity of a thread for the activity log (no instructions, no transcript)."""
+        record = self._threads.get(thread_id) if isinstance(thread_id, str) else None
+        if not isinstance(record, dict):
+            return None
+        context = record.get("noNeedForContext") if isinstance(record.get("noNeedForContext"), dict) else {}
+        return {"engine": record.get("engine"), "model": record.get("qualifiedModel"), "effort": record.get("effort"),
+                "role": record.get("belloRole"), "parent": record.get("parentThreadId"),
+                "ephemeral": record.get("ephemeral"), "async_tools": record.get("asyncTools"),
+                "nnfc": context.get("enabled"), "nnfc_threshold": context.get("thresholdTokens"),
+                "distiller": record.get("distillerEnabled")}
 
     def configure_run(self, *, runtime_enabled: bool = True, async_tools: bool = False,
                       windows_native_root_read: bool = False, log_distiller=None, no_need_for_context=None) -> None:
@@ -153,6 +179,7 @@ class RuntimeClient(AppServerClient):
             self._save(thread_id)
         self._host = ToolHost(self._journal, self._scope_for, self._approve, self._emit, self._delegate,
                               distill=self._distiller.distill if self._distiller else None)
+        self._host.observer = self._observe
         self._started = True
 
     async def initialize(self, *, timeout: float = 30) -> dict[str, Any]:
@@ -216,6 +243,7 @@ class RuntimeClient(AppServerClient):
                                    private_read_roots=tuple(path for path in (
                                        self.state_dir, self.cwd / ".supervisor", self.cwd / ".codex" / "bello-run",
                                    ) if path.is_dir()))
+            backend.activity_observer = self._observe
             await backend.request("initialize", {})
         elif name == "claude-code":
             from supervisor.runtime.claude import ClaudeBackend
@@ -849,6 +877,8 @@ class RuntimeClient(AppServerClient):
                     except Exception as cleanup_error:
                         exc.add_note(f"Closing the failed child failed: {type(cleanup_error).__name__}")
                     raise
+                self._observe("spawn", {"parent": parent, "child": child, "turn": turn_id, "model": selected.qualified,
+                                        "effort": args.get("effort"), "message": args.get("message")})
                 return tool_result(json.dumps({"agent_id": child}))
         child = args["agent_id"]
         child_record = self._record(child)
@@ -856,6 +886,7 @@ class RuntimeClient(AppServerClient):
             raise AppServerError("an agent may only control its own children")
         if name == "close_agent":
             await self.request("thread/archive", {"threadId": child})
+            self._observe("child.close", {"parent": parent, "child": child})
             return tool_result("Child stopped and closed.")
         if name == "send_message":
             async with self._spawn_lock:
@@ -871,6 +902,7 @@ class RuntimeClient(AppServerClient):
                     if active >= agents.get("max_concurrent_threads_per_session", 1):
                         raise AppServerError("subagent concurrency limit reached; wait for an active child first")
                     response = await self.request("turn/start", {"threadId": child, "input": [{"type": "text", "text": args["message"]}]})
+            self._observe("child.message", {"parent": parent, "child": child, "message": args.get("message")})
             return tool_result(json.dumps(response))
         if child_record.get("activeTurnId"):
             expected = child_record["activeTurnId"]
@@ -888,6 +920,7 @@ class RuntimeClient(AppServerClient):
         turns = response.get("thread", {}).get("turns", [])
         latest = turns[-1] if turns else {}
         findings = [item.get("text", "") for item in latest.get("items", []) if item.get("type") == "agentMessage"]
+        self._observe("child.result", {"parent": parent, "child": child, "findings": findings})
         if record.get("asyncTools", False):
             # Durable parent-owned delivery cursor: repeated waits must not
             # append the same completed child messages to the LLM history.

@@ -229,6 +229,12 @@ class CodexDistillerBridge:
             raise
 
     def _record(self, outcome: str, before: int = 0, after: int = 0) -> None:
+        observer = getattr(self, "observer", None)
+        if observer is not None:
+            try:
+                observer("distill", {"engine": "codex", "outcome": outcome, "in_bytes": before, "out_bytes": after})
+            except Exception:
+                pass
         self.metrics[outcome] += 1
         self.metrics["input_bytes"] += before
         self.metrics["output_bytes"] += after

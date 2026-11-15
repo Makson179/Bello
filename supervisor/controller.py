@@ -106,7 +106,8 @@ from supervisor.schemas import (
     ValidationRun,
 )
 from supervisor.schemas.models import ensure_relative_to
-from supervisor.state import CONFIG, DECISIONS, HANDOFF, PROGRESS, StateStore
+from supervisor.state import ACTIVITY, CONFIG, DECISIONS, HANDOFF, PROGRESS, StateStore
+from supervisor.activity import ActivityLog, elapsed_ms, perf_ms
 from supervisor.supervisor_agent import StatelessSupervisorAgent, SupervisorAgentError, SupervisorTurnError
 from supervisor.task_select import resolve_plan, resolve_task
 from supervisor.tui import TerminalTUI, UserCommand
@@ -1113,6 +1114,78 @@ class BelloController:
         self._active_provider_phase = "startup"
         self._active_supervisor_check: QueuedSupervisorCheck | None = None
         self._adversary_reservation_recovery_pending = False
+        # UI-only activity log. It is armed after the state directory is set up
+        # for this run and is never read by a model, a packet or recovery.
+        self._activity = ActivityLog(
+            self.store.state_dir / ACTIVITY,
+            private_filter=lambda value: self._exposes_review_private_input(value),
+        )
+
+
+    def _activity_on(self) -> bool:
+        activity = getattr(self, "_activity", None)
+        return bool(activity is not None and activity.active)
+
+
+    def _activity_event(self, kind: str, **fields: Any) -> None:
+        """Record one UI activity line; never raises and never changes control flow."""
+
+        activity = getattr(self, "_activity", None)
+        if activity is None or not activity.active:
+            return
+        try:
+            if kind == "review":
+                activity.review(fields.pop("phase"), fields.pop("use_case"), **fields)
+            elif kind == "bind":
+                activity.bind(fields.pop("role"), fields.pop("thread"), **fields)
+            elif kind == "mark":
+                activity.mark(fields.pop("what"), **fields)
+            elif kind == "approval":
+                activity.approval(**fields)
+        except Exception:
+            pass
+
+
+    def _bind_reviewer_thread(self, thread_id: str, role: str) -> None:
+        self._register_reviewer_thread(thread_id, role=role)
+        self._activity_event("bind", role=role, thread=thread_id)
+
+
+    def _activity_thread_identity(self, thread_id: Any) -> dict[str, Any] | None:
+        identity = getattr(self.client, "thread_identity", None)
+        if not callable(identity) or not isinstance(thread_id, str):
+            return None
+        try:
+            return identity(thread_id)
+        except Exception:
+            return None
+
+
+    def _arm_activity_log(self) -> None:
+        activity = getattr(self, "_activity", None)
+        if activity is None or not activity.enabled:
+            return
+        owner = getattr(self, "_durable_run", None)
+        restored = bool(owner is not None and getattr(owner, "restored", False))
+        try:
+            activity.arm(
+                run_id=getattr(owner, "run_id", None),
+                mode="restored" if restored else ("fresh" if self.overwrite_state else "resume"),
+                generation=self.store.get_bello_config().generation,
+                first_seq=self._sequence,
+            )
+            observer = getattr(self.client, "set_activity_observer", None)
+            if callable(observer):
+                observer(activity.client_event)
+        except Exception:
+            pass
+
+
+    def _run_map_hint(self) -> str:
+        url = os.environ.pop("BELLO_UI_URL", None)
+        if url and url.startswith("http://127.0.0.1:"):
+            return f"run map: {url}"
+        return f"run map: open it with `bello ui {self.project_root}`, or start Bello with --ui"
 
 
     async def run(self) -> None:
@@ -1126,6 +1199,7 @@ class BelloController:
     async def _run_owned(self) -> None:
         self.initialize_state()
         self._write_run_checkpoint("startup", state="active")
+        self._arm_activity_log()
         try:
             configure_run = getattr(self.client, "configure_run", None)
             if callable(configure_run):
@@ -1141,6 +1215,7 @@ class BelloController:
             await self.tui.start()
             self.running = True
             self.tui.render("SYSTEM", self._runtime_settings_summary())
+            self.tui.render("SYSTEM", self._run_map_hint())
             if self._durable_run is None or not self._durable_run.restored:
                 self._prepare_coder_workspace()
             self._write_run_checkpoint("coder_workspace", state="stable")
@@ -1157,10 +1232,7 @@ class BelloController:
                 model=self._runtime_model(),
                 fast=self._fast_mode(),
                 intelligence=self._runtime_intelligence(),
-                on_thread_start=lambda thread_id: self._register_reviewer_thread(
-                    thread_id,
-                    role="runtime",
-                ),
+                on_thread_start=lambda thread_id: self._bind_reviewer_thread(thread_id, "runtime"),
             ) if self._runtime_enabled() else None
             self.completion_supervisor = StatelessSupervisorAgent(
                 self.client,
@@ -1175,10 +1247,7 @@ class BelloController:
                 completion_source_snapshot=getattr(self, "_coder_snapshot", None),
                 completion_multi_agent=self._completion_multi_agent_config(),
                 before_completion_thread_cleanup=self._cleanup_completion_reviewer_descendants,
-                on_thread_start=lambda thread_id: self._register_reviewer_thread(
-                    thread_id,
-                    role="completion_review",
-                ),
+                on_thread_start=lambda thread_id: self._bind_reviewer_thread(thread_id, "completion_review"),
                 goal=self._goal_enabled(),
             ) if self._effective_completion_review() else None
             self.adv_report_controller = StatelessSupervisorAgent(
@@ -1191,10 +1260,7 @@ class BelloController:
                 fast=self._fast_mode(),
                 intelligence=self._completion_intelligence() if self._effective_completion_review() else self._adversary_intelligence(),
                 completion_source_snapshot=getattr(self, "_coder_snapshot", None),
-                on_thread_start=lambda thread_id: self._register_reviewer_thread(
-                    thread_id,
-                    role="adv_report_controller",
-                ),
+                on_thread_start=lambda thread_id: self._bind_reviewer_thread(thread_id, "adv_report_controller"),
             ) if self._adversary_model_required_for_preflight() else None
             self.approvals = ApprovalManager(
                 self._active_workspace_root(),
@@ -1220,6 +1286,8 @@ class BelloController:
             else:
                 await self.coder.start_thread()
                 self._coder_started = True
+                self._activity_event("bind", role="coder", thread=self.store.get_bello_config().coder_thread_id,
+                                     generation=self.store.get_bello_config().generation)
                 await self.coder.start_initial_turn()
             self.store.update_bello_config(lambda cfg: cfg.model_copy(update={"status": BelloStatus.RUNNING}))
             self._active_provider_phase = "coder"
@@ -1603,6 +1671,12 @@ class BelloController:
             item_id=context.item_id,
             reason=context.command or context.grant_root or context.request_type.value,
         )
+        approval_started = perf_ms()
+        self._activity_event(
+            "approval", phase="requested", request=context.server_request_id, thread=context.thread_id,
+            turn=context.turn_id, item=context.item_id, method=context.server_request_method,
+            command=context.command or context.grant_root, seq=self._sequence,
+        )
         is_adversary_request = self._is_adversary_approval_context(context)
         if not self._runtime_enabled():
             # The runtime grants network inside each assigned filesystem sandbox.
@@ -1640,6 +1714,12 @@ class BelloController:
         await self.client.respond(context.server_request_id, response)
         is_denial = _approval_resolution_is_denial(resolution.decision)
         decision_key = _approval_resolution_metric_key(resolution.decision)
+        self._activity_event(
+            "approval", phase="resolved", request=context.server_request_id, thread=context.thread_id,
+            item=context.item_id, decision=decision_key, denied=is_denial, reason=resolution.reason,
+            by="runtime" if resolution.from_supervisor else "policy",
+            latency_ms=elapsed_ms(approval_started),
+        )
         self._record_approval_metric(decision=decision_key, from_supervisor=resolution.from_supervisor)
         self.tui.render("DENIED" if is_denial else "APPROVAL", f"{resolution.decision}: {resolution.reason}")
         if resolution.persistent_decision:
@@ -1790,6 +1870,15 @@ class BelloController:
             reason=event_payload.get("error", {}).get("message") if method == "error" else None,
             payload=event_payload,
         )
+        activity = getattr(self, "_activity", None)
+        if activity is not None and activity.active:
+            try:
+                activity.notification(
+                    method, params, seq=self._sequence, thread_id=thread_id, turn_id=turn_id, item_id=item_id,
+                    identity=self._activity_thread_identity(thread_id) if method == "thread/started" else None,
+                )
+            except Exception:
+                pass
         if method == "item/completed" and thread_id == cfg.coder_thread_id and isinstance(turn_id, str):
             item = params.get("item")
             if isinstance(item, dict) and isinstance(item.get("id"), str):

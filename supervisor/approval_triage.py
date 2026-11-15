@@ -406,6 +406,8 @@ class CheapRuntimeReviewer:
         self.model = model
         self.effort = effort if effort is not None else _default_triage_effort(model)
         self.timeout_seconds = timeout_seconds
+        # Optional UI-only callback (supervisor/activity.py): which thread did triage.
+        self.on_thread_start = None
 
     async def review(self, packet: SupervisorWakePacket) -> CheapRuntimeDecision:
         if not self.model:
@@ -425,6 +427,11 @@ class CheapRuntimeReviewer:
             thread_id = thread.get("id") if isinstance(thread, dict) else None
             if not isinstance(thread_id, str):
                 raise CheapRuntimeReviewerError("cheap runtime thread/start did not return thread id")
+            if self.on_thread_start is not None:
+                try:
+                    self.on_thread_start(thread_id)
+                except Exception:
+                    pass
             turn_response = await asyncio.wait_for(
                 self.client.turn_start(
                     {

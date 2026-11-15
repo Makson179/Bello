@@ -11,6 +11,7 @@ from typing import Any, Literal
 from supervisor.quiescence import execution_queue_clear
 
 from . import compat
+from supervisor.activity import elapsed_ms, perf_ms
 from .interfaces import CoordinatorPort
 from .defaults import NO_MARKER_IDLE_NUDGE, NO_MARKER_IDLE_REVIEW_SUMMARY
 
@@ -45,6 +46,7 @@ class CompletionPort(CoordinatorPort):
     __slots__ = ()
     reads = frozenset({
         '_active_coder_subagents',
+        '_activity_event',
         '_active_workspace_root',
         '_adv_report_controller_agent',
         '_adv_report_controller_staleness_reason',
@@ -196,6 +198,7 @@ class Completion:
                     await self.ports._steer_for_marker(reason, sequence=message.sequence, message=reason)
                     return
                 self.state._last_completion_marker_sequence = message.sequence
+                self.ports._activity_event("mark", what="ready", seq=message.sequence, item=item_id)
                 self.state.no_marker_idle_nudge_count = 0
                 done_gap = await self.ports._done_without_fresh_behavioral_validation() if self.ports._runtime_enabled() else None
                 if done_gap is not None:
@@ -692,6 +695,11 @@ class Completion:
         adversary_run_count, max_adversary_runs = self.ports._reserve_adversary_run()
         self.state._adversary_reservation_recovery_pending = False
         self.ports._write_run_checkpoint("adversary", state="active")
+        adversary_started = perf_ms()
+        self.ports._activity_event(
+            "review", phase="started", use_case="adversary", run=adversary_run_count, max_runs=max_adversary_runs,
+            wake=decision.wake_sequence if decision is not None else packet.wake_sequence,
+            model=self.ports._adversary_model())
         run_reason = (
             "coder readiness" if not self.ports._effective_completion_review()
             else "completion review budget" if decision is None else "completion accept"
@@ -741,6 +749,10 @@ class Completion:
         try:
             result = await agent.run(packet, previous_adversary_report=previous_report_payload)
         except compat.AdversaryAgentError as exc:
+            self.ports._activity_event(
+                "review", phase="finished", use_case="adversary", status="error", error=str(exc),
+                run=adversary_run_count, max_runs=max_adversary_runs,
+                latency_ms=elapsed_ms(adversary_started))
             if getattr(self.ports, "_transport_error_pending", False):
                 return
             if not self.ports._completion_packet_lifecycle_is_current(packet):
@@ -796,6 +808,12 @@ class Completion:
             created_at=compat.datetime.now(compat.timezone.utc).isoformat(),
         )
         self.state._pending_adversary_report = report
+        self.ports._activity_event(
+            "review", phase="finished", use_case="adversary", status="decision", thread=report.thread_id,
+            findings=report.candidate_finding, report_chars=len(report.report_text),
+            run=adversary_run_count, max_runs=max_adversary_runs,
+            wake=report.completion_wake_sequence,
+            latency_ms=elapsed_ms(adversary_started))
         self.ports._write_run_checkpoint("adversary_report", state="stable")
         self.ports.store.append_raw_log(
             {
@@ -862,9 +880,21 @@ class Completion:
             "ADVERSARY", "normalizing adversary findings and observations"
         )
         self.ports._write_run_checkpoint("adversary_report_review", state="active")
+        normalizer_started = perf_ms()
+        self.ports._activity_event("review", phase="started", use_case="adv_report",
+                                   wake=report.completion_wake_sequence, model=getattr(agent, "model", None))
         try:
             normalized = await agent.decide_adv_report(review_packet)
+            self.ports._activity_event(
+                "review", phase="finished", use_case="adv_report", status="decision",
+                wake=report.completion_wake_sequence, forward=normalized.forward_to_coder,
+                reason=normalized.reason, message=normalized.report_to_coder,
+                latency_ms=elapsed_ms(normalizer_started))
         except compat.SupervisorAgentError:
+            self.ports._activity_event(
+                "review", phase="finished", use_case="adv_report", status="error",
+                wake=report.completion_wake_sequence,
+                latency_ms=elapsed_ms(normalizer_started))
             if getattr(self.ports, "_transport_error_pending", False):
                 return
             if not self.ports._completion_packet_lifecycle_is_current(packet):
@@ -1355,6 +1385,7 @@ class Completion:
     def _mark_adversary_thread_started(self, thread_id: str) -> None:
         self.state._active_adversary_thread_id = thread_id
         self.ports._register_reviewer_thread(thread_id, role="adversary")
+        self.ports._activity_event("bind", role="adversary", thread=thread_id)
 
     def _mark_adversary_thread_done(self, thread_id: str) -> None:
         if getattr(self.state, "_active_adversary_thread_id", None) == thread_id:

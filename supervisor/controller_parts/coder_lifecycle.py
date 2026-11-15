@@ -43,6 +43,7 @@ class CoderLifecyclePort(CoordinatorPort):
     __slots__ = ()
     reads = frozenset({
         '_abandon_dead_completion_review',
+        '_activity_event',
         '_active_adversary_thread_id',
         '_active_adversary_workspace_root',
         '_active_coder_intelligence',
@@ -383,6 +384,11 @@ class CoderLifecycle:
                 and target is getattr(self.state, "coder", None)
                 and getattr(target, "thread_id", current.coder_thread_id) == current.coder_thread_id
             )
+            if delivered_to_current_lifecycle:
+                self.ports._activity_event(
+                    "mark", what="deliver", thread=getattr(target, "thread_id", current.coder_thread_id),
+                    text=message, chars=len(message) if isinstance(message, str) else 0,
+                    new_turn=bool(force_new_turn))
             return delivered_to_current_lifecycle, result
 
     def _mark_controller_activity(self) -> None:
@@ -1046,6 +1052,8 @@ class CoderLifecycle:
         if before_restart is None:
             self.ports._append_event(compat.AppEventSource.SUPERVISOR, "controller/restart", reason=reason)
             self.ports.store.update_bello_config(lambda current: current.model_copy(update={"status": compat.BelloStatus.RESTARTING}))
+            self.ports._activity_event("mark", what="restart", reason=reason, generation=cfg.generation,
+                                       restarts=cfg.restart_count)
         await self.ports._wait_for_revision_switch()
         restart_cap_reached = False
         try:
@@ -1057,6 +1065,8 @@ class CoderLifecycle:
                         return
                     self.ports._append_event(compat.AppEventSource.SUPERVISOR, "controller/restart", reason=reason)
                     self.ports.store.update_bello_config(lambda current: current.model_copy(update={"status": compat.BelloStatus.RESTARTING}))
+                    self.ports._activity_event("mark", what="restart", reason=reason, generation=cfg.generation,
+                                               restarts=cfg.restart_count)
                 current = self.ports.store.get_bello_config()
                 if not self.ports._restart_transition_is_current(
                     transition_token,
@@ -1193,6 +1203,9 @@ class CoderLifecycle:
             goal=self.ports._goal_enabled(),
         )
         await self.state.coder.start_thread()
+        restarted = self.ports.store.get_bello_config()
+        self.ports._activity_event("bind", role="coder", thread=restarted.coder_thread_id,
+                                   generation=restarted.generation)
         if (
             self.state._restart_transition_token is not transition_token
             or not self.ports._coder_lifecycle_accepts_activity()
@@ -1406,6 +1419,9 @@ class CoderLifecycle:
         self.ports._deferred_completion_check = None
         self.ports._subagent_policy_notified = set()
         self.state._generation_has_coder_turn = False
+        self.ports._activity_event("bind", role="revision_coder", thread=new_thread_id,
+                                   model=self.ports._revision_coder_model(),
+                                   effort=self.ports._revision_coder_intelligence())
         self.ports._append_event(
             compat.AppEventSource.SUPERVISOR,
             "coder/profile_switch",

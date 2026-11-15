@@ -16,6 +16,7 @@ from pathlib import Path
 import shlex
 import subprocess
 import sys
+import time
 import os
 import secrets
 from copy import deepcopy
@@ -130,6 +131,8 @@ class ToolHost:
         self.journal, self.scope_for, self.approve, self.emit, self.delegate = journal, scope_for, approve, emit, delegate
         self.runner_factory = runner_factory
         self.distill = distill
+        # UI-only observer set by RuntimeClient (supervisor/activity.py).
+        self.observer: Callable[[str, dict[str, Any]], None] | None = None
         self._active: dict[tuple[str, str], asyncio.Task] = {}
         self._active_turns: dict[tuple[str, str], str] = {}
         self._session_commands: dict[tuple[str, str, str], dict[str, Any]] = {}
@@ -172,7 +175,13 @@ class ToolHost:
                 # on a session-limit error. OFF keeps its original semantics.
                 slots = self._turn_command_slots.setdefault(
                     (thread_id, turn_id), asyncio.Semaphore(self.sessions.max_active_per_turn))
+                queued_at = time.perf_counter() if slots.locked() or self._command_slots.locked() else None
+                if queued_at is not None:
+                    self._observe("job", {"state": "queued", "thread": thread_id, "turn": turn_id, "item": call_id})
                 async with slots, self._command_slots:
+                    if queued_at is not None:
+                        self._observe("job", {"state": "slot", "thread": thread_id, "turn": turn_id, "item": call_id,
+                                              "waited_ms": int((time.perf_counter() - queued_at) * 1000)})
                     self.scope_for(thread_id, turn_id)
                     result = await self._execute(name, execution_arguments, scope, thread_id, turn_id, call_id)
             else:
@@ -188,7 +197,8 @@ class ToolHost:
                 # context so custom task paths stay protected after yielding.
                 distiller_args = {**arguments, "cwd": original["cwd"]} if original else arguments
                 result = await self._distill_result(result, name, distiller_args,
-                                                   command=original.get("command"), scope=scope)
+                                                   command=original.get("command"), scope=scope,
+                                                   ids=(thread_id, turn_id, call_id))
             self.journal.complete_tool(thread_id, call_id, result)
             return result
         except asyncio.CancelledError:
@@ -232,7 +242,23 @@ class ToolHost:
         await self.sessions.close()
         self._session_commands.clear()
 
-    async def _distill_result(self, result: dict[str, Any], name: str, args: dict[str, Any], *, command: str | None = None, scope: ToolScope | None = None) -> dict[str, Any]:
+    def _observe(self, kind: str, payload: dict[str, Any]) -> None:
+        if self.observer is None:
+            return
+        try:
+            self.observer(kind, payload)
+        except Exception:
+            pass
+
+    def _observe_distill(self, ids: tuple[str, str, str] | None, outcome: str, before: int, after: int) -> None:
+        if ids is None or self.observer is None:
+            return
+        thread_id, turn_id, call_id = ids
+        self._observe("distill", {"engine": "host", "thread": thread_id, "turn": turn_id, "item": call_id,
+                                  "outcome": outcome, "in_bytes": before, "out_bytes": after})
+
+    async def _distill_result(self, result: dict[str, Any], name: str, args: dict[str, Any], *, command: str | None = None, scope: ToolScope | None = None,
+                              ids: tuple[str, str, str] | None = None) -> dict[str, Any]:
         if preserve_tool_output(name, args, command=command,
                                 task_path=scope.task_path if scope else None,
                                 goal_map_path=scope.goal_map_path if scope else None,
@@ -258,9 +284,12 @@ class ToolHost:
         except asyncio.CancelledError:
             raise
         except Exception:
+            self._observe_distill(ids, "error", len(source.encode("utf-8")), len(source.encode("utf-8")))
             return result
         if not isinstance(selected, str) or len(selected.encode("utf-8")) >= len(source.encode("utf-8")):
+            self._observe_distill(ids, "unchanged", len(source.encode("utf-8")), len(source.encode("utf-8")))
             return result
+        self._observe_distill(ids, "changed", len(source.encode("utf-8")), len(selected.encode("utf-8")))
         if command_packet:
             # Replace only text; existing session/status/exit metadata survives.
             packet = {**packet, "output": selected}

@@ -108,6 +108,8 @@ class CodexBackend:
         self._command = list(command) if command else None
         self._distiller = distiller
         self._bridge = None
+        # UI-only observer set by RuntimeClient (supervisor/activity.py).
+        self.activity_observer = None
         self._selection_verified = False
         self._selection_manifest = selection_manifest
         self._selection_lock = asyncio.Lock()
@@ -220,6 +222,7 @@ class CodexBackend:
             if self._distiller is not None:
                 from supervisor.runtime.codex_distiller import CodexDistillerBridge
                 self._bridge = CodexDistillerBridge(self._distiller, state_dir=self.state_dir / "selector")
+                self._bridge.observer = self._observe_activity
                 await self._bridge.start()
                 environment.update(self._bridge.environment)
             # Overrides apply only to the child, never the user's global config.
@@ -918,6 +921,15 @@ class CodexBackend:
                     raise AppServerError("unknown native Codex turn identity")
                 result[key] = reverse[result[key]]
         return result
+
+    def _observe_activity(self, kind: str, payload: dict[str, Any]) -> None:
+        observer = getattr(self, "activity_observer", None)
+        if observer is None:
+            return
+        try:
+            observer(kind, payload)
+        except Exception:
+            pass
 
     def _rewrite(self, value: Any, native_thread: str | None = None, kind: str | None = None) -> Any:
         if isinstance(value, list):

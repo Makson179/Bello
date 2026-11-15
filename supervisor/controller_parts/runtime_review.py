@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from typing import Any, Literal
 
 from . import compat
+from supervisor.activity import elapsed_ms, perf_ms
 from .interfaces import CoordinatorPort
 from .defaults import NO_MARKER_IDLE_REVIEW_SUMMARY
 from supervisor.runtime_goal import GoalRuntimeProgressPolicy
@@ -74,6 +75,8 @@ class RuntimeReviewPort(CoordinatorPort):
     __slots__ = ()
     reads = frozenset({
         '_ack_runtime_trigger_batch',
+        '_activity_event',
+        '_activity_on',
         '_active_coder_subagents',
         '_active_workspace_root',
         '_adversary_runs_remaining',
@@ -1043,10 +1046,24 @@ class RuntimeReview:
                     reason=reason,
                 )
                 return
+        review_use_case = "completion" if completion_review else "runtime"
+        review_started = perf_ms()
+        review_fields = {
+            "wake": wake_sequence, "seq": cfg.last_event_sequence, "model": getattr(agent, "model", None),
+            "summary": summary, "item": triggering_item_id,
+            "triggers": list(compat._runtime_trigger_reasons_from_summary(summary)) if not completion_review else None,
+        }
         try:
             if completion_review:
                 self.ports.completion_attempt_count = getattr(self.ports, "completion_attempt_count", 0) + 1
+                self.ports._activity_event("review", phase="started", use_case="completion",
+                                           attempt=self.ports.completion_attempt_count, **review_fields)
                 decision = await agent.decide_completion(packet)
+                self.ports._activity_event(
+                    "review", phase="finished", use_case="completion", attempt=self.ports.completion_attempt_count,
+                    decision=getattr(decision.decision, "value", decision.decision), reason=decision.reason,
+                    message=decision.message_to_coder, status="decision",
+                    latency_ms=elapsed_ms(review_started), **review_fields)
             else:
                 # Cheap-model triage: let a lightweight model route clear non-events to noop
                 # before paying for the full supervisor. Never short-circuit human messages or
@@ -1065,8 +1082,20 @@ class RuntimeReview:
                         await self.ports._resume_idle_after_runtime_noop(packet)
                         return
                 packet = packet.model_copy(update={"runtime_review_started_monotonic": compat.time.monotonic()})
+                review_started = perf_ms()
+                self.ports._activity_event("review", phase="started", use_case="runtime", **review_fields)
                 decision = await agent.decide(packet)
+                self.ports._activity_event(
+                    "review", phase="finished", use_case="runtime",
+                    decision=getattr(decision.decision, "value", decision.decision), reason=decision.reason,
+                    message=decision.message_to_coder or getattr(decision, "advisory_to_coder", None),
+                    status="decision", latency_ms=elapsed_ms(review_started),
+                    **review_fields)
         except compat.SupervisorAgentError as exc:
+            self.ports._activity_event(
+                "review", phase="finished", use_case=review_use_case, status="error",
+                error=compat._classify_supervisor_agent_error(exc),
+                latency_ms=elapsed_ms(review_started), **review_fields)
             if getattr(self.ports, "_transport_error_pending", False):
                 # The controller event loop owns transport recovery. Do not let
                 # the same broken stream race that recovery and terminalize the
@@ -1633,6 +1662,7 @@ class RuntimeReview:
                 enabled=False, model=config.model, timeout_seconds=config.timeout_seconds, effort=config.effort
             )
             return
+        reviewer.on_thread_start = lambda thread_id: self.ports._activity_event("bind", role="triage", thread=thread_id)
         self.state.runtime_triage_reviewer = reviewer
         self.ports.tui.render("SYSTEM", f"cheap runtime triage enabled with model {config.model}")
 
@@ -1659,12 +1689,24 @@ class RuntimeReview:
         if reviewer is None:
             return None
         started = compat.time.monotonic()
+        triage_started = perf_ms()
+        triage_fields = {
+            "wake": packet.wake_sequence, "seq": packet.latest_event_sequence,
+            "model": self.state.runtime_triage_config.model,
+            "effort": getattr(self.state.runtime_triage_config, "effort", None),
+            "summary": packet.current_summary, "item": packet.triggering_item_id,
+            "triggers": list(compat._runtime_trigger_reasons_from_summary(packet.current_summary)),
+        }
+        self.ports._activity_event("review", phase="started", use_case="triage", **triage_fields)
         try:
             decision = await reviewer.review(packet)
         except compat.CheapRuntimeReviewerError as exc:
             self.ports._record_cheap_runtime_attempt(
                 packet, decision=None, outcome=f"error:{exc.__class__.__name__}", started=started, fallback=True
             )
+            self.ports._activity_event(
+                "review", phase="finished", use_case="triage", status="error", error=exc.__class__.__name__,
+                fallback=True, latency_ms=elapsed_ms(triage_started), **triage_fields)
             return None
         self.ports._record_cheap_runtime_attempt(
             packet,
@@ -1673,6 +1715,18 @@ class RuntimeReview:
             started=started,
             fallback=(decision.decision == "escalate"),
         )
+        # What a skipped full runtime review would have read: the size of this
+        # packet (UI-only number; the packet itself is unchanged).
+        packet_chars = None
+        if decision.decision == "noop" and self.ports._activity_on():
+            try:
+                packet_chars = len(packet.model_dump_json())
+            except Exception:
+                packet_chars = None
+        self.ports._activity_event(
+            "review", phase="finished", use_case="triage", status="decision", decision=decision.decision,
+            reason_code=decision.reason_code, fallback=(decision.decision == "escalate"), packet_chars=packet_chars,
+            latency_ms=elapsed_ms(triage_started), **triage_fields)
         if decision.decision == "noop":
             self.ports.tui.render("SUPERVISOR", f"cheap runtime triage: noop ({decision.reason_code})")
         return decision
