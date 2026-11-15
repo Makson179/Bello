@@ -234,7 +234,21 @@ def _tokens(segment: str) -> list[str]:
     # Drop leading environment assignments such as OPENSSL_CONF=... and sudo/time.
     while tokens and (re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", tokens[0]) or tokens[0] in {"sudo", "time", "env", "exec", "nohup"}):
         tokens = tokens[1:]
-    return tokens
+    # Redirections (2>/dev/null, > out.txt, 2>&1, < in) are not arguments.
+    cleaned: list[str] = []
+    skip_next = False
+    for token in tokens:
+        if skip_next:
+            skip_next = False
+            continue
+        if re.fullmatch(r"\d*(>>?|<)&?\d*", token) or token in {"&>", "&>>"}:
+            skip_next = not token.endswith(("&1", "&2"))
+            continue
+        attached = re.match(r"^\d*(>>?|<|&>)(.+)$", token)
+        if attached and not re.search(r"[\[\]*()|<>{}^$]", attached.group(2)):
+            continue  # a redirection with its target attached, such as 2>/dev/null
+        cleaned.append(token)
+    return cleaned
 
 
 def _read_targets(segment: str) -> tuple[str, ...] | None:
