@@ -307,6 +307,8 @@ async function boot() {
       : 'Could not reach the map server: ' + err.message);
     return;
   }
+  // Automation hook (screenshots, tests). Read-only access to the page state.
+  window.__belloMap = { model, tree, select, jumpTo, findNode: (text) => (model.rows.find((n) => (n.t || '').includes(text)) || {}).id };
   renderHeader(); renderChips(); renderToolbar(); panel.show('now', ''); tree.render();
   tree.scrollToNewest(true);
   connectStream();

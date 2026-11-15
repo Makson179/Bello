@@ -479,9 +479,10 @@ def trigger_words(reasons: list[str] | None) -> str:
     return TRIGGER_WORDS.get(ranked[0], ranked[0].replace("_", " "))
 
 
-def triage_title(reasons: list[str] | None, decision: str | None, *, reason_code: str | None = None) -> Label:
+def triage_title(reasons: list[str] | None, decision: str | None, *, reason_code: str | None = None,
+                 tests: bool = False) -> Label:
     what = trigger_words(reasons)
-    if reason_code == "failed_validation" and what in {"command failed", "check"}:
+    if (reason_code == "failed_validation" or tests) and what in {"command failed", "check"}:
         what = "tests failed"
     if decision is None:
         return Label(f"Triage: {what}, checking", "template:triage-running")

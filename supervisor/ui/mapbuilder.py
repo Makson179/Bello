@@ -635,13 +635,32 @@ class MapBuilder:
                                                     details={"text": f"Bello finished the run with status {words}."})
         coder = self.agents.get("coder")
         if coder:
-            self._set_agent("coder", state="closed" if status != "complete" else "done",
-                            doing=f"Finished: {L.status_words(status)}")
+            done_text = f"Finished: {L.status_words(status)}"
+            if status == "complete":
+                done_text = "Done"
+                for node_id in reversed(self.rows):
+                    node = self.nodes[node_id]
+                    if node.get("a") in {"coder", "revision"} and node.get("k") == "exec":
+                        passing = [p[0] for p in node.get("p", []) if p[1] == "ok" and "pass" in p[0]]
+                        if passing:
+                            done_text = f"Done: {passing[0].replace('checks pass', 'checks pass')}"
+                            if passing[0][0].isdigit():
+                                done_text = f"Done: {passing[0].replace(' pass', ' tests pass')}"
+                        break
+            self._set_agent("coder", state="closed" if status != "complete" else "done", doing=done_text)
         for agent_id in ("runtime", "triage", "completion", "adversary", "revision"):
             if agent_id in self.agents and self.agents[agent_id].state not in {"done"}:
                 agent = self.agents[agent_id]
-                doing = agent.doing if agent_id in {"completion", "adversary"} and agent.state == "done" else agent.doing
-                self._set_agent(agent_id, state="closed" if agent.state != "done" else "done", doing=doing)
+                doing = agent.doing
+                if agent_id == "runtime":
+                    doing = "Watched the whole run"
+                elif agent_id == "triage":
+                    doing = "Done"
+                elif agent_id == "completion" and agent.state == "sleeping" and "Sleeping" in doing:
+                    doing = "Did not run"
+                elif agent_id == "adversary" and "Sleeping" in doing:
+                    doing = "Did not run"
+                self._set_agent(agent_id, state="closed", doing=doing)
 
     def _on_run_phase(self, event: dict[str, Any]) -> None:
         data = event["data"]
@@ -963,8 +982,11 @@ class MapBuilder:
             details["files_total"] = data.get("changes_total") or len(paths)
         details["item"] = data.get("item")
         details["seq"] = event.get("seq")
-        said = self.last_message.get(agent_id)
-        if said:
+        agent = self.agents.get(agent_id)
+        last = self.nodes.get(agent.last_node or "") if agent else None
+        said = self.last_message.pop(agent_id, None)
+        if said and last is not None and last.get("k") == "think":
+            # The agent's own statement right before this action describes it best.
             details["said_before"] = said
         reasoning = self.last_reasoning.pop(agent_id, None)
         if reasoning:
@@ -1050,6 +1072,8 @@ class MapBuilder:
                                      "seq": event.get("seq")})
         if item_key and item_key[1]:
             self.item_nodes[item_key] = ItemRef(node_id)
+        if isinstance(event.get("seq"), int):
+            self.seq_nodes[event["seq"]] = node_id
         self.ready_node = node_id
         self.ready_seq = event.get("seq")
         self._mark(node_id, "ready", "Declare ready")
@@ -1160,10 +1184,10 @@ class MapBuilder:
         if node is None or agent is None:
             return
         title = node.get("t", "")
+        short = title.removeprefix("Rerun ").removeprefix("Run ")
         if node.get("st") == "run":
             if node.get("k") == "exec":
-                doing = f"Waiting for {title.removeprefix('Run ').removeprefix('Rerun ')}"
-                self._set_agent(agent_id, state="waiting", doing=doing)
+                self._set_agent(agent_id, state="waiting", doing=f"Waiting for {short}")
                 return
             self._set_agent(agent_id, state="working", doing=_ing(title))
             return
@@ -1171,6 +1195,16 @@ class MapBuilder:
             self._set_agent(agent_id, state="working", doing=title)
             return
         if node.get("k") == "ready":
+            return
+        if node.get("k") == "exec":
+            info = self.details.get(node_id, {})
+            exit_code = info.get("exit")
+            pills = [p[0] for p in node.get("p", []) if "pass" in p[0] and not p[0].startswith("exit")]
+            if node.get("st") == "fail":
+                doing = f"{short} failed" + (f" (exit {exit_code})" if isinstance(exit_code, int) else "")
+            else:
+                doing = f"Ran {short}" + (f": {pills[0]}" if pills else "")
+            self._set_agent(agent_id, state="working", doing=doing)
             return
         self._set_agent(agent_id, state="working", doing=_ing(title) if node.get("st") != "fail" else f"{title} failed")
 
@@ -1313,7 +1347,7 @@ class MapBuilder:
             "adversary": ("attack", "attack", "diamond"),
         }[use_case]
         if use_case == "triage":
-            label = L.triage_title(data.get("triggers"), None)
+            label = L.triage_title(data.get("triggers"), None, tests=self._trigger_was_test(data))
             pills = [["checking", "muted", 1]]
         elif use_case == "runtime":
             label = L.runtime_title(None, wake=wake)
@@ -1327,6 +1361,7 @@ class MapBuilder:
             pills = [["attacking", "adversary", 1]]
         node_id = self._add_node(agent_id, kind, label, ts, lane=WATCH, shape=shape, status="run", icon=icon, pills=pills,
                                  muted=use_case == "triage", details={"use_case": use_case, "wake": wake, "model": data.get("model"),
+                                                                      "trigger_was_test": use_case == "triage" and self._trigger_was_test(data),
                                                                       "triggers": data.get("triggers"), "summary": data.get("summary"),
                                                                       "item": data.get("item"), "src": data.get("src")})
         review = Review(node=node_id, use_case=use_case, wake=wake if isinstance(wake, int) else None, started=ts)
@@ -1377,6 +1412,20 @@ class MapBuilder:
         run, max_runs = data.get("run"), data.get("max_runs")
         return f"Attacking the build{f' (run {run} of {max_runs})' if run and max_runs else ''}"
 
+    def _trigger_was_test(self, data: dict[str, Any]) -> bool:
+        source = self._trigger_source(data)
+        node = self.nodes.get(source or "")
+        if node is None or node.get("k") != "exec":
+            return False
+        info = self.details.get(source or "", {})
+        trace = info.get("trace") or {}
+        if trace.get("validation_type") in {"behavioral", "behavior_demo"}:
+            return True
+        if any("pass" in str(pill[0]) for pill in node.get("p", [])):
+            return True
+        command = str(info.get("command") or "")
+        return bool(re.search(r"\b(test|tests|pytest|jest|vitest|mocha|unittest|spec)\b", command))
+
     def _trigger_source(self, data: dict[str, Any]) -> str | None:
         item = data.get("item")
         if item:
@@ -1408,7 +1457,7 @@ class MapBuilder:
         review.decision = decision
         self.active_reviews.pop("triage", None)
         label = L.triage_title(data.get("triggers") or self.details[review.node].get("triggers"), decision or "noop",
-                               reason_code=data.get("reason_code"))
+                               reason_code=data.get("reason_code"), tests=self.details[review.node].get("trigger_was_test", False))
         if decision is None:
             label = L.Label(f"Triage: {L.trigger_words(data.get('triggers'))}, could not decide", "template:triage-error")
         pill = ["escalate", "runtime"] if decision == "escalate" else (["no wake", "muted"] if decision == "noop" else ["error", "fail"])
@@ -1801,7 +1850,9 @@ class MapBuilder:
             for src_node, signal_color, kind, _ts in self.pending_signal:
                 self._edge(src_node, node_id, kind, signal_color)
             self.pending_signal = []
-        self._set_agent(coder, state="working", doing=_ing(title.replace("Read ", "Read ")))
+        self._set_agent(coder, state="working", doing=_ing(title))
+        if source == "runtime" and "runtime" in self.agents:
+            self._set_agent("runtime", doing="Watching the coder")
 
     def _delivery_source(self, text: str) -> tuple[str, str, str]:
         def matches(node: str | None, *keys: str) -> bool:
@@ -1907,7 +1958,9 @@ class MapBuilder:
             return
         last = child.last_node
         if last and self.nodes[last].get("k") == "think":
-            self._update_node(last, k="send", i="send")
+            parent_name = "the coder" if parent_agent in {"coder", "revision"} else self.agents[parent_agent].name.lower()
+            title = self.nodes[last].get("t", "")
+            self._update_node(last, k="send", i="send", t=f"Send to {parent_name}: {title}", ts="template:subagent-send+message")
         sub_name = child.name.replace("Sub ", "Sub ")
         recv = self._add_node(parent_agent, "recv", L.receive_result_title(sub_name[:8] if len(sub_name) > 8 else sub_name),
                               event["ts"], shape="ring", status="ok", icon="recv",
@@ -2287,13 +2340,11 @@ def describe(builder: MapBuilder, node: dict[str, Any], info: dict[str, Any], *,
     else:
         status_text, status_color = "done", "ok"
     said = info.get("said_before")
+    who = "The coder" if agent_id in {"coder", "revision"} else (agent.name if agent else "The agent")
     if kind in {"exec", "read", "search", "list", "web", "write", "tool"}:
+        text = _action_sentence(kind, node, info, who)
         if said:
-            text = said
-        elif not text:
-            text = {"exec": "The agent ran a command.", "read": "The agent read files.", "search": "The agent searched the code.",
-                    "list": "The agent listed files.", "web": "The agent looked something up on the web.",
-                    "write": "The agent changed files.", "tool": "The agent used a tool."}[kind]
+            text = f"{said}\n\n{text}" if text else said
     if info.get("redacted"):
         blocks.append({"type": "partial", "text": "This step named a private input (the coder-only plan), so its text is not recorded."})
     if kind == "think":
@@ -2341,7 +2392,7 @@ def describe(builder: MapBuilder, node: dict[str, Any], info: dict[str, Any], *,
         duration = info.get("duration_ms")
         note_parts = []
         if duration is not None:
-            note_parts.append(f"It took {duration / 1000:.1f} s.")
+            note_parts.append(f"It took {_duration(duration / 1000)}.")
         if info.get("queued_ms"):
             note_parts.append(f"Smart Execution queued it for {info['queued_ms'] / 1000:.1f} s until a slot was free.")
         if info.get("distill"):
@@ -2357,7 +2408,7 @@ def describe(builder: MapBuilder, node: dict[str, Any], info: dict[str, Any], *,
             outcome = trace.get("trusted_validation_outcome")
             note_parts.append(f"Bello counted it as a {str(trace['validation_type']).replace('_', ' ')} check" + (f" that {outcome}." if outcome else "."))
         blocks.append({"type": "command", "label": "Command" + (" · Smart Execution" if info.get("queued_ms") is not None else ""),
-                       "cmd": info["command"], "result": result, "resultColor": result_color, "cwd": None,
+                       "cmd": L.unwrap_shell(info["command"]), "result": result, "resultColor": result_color, "cwd": None,
                        "note": " ".join(note_parts) or None})
         if info.get("output_tail"):
             blocks.append({"type": "output", "label": "Output, last lines", "text": info["output_tail"]})
@@ -2436,7 +2487,7 @@ def describe(builder: MapBuilder, node: dict[str, Any], info: dict[str, Any], *,
         if info.get("wake") is not None:
             meta.append(["Wake", f"#{info['wake']}"])
         if info.get("latency_ms") is not None:
-            meta.append(["Took", f"{info['latency_ms'] / 1000:.1f} s"])
+            meta.append(["Took", _duration(info["latency_ms"] / 1000)])
         if info.get("attempt"):
             meta.append(["Attempt", info["attempt"]])
         if info.get("report_chars"):
@@ -2481,12 +2532,88 @@ def describe(builder: MapBuilder, node: dict[str, Any], info: dict[str, Any], *,
     source = node.get("ts") or ""
     title_source = {"message": "the agent's own words", "task": "the task file", "command": "the command line"}.get(
         source, "a fixed template from recorded data" if source.startswith("template:") else source)
+    kind_label = KIND_LABEL.get(kind, kind or "")
+    if kind == "alert":
+        kind_label = {"intervene": "intervention", "restart": "restart request", "pause": "pause",
+                      "approve": "approval", "deny": "denial"}.get(str(info.get("decision")), "check")
+    elif kind == "review":
+        kind_label = {"accept": "accept", "return": "send back", "restart": "restart"}.get(str(info.get("decision")), "review")
     return {
-        "id": node["id"], "agentName": builder.agent_name(agent_id), "kindLabel": KIND_LABEL.get(kind, kind or ""),
+        "id": node["id"], "agentName": builder.agent_name(agent_id), "kindLabel": kind_label,
         "title": node.get("t"), "titleSource": title_source, "t0": node.get("t0"), "t1": node.get("t1"),
         "status": "running" if st == "run" else "done", "statusText": status_text, "statusColor": status_color,
         "text": text, "blocks": blocks,
     }
+
+
+def _duration(seconds: float) -> str:
+    seconds = max(0.0, float(seconds))
+    if seconds < 10:
+        return f"{seconds:.1f} s"
+    if seconds < 60:
+        return f"{int(round(seconds))} s"
+    minutes, rest = divmod(int(round(seconds)), 60)
+    if minutes < 60:
+        return f"{minutes} min {rest} s" if rest else f"{minutes} min"
+    hours, minutes = divmod(minutes, 60)
+    return f"{hours} h {minutes} min"
+
+
+def _action_sentence(kind: str, node: dict[str, Any], info: dict[str, Any], who: str) -> str:
+    """One or two plain sentences built only from recorded values."""
+
+    running = node.get("st") == "run"
+    if kind == "exec" or (kind in {"read", "search", "list", "web"} and info.get("command")):
+        command = info.get("command")
+        short = L.command_shape(command).short if command else "a command"
+        if kind != "exec":
+            short = node.get("t", short)
+            short = short[0].lower() + short[1:] if short else short
+            verb_sentence = f"{who} used a shell command to {short}."
+        else:
+            verb_sentence = f"{who} {'is running' if running else 'ran'} {short}."
+        if running:
+            return verb_sentence
+        parts = [verb_sentence]
+        exit_code = info.get("exit")
+        summary = test_summary(info.get("output_tail"))
+        if info.get("timed_out"):
+            parts.append("It timed out.")
+        elif isinstance(exit_code, int):
+            if summary:
+                parts.append(f"It exited with code {exit_code}: {summary[0]} of {summary[1]} tests passed."
+                             if exit_code else f"{summary[0]} of {summary[1]} tests passed.")
+            else:
+                parts.append(f"It exited with code {exit_code}." if exit_code else "It finished without errors.")
+        distill = info.get("distill")
+        if distill and distill.get("in"):
+            parts.append(f"The log distiller cut the output from {_kb(distill['in'])} to {_kb(distill.get('out'))} "
+                         f"before {who.lower() if who.startswith('The ') else who} read it.")
+        return " ".join(parts)
+    if kind == "write":
+        files = info.get("files") or []
+        total = info.get("files_total") or len(files)
+        if total:
+            return f"{who} {'is writing' if running else 'wrote'} {L.plural(total, 'file')}."
+        return f"{who} changed files; which ones is not recorded by this Bello version."
+    if kind == "read":
+        files = info.get("files") or []
+        return f"{who} read {L.plural(len(files), 'file') if files else 'a file'}."
+    if kind == "search":
+        query = info.get("query")
+        return f"{who} searched the code" + (f" for “{query}”." if query else ".")
+    if kind == "list":
+        return f"{who} listed files."
+    if kind == "web":
+        query = info.get("query")
+        return f"{who} searched the web" + (f" for “{query}”." if query else ".")
+    if kind == "tool":
+        tool = info.get("tool")
+        server = info.get("server")
+        if tool:
+            return f"{who} used the tool {tool}" + (f" from {server}." if server else ".")
+        return f"{who} used a tool; its name is not recorded by this Bello version."
+    return ""
 
 
 def _clock(ts: float | None, start: float | None) -> str:

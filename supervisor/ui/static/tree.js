@@ -137,7 +137,8 @@ export class TreeView {
     this.emptyEl.hidden = !empty;
     if (empty) this.emptyEl.textContent = this.handlers.emptyText();
     const top = Math.max(0, this.box.scrollTop - OVERSCAN_PX);
-    const bottom = this.box.scrollTop + this.box.clientHeight + OVERSCAN_PX;
+    // Never draw past the content: absolutely positioned layers would make the box scrollable.
+    const bottom = Math.min(view.height, this.box.scrollTop + this.box.clientHeight + OVERSCAN_PX);
     const i0 = model.indexAtY(top);
     let i1 = model.indexAtY(bottom);
     if (i1 >= view.items.length) i1 = view.items.length - 1;
@@ -364,10 +365,12 @@ export class TreeView {
       this.overviewKey = key;
       strip.replaceChildren();
       const used = new Set();
+      // Long runs map the whole tree onto the strip; short runs line up with their rows.
+      const scale = view.height > h ? stripH / Math.max(1, view.height) : 1;
       for (const mark of model.marks) {
         let index = view.indexOf.get(mark.id);
         if (index == null) continue;
-        const y = Math.round((view.items[index].y / Math.max(1, view.height)) * stripH);
+        const y = Math.round(view.items[index].y * scale);
         const slot = mark.type + ':' + y;
         if (used.has(slot)) continue;
         used.add(slot);
@@ -381,6 +384,7 @@ export class TreeView {
     }
     if (this.viewEl) {
       const total = Math.max(1, view.height);
+      this.viewEl.hidden = view.height <= h;
       this.viewEl.style.top = Math.round(this.box.scrollTop / total * stripH) + 'px';
       this.viewEl.style.height = Math.max(6, Math.round(h / total * stripH)) + 'px';
     }
