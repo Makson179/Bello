@@ -5,10 +5,13 @@ Used by the run-map page tests. It finds an installed Chrome, Chromium or Edge
 temporary profile and ``--remote-debugging-port=0``, and talks to the page over
 a plain WebSocket. Every JavaScript exception, unhandled rejection, console
 error and CSP violation the page reports is collected in ``Browser.errors``.
+A browser that cannot be run, or exits while it starts, raises ``BrowserUnavailable``;
+one that runs but does not open its page in time is an error.
 """
 from __future__ import annotations
 
 import base64
+import http.client
 import json
 import os
 import shutil
@@ -16,10 +19,14 @@ import socket
 import struct
 import subprocess
 import tempfile
+import sys
 import time
 import urllib.request
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
+
+T = TypeVar("T")
 
 _NAMES = ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "chrome", "msedge", "microsoft-edge")
 _PATHS = (
@@ -34,6 +41,24 @@ KEYS = {
     "Enter": (13, "\r"), "Escape": (27, ""), "ArrowUp": (38, ""), "ArrowDown": (40, ""), "PageUp": (33, ""),
     "PageDown": (34, ""), "Home": (36, ""), "End": (35, ""), "/": (191, "/"),
 }
+
+
+class BrowserUnavailable(RuntimeError):
+    """The browser could not be run, or it exited before its page was ready."""
+
+
+def launch_args(executable: str, profile: str, width: int, height: int) -> list[str]:
+    args = [executable, "--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check",
+            "--disable-extensions", "--disable-background-networking", "--disable-sync", "--mute-audio",
+            # Wheel and key scrolls land at once instead of animating, so a slow machine cannot race the checks.
+            "--disable-smooth-scrolling"]
+    if sys.platform.startswith("linux"):
+        # Chromium refuses to start as root with its sandbox on (exit code 1); that is the normal case in a CI container.
+        if hasattr(os, "geteuid") and os.geteuid() == 0:
+            args.append("--no-sandbox")
+        # A container's /dev/shm is often 64 MB, too small for the renderer's shared memory.
+        args.append("--disable-dev-shm-usage")
+    return args + [f"--user-data-dir={profile}", "--remote-debugging-port=0", f"--window-size={width},{height}", "about:blank"]
 
 
 def find_browser() -> str | None:
@@ -119,12 +144,16 @@ class _WebSocket:
 class Browser:
     """One headless browser with one page. Use as a context manager."""
 
-    def __init__(self, executable: str, *, width: int = 1440, height: int = 900, timeout: float = 20.0):
+    def __init__(self, executable: str, *, width: int = 1440, height: int = 900, timeout: float = 20.0,
+                 start_timeout: float = 60.0):
         self.executable = executable
         self.width, self.height = width, height
         self.timeout = timeout
+        # A first start with a fresh profile can take long on a small, loaded machine.
+        self.start_timeout = start_timeout
         self.profile = tempfile.mkdtemp(prefix="bello-page-test-")
         self.proc: subprocess.Popen | None = None
+        self.stderr: Any = None
         self.ws: _WebSocket | None = None
         self.next_id = 0
         self.errors: list[str] = []
@@ -141,38 +170,60 @@ class Browser:
     def __exit__(self, *exc: object) -> None:
         self.close()
 
+    def _stderr_tail(self) -> str:
+        """The last lines the browser wrote to stderr, to say why it did not start."""
+
+        if self.stderr is None:
+            return ""
+        try:
+            self.stderr.seek(0)
+            lines = [line.strip() for line in self.stderr.read().decode(errors="replace").splitlines() if line.strip()]
+        except (OSError, ValueError):
+            return ""
+        tail = " | ".join(lines[-3:])
+        return f": {tail[-400:]}" if tail else ""
+
     def _launch(self) -> None:
-        self.proc = subprocess.Popen(
-            [self.executable, "--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check",
-             "--disable-extensions", "--disable-background-networking", "--disable-sync", "--mute-audio",
-             # Wheel and key scrolls land at once instead of animating, so a slow machine cannot race the checks.
-             "--disable-smooth-scrolling",
-             f"--user-data-dir={self.profile}", "--remote-debugging-port=0", f"--window-size={self.width},{self.height}",
-             "about:blank"],
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
+        self.stderr = tempfile.TemporaryFile()
+        try:
+            self.proc = subprocess.Popen(launch_args(self.executable, self.profile, self.width, self.height),
+                                         stdout=subprocess.DEVNULL, stderr=self.stderr, stdin=subprocess.DEVNULL)
+        except OSError as exc:
+            raise BrowserUnavailable(f"the browser could not be run: {exc}") from exc
         port_file = Path(self.profile) / "DevToolsActivePort"
-        deadline = time.monotonic() + self.timeout
+        deadline = time.monotonic() + self.start_timeout
         page = None
         while time.monotonic() < deadline and page is None:
             if self.proc.poll() is not None:
-                raise RuntimeError(f"the browser exited with {self.proc.returncode}")
+                raise BrowserUnavailable(f"the browser exited with {self.proc.returncode}{self._stderr_tail()}")
             try:
                 port = int(port_file.read_text().split()[0])
                 with urllib.request.urlopen(f"http://127.0.0.1:{port}/json/list", timeout=2) as response:
                     targets = json.loads(response.read())
                 page = next((t for t in targets if t.get("type") == "page" and t.get("webSocketDebuggerUrl")), None)
-            except (OSError, ValueError, IndexError):
+            except (OSError, ValueError, IndexError, http.client.HTTPException):
                 pass
             if page is None:
                 time.sleep(0.05)
         if page is None:
-            raise RuntimeError("the browser did not open a page in time")
-        self.ws = _WebSocket(page["webSocketDebuggerUrl"], self.timeout)
-        for method in ("Page.enable", "Runtime.enable", "Log.enable"):
-            self.call(method)
-        # Without it, headless Chrome hides the page after an Escape key and stops animation frames.
-        self.call("Emulation.setFocusEmulationEnabled", enabled=True)
-        self.size(self.width, self.height)
+            # It runs but is stuck: a failure to look at, not a missing browser.
+            raise RuntimeError(f"the browser did not open a page within {self.start_timeout:g} s{self._stderr_tail()}")
+        try:
+            self.ws = _WebSocket(page["webSocketDebuggerUrl"], self.timeout)
+            for method in ("Page.enable", "Runtime.enable", "Log.enable"):
+                self.call(method)
+            # Without it, headless Chrome hides the page after an Escape key and stops animation frames.
+            self.call("Emulation.setFocusEmulationEnabled", enabled=True)
+            self.size(self.width, self.height)
+        except (OSError, RuntimeError) as exc:
+            # A browser that dies right after it starts (killed for memory, a crash) is unavailable too.
+            try:
+                code = self.proc.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                code = None
+            if code is None:
+                raise
+            raise BrowserUnavailable(f"the browser exited with {code} right after it started{self._stderr_tail()}") from exc
 
     def close(self) -> None:
         if self.ws is not None:
@@ -186,6 +237,9 @@ class Browser:
                 self.proc.kill()
                 self.proc.wait(timeout=5)
             self.proc = None
+        if self.stderr is not None:
+            self.stderr.close()
+            self.stderr = None
         shutil.rmtree(self.profile, ignore_errors=True)
 
     # -- protocol --------------------------------------------------------------
@@ -255,6 +309,46 @@ class Browser:
                 raise AssertionError(f"timed out waiting for {message or expression}" + (f" ({last_error})" if last_error else ""))
             time.sleep(0.03)
 
+    def until(self, check: Callable[[], T], *, timeout: float = 10.0, message: str = "", page_errors_fail: bool = True) -> T:
+        """Run ``check`` until it stops raising AssertionError (or RuntimeError from ``eval``) and return its result."""
+
+        deadline = time.monotonic() + timeout
+        while True:
+            try:
+                return check()
+            except (AssertionError, RuntimeError) as exc:
+                if page_errors_fail and self.errors:
+                    raise AssertionError(f"the page reported errors while waiting for {message or check}: {self.errors}") from exc
+                if time.monotonic() > deadline:
+                    raise AssertionError(f"timed out waiting for {message or check}: {exc}") from exc
+            time.sleep(0.03)
+
+    def wait_equal(self, expression: str, expected: Any, *, timeout: float = 10.0, message: str = "") -> None:
+        """Wait until ``expression`` evaluates to ``expected``; a timeout reports the last value."""
+
+        def check() -> None:
+            value = self.eval(expression)
+            assert value == expected, f"{value!r} != {expected!r}"
+
+        self.until(check, timeout=timeout, message=message or expression)
+
+    def wait_still(self, expression: str, *, frames: int = 6, timeout: float = 10.0, message: str = "") -> Any:
+        """Wait until ``expression`` keeps its value for ``frames`` animation frames in a row (a scroll has settled)."""
+
+        probe = f"""new Promise((done) => {{
+            const read = () => JSON.stringify({expression});
+            let last = read(), same = 0, left = {frames * 5};
+            const tick = () => {{
+                const now = read();
+                same = now === last ? same + 1 : 0;
+                last = now;
+                if (same >= {frames}) done(true); else if (--left <= 0) done(false); else requestAnimationFrame(tick);
+            }};
+            requestAnimationFrame(tick);
+        }})"""
+        self.wait_for(probe, timeout=timeout, message=message or f"{expression} to settle")
+        return self.eval(expression)
+
     # -- input -------------------------------------------------------------------
     def rect(self, selector: str) -> dict[str, float]:
         rect = self.eval(f"""(() => {{ const e = document.querySelector({json.dumps(selector)});
@@ -290,6 +384,20 @@ class Browser:
         for step in range(1, steps + 1):
             self.call("Input.dispatchMouseEvent", type="mouseMoved", x=x, y=y0 + (y1 - y0) * step / steps, button="left", buttons=1)
         self.call("Input.dispatchMouseEvent", type="mouseReleased", x=x, y=y1, button="left", buttons=0, clickCount=1)
+
+    def swipe(self, x: float, y: float, distance: float, *, steps: int = 15, interval: float = 0.016, rest: float = 0.15) -> None:
+        """One finger from (x, y) moving ``distance`` px down (negative: up), built from raw touch events.
+
+        ``Input.synthesizeScrollGesture`` with a touch source fires no touchmove and scrolls nothing in headless Chrome
+        on Linux; raw touch events scroll everywhere. The finger rests before it lifts, so no fling moves the view on.
+        """
+
+        self.call("Input.dispatchTouchEvent", type="touchStart", touchPoints=[{"x": x, "y": y}])
+        for step in range(1, steps + 1):
+            time.sleep(interval)
+            self.call("Input.dispatchTouchEvent", type="touchMove", touchPoints=[{"x": x, "y": y + distance * step / steps}])
+        time.sleep(rest)
+        self.call("Input.dispatchTouchEvent", type="touchEnd", touchPoints=[])
 
     def key(self, key: str, *, shift: bool = False) -> None:
         code, text = KEYS[key]
