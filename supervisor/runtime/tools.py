@@ -116,6 +116,20 @@ def tool_result(text: str, *, details: dict[str, Any] | None = None, error: bool
     return {"content": [{"type": "text", "text": text}], "details": details or {}, "isError": error}
 
 
+def _observe_distill(host: Any, ids: tuple[str, str, str] | None, outcome: str, source: str, selected: str) -> None:
+    """UI-only distiller numbers (supervisor/activity.py); nothing is computed without an observer."""
+
+    observer = getattr(host, "observer", None)
+    if ids is None or observer is None:
+        return
+    thread_id, turn_id, call_id = ids
+    try:
+        observer("distill", {"engine": "host", "thread": thread_id, "turn": turn_id, "item": call_id, "outcome": outcome,
+                             "in_bytes": len(source.encode("utf-8")), "out_bytes": len(selected.encode("utf-8"))})
+    except Exception:
+        pass
+
+
 class ToolHost:
     def __init__(
         self,
@@ -250,13 +264,6 @@ class ToolHost:
         except Exception:
             pass
 
-    def _observe_distill(self, ids: tuple[str, str, str] | None, outcome: str, before: int, after: int) -> None:
-        if ids is None or self.observer is None:
-            return
-        thread_id, turn_id, call_id = ids
-        self._observe("distill", {"engine": "host", "thread": thread_id, "turn": turn_id, "item": call_id,
-                                  "outcome": outcome, "in_bytes": before, "out_bytes": after})
-
     async def _distill_result(self, result: dict[str, Any], name: str, args: dict[str, Any], *, command: str | None = None, scope: ToolScope | None = None,
                               ids: tuple[str, str, str] | None = None) -> dict[str, Any]:
         if preserve_tool_output(name, args, command=command,
@@ -284,12 +291,12 @@ class ToolHost:
         except asyncio.CancelledError:
             raise
         except Exception:
-            self._observe_distill(ids, "error", len(source.encode("utf-8")), len(source.encode("utf-8")))
+            _observe_distill(self, ids, "error", source, source)
             return result
         if not isinstance(selected, str) or len(selected.encode("utf-8")) >= len(source.encode("utf-8")):
-            self._observe_distill(ids, "unchanged", len(source.encode("utf-8")), len(source.encode("utf-8")))
+            _observe_distill(self, ids, "unchanged", source, source)
             return result
-        self._observe_distill(ids, "changed", len(source.encode("utf-8")), len(selected.encode("utf-8")))
+        _observe_distill(self, ids, "changed", source, selected)
         if command_packet:
             # Replace only text; existing session/status/exit metadata survives.
             packet = {**packet, "output": selected}
