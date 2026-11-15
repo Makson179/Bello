@@ -230,6 +230,7 @@ class ReplayReader:
         self._wall = self.clock()
         self._docs_sent = False
         self.playing = True
+        self.until = None  # Restart plays the whole recording, whether or not --until was reached
 
     def _advance(self) -> None:
         now = self.clock()

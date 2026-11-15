@@ -1,6 +1,6 @@
 // Bello run map: page bootstrap. Talks only to its own server.
 
-import { COLORS, PILL, clock, doingText, el, hexA, isBusy, isSettled, isStopped, kTok, num } from './fmt.js';
+import { COLORS, PILL, clock, doingText, el, hexA, isBusy, isSettled, isStopped, kTok, num, savingsRecorded } from './fmt.js';
 import { icon } from './icons.js';
 import { MapModel } from './model.js';
 import { TreeView, agentColor } from './tree.js';
@@ -102,8 +102,7 @@ function renderHeader() {
   }
   const savings = model.savings || {};
   const parts = savings.parts || [];
-  const anyRecorded = parts.some((p) => p.recorded && !p.off && (p.tokens > 0 || p.key !== 'triage'));
-  $('savedValue').textContent = parts.length && !anyRecorded && run.activity === false ? '—' : num(savings.total || 0);
+  $('savedValue').textContent = savingsRecorded(run, savings) ? num(savings.total || 0) : '—';
   $('savedBreak').textContent = parts.map((p) => {
     const name = p.key === 'nnfc' ? 'NNFC' : p.key;
     if (p.off) return name + ' off';
@@ -215,7 +214,7 @@ function wireToolbar() {
     if (event.key === '/') { event.preventDefault(); search.focus(); }
     if (event.key === 'Escape' && selection.mode !== 'now') select('now', '');
     // With focus on the page itself (a clicked row left the DOM), the tree still takes its keys.
-    if (event.target === document.body || event.target === document.documentElement) tree.onKey(event);
+    if (event.target === document.body || event.target === document.documentElement) tree.onKey(event, true);
   });
   $('savedBtn').addEventListener('click', () => select(selection.mode === 'savings' ? 'now' : 'savings', 'savings'));
 }
@@ -244,7 +243,7 @@ function stepSearch(step) {
   $('searchCount').textContent = (searchIndex + 1) + ' of ' + searchHits.length;
   tree.setFollow(false);
   if (!tree.scrollToNode(id)) return;
-  select('node', id);
+  select('node', id, { keep: true });
 }
 
 // ---- selection ----------------------------------------------------------------------
@@ -257,11 +256,16 @@ function select(mode, target, opts) {
   panel.show(mode, target);
   renderChips();
   // Stacked layout (narrow screens): bring the details into view, or a click seems to do nothing.
-  if (mode !== 'now' && !(opts && opts.keyboard)) {
-    const top = $('panel').getBoundingClientRect().top;
-    if (top > window.innerHeight - 120) $('panel').scrollIntoView({ block: 'start' });
+  // A little later, so the second click of a double click still lands on the row.
+  clearTimeout(revealTimer);
+  if (mode !== 'now' && !(opts && (opts.keyboard || opts.jump))) {
+    revealTimer = setTimeout(() => {
+      if (selection.mode !== mode || selection.target !== target) return;
+      if ($('panel').getBoundingClientRect().top > window.innerHeight - 120) $('panel').scrollIntoView({ block: 'start' });
+    }, 350);
   }
 }
+let revealTimer = 0;
 
 function jumpTo(id) {
   tree.setFollow(false);
@@ -270,7 +274,9 @@ function jumpTo(id) {
     const hash = id.indexOf('#');
     if (hash > 0) { model.expanded.add(id.slice(0, hash)); model._dirtyView = true; model.version++; tree.render(); tree.scrollToNode(id); }
   }
-  select('node', id, { keep: true });
+  select('node', id, { keep: true, jump: true });
+  // Stacked layout: a jump from the panel shows the tree, where the node now is.
+  if ($('treeBox').getBoundingClientRect().top < 0) $('treeBox').scrollIntoView({ block: 'start' });
 }
 
 // ---- boot -------------------------------------------------------------------------------

@@ -1487,6 +1487,16 @@ def test_replay_restart_starts_over(recorded: RunFiles) -> None:
     assert engine.snapshot()["run"]["status"] == "complete"
 
 
+def test_restart_of_a_replay_opened_with_until_plays_to_the_end(recorded: RunFiles) -> None:
+    clock = _FakeClock(1000.0)
+    replay = ReplayReader(recorded, speed=10, until=100, clock=clock)
+    replay.poll()
+    replay.restart()  # without pressing Play first
+    clock.now += 10 ** 5
+    replay.poll()
+    assert replay.finished() and replay.current_ts() == pytest.approx(replay.end_ts)
+
+
 def test_play_at_the_end_of_a_replay_plays_it_again(recorded: RunFiles) -> None:
     engine = Engine(recorded, replay=ReplayReader(recorded, speed=10, until=10 ** 6, clock=_FakeClock(1000.0)))
     engine.step()

@@ -1,7 +1,7 @@
 // Details panel: "Right now" (default), a selected node, an agent card, or the
 // savings breakdown. Every value is rendered with textContent.
 
-import { COLORS, PILL, clamp, clock, doingText, dur, el, hexA, isBusy, isStopped, kTok, num } from './fmt.js';
+import { COLORS, PILL, clamp, clock, doingText, dur, el, hexA, isBusy, isStopped, kTok, num, savingsRecorded } from './fmt.js';
 import { icon } from './icons.js';
 import { agentColor } from './tree.js';
 
@@ -188,11 +188,13 @@ export class Panel {
           b.note ? el('span', { class: 'barNote', style: { color }, text: b.note }) : null));
     }
     if (b.type === 'decision') {
-      const wrap = el('div', { class: 'block' }, h(b.label || 'Decision'));
-      const job = el('div', { class: 'job' });
-      if (b.decision) job.appendChild(el('span', { class: 'jobResult', style: { color: PILL[b.color] || '#C9CED6' }, text: b.decision }));
-      if (b.reason) job.appendChild(el('span', { class: 'jobNote', style: { color: '#C9CED6', fontSize: '13px' }, text: b.reason }));
-      wrap.appendChild(job);
+      const wrap = el('div', { class: 'block' });
+      if (b.decision || b.reason) {
+        const job = el('div', { class: 'job' });
+        if (b.decision) job.appendChild(el('span', { class: 'jobResult', style: { color: PILL[b.color] || '#C9CED6' }, text: b.decision }));
+        if (b.reason) job.appendChild(el('span', { class: 'jobNote', style: { color: '#C9CED6', fontSize: '13px' }, text: b.reason }));
+        wrap.append(h(b.label || 'Decision'), job);
+      }
       if (b.message) wrap.append(h(b.messageLabel || 'Message to the coder'), el('p', { class: 'quote', text: b.message }));
       return wrap;
     }
@@ -310,7 +312,7 @@ export class Panel {
     this.renderedKey = key;
     const stack = el('div', { class: 'stack node' });
     stack.appendChild(el('div', { class: 'panelHead' }, el('span', { class: 'agentLabel', style: { color: '#7BE3AA' } }, 'Tokens saved'), this.closeButton()));
-    stack.appendChild(el('h2', { class: 'ptitle', text: num(s.total || 0) + ' tokens' }));
+    stack.appendChild(el('h2', { class: 'ptitle', text: savingsRecorded(this.model.run, s) ? num(s.total || 0) + ' tokens' : 'Nothing recorded' }));
     stack.appendChild(el('p', { class: 'ptext', text: 'Recorded numbers only. A part that had to be estimated says so, with its formula. A part with nothing recorded says "not recorded".' }));
     for (const part of s.parts || []) {
       const lines = el('div', { class: 'job' },

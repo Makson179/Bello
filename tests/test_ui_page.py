@@ -174,6 +174,7 @@ def test_chips_rows_filters_search_and_closing_the_panel(browser: Browser, tmp_p
         page.key("ArrowDown")
         second_id = page.eval(f"{order}[{order}.indexOf({json.dumps(first_id)}) + 1]")
         page.wait_for(f"window.__belloMap.tree.selected === {json.dumps(second_id)}", message="ArrowDown after a click")
+        page.wait_for("document.activeElement.classList.contains('selected')", message="focus to follow the selection")
         page.key("ArrowDown")
         page.key("ArrowUp")
         page.wait_for(f"window.__belloMap.tree.selected === {json.dumps(second_id)}", message="ArrowDown, ArrowUp")
@@ -241,6 +242,15 @@ def test_chips_rows_filters_search_and_closing_the_panel(browser: Browser, tmp_p
         page.key("Escape")
         page.wait_for("document.getElementById('search').value === '' && document.querySelectorAll('.row.match').length === 0",
                       message="Escape to clear the search")
+        # With one hit, Enter again keeps it selected.
+        page.click("#search")
+        page.type("Task:")
+        page.wait_for("document.getElementById('searchCount').textContent === '1 found'", message="one hit")
+        page.key("Enter")
+        page.key("Enter")
+        page.wait_for("document.getElementById('searchCount').textContent === '1 of 1' && window.__belloMap.tree.selected !== ''",
+                      message="the single hit still selected")
+        page.key("Escape")
 
 
 def test_scrolling_up_turns_follow_off_and_jump_to_now_turns_it_on(browser: Browser, tmp_path: Path) -> None:

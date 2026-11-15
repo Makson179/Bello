@@ -45,6 +45,12 @@ export function isStopped(run) { return !run.ended && (run.alive === false || !!
 const SETTLED_STATES = new Set(['done', 'closed']);
 export function isSettled(agent) { return !!agent && SETTLED_STATES.has(agent.state); }
 
+// Whether any part of the savings was recorded (otherwise the total reads as a dash).
+export function savingsRecorded(run, savings) {
+  const parts = (savings && savings.parts) || [];
+  return !parts.length || run.activity !== false || parts.some((p) => p.recorded && !p.off && (p.tokens > 0 || p.key !== 'triage'));
+}
+
 // What an agent does, as the chips, "Right now" and the card say it.
 export function doingText(run, agent) {
   const doing = (agent && agent.doing) || '';

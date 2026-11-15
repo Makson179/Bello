@@ -183,7 +183,8 @@ export class MapModel {
       const prev = lastOfAgent.get(key);
       if (prev != null && items[prev].n.l === node.l) {
         // The line leaving a node carries that node's context, so it thins right after an NNFC compression.
-        const cx = items[prev].n.cx != null ? items[prev].n.cx : node.cx;
+        // Into an NNFC node without an earlier value, use the default width, not the after value.
+        const cx = items[prev].n.cx != null ? items[prev].n.cx : (node.k === 'nnfc' ? null : node.cx);
         lanes.push({ from: prev, to: i, agent: key, wait: !!items[prev].n.w, cx });
       }
       lastOfAgent.set(key, i);

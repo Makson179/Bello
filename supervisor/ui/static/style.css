@@ -193,7 +193,7 @@ button { font: inherit; color: inherit; }
   body { overflow: auto; }
   #app { height: auto; min-height: 100vh; }
   .main { flex-direction: column; }
-  .treeSection { height: 72vh; flex: none; }
+  .treeSection { height: 72vh; flex: none; width: 100%; }
   .panel { border-left: 0; border-top: 1px solid var(--b1); height: auto; overflow: visible; }
 }
 @media (max-width: 640px) {

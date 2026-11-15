@@ -72,8 +72,17 @@ export class TreeView {
     this.emptyEl = el('div', { class: 'empty', hidden: true });
     this.inner.appendChild(this.emptyEl);
     const intent = () => { this.userIntentAt = performance.now(); };
-    // A wheel turn up is a scroll up even while an automatic smooth scroll swallows it.
-    box.addEventListener('wheel', (event) => { intent(); if (event.deltaY < 0) this.leaveNewest(); }, { passive: true });
+    box.addEventListener('wheel', (event) => {
+      intent();
+      if (event.deltaY >= 0 || !this.follow) return;
+      if (performance.now() < this.programmaticUntil && box.scrollTop > 0) {
+        // A running automatic smooth scroll would swallow this turn: stop it and apply the turn here.
+        event.preventDefault();
+        const unit = event.deltaMode === 1 ? 40 : event.deltaMode === 2 ? box.clientHeight : 1;
+        box.scrollTo({ top: Math.max(0, box.scrollTop + event.deltaY * unit), behavior: 'instant' });
+      }
+      this.leaveNewest();
+    }, { passive: false });
     box.addEventListener('touchstart', (event) => { intent(); this.touchY = event.touches[0] ? event.touches[0].clientY : null; }, { passive: true });
     box.addEventListener('touchmove', (event) => {
       intent();
@@ -96,7 +105,7 @@ export class TreeView {
   }
 
   // Keys aimed at the tree: from the tree itself, or from the page when nothing else has focus.
-  onKey(event) {
+  onKey(event, fromPage) {
     const key = event.key;
     if (!['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(key)) return;
     this.userIntentAt = performance.now();
@@ -105,7 +114,19 @@ export class TreeView {
       this.moveSelection(key === 'ArrowDown' ? 1 : -1);
       return;
     }
-    if (key === 'PageUp' || key === 'Home' || key === 'ArrowUp' || (key === ' ' && event.shiftKey)) this.leaveNewest();
+    const up = key === 'PageUp' || key === 'Home' || key === 'ArrowUp' || (key === ' ' && event.shiftKey);
+    if (fromPage) {
+      // Keys aimed at the page scroll the tree, so what they do and what Follow does agree.
+      event.preventDefault();
+      const page = this.box.clientHeight * 0.9;
+      const by = { ArrowUp: -40, ArrowDown: 40, PageUp: -page, PageDown: page, ' ': event.shiftKey ? -page : page }[key];
+      if (up) this.leaveNewest();
+      if (key === 'Home') this.box.scrollTop = 0;
+      else if (key === 'End') this.box.scrollTop = this.box.scrollHeight;
+      else this.box.scrollTop += by;
+      return;
+    }
+    if (up) this.leaveNewest();
   }
 
   // The person moves up, away from the newest row: stop following it.
@@ -191,6 +212,9 @@ export class TreeView {
     const view = this.model.view();
     const item = view.items[index];
     this.handlers.onSelect(item.n.id, { keyboard: true, keep: true });
+    // Focus follows the selection when it was on a row (or nowhere), so Enter and Tab continue from here.
+    const active = document.activeElement;
+    if (!active || active === document.body || (this.box.contains(active) && active !== this.box)) this.focusNext = item.n.id;
     if (item.y < this.box.scrollTop + 50 || item.y + item.h > this.box.scrollTop + this.box.clientHeight - 20) {
       // Moving the selection out of view is navigating: stop following the newest row.
       this.setFollow(false);
@@ -236,6 +260,7 @@ export class TreeView {
       // Selection is patched in place: rebuilding would drop keyboard focus and break double clicks.
       const selected = this.selected === key;
       if (entry.selected !== selected) { this.markSelected(entry.el, selected); entry.selected = selected; }
+      if (this.focusNext === key) { this.focusNext = ''; entry.el.focus({ preventScroll: true }); }
       entry.el.style.top = item.y + 'px';
     }
     for (const [key, entry] of this.rowEls) {
@@ -243,8 +268,9 @@ export class TreeView {
     }
     this.renderEdges(i0, i1, top, bottom, width);
     this.renderOverview();
-    if (this.follow && !this.pointerDown && view.items.length !== this.lastCount) this.scrollToNewest(false);
-    this.lastCount = view.items.length;
+    // Only new rows move a following view; opening a group or a filter changes the view, not the run.
+    if (this.follow && !this.pointerDown && model.rows.length !== this.lastCount) this.scrollToNewest(false);
+    this.lastCount = model.rows.length;
   }
 
   stampFor(item) {
@@ -324,7 +350,7 @@ export class TreeView {
       this.handlers.onSelect(n.id);
     });
     // Its first click may have closed the details of an already selected row: keep the row selected.
-    row.addEventListener('dblclick', () => { if (n.g) { model.toggleGroup(n.id); this.handlers.onSelect(n.id, { keep: true }); } });
+    row.addEventListener('dblclick', () => { if (n.g) model.toggleGroup(n.id); this.handlers.onSelect(n.id, { keep: true }); });
     if (current.length) {
       const agentId = current[0];
       const cc = markerColor(model, agentId);
