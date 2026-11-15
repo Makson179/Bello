@@ -6,6 +6,7 @@ details, a few run documents, and replay controls.
 """
 from __future__ import annotations
 
+import math
 import os
 import sys
 import threading
@@ -16,6 +17,7 @@ from .mapbuilder import MapBuilder
 from .normalize import Normalizer
 from .safe_files import RunFiles, UnsafePath
 from .sources import RawRecord, ReadBatch, ReplayReader, RunReader
+from .wire import json_bytes
 
 POLL_SECONDS = 0.3
 LIVENESS_SECONDS = 2.0
@@ -228,6 +230,17 @@ class Engine:
         with self.cond:
             return self.builder.snapshot()
 
+    def locked_snapshot(self) -> tuple[str, int, bytes]:
+        """``(epoch, cursor, JSON)`` of the snapshot, serialized while the engine is locked.
+
+        Node dicts change in place as the run moves, so they are never handed
+        to another thread unserialized.
+        """
+
+        with self.cond:
+            snapshot = self.builder.snapshot()
+            return snapshot["epoch"], int(snapshot["cursor"]), json_bytes(snapshot)
+
     def wait_ops(self, epoch: str, cursor: int, timeout: float) -> tuple[str, int, list[Any], bool]:
         with self.cond:
             if epoch != self.builder.epoch:
@@ -322,7 +335,10 @@ class Engine:
             elif action == "speed":
                 try:
                     speed = float(value)
-                except (TypeError, ValueError):
+                except (TypeError, ValueError, OverflowError):
+                    return {"error": "invalid speed"}
+                if math.isnan(speed):
+                    # NaN passes min/max untouched; infinities clamp like any other number.
                     return {"error": "invalid speed"}
                 replay.set_speed(min(max(speed, 0.1), 1000.0))
             elif action == "restart":

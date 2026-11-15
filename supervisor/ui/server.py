@@ -9,7 +9,9 @@ from __future__ import annotations
 
 import gzip
 import json
+import re
 import socket
+import sys
 import threading
 import time
 from http import HTTPStatus
@@ -19,6 +21,7 @@ from typing import Any, Protocol
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from .security import CSRF_HEADER, SECURITY_HEADERS, AccessControl
+from .wire import json_bytes
 
 STATIC_PACKAGE = "supervisor.ui"
 STATIC_FILES = {
@@ -71,6 +74,19 @@ class _Handler(BaseHTTPRequestHandler):
         if not self.quiet:
             super().log_message(format, *args)
 
+    def handle(self) -> None:
+        # A closed tab or a reload is not an error worth a traceback.
+        try:
+            super().handle()
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, TimeoutError):
+            self.close_connection = True
+
+    def handle_one_request(self) -> None:
+        # Set while a request body is still unread: a reply then closes the connection,
+        # so the unread body is never parsed as the next request.
+        self._body_unread = False
+        super().handle_one_request()
+
     # -- helpers -----------------------------------------------------------
     def _send(self, status: int, body: bytes, content_type: str, *, extra: list[tuple[str, str]] | None = None,
               compress: bool = False) -> None:
@@ -84,13 +100,15 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         for key, value in extra or []:
             self.send_header(key, value)
+        if getattr(self, "_body_unread", False):
+            self.send_header("Connection", "close")
+            self.close_connection = True
         self.end_headers()
         if self.command != "HEAD":
             self.wfile.write(body)
 
     def _json(self, status: int, payload: Any, *, extra: list[tuple[str, str]] | None = None, compress: bool = False) -> None:
-        body = json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
-        self._send(status, body, "application/json; charset=utf-8", extra=extra, compress=compress)
+        self._send(status, json_bytes(payload), "application/json; charset=utf-8", extra=extra, compress=compress)
 
     def _error(self, status: int, message: str) -> None:
         self._json(status, {"error": message})
@@ -141,7 +159,8 @@ class _Handler(BaseHTTPRequestHandler):
         if not self._authed():
             return
         if path == "/api/map":
-            self._json(HTTPStatus.OK, self.engine.snapshot(), compress=True)
+            _epoch, _cursor, body = _snapshot(self.engine)
+            self._send(HTTPStatus.OK, body, "application/json; charset=utf-8", compress=True)
             return
         if path == "/api/stream":
             self._stream(query)
@@ -164,7 +183,7 @@ class _Handler(BaseHTTPRequestHandler):
             return
         if path.startswith("/api/wake/"):
             raw = path[len("/api/wake/"):]
-            record = self.engine.wake_record(int(raw)) if raw.isdigit() and len(raw) <= 12 else None
+            record = self.engine.wake_record(int(raw)) if re.fullmatch(r"[0-9]{1,12}", raw) else None
             if record is None:
                 self._error(HTTPStatus.NOT_FOUND, "no such review record")
             else:
@@ -181,6 +200,7 @@ class _Handler(BaseHTTPRequestHandler):
         self._error(HTTPStatus.NOT_FOUND, "not found")
 
     def do_POST(self) -> None:  # noqa: N802 - stdlib naming
+        self._body_unread = True
         if not self._host_checked():
             return
         path = urlsplit(self.path).path
@@ -195,6 +215,7 @@ class _Handler(BaseHTTPRequestHandler):
             self._error(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, "body too large")
             return
         raw = self.rfile.read(length) if length else b""
+        self._body_unread = False
         try:
             body = json.loads(raw) if raw else {}
         except ValueError:
@@ -248,8 +269,13 @@ class _Handler(BaseHTTPRequestHandler):
             self.send_header(key, value)
         self.send_header("Content-Type", "text/event-stream; charset=utf-8")
         self.send_header("X-Accel-Buffering", "no")
-        self.send_header("Connection", "keep-alive")
+        # The stream has no length: it ends by closing the connection, and
+        # EventSource then reconnects with Last-Event-ID.
+        self.send_header("Connection", "close")
+        self.close_connection = True
         self.end_headers()
+        if self.command == "HEAD":
+            return
         started = time.monotonic()
         last_write = started
         try:
@@ -258,16 +284,13 @@ class _Handler(BaseHTTPRequestHandler):
             while time.monotonic() - started < SSE_MAX_SECONDS:
                 new_epoch, new_cursor, ops, reset = self.engine.wait_ops(epoch, cursor, 1.0)
                 if reset:
-                    snapshot = self.engine.snapshot()
-                    payload = json.dumps([["reset", snapshot]], separators=(",", ":"), ensure_ascii=False)
-                    epoch, cursor = snapshot.get("epoch", new_epoch), int(snapshot.get("cursor", new_cursor))
-                    self._event(f"{epoch}:{cursor}", payload)
+                    epoch, cursor, body = _snapshot(self.engine)
+                    self._event(f"{epoch}:{cursor}", b'[["reset",' + body + b"]]")
                     last_write = time.monotonic()
                     continue
                 if ops:
                     epoch, cursor = new_epoch, new_cursor
-                    payload = json.dumps(ops, separators=(",", ":"), ensure_ascii=False)
-                    self._event(f"{epoch}:{cursor}", payload)
+                    self._event(f"{epoch}:{cursor}", json_bytes(ops))
                     last_write = time.monotonic()
                 elif time.monotonic() - last_write >= SSE_KEEPALIVE_SECONDS:
                     self.wfile.write(b": keep-alive\n\n")
@@ -276,9 +299,20 @@ class _Handler(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
             return
 
-    def _event(self, event_id: str, data: str) -> None:
-        self.wfile.write(f"id: {event_id}\nevent: map\ndata: {data}\n\n".encode("utf-8"))
+    def _event(self, event_id: str, data: bytes) -> None:
+        # JSON never holds a raw newline, so one data: line carries the whole batch.
+        self.wfile.write(f"id: {event_id}\nevent: map\ndata: ".encode("utf-8") + data + b"\n\n")
         self.wfile.flush()
+
+
+def _snapshot(engine: MapEngine) -> tuple[str, int, bytes]:
+    """``(epoch, cursor, JSON)``, serialized under the engine's lock when the engine offers it."""
+
+    locked = getattr(engine, "locked_snapshot", None)
+    if callable(locked):
+        return locked()
+    snapshot = engine.snapshot()
+    return str(snapshot.get("epoch", "")), int(snapshot.get("cursor", -1)), json_bytes(snapshot)
 
 
 def _parse_cursor(value: str) -> tuple[str, int]:
@@ -295,6 +329,13 @@ class _LoopbackServer(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = False
     request_queue_size = 32
+
+    def handle_error(self, request: Any, client_address: Any) -> None:
+        # Clients that go away mid-response are normal; anything else is still reported.
+        error = sys.exc_info()[1]
+        if isinstance(error, (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, TimeoutError)):
+            return
+        super().handle_error(request, client_address)
 
 
 class _LoopbackServer6(_LoopbackServer):

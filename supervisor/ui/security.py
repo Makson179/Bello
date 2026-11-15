@@ -16,8 +16,9 @@ from __future__ import annotations
 import hmac
 import secrets
 import threading
-from http.cookies import SimpleCookie
 
+# Cookies are shared by every port on 127.0.0.1, so each map names its cookie
+# after its port: two maps open at once keep their own sessions.
 COOKIE_NAME = "bello_map_session"
 CSRF_HEADER = "X-Bello-CSRF"
 MAX_SESSIONS = 64
@@ -52,6 +53,7 @@ class AccessControl:
 
     def __init__(self, port: int, *, token: str | None = None):
         self.port = int(port)
+        self.cookie_name = cookie_name(self.port)
         self.token = token or secrets.token_urlsafe(32)
         self._sessions: dict[str, None] = {}
         self._lock = threading.Lock()
@@ -83,7 +85,7 @@ class AccessControl:
         return session
 
     def session_ok(self, cookie_header: str | None) -> bool:
-        session = session_from_cookie(cookie_header)
+        session = session_from_cookie(cookie_header, self.cookie_name)
         if not session:
             return False
         with self._lock:
@@ -94,19 +96,28 @@ class AccessControl:
         return self.origin_ok(headers.get("Origin")) and headers.get(CSRF_HEADER) == "1"
 
     def cookie_header(self, session: str) -> str:
-        return f"{COOKIE_NAME}={session}; HttpOnly; SameSite=Strict; Path=/"
+        return f"{self.cookie_name}={session}; HttpOnly; SameSite=Strict; Path=/"
 
     def launch_url(self, host: str = "127.0.0.1") -> str:
         return f"http://{host}:{self.port}/#t={self.token}"
 
 
-def session_from_cookie(cookie_header: str | None) -> str | None:
+def cookie_name(port: int) -> str:
+    return f"{COOKIE_NAME}_{int(port)}"
+
+
+def session_from_cookie(cookie_header: str | None, name: str = COOKIE_NAME) -> str | None:
+    """The value of cookie ``name``; other cookies, well-formed or not, are ignored.
+
+    ``http.cookies.SimpleCookie`` drops the whole header when any other cookie
+    of 127.0.0.1 holds a space or JSON, so the header is split by hand.
+    """
+
     if not cookie_header:
         return None
-    cookie = SimpleCookie()
-    try:
-        cookie.load(cookie_header)
-    except Exception:  # noqa: BLE001 - malformed cookies are simply unauthenticated
-        return None
-    morsel = cookie.get(COOKIE_NAME)
-    return morsel.value if morsel is not None and morsel.value else None
+    for part in cookie_header.split(";"):
+        key, sep, value = part.strip().partition("=")
+        if sep and key.strip() == name:
+            value = value.strip()
+            return value or None
+    return None

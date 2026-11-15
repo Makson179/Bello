@@ -203,10 +203,19 @@ class RunFiles:
             return None
         return data
 
+    def _plain_directory(self, *parts: str) -> Path:
+        """``.supervisor/<parts>`` when the state folder and every folder below it are plain folders."""
+
+        current = self.state_dir
+        _check_directory(current)
+        for part in parts:
+            current = current / part
+            _check_directory(current)
+        return current
+
     def list_pi_threads(self) -> list[str]:
-        directory = self.state_dir / "engines" / "pi" / "threads"
         try:
-            _check_directory(directory)
+            directory = self._plain_directory("engines", "pi", "threads")
             names = sorted(entry.name for entry in os.scandir(directory) if entry.name.endswith(".json"))
         except (FileNotFoundError, UnsafePath, NotADirectoryError):
             return []
@@ -214,9 +223,8 @@ class RunFiles:
                 if is_allowed_state_path(f"engines/pi/threads/{name}")]
 
     def list_previous_runs(self) -> list[str]:
-        directory = self.state_dir / "previous_runs"
         try:
-            _check_directory(directory)
+            directory = self._plain_directory("previous_runs")
             names = [entry.name for entry in os.scandir(directory) if re.fullmatch(r"run[0-9]{1,6}", entry.name)]
         except (FileNotFoundError, UnsafePath, NotADirectoryError):
             return []
@@ -247,7 +255,8 @@ class RunFiles:
             candidate.relative_to(self.project_root)
         except ValueError:
             return None
-        if STATE_DIR_NAME in candidate.relative_to(self.project_root).parts:
+        # Case-insensitive file systems (macOS, Windows) open ".Supervisor" as ".supervisor".
+        if any(part.casefold() == STATE_DIR_NAME.casefold() for part in candidate.relative_to(self.project_root).parts):
             return None
         try:
             # Every parent between the project root and the file must be a plain directory.

@@ -136,6 +136,10 @@ class RunReader:
                 # (a fresh run clears the folder; a resume keeps events.jsonl).
                 if source == "events" and result.reason in {"replaced", "truncated", "missing"}:
                     batch.new_run = True
+                    # The new map starts empty: hand it every document again, changed or not.
+                    for watcher in self.docs.values():
+                        watcher.forget()
+                    self.journal.forget()
             for offset, data in result.records:
                 ts = record_ts(source, data)
                 if ts is None:
@@ -211,6 +215,9 @@ class ReplayReader:
     def set_playing(self, playing: bool) -> None:
         self._advance()
         self.playing = bool(playing)
+        if self.playing and self.until is not None and self.position >= self.until - self.start_ts:
+            # Play after a stop at --until continues the replay.
+            self.until = None
 
     def restart(self) -> None:
         self.index = 0
@@ -246,7 +253,8 @@ class ReplayReader:
             self.index += 1
         if self.until is not None and self.position >= self.until - self.start_ts:
             self.playing = False
-        batch.more = self.index < len(self.records)
+        # Records are released by the clock: nothing more is due until the next poll.
+        batch.more = False
         return batch
 
     def _docs_for_replay(self) -> list[RawRecord]:

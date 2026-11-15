@@ -60,6 +60,8 @@ class JsonlTailer:
         self.head_hash = ""
         self.identity: FileIdentity | None = None
         self.lines_read = 0
+        # Set while the rest of a line longer than one read is being dropped.
+        self.skipping = False
 
     def _reset_state(self) -> None:
         self.offset = 0
@@ -67,6 +69,7 @@ class JsonlTailer:
         self.head_hash = ""
         self.identity = None
         self.lines_read = 0
+        self.skipping = False
 
     def _head(self, length: int) -> bytes:
         data = self.files.read(self.relative, limit=length)
@@ -114,12 +117,27 @@ class JsonlTailer:
             if len(head) > self.head_len:
                 self.head_len = len(head)
                 self.head_hash = hashlib.sha256(head).hexdigest()
+        if self.skipping:
+            # Drop the tail of a line that did not fit in one read.
+            first = data.find(b"\n")
+            if first < 0:
+                self.offset += len(data)
+                batch.more = self.offset < identity.size
+                return batch
+            self.skipping = False
+            self.offset += first + 1
+            data = data[first + 1:]
+            if not data:
+                batch.more = self.offset < identity.size
+                return batch
         end = data.rfind(b"\n")
         if end < 0:
-            if len(data) >= MAX_LINE_BYTES:
-                # A single line beyond the limit is skipped rather than buffered forever.
+            if len(data) >= min(self.chunk_bytes, MAX_LINE_BYTES):
+                # A line longer than one read (or the limit) is skipped rather than buffered forever.
                 self.offset += len(data)
+                self.skipping = True
                 batch.invalid_lines += 1
+                batch.more = self.offset < identity.size
             return batch
         complete = data[: end + 1]
         position = self.offset
@@ -174,6 +192,12 @@ class DocWatcher:
         self.identity: FileIdentity | None = None
         self.value: Any = None
         self.missing = True
+
+    def forget(self) -> None:
+        """Report the document again on the next poll, even when it did not change."""
+
+        self.identity = None
+        self.value = None
 
     def poll(self) -> tuple[bool, Any]:
         """Return ``(changed, value)``."""
@@ -249,6 +273,13 @@ class JournalReader:
         self._last_copy = 0.0
         self.threads: dict[str, dict[str, Any]] = {}
         self.tools_by_call: dict[str, dict[str, Any]] = {}
+
+    def forget(self) -> None:
+        """Report the threads again on the next poll, even when they did not change."""
+
+        self._identity = None
+        self.threads = {}
+        self.tools_by_call = {}
 
     def _db_identity(self) -> tuple[Any, ...] | None:
         main = self.files.stat("engines/runtime.sqlite3")
@@ -329,7 +360,8 @@ def _sqlite_uri_path(path: Path) -> str:
     text = path.as_posix()
     if os.name == "nt" and not text.startswith("/"):
         text = "/" + text
-    return text.replace("?", "%3f").replace("#", "%23")
+    # "%" first: SQLite decodes %HH in URI paths.
+    return text.replace("%", "%25").replace("?", "%3f").replace("#", "%23")
 
 
 def _query_journal(connection: sqlite3.Connection) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, Any]]]:

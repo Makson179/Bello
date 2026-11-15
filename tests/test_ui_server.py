@@ -4,7 +4,7 @@ Every server here binds 127.0.0.1 (and ::1) on a free port and is driven with
 ``http.client``, ``urllib`` with proxies disabled, or raw sockets; every read
 has a deadline. Engines are either a scripted stub implementing the
 ``MapEngine`` protocol or the real :class:`Engine` over a run folder written by
-``tests.support.activity_run.write_run``. Known bugs are kept as strict xfails.
+``tests.support.activity_run.write_run``. The last section pins bugs these tests found.
 """
 from __future__ import annotations
 
@@ -42,7 +42,7 @@ from supervisor.main import cli
 from supervisor.state import StateStore
 from supervisor.ui.engine import RUN_FILES, Engine
 from supervisor.ui.safe_files import RunFiles
-from supervisor.ui.security import COOKIE_NAME, CSRF_HEADER, MAX_SESSIONS
+from supervisor.ui.security import COOKIE_NAME, CSRF_HEADER, MAX_SESSIONS, cookie_name
 from supervisor.ui.server import MAX_BODY, STATIC_FILES, MapServer
 from supervisor.ui.sources import ReplayReader
 from supervisor.watchdog import WORKER_ENV
@@ -125,7 +125,8 @@ def open_session(server: MapServer) -> str:
     assert reply.status == 200, reply.body
     jar = SimpleCookie()
     jar.load(reply.header("Set-Cookie"))
-    return f"{COOKIE_NAME}={jar[COOKIE_NAME].value}"
+    name = cookie_name(server.port)
+    return f"{name}={jar[name].value}"
 
 
 def stop_server(server: MapServer) -> None:
@@ -658,7 +659,7 @@ def test_the_session_cookie_is_http_only_strict_and_opens_the_map(live):
     set_cookie = reply.header("Set-Cookie")
     attributes = [part.strip().lower() for part in set_cookie.split(";")]
     name, _, value = set_cookie.split(";")[0].partition("=")
-    assert name == COOKIE_NAME and len(value) >= 32 and value != token
+    assert name == cookie_name(live.port) and name.startswith(COOKIE_NAME) and len(value) >= 32 and value != token
     assert {"httponly", "samesite=strict", "path=/"} <= set(attributes)
     assert not [attribute for attribute in attributes if attribute.startswith("domain=")]
     snapshot = call(live.server, "GET", "/api/map", headers={"Cookie": f"{name}={value}"})
@@ -669,7 +670,7 @@ def test_the_session_cookie_is_http_only_strict_and_opens_the_map(live):
 def test_every_loopback_origin_may_open_a_session(stub, origin):
     headers = {**same_origin(stub.port), "Origin": origin.format(port=stub.port)}
     reply = call(stub.server, "POST", "/api/session", headers=headers, body={"token": token_of(stub.server)})
-    assert reply.status == 200 and COOKIE_NAME in reply.header("Set-Cookie")
+    assert reply.status == 200 and cookie_name(stub.port) in reply.header("Set-Cookie")
 
 
 def test_forged_or_foreign_session_cookies_are_refused(stub):
@@ -677,9 +678,10 @@ def test_forged_or_foreign_session_cookies_are_refused(stub):
         foreign = open_session(other)
         assert token_of(other) != token_of(stub.server)
     value = stub.cookie.split("=", 1)[1]
-    forged = [f"{COOKIE_NAME}={secrets.token_urlsafe(32)}", f"{COOKIE_NAME}={token_of(stub.server)}", foreign,
-              f"{COOKIE_NAME}=", f"other_{stub.cookie}", value, f"{COOKIE_NAME}={value[:-1]}",
-              f"{COOKIE_NAME}={value}x"]
+    name = cookie_name(stub.port)
+    forged = [f"{name}={secrets.token_urlsafe(32)}", f"{name}={token_of(stub.server)}", foreign,
+              f"{name}=", f"other_{stub.cookie}", value, f"{name}={value[:-1]}",
+              f"{name}={value}x", f"{COOKIE_NAME}={value}", f"{cookie_name(other_port(stub.port))}={value}"]
     for cookie in forged:
         assert call(stub.server, "GET", "/api/map", headers={"Cookie": cookie}).status == 401, cookie
     assert call(stub.server, "GET", "/api/map", headers={"Cookie": stub.cookie}).status == 200
@@ -1349,10 +1351,7 @@ def test_until_rejects_anything_else(text):
         ui_cli._parse_until(text)
 
 
-# --------------------------------------------------------------------------- known bugs (strict xfail)
-@pytest.mark.xfail(strict=True, raises=TimeoutError, reason=(
-    "BUG: when SSE_MAX_SECONDS ends the stream the handler returns but the keep-alive connection stays open "
-    "(the response has no length), so EventSource never sees the end and never reconnects (server.py _stream)"))
+# --------------------------------------------------------------------------- regressions (bugs these tests found, now fixed)
 def test_the_stream_connection_closes_when_the_stream_lifetime_ends(monkeypatch):
     monkeypatch.setattr(ui_server, "SSE_MAX_SECONDS", 0.5)
     engine = StubEngine(wait_cap=0.05)
@@ -1366,10 +1365,6 @@ def test_the_stream_connection_closes_when_the_stream_lifetime_ends(monkeypatch)
             stream.close()
 
 
-@pytest.mark.xfail(strict=True, raises=(ConnectionError, http.client.HTTPException), reason=(
-    "BUG: JSON is encoded with ensure_ascii=False and strict UTF-8; a lone surrogate from run data (a non-UTF-8 "
-    "git path Bello logs via surrogateescape) raises UnicodeEncodeError and the request gets no response "
-    "(server.py _json; _event has the same encode)"))
 def test_details_naming_a_non_utf8_file_are_served(tmp_path):
     project = make_run(tmp_path / "proj")
     # supervisor/snapshot_git.py decodes git paths with errors="surrogateescape".
@@ -1379,19 +1374,12 @@ def test_details_naming_a_non_utf8_file_are_served(tmp_path):
     assert "caf" in reply.body.decode("utf-8")
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "BUG: session_from_cookie relies on SimpleCookie, which drops the whole Cookie header when any other "
-    "127.0.0.1 cookie (cookies are shared by all ports) has a space or JSON in its value (security.py)"))
 @pytest.mark.parametrize("other", ["theme=dark mode", 'prefs={"tz":"UTC"}'])
 def test_the_session_survives_other_localhost_cookies(stub, other):
     for header in (f"{other}; {stub.cookie}", f"{stub.cookie}; {other}"):
         assert call(stub.server, "GET", "/api/map", headers={"Cookie": header}).status == 200, header
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "BUG: every map sets the same cookie name (bello_map_session, Path=/) and cookies are not isolated by port, "
-    "so opening a second map on 127.0.0.1 replaces the first map's session and the first map gets 401 "
-    "(security.py COOKIE_NAME / cookie_header)"))
 def test_two_maps_on_one_machine_keep_their_sessions():
     jar = http.cookiejar.CookieJar()  # follows RFC 6265: one cookie per name, domain and path
     browser = urllib.request.build_opener(urllib.request.ProxyHandler({}), urllib.request.HTTPCookieProcessor(jar))
@@ -1412,9 +1400,6 @@ def test_two_maps_on_one_machine_keep_their_sessions():
         assert statuses == [200, 200]
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "BUG: POST errors sent before the body is read (421/403/413) keep the HTTP/1.1 connection open, so the unread "
-    "body is parsed as the start of the next request (server.py do_POST)"))
 def test_a_refused_post_does_not_poison_its_connection(stub):
     body = json.dumps({"token": "x"}).encode()
     with socket.create_connection(("127.0.0.1", stub.port), timeout=TIMEOUT) as sock:
@@ -1433,9 +1418,6 @@ def test_a_refused_post_does_not_poison_its_connection(stub):
         assert follow.status == 200
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "BUG: HEAD /api/stream runs the event stream and sends a body; do_HEAD calls do_GET and _stream ignores "
-    "HEAD (server.py)"))
 def test_head_on_the_stream_sends_no_body(stub):
     stream = open_stream(stub.port, stub.cookie, method="HEAD")
     try:
@@ -1445,17 +1427,11 @@ def test_head_on_the_stream_sends_no_body(stub):
         stream.close()
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "BUG: speed 'nan' slips through min(max(speed, 0.1), 1000.0) and ReplayReader.set_speed turns it into 0, "
-    "which releases the whole replay at once (engine.py replay_control)"))
 def test_a_nan_replay_speed_is_refused_or_clamped(replay):
     payload = post_replay(replay, {"action": "speed", "value": "nan"}).json()
     assert payload.get("error") or 0.1 <= replay.reader.speed <= 1000.0
 
 
-@pytest.mark.xfail(strict=True, raises=(ConnectionError, http.client.HTTPException), reason=(
-    "BUG: /api/wake/<offset> checks str.isdigit(), which accepts '²' (byte 0xB2 in the request line); int() then "
-    "raises ValueError and the request gets no response (server.py do_GET)"))
 def test_a_wake_offset_with_a_superscript_digit_is_404(stub):
     with socket.create_connection(("127.0.0.1", stub.port), timeout=TIMEOUT) as sock:
         sock.sendall(b"GET /api/wake/\xb2 HTTP/1.1\r\n"
@@ -1465,9 +1441,6 @@ def test_a_wake_offset_with_a_superscript_digit_is_404(stub):
         assert response.status == 404
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "BUG: MapBuilder.apply() appends ['run', {'lastTs': ...}] on every engine poll even when nothing changed "
-    "(mapbuilder.py apply), so an idle map sends every open stream a redundant event every 0.3 s"))
 def test_an_idle_map_sends_nothing_to_an_up_to_date_stream(live):
     snapshot = call(live.server, "GET", "/api/map", headers={"Cookie": live.cookie}).json()
     stream = open_stream(live.port, live.cookie, last_event_id=f"{snapshot['epoch']}:{snapshot['cursor']}")
@@ -1478,9 +1451,6 @@ def test_an_idle_map_sends_nothing_to_an_up_to_date_stream(live):
         stream.close()
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "BUG: ReplayReader.poll() reports more=True while any record is left, so Engine._loop never sleeps during a "
-    "replay (also while paused at --until): the engine thread spins and floods the op log (engine.py _loop)"))
 def test_a_waiting_replay_engine_sleeps_between_polls(tmp_path):
     project = make_run(tmp_path / "proj")
     files = RunFiles.for_project(project)
@@ -1505,10 +1475,6 @@ def test_a_waiting_replay_engine_sleeps_between_polls(tmp_path):
 @pytest.mark.skipif(sys.platform != "darwin", reason=(
     "needs a reset socket whose recv() keeps failing (macOS); Linux reports EOF there, and the root cause is "
     "covered on every platform by test_the_stream_connection_closes_when_the_stream_lifetime_ends"))
-@pytest.mark.xfail(strict=True, reason=(
-    "BUG: when a client leaves the stream, _stream returns but the connection is still keep-alive, so the "
-    "handler reads the next request from the dead socket; ConnectionResetError escapes and socketserver prints "
-    "a traceback to the `bello ui` terminal on every tab close or reload (server.py _stream)"))
 def test_a_client_leaving_the_stream_prints_no_traceback(capsys):
     engine = StubEngine(wait_cap=0.05)
     with serving(engine) as server:

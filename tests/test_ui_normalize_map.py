@@ -14,9 +14,7 @@ Run folders come from three places:
 * short scripts written through the real :class:`supervisor.activity.ActivityLog`
   with a fixed clock (only ``.supervisor/activity.jsonl``).
 
-Tests marked ``xfail(strict=True)`` with a ``BUG:`` reason pin defects found
-while writing this file; they start passing (and then fail as XPASS) once the
-product code is fixed.
+Several tests pin defects found while writing this file (all fixed since).
 """
 from __future__ import annotations
 
@@ -515,9 +513,11 @@ def test_incremental_build_matches_the_batch_build(story: Built, incremental: In
     assert live["now"] == batch["now"]
     assert live["marks"] == batch["marks"]
     assert live["run"] == batch["run"]
-    # One batch per event in the live build, a single batch in the other.
+    # At most one batch per event in the live build (events that change nothing send nothing),
+    # a single batch in the other.
     assert story.builder.cursor == 0
-    assert incremental.builder.cursor == len(story.events) - 1
+    assert 0 < incremental.builder.cursor <= len(story.events) - 1
+    assert all(ops for _cursor, ops in incremental.wire)
     # The panel shows the same details either way.
     for row in batch["rows"]:
         assert incremental.builder.node_details(row["id"]) == story.builder.node_details(row["id"]), row["id"]

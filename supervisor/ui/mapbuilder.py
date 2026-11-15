@@ -215,6 +215,8 @@ class MapBuilder:
         self.ops: list[tuple[int, list[Any]]] = []
         self.cursor = -1
         self._pending: list[list[Any]] = []
+        self._counted: set[str] = set()
+        self._sent_last_ts: float | None = None
         self.run: dict[str, Any] = {
             "id": "", "project": project_name, "task": L.task_heading(task_text) if task_text else "",
             "status": "starting", "phase": "coder", "live": True, "started": None, "ended": None, "lastTs": None,
@@ -530,6 +532,7 @@ class MapBuilder:
         self._op(["row", wire])
         if agent is not None:
             agent.nodes += 1
+            self._counted.add(agent.id)
             agent.last_node = node_id
             unrecorded = self.unrecorded.pop(agent_id, 0)
             if unrecorded:
@@ -587,7 +590,14 @@ class MapBuilder:
             if handler is not None:
                 handler(event)
         self._refresh_now()
-        self._op(["run", {"lastTs": self.run.get("lastTs")}])
+        for agent_id in sorted(self._counted):
+            agent = self.agents.get(agent_id)
+            if agent is not None:
+                self._op(["agent", agent.wire()])
+        self._counted.clear()
+        if self.run.get("lastTs") != self._sent_last_ts:
+            self._sent_last_ts = self.run.get("lastTs")
+            self._op(["run", {"lastTs": self._sent_last_ts}])
 
     def _ensure_root(self, ts: float | None) -> None:
         if self.root is not None:

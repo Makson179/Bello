@@ -88,7 +88,7 @@ def run(tmp_path: Path) -> SimpleNamespace:
 
 
 def _premise(condition: bool, message: str) -> None:
-    """A broken premise is an error, never the expected failure of an xfail test."""
+    """A broken premise is an error, never a quiet pass."""
 
     if not condition:
         raise RuntimeError(f"test premise failed: {message}")
@@ -475,9 +475,6 @@ def _case_insensitive(directory: Path) -> bool:
         probe.unlink()
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError,
-                   reason="BUG: read_task_file compares '.supervisor' case-sensitively; on a case-insensitive "
-                          "filesystem '.Supervisor/...' reads run files, even engines/codex/codex-home/auth.json")
 def test_read_task_file_refuses_the_state_dir_in_another_spelling(run: SimpleNamespace) -> None:
     if not _case_insensitive(run.project):
         pytest.skip("case-sensitive filesystem: another spelling is another folder")
@@ -562,9 +559,6 @@ def test_listing_helpers_return_only_allowlisted_names(run: SimpleNamespace) -> 
 
 
 @symlinks
-@pytest.mark.xfail(strict=True, raises=AssertionError,
-                   reason="BUG: list_pi_threads/list_previous_runs check only the last directory, so a symlinked "
-                          ".supervisor or engines/ lists names from outside the run folder")
 def test_listing_helpers_do_not_follow_a_symlinked_parent(tmp_path: Path) -> None:
     outside = tmp_path / "outside"
     (outside / "engines" / "pi" / "threads").mkdir(parents=True)
@@ -715,9 +709,6 @@ def test_tailer_reads_in_chunks_and_yields_each_record_once(run: SimpleNamespace
     assert tailer.poll().records == []
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError,
-                   reason="BUG: a line longer than chunk_bytes (but under MAX_LINE_BYTES) stalls JsonlTailer "
-                          "forever, reporting more=False")
 def test_tailer_with_a_small_chunk_gets_past_a_longer_line(run: SimpleNamespace) -> None:
     data = _jsonl({"big": "y" * 300}, {"small": 1})
     (run.state / "log.jsonl").write_bytes(data)
@@ -974,9 +965,6 @@ def test_journal_secrets_never_reach_the_map(tmp_path: Path) -> None:
     assert SECRET not in json.dumps(views)
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError,
-                   reason="BUG: _sqlite_uri_path does not escape '%', so SQLite decodes %HH in the project path "
-                          "and opens another file (or none)")
 def test_journal_in_a_project_whose_path_contains_a_percent_escape(tmp_path: Path) -> None:
     project = tmp_path / "proj%41x"  # a URI decoder turns %41 into "A"
     _journal(project / ".supervisor", {"thread-real": {"engine": "codex", "qualifiedModel": "openai-codex/gpt-5.6-sol"}})
@@ -1053,9 +1041,6 @@ def test_engine_follows_new_lines_and_wait_ops_returns_only_newer_ops(tmp_path: 
     assert engine.wait_ops("not-this-epoch", 0, 0.01) == (epoch, cursor, [], True)
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError,
-                   reason="BUG: every Engine.step() on an idle run appends an ops batch (['run', {'lastTs': unchanged}]) "
-                          "and wakes every waiter, so wait_ops never blocks while a run is idle")
 def test_an_idle_poll_adds_no_ops(tmp_path: Path) -> None:
     engine = Engine(RunFiles.for_project(write_run(tmp_path / "proj")))
     engine.step()
@@ -1066,9 +1051,6 @@ def test_an_idle_poll_adds_no_ops(tmp_path: Path) -> None:
     assert engine.wait_ops(epoch, cursor, 0.01) == (epoch, cursor, [], False)
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError,
-                   reason="BUG: MapBuilder._add_node bumps agent.nodes without an 'agent' op, so a page following "
-                          "ops shows a stale 'Nodes so far'")
 def test_a_page_following_ops_sees_the_same_agents_as_a_snapshot(tmp_path: Path) -> None:
     writer = activity_run.Writer(tmp_path / "proj")
     _coder_starts(writer)
@@ -1128,9 +1110,6 @@ def test_engine_starts_a_new_map_for_a_fresh_run(tmp_path: Path, poll_between: b
     assert engine.wait_ops(old["epoch"], old["cursor"], 0.01) == (snapshot["epoch"], snapshot["cursor"], [], True)
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError,
-                   reason="BUG: after a new-run reset the new model never receives documents that did not change "
-                          "on disk (an identical config.json), so the run status and the reviewer lanes are lost")
 def test_a_new_map_after_a_reset_still_gets_the_unchanged_config(tmp_path: Path) -> None:
     project = tmp_path / "proj"
     first = activity_run.Writer(project)
@@ -1371,7 +1350,7 @@ def test_replay_releases_records_in_time_order_at_the_chosen_speed(recorded: Run
         due = start + (clock.now - 1000.0) * 10
         assert released == [record for record in replay.records if record.ts <= due]
         assert replay.current_ts() == pytest.approx(min(due, replay.end_ts))
-        assert batch.more is (not replay.finished())
+        assert batch.more is False  # the clock releases records; the engine sleeps until its next poll
     assert replay.finished()
     assert released == replay.records
     assert [record.ts for record in released] == sorted(record.ts for record in released)
