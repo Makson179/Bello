@@ -44,8 +44,15 @@ export class TreeView {
     this.matches = new Set();
     this.follow = true;
     this.lastCount = 0;
-    this.userIntentAt = 0;
-    this.programmaticUntil = 0;
+    // Follow mode: any scroll up by the person (wheel, touch, scrollbar, keys) turns it off;
+    // only the Follow and "Jump to now" buttons turn it on again.
+    this.userIntentAt = -Infinity;
+    this.pointerDown = false;
+    this.programmaticAt = -Infinity;
+    this.programmaticUntil = -Infinity;
+    this.lastTop = 0;
+    this.lastHeight = 0;
+    this.shrunkAt = -Infinity;
     this.frame = 0;
     this.svg = document.createElementNS(SVG_NS, 'svg');
     this.svg.setAttribute('class', 'edgeLayer');
@@ -54,7 +61,11 @@ export class TreeView {
     this.emptyEl = el('div', { class: 'empty', hidden: true });
     this.inner.appendChild(this.emptyEl);
     const intent = () => { this.userIntentAt = performance.now(); };
-    for (const name of ['wheel', 'touchstart', 'pointerdown']) box.addEventListener(name, intent, { passive: true });
+    for (const name of ['wheel', 'touchstart', 'touchmove']) box.addEventListener(name, intent, { passive: true });
+    // A press on the box itself (not on a row) is its scrollbar; dragging can take a while.
+    box.addEventListener('pointerdown', (event) => { if (event.target === box) { this.pointerDown = true; intent(); } }, { passive: true });
+    window.addEventListener('pointerup', () => { if (this.pointerDown) { this.pointerDown = false; intent(); } }, { passive: true });
+    window.addEventListener('pointercancel', () => { this.pointerDown = false; }, { passive: true });
     box.addEventListener('keydown', (event) => {
       if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(event.key)) intent();
       if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
@@ -75,21 +86,29 @@ export class TreeView {
   }
 
   onScroll() {
-    const view = this.model.view();
     const now = performance.now();
-    if (this.follow && now > this.programmaticUntil && now - this.userIntentAt < 1500) {
-      const last = view.items[view.items.length - 1];
-      if (last && last.y + last.h < this.box.scrollTop + this.box.clientHeight - 60) {
-        this.follow = false;
-        this.handlers.onFollowChange(false);
-      }
-    }
+    const top = this.box.scrollTop;
+    const movedUp = top < this.lastTop - 1;
+    // Shorter content (a filter, a collapsed group) pulls the scroll position up by itself.
+    const shrank = now - this.shrunkAt < 250;
+    this.lastTop = top;
+    const byUser = this.pointerDown || now - this.userIntentAt < 1000;
+    // A person who scrolls during an automatic scroll wins over it.
+    const automatic = now < this.programmaticUntil && this.userIntentAt < this.programmaticAt;
+    if (this.follow && movedUp && !shrank && byUser && !automatic) this.setFollow(false);
     this.schedule();
   }
 
   setFollow(value) {
+    const changed = this.follow !== value;
     this.follow = value;
+    if (changed) this.handlers.onFollowChange(value);
     if (value) this.scrollToNewest(true);
+  }
+
+  markProgrammatic(ms) {
+    this.programmaticAt = performance.now();
+    this.programmaticUntil = this.programmaticAt + ms;
   }
 
   scrollToNewest(force) {
@@ -99,7 +118,7 @@ export class TreeView {
     const y = last.y + last.h / 2;
     const target = Math.max(0, y - this.box.clientHeight + 140);
     const far = Math.abs(target - this.box.scrollTop) > this.box.clientHeight * 2;
-    this.programmaticUntil = performance.now() + (far || force ? 120 : 900);
+    this.markProgrammatic(far || force ? 120 : 900);
     if (force || far) this.box.scrollTop = target;
     else if (y > this.box.scrollTop + this.box.clientHeight - 100 || y < this.box.scrollTop) this.box.scrollTo({ top: target, behavior: 'smooth' });
   }
@@ -110,7 +129,7 @@ export class TreeView {
     if (index == null) return false;
     const item = view.items[index];
     const target = center ? item.y + item.h / 2 - this.box.clientHeight / 2 : item.y - 60;
-    this.programmaticUntil = performance.now() + 150;
+    this.markProgrammatic(150);
     this.box.scrollTop = Math.max(0, target);
     this.schedule();
     return true;
@@ -125,7 +144,11 @@ export class TreeView {
     const node = view.items[index].n;
     this.handlers.onSelect(node.id, { keyboard: true });
     const item = view.items[index];
-    if (item.y < this.box.scrollTop + 50 || item.y + item.h > this.box.scrollTop + this.box.clientHeight - 20) this.scrollToNode(node.id);
+    if (item.y < this.box.scrollTop + 50 || item.y + item.h > this.box.scrollTop + this.box.clientHeight - 20) {
+      // Moving the selection out of view is navigating: stop following the newest row.
+      this.setFollow(false);
+      this.scrollToNode(node.id);
+    }
   }
 
   render() {
@@ -134,6 +157,8 @@ export class TreeView {
     const view = model.view();
     const textX = model.textX();
     const width = Math.max(this.box.clientWidth, textX + (model.compact ? 200 : 560));
+    if (view.height < this.lastHeight) this.shrunkAt = performance.now();
+    this.lastHeight = view.height;
     this.inner.style.height = view.height + 'px';
     this.inner.style.width = width + 'px';
     this.renderHeads();
@@ -406,8 +431,8 @@ export class TreeView {
     const rect = this.overview.getBoundingClientRect();
     const fraction = clamp((event.clientY - rect.top) / Math.max(1, rect.height), 0, 1);
     const view = this.model.view();
-    this.userIntentAt = performance.now();
-    if (this.follow) { this.follow = false; this.handlers.onFollowChange(false); }
+    this.setFollow(false);
+    this.markProgrammatic(150);
     this.box.scrollTop = Math.max(0, fraction * view.height - this.box.clientHeight / 2);
   }
 

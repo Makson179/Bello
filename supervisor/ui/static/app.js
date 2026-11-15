@@ -188,14 +188,9 @@ async function replayControl(action, value) {
 function setFollowButton(on) { $('followBtn').setAttribute('aria-pressed', on ? 'true' : 'false'); }
 
 function wireToolbar() {
-  $('followBtn').addEventListener('click', () => {
-    const on = !tree.follow;
-    tree.setFollow(on);
-    setFollowButton(on);
-  });
+  $('followBtn').addEventListener('click', () => tree.setFollow(!tree.follow));
   $('nowBtn').addEventListener('click', () => {
     tree.setFollow(true);
-    setFollowButton(true);
     const coder = model.now.coder || model.now.revision || model.now.bello;
     if (coder && coder.node) tree.scrollToNode(coder.node);
   });
@@ -242,7 +237,7 @@ function stepSearch(step) {
   searchIndex = (searchIndex + step + searchHits.length) % searchHits.length;
   const id = searchHits[searchIndex];
   $('searchCount').textContent = (searchIndex + 1) + ' of ' + searchHits.length;
-  tree.setFollow(false); setFollowButton(false);
+  tree.setFollow(false);
   if (!tree.scrollToNode(id)) return;
   select('node', id);
 }
@@ -260,7 +255,6 @@ function select(mode, target, opts) {
 
 function jumpTo(id) {
   tree.setFollow(false);
-  setFollowButton(false);
   if (!tree.scrollToNode(id)) {
     // The node may be filtered out or inside a collapsed group.
     const hash = id.indexOf('#');
