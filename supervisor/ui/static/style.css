@@ -198,6 +198,9 @@ button { font: inherit; color: inherit; }
 }
 @media (max-width: 640px) {
   .top, .chips, .toolbar { padding-left: 12px; padding-right: 12px; }
+  /* One row of agents that scrolls sideways keeps the tree on screen. */
+  .chips { flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; max-height: none; }
+  .chip { flex: none; max-width: 78vw; }
   .rowText { right: 8px; gap: 6px; }
   .pill { display: none; }
   .pill.keep { display: inline; flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }

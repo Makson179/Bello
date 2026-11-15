@@ -20,7 +20,7 @@ function endedWell(model) { return !model.run.status || model.run.status === 'co
 
 export function agentColor(model, agentId) {
   if (agentId === 'task') return COLORS.task;
-  if (agentId === 'bello') return endedWell(model) ? COLORS.bello : COLORS.error;
+  if (agentId === 'bello') return endedWell(model) ? COLORS.bello : PILL.fail;
   const agent = model.agents.get(agentId);
   return agent ? (COLORS[agent.role] || COLORS.system) : COLORS.system;
 }
