@@ -28,7 +28,15 @@ export function agentColor(model, agentId) {
 export function agentTag(model, agentId) {
   const agent = model.agents.get(agentId);
   if (agentId === 'bello') return endedWell(model) ? 'DONE' : 'ENDED';
+  const marker = model.markers()[agentId];
+  if (marker && marker.stopped) return 'STOPPED';
   return agent ? agent.tag : String(agentId || '').toUpperCase();
+}
+
+// Markers and tags of a stopped run are gray: nothing there is moving.
+function markerColor(model, agentId) {
+  const marker = model.markers()[agentId];
+  return marker && marker.stopped ? COLORS.system : agentColor(model, agentId);
 }
 
 export class TreeView {
@@ -197,7 +205,8 @@ export class TreeView {
 
   stampFor(item) {
     const n = item.n;
-    let current = this.model.currentAgents(n.id).map((a) => a + ':' + (this.model.now[a].waiting ? 1 : 0)).join(',');
+    const markers = this.model.markers();
+    let current = this.model.currentAgents(n.id).map((a) => a + ':' + (markers[a].waiting ? 1 : 0)).join(',');
     if (current && this.model.run.alive === false) current += ':stopped';
     if (current && (n.a === 'bello' || this.model.run.ended)) current += ':' + (this.model.run.status || '') + (this.model.run.ended ? ':ended' : '');
     const groupOpen = n.g ? (this.model.expanded.has(n.id) ? 'o' : 'c') : '';
@@ -263,8 +272,9 @@ export class TreeView {
     row.addEventListener('dblclick', () => { if (n.g) model.toggleGroup(n.id); });
     if (current.length) {
       const agentId = current[0];
-      const cc = agentColor(model, agentId);
-      const waiting = !!(model.now[agentId] && model.now[agentId].waiting);
+      const cc = markerColor(model, agentId);
+      const marker = model.markers()[agentId];
+      const waiting = !!(marker && marker.waiting);
       const ring = el('span', { class: 'ring', 'aria-hidden': 'true' });
       Object.assign(ring.style, { left: x + 'px', border: '2px ' + (waiting ? 'dashed' : 'solid') + ' ' + cc });
       // Nothing pulses once the run cannot move (finished, or its controller is gone).
@@ -280,7 +290,7 @@ export class TreeView {
     const text = el('span', { class: 'rowText' });
     text.style.left = (item.member ? textX + 24 : textX) + 'px';
     for (const agentId of current.slice(0, 2)) {
-      const cc = agentColor(model, agentId);
+      const cc = markerColor(model, agentId);
       text.appendChild(el('span', { class: 'tag', style: { color: cc, background: hexA(cc, 0.14) }, text: agentTag(model, agentId) }));
     }
     if (n.g) {

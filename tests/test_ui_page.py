@@ -12,6 +12,8 @@ from __future__ import annotations
 import contextlib
 import json
 import socket
+import subprocess
+import sys
 import threading
 from collections.abc import Iterator
 from pathlib import Path
@@ -41,9 +43,10 @@ def browser() -> Iterator[Browser]:
 
 
 @contextlib.contextmanager
-def serving(project: Path, *, sample: bool = False, until: float | None = None) -> Iterator[str]:
+def serving(project: Path, *, sample: bool = False, until: float | None = None, live: bool = False) -> Iterator[str]:
     files = RunFiles.for_project(project)
-    engine = Engine(files, replay=ReplayReader(files, speed=0, until=until), poll_seconds=0.05, sample_layout=sample)
+    replay = None if live else ReplayReader(files, speed=0, until=until)
+    engine = Engine(files, replay=replay, poll_seconds=0.05, sample_layout=sample)
     engine.start()
     server = MapServer(engine, port=0)
     server.start()
@@ -264,3 +267,35 @@ def test_the_agent_card_and_the_panel_fit_a_phone(browser: Browser, tmp_path: Pa
         page.click("#chips .chip:nth-child(1)")
         page.wait_for(f"{PANEL_TITLE} === {json.dumps(name)}", message="the card on a phone")
         assert page.eval("document.documentElement.scrollWidth <= innerWidth")
+
+
+def test_a_run_whose_controller_is_gone_reads_as_stopped(browser: Browser, tmp_path: Path) -> None:
+    project = tmp_path / "stopped"
+    write_run(project)
+    state = project / ".supervisor"
+    config = json.loads((state / "config.json").read_text())
+    (state / "config.json").write_text(json.dumps({**config, "status": "running"}))
+    gone = subprocess.Popen([sys.executable, "-c", "pass"])
+    gone.wait()
+    lines = (state / "activity.jsonl").read_text().splitlines(keepends=True)
+    meta = json.loads(lines[0])
+    assert meta["kind"] == "run.meta"
+    (state / "activity.jsonl").write_text(json.dumps({**meta, "pid": gone.pid}) + "\n" + "".join(lines[1:]))
+    with serving(project, live=True) as url, opened(browser, url) as page:
+        page.wait_for("document.getElementById('statusText').textContent === 'controller not running'",
+                      message="the stopped status")
+        chips = page.eval("""[...document.querySelectorAll('#chips .chip')].map((c) => ({
+            name: c.querySelector('.chipName').textContent, status: c.querySelector('.chipStatus').textContent,
+            filled: getComputedStyle(c.querySelector('.chipDot')).backgroundColor !== 'rgba(0, 0, 0, 0)'}))""")
+        states = page.eval("Object.fromEntries([...window.__belloMap.model.agents.values()].map((a) => [a.name, a.state]))")
+        assert chips and not any(chip["filled"] for chip in chips)
+        moving = [chip for chip in chips if states[chip["name"]] not in ("done", "closed")]
+        assert moving and all(chip["status"].startswith("Stopped") for chip in moving), chips
+        assert page.eval("document.querySelectorAll('#treeInner .pulse').length") == 0
+        assert page.eval("[...document.querySelectorAll('#treeInner .tag')].map((t) => t.textContent)") in ([], ["STOPPED"])
+        now_list = page.eval("[...document.querySelectorAll('#panel .nowStatus')].map((e) => e.textContent)")
+        assert sorted(now_list) == sorted(chip["status"] for chip in chips)
+        name = moving[0]["name"]
+        page.click(f"#chips .chip:nth-child({[chip['name'] for chip in chips].index(name) + 1})")
+        page.wait_for(f"{PANEL_TITLE} === {json.dumps(name)}", message="the card of a stopped agent")
+        assert page.eval("document.querySelector('#panel .nowCard').lastChild.textContent").startswith("Stopped")

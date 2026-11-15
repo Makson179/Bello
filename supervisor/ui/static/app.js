@@ -1,6 +1,6 @@
 // Bello run map: page bootstrap. Talks only to its own server.
 
-import { COLORS, PILL, clock, el, hexA, isBusy, kTok, num } from './fmt.js';
+import { COLORS, PILL, clock, doingText, el, hexA, isBusy, isSettled, isStopped, kTok, num } from './fmt.js';
 import { icon } from './icons.js';
 import { MapModel } from './model.js';
 import { TreeView, agentColor } from './tree.js';
@@ -131,7 +131,7 @@ function renderChips() {
   const chips = list.map((a) => {
     const color = COLORS[a.role] || COLORS.system;
     const busy = isBusy(model.run, a);
-    const off = a.state === 'sleeping' || a.state === 'closed' || a.state === 'done';
+    const off = a.state === 'sleeping' || isSettled(a) || isStopped(model.run);
     const picked = selection.mode === 'agent' && selection.target === a.id;
     const button = el('button', { type: 'button', class: 'chip btBtn', 'aria-pressed': picked ? 'true' : 'false', onclick: () => select('agent', a.id) });
     if (busy) button.style.borderColor = hexA(color, 0.55);
@@ -141,7 +141,7 @@ function renderChips() {
     if (busy) { dot.style.background = color; dot.style.boxShadow = '0 0 0 3px ' + hexA(color, 0.2); }
     else if (off) dot.style.border = '1.5px solid ' + color;
     else dot.style.background = hexA(color, 0.7);
-    button.append(dot, el('span', { class: 'chipText' }, el('span', { class: 'chipName', text: a.name }), el('span', { class: 'chipStatus', text: a.doing || '' })));
+    button.append(dot, el('span', { class: 'chipText' }, el('span', { class: 'chipName', text: a.name }), el('span', { class: 'chipStatus', text: doingText(model.run, a) })));
     return button;
   });
   if (hiddenSubs > 0 || showAllSubs && subs.length > 8) {

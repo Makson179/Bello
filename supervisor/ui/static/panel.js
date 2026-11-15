@@ -1,7 +1,7 @@
 // Details panel: "Right now" (default), a selected node, an agent card, or the
 // savings breakdown. Every value is rendered with textContent.
 
-import { COLORS, PILL, clamp, clock, dur, el, hexA, isBusy, kTok, num } from './fmt.js';
+import { COLORS, PILL, clamp, clock, doingText, dur, el, hexA, isBusy, isStopped, kTok, num } from './fmt.js';
 import { icon } from './icons.js';
 import { agentColor } from './tree.js';
 
@@ -53,7 +53,7 @@ export class Panel {
       if (busy) item.style.borderColor = hexA(color, 0.45); else item.style.opacity = '0.7';
       const dot = el('span', { class: 'chipDot' });
       if (busy) dot.style.background = color; else dot.style.border = '1.5px solid ' + color;
-      item.append(dot, el('span', { class: 'chipText' }, el('span', { class: 'nowName', text: a.name }), el('span', { class: 'nowStatus', text: a.doing || '' })));
+      item.append(dot, el('span', { class: 'chipText' }, el('span', { class: 'nowName', text: a.name }), el('span', { class: 'nowStatus', text: doingText(model.run, a) })));
       list.appendChild(item);
     }
     const stack = el('div', { class: 'stack' },
@@ -263,7 +263,8 @@ export class Panel {
   async renderAgent(force) {
     const agent = this.model.agents.get(this.target);
     if (!agent) { this.root.replaceChildren(el('p', { class: 'hint', text: 'This agent is not part of the current map.' })); return; }
-    const key = 'agent|' + agent.id + '|' + agent.state + '|' + agent.doing + '|' + agent.nodes + '|' + agent.ctx;
+    const run = this.model.run;
+    const key = 'agent|' + agent.id + '|' + agent.state + '|' + agent.doing + '|' + agent.nodes + '|' + agent.ctx + '|' + run.alive + '|' + !!run.ended;
     if (!force && key === this.renderedKey) return;
     this.renderedKey = key;
     let detail = this.cache.get('a|' + agent.id + '|' + agent.taskVersion);
@@ -273,13 +274,13 @@ export class Panel {
       if (this.renderedKey !== key) return;
     }
     const color = COLORS[agent.role] || COLORS.system;
-    const busy = isBusy(this.model.run, agent);
+    const busy = isBusy(run, agent);
     const stack = el('div', { class: 'stack node' });
     stack.appendChild(el('div', { class: 'panelHead' },
       el('span', { class: 'agentLabel', style: { color } }, el('span', { class: 'chipDot', style: { background: color } }), 'Agent'), this.closeButton()));
     stack.appendChild(el('h2', { class: 'ptitle', text: agent.name }));
     stack.appendChild(el('p', { class: 'ptext', text: detail.roleText || agent.roleText || '' }));
-    stack.appendChild(el('div', { class: 'nowCard' }, el('span', { class: 'nowCardLabel', text: 'Now' }), el('span', { style: { fontSize: '13.5px', lineHeight: '1.5', color: busy ? '#F2F4F7' : '#A9B1BC' }, text: agent.doing || '' })));
+    stack.appendChild(el('div', { class: 'nowCard' }, el('span', { class: 'nowCardLabel', text: 'Now' }), el('span', { style: { fontSize: '13.5px', lineHeight: '1.5', color: busy ? '#F2F4F7' : '#A9B1BC' }, text: doingText(run, agent) })));
     stack.appendChild(el('div', { class: 'grid2' },
       el('span', { class: 'gk', text: 'Model' }), el('span', { class: 'gv mono', text: agent.model || 'not recorded' }),
       el('span', { class: 'gk', text: 'Engine' }), el('span', { class: 'gv', text: agent.engine || 'not recorded' }),
@@ -291,7 +292,7 @@ export class Panel {
     if (detail.task) stack.appendChild(el('div', { class: 'block' }, el('h3', { class: 'h3', text: detail.taskLabel || 'Task' }), el('p', { class: 'quote', text: detail.task })));
     const nowNode = this.model.now[agent.id];
     if (nowNode && nowNode.node) {
-      stack.appendChild(el('button', { type: 'button', class: 'tbtn btBtn', style: { alignSelf: 'flex-start' }, onclick: () => this.handlers.onJump(nowNode.node) }, 'Show where it is now'));
+      stack.appendChild(el('button', { type: 'button', class: 'tbtn btBtn', style: { alignSelf: 'flex-start' }, onclick: () => this.handlers.onJump(nowNode.node) }, isStopped(run) ? 'Show its last step' : 'Show where it is now'));
     }
     this.root.replaceChildren(stack);
   }

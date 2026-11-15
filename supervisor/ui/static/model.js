@@ -244,9 +244,20 @@ export class MapModel {
     return true;
   }
 
+  // Now-markers as drawn. With the controller gone and the run not ended, one marker
+  // shows where the run stopped (the coder's last step) instead of agents that look active.
+  markers() {
+    if (this.run.alive !== false || this.run.ended) return this.now;
+    const id = ['revision', 'coder'].find((a) => this.now[a] && this.now[a].node) ||
+      Object.keys(this.now).filter((a) => this.now[a] && this.byId.has(this.now[a].node))
+        .sort((a, b) => this.rows.indexOf(this.byId.get(this.now[b].node)) - this.rows.indexOf(this.byId.get(this.now[a].node)))[0];
+    return id ? { [id]: { node: this.now[id].node, waiting: false, stopped: true } } : {};
+  }
+
   currentAgents(nodeId) {
     const out = [];
-    for (const agentId of Object.keys(this.now)) if (this.now[agentId] && this.now[agentId].node === nodeId) out.push(agentId);
+    const markers = this.markers();
+    for (const agentId of Object.keys(markers)) if (markers[agentId] && markers[agentId].node === nodeId) out.push(agentId);
     return out;
   }
 }

@@ -38,6 +38,19 @@ export function isBusy(run, agent) {
   return !!agent && BUSY_STATES.has(agent.state) && run.alive !== false && !run.ended;
 }
 
+// The controller is gone but the run did not end: nothing moves until it is resumed.
+export function isStopped(run) { return run.alive === false && !run.ended; }
+
+const SETTLED_STATES = new Set(['done', 'closed']);
+export function isSettled(agent) { return !!agent && SETTLED_STATES.has(agent.state); }
+
+// What an agent does, as the chips, "Right now" and the card say it.
+export function doingText(run, agent) {
+  const doing = (agent && agent.doing) || '';
+  if (!isStopped(run) || isSettled(agent)) return doing;
+  return doing ? 'Stopped. Last: ' + doing : 'Stopped';
+}
+
 export function hexA(hex, a) {
   const n = parseInt(String(hex).slice(1), 16);
   return 'rgba(' + ((n >> 16) & 255) + ', ' + ((n >> 8) & 255) + ', ' + (n & 255) + ', ' + a + ')';
