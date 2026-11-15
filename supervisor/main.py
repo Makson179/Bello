@@ -271,6 +271,13 @@ class BelloClickGroup(click.Group):
     help="Restore a previously fenced interrupted run; never starts a fresh task.",
 )
 @click.option(
+    "--ui",
+    "start_ui",
+    is_flag=True,
+    help="Also start the live run map (local, read-only) and print its link. Never opens a browser. "
+         "BELLO_UI=1 does the same.",
+)
+@click.option(
     "--version",
     "-V",
     is_flag=True,
@@ -313,6 +320,7 @@ def cli(
     adversary_runs: int | None,
     auto_recover: bool,
     recover: bool,
+    start_ui: bool,
 ) -> None:
     if ctx.invoked_subcommand is not None:
         return
@@ -326,6 +334,50 @@ def cli(
         raise click.ClickException("--recover cannot be combined with --no-auto-recover")
     if recover and (start_over or clean):
         raise click.ClickException("--recover cannot be combined with --start-over or --clean")
+    # The run map server belongs to the outermost process, so its link survives
+    # controller restarts; a watchdog worker reuses the link it inherited.
+    ui_process = None
+    if (start_ui or os.environ.get("BELLO_UI", "").strip() == "1") and not is_watchdog_worker:
+        from supervisor.ui.cli import start_with_run
+        ui_process = start_with_run(Path.cwd())
+        if ui_process is None:
+            click.echo("run map: could not start; open it later with `bello ui`", err=True)
+    try:
+        _run_cli_body(ctx, is_watchdog_worker=is_watchdog_worker, recover=recover, auto_recover=auto_recover,
+                      watch_cli=watch_cli, PERMIT_ENV=PERMIT_ENV, task_path=task_path, plan_path=plan_path,
+                      coder_model=coder_model, runtime_model=runtime_model, completion_model=completion_model,
+                      adversary_model=adversary_model, legacy_supervisor_model=legacy_supervisor_model,
+                      coder_intelligence=coder_intelligence, runtime_intelligence=runtime_intelligence,
+                      completion_intelligence=completion_intelligence, adversary_intelligence=adversary_intelligence,
+                      legacy_supervisor_intelligence=legacy_supervisor_intelligence, fast=fast, start_over=start_over,
+                      protected_paths=protected_paths, clean=clean, goal=goal,
+                      goal_adversary_after_returns=goal_adversary_after_returns, goal_runtime=goal_runtime,
+                      runtime_enabled=runtime_enabled, async_tools=async_tools,
+                      no_need_for_context_enabled=no_need_for_context_enabled,
+                      no_need_for_context_threshold_tokens=no_need_for_context_threshold_tokens,
+                      no_need_for_context_retain_percent=no_need_for_context_retain_percent,
+                      no_need_for_context_retain_tokens=no_need_for_context_retain_tokens,
+                      log_distiller_enabled=log_distiller_enabled, distiller_model_path=distiller_model_path,
+                      completion_review=completion_review, adversary=adversary, adversary_runs=adversary_runs)
+    finally:
+        if ui_process is not None:
+            from supervisor.ui.cli import stop_with_run
+            stop_with_run(ui_process)
+
+
+def _run_cli_body(ctx: click.Context, *, is_watchdog_worker: bool, recover: bool, auto_recover: bool, watch_cli: Any,
+                  PERMIT_ENV: str, task_path: Path | None, plan_path: Path | None, coder_model: str | None,
+                  runtime_model: str | None, completion_model: str | None, adversary_model: str | None,
+                  legacy_supervisor_model: str | None, coder_intelligence: str | None, runtime_intelligence: str | None,
+                  completion_intelligence: str | None, adversary_intelligence: str | None,
+                  legacy_supervisor_intelligence: str | None, fast: bool | None, start_over: bool | None,
+                  protected_paths: tuple[Path, ...], clean: bool | None, goal: bool | None,
+                  goal_adversary_after_returns: int | None, goal_runtime: bool | None, runtime_enabled: bool | None,
+                  async_tools: bool | None, no_need_for_context_enabled: bool | None,
+                  no_need_for_context_threshold_tokens: int | None, no_need_for_context_retain_percent: float | None,
+                  no_need_for_context_retain_tokens: int | None, log_distiller_enabled: bool | None,
+                  distiller_model_path: Path | None, completion_review: bool | None, adversary: bool | None,
+                  adversary_runs: int | None) -> None:
     if auto_recover and not is_watchdog_worker and isinstance(ctx.obj, dict) and ctx.obj.get("bello_process_launch"):
         try:
             raise SystemExit(watch_cli(ctx.obj["bello_process_args"], explicit_recovery=recover))
@@ -461,6 +513,15 @@ def _format_update_check_report(status: update_check.UpdateStatus) -> str:
         lines.append("status: unknown")
         lines.append(f"warning: Could not check for Bello updates: {status.warning or 'unknown error'}")
     return "\n".join(lines)
+
+
+def _register_ui_command() -> None:
+    from supervisor.ui.cli import ui_command
+
+    cli.add_command(ui_command)
+
+
+_register_ui_command()
 
 
 @cli.command("doctor")

@@ -68,6 +68,7 @@ namespaces = false
 "supervisor.prompts" = ["*.toml"]
 "supervisor.runtime" = ["tools.json", "bin/*.exe", "bin/THIRD_PARTY_NOTICES.txt"]
 "supervisor" = ["pi_worker/*.mjs", "pi_worker/*.json", "pi_worker/src/*.mjs", "pi_worker/LICENSE*", "pi_worker/NOTICE*"]
+"supervisor.ui" = ["static/*.html", "static/*.js", "static/*.css", "schema/*.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -1,0 +1,2498 @@
+"""Build the run map from UI events, deterministically and incrementally.
+
+The builder owns the map model the page renders: agents and their state,
+lanes, rows (nodes, phase headers, time gaps, restart dividers), edges, where
+each agent is now, overview marks and savings. Every change is also appended
+to an operation log; the page applies the same operations, so it can resume
+from a cursor.
+
+Rules follow DESIGN.md: the task is the root, the coder's actions form the
+trunk (lane 1), subagents take lanes to the right (lane 2+), supervision has
+the watch lane (lane 0). Titles come only from :mod:`supervisor.ui.labels`.
+"""
+from __future__ import annotations
+
+import re
+import secrets
+from dataclasses import dataclass, field
+from typing import Any
+
+from . import labels as L
+
+WATCH, CODER = 0, 1
+MAX_SUB_LANES = 64
+GAP_SECONDS = 180.0
+GROUP_WINDOW_ROWS = 6
+GROUP_WINDOW_SECONDS = 180.0
+MAX_GROUP_MEMBERS = 300
+READY_MARKER = "BELLO_READY_FOR_REVIEW"
+TERMINAL = {"complete", "escalated", "stuck", "provider_failure", "exited"}
+DELEGATION_TOOLS = {"spawn_agent", "send_message", "wait_agent", "close_agent",
+                    "bello_spawn_agent", "bello_send_message", "bello_wait_agent", "bello_close_agent"}
+
+ROLE_TEXT = {
+    "coder": "Does the task. Splits work that can run in parallel off to subagents.",
+    "revision": "Takes over the coder's work after the first review sends it back, with its own model.",
+    "subagent": "A subagent its parent spawned for one piece of work. It has its own model and its own context.",
+    "runtime": "Watches the coder live and steps in when something goes wrong. It starts with a fresh context on every wake.",
+    "triage": "A cheap check before a runtime wake: it decides whether the full runtime is needed at all.",
+    "completion": "Sleeps until the coder declares ready, then checks the work against the task. Read only, can run tests.",
+    "adversary": "Sleeps until completion accepts, then tries to break the build in a separate copy.",
+}
+AGENT_ORDER = {"coder": 0, "revision": 1, "runtime": 50, "triage": 51, "completion": 52, "adversary": 53}
+KIND_LABEL = {
+    "task": "task", "read": "read", "search": "search", "list": "files", "web": "web", "write": "write",
+    "exec": "command", "tool": "tool", "plan": "plan", "think": "message", "spawn": "spawn", "spawned": "start",
+    "send": "message out", "recv": "message in", "nnfc": "context", "ready": "ready", "done": "done",
+    "triage": "triage", "alert": "runtime", "review": "review", "attack": "attack", "approval": "approval",
+    "deny": "denied", "error": "error", "restart": "restart", "goal": "goal", "report": "report",
+    "revision": "revision coder", "partial": "not recorded", "unknown": "event", "phase": "phase", "gap": "time gap",
+}
+LOOK_KINDS = {"read", "search", "list"}
+WORDS_ING = {
+    "Write": "Writing", "Read": "Reading", "Run": "Running", "Rerun": "Rerunning", "Search": "Searching",
+    "Spawn": "Spawning", "Fetch": "Fetching", "Update": "Updating", "Use": "Using", "Compress": "Compressing",
+    "Declare": "Declaring", "Get": "Getting", "Send": "Sending", "Start": "Starting", "List": "Listing",
+    "Open": "Opening", "Delete": "Deleting", "View": "Viewing", "Edit": "Editing", "Ask": "Asking",
+}
+
+
+def _ing(title: str) -> str:
+    first, _, rest = title.partition(" ")
+    if first in WORDS_ING:
+        return f"{WORDS_ING[first]} {rest}".strip()
+    return title
+
+
+def _minutes(seconds: float) -> str:
+    minutes = int(round(seconds / 60.0))
+    if minutes < 60:
+        return f"{max(1, minutes)} min"
+    hours, minutes = divmod(minutes, 60)
+    return f"{hours} h {minutes} min" if minutes else f"{hours} h"
+
+
+def _kb(value: int | None) -> str:
+    if value is None:
+        return "?"
+    if value < 1000:
+        return f"{value} B"
+    if value < 1_000_000:
+        return f"{value / 1000:.1f} KB"
+    return f"{value / 1_000_000:.1f} MB"
+
+
+def _ktok(value: float | None) -> str:
+    if value is None:
+        return "?"
+    return f"{value / 1000:.1f}k" if value >= 1000 else str(int(round(value)))
+
+
+# Common test-runner summaries, read from the recorded output tail only.
+_TEST_PATTERNS = [
+    (re.compile(r"(\d+) passed(?:, (\d+) failed)?"), "pytest"),
+    (re.compile(r"Tests?:\s+(?:(\d+) failed, )?(\d+) passed, (\d+) total"), "jest"),
+    (re.compile(r"# pass (\d+)\s*\n# fail (\d+)"), "tap"),
+    (re.compile(r"ℹ pass (\d+)\s*\nℹ fail (\d+)"), "node"),
+    (re.compile(r"(\d+) passing(?:.*?\n\s*(\d+) failing)?", re.S), "mocha"),
+    (re.compile(r"test result: \w+\. (\d+) passed; (\d+) failed"), "cargo"),
+    (re.compile(r"Ran (\d+) tests? in [\d.]+s\s*\n+\s*(OK|FAILED \((?:failures|errors)=(\d+)\))"), "unittest"),
+]
+
+
+def test_summary(output: str | None) -> tuple[int, int] | None:
+    """Return (passed, total) when the output tail has a known test summary."""
+
+    if not output:
+        return None
+    for pattern, kind in _TEST_PATTERNS:
+        match = pattern.search(output)
+        if not match:
+            continue
+        try:
+            if kind == "pytest":
+                passed, failed = int(match.group(1)), int(match.group(2) or 0)
+                return passed, passed + failed
+            if kind == "jest":
+                failed, passed, total = int(match.group(1) or 0), int(match.group(2)), int(match.group(3))
+                return passed, total
+            if kind in {"tap", "node", "cargo"}:
+                passed, failed = int(match.group(1)), int(match.group(2))
+                return passed, passed + failed
+            if kind == "mocha":
+                passed, failed = int(match.group(1)), int(match.group(2) or 0)
+                return passed, passed + failed
+            if kind == "unittest":
+                total = int(match.group(1))
+                failed = int(match.group(3) or 0) if match.group(2) != "OK" else 0
+                return total - failed, total
+        except (TypeError, ValueError):
+            continue
+    return None
+
+
+@dataclass
+class Review:
+    node: str
+    use_case: str
+    wake: int | None
+    started: float
+    finished: bool = False
+    decision: str | None = None
+    steps: int = 0
+
+
+@dataclass
+class ItemRef:
+    node: str
+    member: int | None = None
+
+
+@dataclass
+class AgentState:
+    id: str
+    role: str
+    name: str
+    tag: str
+    lane: int
+    order: int = 0
+    threads: list[str] = field(default_factory=list)
+    model: str | None = None
+    engine: str | None = None
+    effort: str | None = None
+    parent: str | None = None
+    task: str | None = None
+    task_label: str | None = None
+    state: str = "idle"
+    doing: str = ""
+    ctx: int | None = None
+    ctx_limit: int | None = None
+    nodes: int = 0
+    last_node: str | None = None
+    closed: bool = False
+    hidden: bool = False
+    task_version: int = 0
+    result_delivered: bool = False
+    turn_active: bool = False
+
+    def wire(self) -> dict[str, Any]:
+        return {"id": self.id, "role": self.role, "name": self.name, "tag": self.tag, "lane": self.lane,
+                "order": self.order, "model": self.model, "engine": self.engine, "effort": self.effort,
+                "state": self.state, "doing": self.doing, "ctx": self.ctx, "ctxLimit": self.ctx_limit,
+                "nodes": self.nodes, "closed": self.closed, "hidden": self.hidden, "parent": self.parent,
+                "roleText": ROLE_TEXT.get(self.role, ""), "taskVersion": self.task_version}
+
+
+class MapBuilder:
+    def __init__(self, *, task_text: str | None = None, project_name: str = "", epoch: str | None = None):
+        self.epoch = epoch or secrets.token_hex(6)
+        self.task_text = task_text
+        self.project_name = project_name
+        self.ops: list[tuple[int, list[Any]]] = []
+        self.cursor = -1
+        self._pending: list[list[Any]] = []
+        self.run: dict[str, Any] = {
+            "id": "", "project": project_name, "task": L.task_heading(task_text) if task_text else "",
+            "status": "starting", "phase": "coder", "live": True, "started": None, "ended": None, "lastTs": None,
+            "generation": 0, "restarts": 0, "goal": False, "nnfc": False, "nnfcThreshold": None, "version": None,
+            "activity": False, "alive": None, "replay": None, "notes": [], "mode": None,
+        }
+        self.agents: dict[str, AgentState] = {}
+        self.thread_agent: dict[str, str] = {}
+        self.thread_roles: dict[str, str] = {}
+        self.rows: list[str] = []
+        self.nodes: dict[str, dict[str, Any]] = {}
+        self.details: dict[str, dict[str, Any]] = {}
+        self.edges: list[dict[str, Any]] = []
+        self.edge_index: dict[str, list[dict[str, Any]]] = {}
+        self.marks: list[dict[str, Any]] = []
+        self.now: dict[str, dict[str, Any]] = {}
+        self.item_nodes: dict[tuple[str, str], ItemRef] = {}
+        self.reviews: dict[tuple[str, int | None], Review] = {}
+        self.active_reviews: dict[str, Review] = {}
+        self.last_review: dict[str, Review] = {}
+        self.lane_owner: dict[int, str | None] = {}
+        self.spawn_nodes: dict[str, tuple[str, float, int]] = {}  # parent agent -> (spawn node, ts, row)
+        self.sub_start: dict[str, str] = {}
+        self.last_message: dict[str, str] = {}
+        self.last_reasoning: dict[str, str] = {}
+        self.unrecorded: dict[str, int] = {}
+        self.unrecorded_total = 0
+        self.pending_signal: list[tuple[str, str, str, float]] = []  # (from node, color, kind, ts) waiting for a coder node
+        self.ready_node: str | None = None
+        self.config: dict[str, Any] = {}
+        self.phase: str | None = None
+        self.last_row_ts: float | None = None
+        self.counter = 0
+        self.edge_counter = 0
+        self.restart_keys: set[tuple[Any, ...]] = set()
+        self.commands_seen: dict[str, set[str]] = {}
+        self.savings = {"distiller_bytes": 0, "distiller_events": 0, "nnfc_tokens": 0, "nnfc_events": 0,
+                        "triage_noops": 0, "triage_chars": 0, "triage_measured": 0}
+        self.root: str | None = None
+        self.done_node: str | None = None
+        self.final_status_node: str | None = None
+        self.usage_seen = False
+        self.rate_limits: dict[str, Any] | None = None
+        self.health: dict[str, Any] = {}
+        self.events_seen = 0
+        self.snapshot_root: str | None = None
+        self.pending_ready_seq: int | None = None
+        self.seq_nodes: dict[int, str] = {}
+        self.distill_unattributed = 0
+        self.wake_offsets: dict[str, int] = {}
+        self.adversary_runs = 0
+        self.ready_seq: int | None = None
+        self.approvals_by_command: list[tuple[str, ItemRef]] = []
+        self._fix_phase_pending = False
+        self._ensure_agent("coder")
+
+    # ------------------------------------------------------------------ ops
+    def _op(self, op: list[Any]) -> None:
+        self._pending.append(op)
+
+    def flush(self) -> list[tuple[int, list[Any]]]:
+        """Move pending operations into the log as one batch; return it."""
+
+        if not self._pending:
+            return []
+        self.cursor += 1
+        batch = (self.cursor, self._pending)
+        self.ops.append(batch)
+        self._pending = []
+        if len(self.ops) > 20000:
+            # Old batches are dropped; clients that far behind get a snapshot.
+            self.ops = self.ops[-10000:]
+        return [batch]
+
+    def ops_since(self, cursor: int) -> list[tuple[int, list[Any]]] | None:
+        if cursor >= self.cursor:
+            return []
+        if self.ops and cursor < self.ops[0][0] - 1:
+            return None
+        return [batch for batch in self.ops if batch[0] > cursor]
+
+    # ------------------------------------------------------------------ agents
+    def _ensure_agent(self, agent_id: str, **fields: Any) -> AgentState:
+        agent = self.agents.get(agent_id)
+        if agent is None:
+            role = fields.pop("role", None) or agent_id
+            names = {"coder": ("Coder", "CODER"), "revision": ("Revision coder", "REVISION"), "runtime": ("Runtime", "RUNTIME"),
+                     "triage": ("Triage", "TRIAGE"), "completion": ("Completion", "COMPLETION"),
+                     "adversary": ("Adversary", "ADVERSARY")}
+            name, tag = names.get(agent_id, (fields.pop("name", agent_id), fields.pop("tag", agent_id.upper())))
+            lane = fields.pop("lane", CODER if role in {"coder", "revision"} else WATCH)
+            agent = AgentState(id=agent_id, role=role, name=name, tag=tag, lane=lane,
+                               order=AGENT_ORDER.get(agent_id, 10 + len(self.agents)))
+            agent.state, agent.doing = self._initial_state(role)
+            self.agents[agent_id] = agent
+        for key, value in fields.items():
+            if value is not None and hasattr(agent, key):
+                setattr(agent, key, value)
+        self._op(["agent", agent.wire()])
+        return agent
+
+    def _initial_state(self, role: str) -> tuple[str, str]:
+        return {
+            "coder": ("idle", "Starting"),
+            "revision": ("sleeping", "Waits until a review sends the work back"),
+            "runtime": ("idle", "Watching the coder"),
+            "triage": ("idle", "Waiting for a trigger"),
+            "completion": ("sleeping", "Sleeping until the coder declares ready"),
+            "adversary": ("sleeping", "Sleeping until completion accepts"),
+            "subagent": ("working", "Starting"),
+        }.get(role, ("idle", ""))
+
+    def _set_agent(self, agent_id: str, **fields: Any) -> None:
+        agent = self.agents.get(agent_id)
+        if agent is None:
+            return
+        changed = False
+        for key, value in fields.items():
+            if getattr(agent, key) != value:
+                setattr(agent, key, value)
+                changed = True
+        if changed:
+            self._op(["agent", agent.wire()])
+
+    def _agent_for_thread(self, thread: str | None, event: dict[str, Any] | None = None) -> str | None:
+        if not thread:
+            return None
+        known = self.thread_agent.get(thread)
+        if known:
+            return known
+        role = self.thread_roles.get(thread)
+        actor = (event or {}).get("actor") or {}
+        if role in {"coder"} or thread == self.config.get("coder_thread_id"):
+            return self._bind_thread(thread, "coder", actor)
+        if role == "revision_coder":
+            return self._bind_thread(thread, "revision", actor)
+        if role in {"runtime"}:
+            return self._bind_thread(thread, "runtime", actor)
+        if role == "triage":
+            return self._bind_thread(thread, "triage", actor)
+        if role in {"completion_review", "completion"}:
+            return self._bind_thread(thread, "completion", actor)
+        if role in {"adversary", "adv_report_controller", "adv_report"}:
+            return self._bind_thread(thread, "adversary", actor)
+        parent = actor.get("parent") if actor else None
+        if parent:
+            parent_agent = self._agent_for_thread(parent)
+            if parent_agent is not None:
+                return self._create_subagent(thread, parent, parent_agent, actor, event)
+        if (event or {}).get("role") == "coder":
+            return self._bind_thread(thread, "coder", actor)
+        return None
+
+    def _bind_thread(self, thread: str, agent_id: str, actor: dict[str, Any] | None = None) -> str:
+        self.thread_agent[thread] = agent_id
+        agent = self._ensure_agent(agent_id)
+        if thread not in agent.threads:
+            agent.threads.append(thread)
+        if actor and agent_id in {"coder", "revision"}:
+            model = actor.get("model")
+            if model:
+                self._set_agent(agent_id, model=model, engine=actor.get("engine") or L_engine(model),
+                                effort=actor.get("effort") or agent.effort)
+        return agent_id
+
+    def _create_subagent(self, thread: str, parent_thread: str, parent_agent: str, actor: dict[str, Any],
+                         event: dict[str, Any] | None) -> str:
+        agent_id = f"sub:{thread}"
+        parent_state = self.agents.get(parent_agent)
+        parent_lane = parent_state.lane if parent_state else CODER
+        lane = self._allocate_lane(max(parent_lane, CODER))
+        model = actor.get("model")
+        self.thread_agent[thread] = agent_id
+        self._ensure_agent(agent_id, role="subagent", name=L.subagent_name(thread), tag=L.subagent_tag(thread), lane=lane,
+                           parent=parent_agent, model=model, engine=actor.get("engine") or L_engine(model),
+                           effort=actor.get("effort"), task_label="Task from the " + ("coder" if parent_agent in {"coder", "revision"} else self.agents[parent_agent].name.lower()))
+        self.agents[agent_id].threads.append(thread)
+        self.lane_owner[lane] = agent_id
+        ts = (event or {}).get("ts") or self.run.get("lastTs") or 0.0
+        # The parent's spawn node: one per burst of spawns.
+        spawn_node = self._spawn_node(parent_agent, ts)
+        start = self._add_node(agent_id, "spawned", L.subagent_start_title(None), ts, shape="ring",
+                               status="ok", icon="spawned", details={"text": "Spawned by its parent, with its own model and an empty context.",
+                                                                     "thread": thread, "parent_thread": parent_thread})
+        self.sub_start[agent_id] = start
+        self._edge(spawn_node, start, "spawn", "subagent")
+        node = self.nodes[spawn_node]
+        count = self.details[spawn_node].setdefault("spawned", [])
+        count.append(agent_id)
+        self._update_node(spawn_node, t=L.spawn_title(len(count)).title)
+        self._set_agent(agent_id, state="working", doing="Starting")
+        return agent_id
+
+    def _spawn_node(self, parent_agent: str, ts: float) -> str:
+        existing = self.spawn_nodes.get(parent_agent)
+        parent = self.agents.get(parent_agent)
+        if existing is not None:
+            node_id, spawned_at, row = existing
+            if parent is not None and parent.last_node == node_id and ts - spawned_at < 120:
+                return node_id
+            if parent is not None and parent.last_node in self.sub_start.values() and ts - spawned_at < 120:
+                return node_id
+        lane = parent.lane if parent else CODER
+        node_id = self._add_node(parent_agent, "spawn", L.spawn_title(1), ts, lane=lane, status="ok", icon="spawn",
+                                 details={"text": "Split off work that can run in parallel to a subagent."})
+        self.spawn_nodes[parent_agent] = (node_id, ts, len(self.rows) - 1)
+        return node_id
+
+    def _folds_into_spawn(self, agent_id: str, ts: float | None) -> bool:
+        spawn = self.spawn_nodes.get(agent_id)
+        agent = self.agents.get(agent_id)
+        if spawn is None or agent is None or ts is None:
+            return False
+        node_id, spawned_at, _row = spawn
+        last = agent.last_node
+        return ts - spawned_at <= 5.0 and (last == node_id or last in self.sub_start.values())
+
+    def _allocate_lane(self, parent_lane: int) -> int:
+        for lane in range(parent_lane + 1, parent_lane + 1 + MAX_SUB_LANES):
+            if lane < 2:
+                continue
+            owner = self.lane_owner.get(lane)
+            if owner is None or self.agents.get(owner) is None or self.agents[owner].closed:
+                return lane
+        return parent_lane + 1 + MAX_SUB_LANES
+
+    # ------------------------------------------------------------------ rows
+    def _new_id(self) -> str:
+        self.counter += 1
+        return f"n{self.counter}"
+
+    def _before_row(self, ts: float | None, agent_id: str, kind: str) -> None:
+        if ts is None or kind in {"phase", "gap"}:
+            return
+        if self.last_row_ts is not None and ts - self.last_row_ts >= GAP_SECONDS and self.rows:
+            last = self.nodes[self.rows[-1]]
+            if last.get("h") not in {"gap", "ph"}:
+                self._insert_thin("gap", self._gap_text(ts - self.last_row_ts), self.last_row_ts)
+        self.last_row_ts = ts if self.last_row_ts is None else max(self.last_row_ts, ts)
+
+    def _gap_text(self, seconds: float) -> str:
+        span = _minutes(seconds)
+        if "completion" in self.active_reviews:
+            return f"{span} waiting for completion review"
+        if "adversary" in self.active_reviews:
+            return f"{span} while the adversary attacks the build"
+        if "runtime" in self.active_reviews:
+            return f"{span} waiting for the runtime check"
+        coder = self.agents.get("coder")
+        if coder and coder.last_node:
+            node = self.nodes.get(coder.last_node, {})
+            if node.get("st") == "run" and node.get("k") == "exec":
+                return f"{span} while {node.get('t', 'a command').removeprefix('Run ').removeprefix('Rerun ')} ran"
+        return f"{span} with no new steps"
+
+    def _insert_thin(self, kind: str, text: str, ts: float | None) -> str:
+        node_id = self._new_id()
+        wire = {"id": node_id, "h": "ph" if kind == "phase" else "gap", "t": text, "t0": ts, "a": "", "l": 0, "k": kind}
+        self.nodes[node_id] = wire
+        self.details[node_id] = {"text": text}
+        self.rows.append(node_id)
+        self._op(["row", wire])
+        return node_id
+
+    def _set_phase(self, phase: str, ts: float | None) -> None:
+        if self.phase == phase:
+            return
+        self.phase = phase
+        self._insert_thin("phase", phase, ts)
+
+    def _add_node(self, agent_id: str, kind: str, label: L.Label, ts: float | None, *, lane: int | None = None,
+                  shape: str | None = None, status: str = "ok", icon: str | None = None, pills: list[Any] | None = None,
+                  details: dict[str, Any] | None = None, t1: float | None = None, muted: bool = False,
+                  denied: bool = False, color: str | None = None, partial: bool = False, wait_after: bool = False) -> str:
+        agent = self.agents.get(agent_id) if agent_id not in {"task", "bello", "system"} else None
+        if lane is None:
+            lane = agent.lane if agent is not None else CODER
+        if self.phase is None and kind not in {"task"} and self.root is not None:
+            self._set_phase("Coding", ts)
+        if getattr(self, "_fix_phase_pending", False) and agent_id in {"coder", "revision"} and lane != WATCH:
+            self._fix_phase_pending = False
+            self._set_phase("Fixes", ts)
+        self._before_row(ts, agent_id, kind)
+        node_id = self._new_id()
+        if shape is None:
+            shape = "diamond" if lane == WATCH else "dot"
+        wire: dict[str, Any] = {"id": node_id, "a": agent_id, "l": lane, "k": kind, "i": icon or kind, "s": shape,
+                                "t": label.title, "ts": label.source, "t0": ts, "t1": t1, "st": status, "p": pills or []}
+        if muted:
+            wire["muted"] = 1
+        if denied:
+            wire["dn"] = 1
+        if color:
+            wire["c"] = color
+        if partial:
+            wire["pr"] = 1
+        if wait_after:
+            wire["w"] = 1
+        if agent is not None and agent.ctx is not None:
+            wire["cx"] = agent.ctx
+        self.nodes[node_id] = wire
+        info = dict(details or {})
+        info.setdefault("agent_model", agent.model if agent else None)
+        info.setdefault("agent_effort", agent.effort if agent else None)
+        info.setdefault("ctx", agent.ctx if agent else None)
+        self.details[node_id] = info
+        self.rows.append(node_id)
+        self._op(["row", wire])
+        if agent is not None:
+            agent.nodes += 1
+            agent.last_node = node_id
+            unrecorded = self.unrecorded.pop(agent_id, 0)
+            if unrecorded:
+                info["unrecorded_before"] = unrecorded
+        return node_id
+
+    def _update_node(self, node_id: str, **patch: Any) -> None:
+        node = self.nodes.get(node_id)
+        if node is None:
+            return
+        changed = {key: value for key, value in patch.items() if node.get(key) != value}
+        if not changed:
+            return
+        node.update(changed)
+        self._op(["upd", node_id, changed])
+
+    def _edge(self, source: str | None, target: str | None, kind: str, color: str) -> None:
+        if not source or not target or source == target:
+            return
+        for existing in self.edge_index.get(source, []):
+            if existing["to"] == target and existing["k"] == kind:
+                return
+        self.edge_counter += 1
+        edge = {"id": f"e{self.edge_counter}", "f": source, "to": target, "k": kind, "c": color}
+        self.edges.append(edge)
+        self.edge_index.setdefault(source, []).append(edge)
+        self.edge_index.setdefault(target, []).append(edge)
+        self._op(["edge", edge])
+
+    def _mark(self, node_id: str, kind: str, label: str) -> None:
+        mark = {"id": node_id, "type": kind, "label": label}
+        self.marks.append(mark)
+        self._op(["mark", mark])
+
+    # ------------------------------------------------------------------ apply
+    def apply(self, events: list[dict[str, Any]]) -> None:
+        for event in events:
+            self.events_seen += 1
+            ts = event.get("ts")
+            if isinstance(ts, (int, float)):
+                if self.run["started"] is None:
+                    self.run["started"] = ts
+                    self._op(["run", {"started": ts}])
+                if self.run.get("lastTs") is None or ts > self.run["lastTs"]:
+                    self.run["lastTs"] = ts
+            if self.root is None and event["kind"] not in {"run.config", "run.journal", "run.health", "run.metrics",
+                                                           "run.meta", "run.final_report", "run.handoff", "run.phase"}:
+                self._ensure_root(ts)
+            handler = getattr(self, "_on_" + event["kind"].replace(".", "_"), None)
+            if handler is None and event["kind"].startswith("controller."):
+                handler = self._on_controller
+            if handler is None and event["kind"].startswith("log."):
+                handler = self._on_log
+            if handler is not None:
+                handler(event)
+        self._refresh_now()
+        self._op(["run", {"lastTs": self.run.get("lastTs")}])
+
+    def _ensure_root(self, ts: float | None) -> None:
+        if self.root is not None:
+            return
+        label = L.task_title(self.task_text, fallback=self.config.get("task_path") or None)
+        self.root = self._add_node("task", "task", label, ts, lane=CODER, shape="bigring", status="ok", icon="task",
+                                   details={"text": "The run starts from the task. Every action below grows from this node.",
+                                            "task": (self.task_text or "")[:4000]})
+        self._set_phase("Coding", ts)
+
+    # --- run documents
+    def _on_run_meta(self, event: dict[str, Any]) -> None:
+        data = event["data"]
+        self.run.update({"id": data.get("run_id") or self.run["id"], "version": data.get("bello_version"),
+                         "activity": True, "mode": data.get("mode")})
+        if "pid" in data:
+            self.run["pid"] = data.get("pid")
+        self.run["notes"] = [note for note in self.run["notes"] if not note.startswith("Recorded by an older")]
+        self._op(["run", {key: self.run[key] for key in ("id", "version", "activity", "mode", "notes")}])
+        if data.get("mode") in {"resume", "restored"} and self.root is not None:
+            label = L.Label("Resumed" if data.get("mode") == "resume" else "Restored after a crash", "template:resume")
+            node = self._add_node("system", "restart", label, event["ts"], lane=CODER, status="info", icon="restart",
+                                  details={"text": "A new Bello controller continued this run."})
+            self._update_node(node, h="div")
+
+    def _on_run_config(self, event: dict[str, Any]) -> None:
+        data = event["data"]
+        self.config = {**self.config, **{k: v for k, v in data.items() if v is not None}}
+        roles = data.get("roles") or {}
+        coder = roles.get("coder") or {}
+        agent = self.agents["coder"]
+        self._set_agent("coder", model=agent.model or coder.get("model"), engine=agent.engine or L_engine(coder.get("model")),
+                        effort=agent.effort or coder.get("effort"))
+        nnfc = data.get("nnfc") or {}
+        threshold = nnfc.get("threshold") if nnfc.get("enabled") else None
+        if threshold:
+            for agent_id in ("coder", "revision"):
+                if agent_id in self.agents:
+                    self._set_agent(agent_id, ctx_limit=threshold)
+        if data.get("runtime_enabled") is not False:
+            self._ensure_agent("runtime", model=(roles.get("runtime") or {}).get("model"),
+                               engine=L_engine((roles.get("runtime") or {}).get("model")),
+                               effort=(roles.get("runtime") or {}).get("effort"))
+            if data.get("cheap_runtime"):
+                self._ensure_agent("triage")
+        if data.get("completion_review_enabled") is not False:
+            completion = roles.get("completion") or {}
+            self._ensure_agent("completion", model=completion.get("model"), engine=L_engine(completion.get("model")),
+                               effort=completion.get("effort"))
+        if data.get("adversary") or (data.get("max_adversary_runs") or 0) > 0:
+            adversary = roles.get("adversary") or {}
+            self._ensure_agent("adversary", model=adversary.get("model"), engine=L_engine(adversary.get("model")),
+                               effort=adversary.get("effort"))
+        status = data.get("status") or self.run["status"]
+        update = {"status": status, "generation": data.get("generation") or 0, "restarts": data.get("restart_count") or 0,
+                  "goal": bool(data.get("goal")), "nnfc": bool(nnfc.get("enabled")), "nnfcThreshold": threshold,
+                  "live": status not in TERMINAL}
+        if self.project_name and not self.run.get("project"):
+            update["project"] = self.project_name
+        if status in TERMINAL and self.run.get("ended") is None:
+            update["ended"] = self.run.get("lastTs")
+        self.run.update(update)
+        self._op(["run", update])
+        if status in TERMINAL:
+            self._finish_run(status, event.get("ts"))
+
+    def _finish_run(self, status: str, ts: float | None) -> None:
+        if self.done_node is None and self.final_status_node is None and self.root is not None:
+            words = L.status_words(status)
+            kind = "done" if status == "complete" else "error"
+            label = L.Label(f"Run finished: {words}", "template:run-finished")
+            self.final_status_node = self._add_node("bello", kind, label, ts, lane=CODER, shape="big" if kind == "done" else "dot",
+                                                    status="ok" if kind == "done" else "fail", icon="done" if kind == "done" else "error",
+                                                    color="completion" if kind == "done" else "fail",
+                                                    details={"text": f"Bello finished the run with status {words}."})
+        coder = self.agents.get("coder")
+        if coder:
+            self._set_agent("coder", state="closed" if status != "complete" else "done",
+                            doing=f"Finished: {L.status_words(status)}")
+        for agent_id in ("runtime", "triage", "completion", "adversary", "revision"):
+            if agent_id in self.agents and self.agents[agent_id].state not in {"done"}:
+                agent = self.agents[agent_id]
+                doing = agent.doing if agent_id in {"completion", "adversary"} and agent.state == "done" else agent.doing
+                self._set_agent(agent_id, state="closed" if agent.state != "done" else "done", doing=doing)
+
+    def _on_run_phase(self, event: dict[str, Any]) -> None:
+        data = event["data"]
+        phase = data.get("phase")
+        if phase:
+            self.run["phase"] = phase
+            self._op(["run", {"phase": phase}])
+
+    def _on_run_health(self, event: dict[str, Any]) -> None:
+        self.health = event["data"]
+
+    def _on_run_snapshot(self, event: dict[str, Any]) -> None:
+        self.snapshot_root = event["data"].get("snapshot_root")
+
+    def _on_run_patch_applied(self, event: dict[str, Any]) -> None:
+        data = event["data"]
+        if self.done_node is not None:
+            return
+        paths = data.get("paths") or []
+        label = L.done_title(data.get("applied"), data.get("paths_total"))
+        self.done_node = self._add_node("bello", "done", label, event["ts"], lane=CODER, shape="big", status="ok", icon="done",
+                                        color="completion", details={
+                                            "text": f"Bello applied the accepted patch to the project: {L.plural(data.get('paths_total') or len(paths), 'path')}.",
+                                            "files": paths, "files_total": data.get("paths_total"),
+                                            "patch_bytes": data.get("patch_bytes")})
+        completion = self.last_review.get("completion")
+        if completion and completion.decision in {"accept", None}:
+            self._edge(completion.node, self.done_node, "signal", "completion")
+        elif self.last_review.get("adversary"):
+            self._edge(self.last_review["adversary"].node, self.done_node, "signal", "completion")
+
+    # --- threads and turns
+    def _on_thread_started(self, event: dict[str, Any]) -> None:
+        data = event["data"]
+        thread = (event.get("actor") or {}).get("thread")
+        if not thread:
+            return
+        if data.get("bello_role") and thread not in self.thread_roles:
+            role = data["bello_role"]
+            # The runtime journal labels every coder descendant "coder"; only roots are the coder.
+            if role == "coder" and data.get("parent"):
+                pass
+            elif role == "coder":
+                self.thread_roles[thread] = "coder"
+        actor = dict(event.get("actor") or {})
+        if data.get("parent"):
+            actor["parent"] = data["parent"]
+        agent_id = self._agent_for_thread(thread, {**event, "actor": actor})
+        if agent_id and agent_id.startswith("sub:"):
+            nnfc = data.get("nnfc_threshold") if data.get("nnfc") else None
+            if nnfc:
+                self._set_agent(agent_id, ctx_limit=nnfc)
+        elif agent_id in {"coder", "revision"} and data.get("nnfc") and data.get("nnfc_threshold"):
+            self._set_agent(agent_id, ctx_limit=data["nnfc_threshold"])
+
+    def _on_thread_bound(self, event: dict[str, Any]) -> None:
+        data = event["data"]
+        thread = (event.get("actor") or {}).get("thread")
+        role = data.get("bound_role")
+        if not thread or not role:
+            return
+        self.thread_roles[thread] = role
+        mapping = {"coder": "coder", "revision_coder": "revision", "runtime": "runtime", "triage": "triage",
+                   "completion_review": "completion", "adv_report_controller": "adversary", "adversary": "adversary"}
+        agent_id = mapping.get(role)
+        if agent_id is None:
+            return
+        self.thread_agent[thread] = agent_id
+        agent = self._ensure_agent(agent_id)
+        if thread not in agent.threads:
+            agent.threads.append(thread)
+        actor = event.get("actor") or {}
+        if agent_id in {"coder", "revision"}:
+            model = data.get("model") or actor.get("model")
+            self._set_agent(agent_id, model=model or agent.model, engine=L_engine(model) or agent.engine,
+                            effort=data.get("effort") or actor.get("effort") or agent.effort, hidden=False)
+        if agent_id == "revision":
+            self._add_node("revision", "revision", L.Label(f"Switch to the revision coder ({data.get('model') or agent.model or 'its own model'})",
+                                                           "template:revision"), event["ts"], status="ok", icon="revision",
+                           details={"text": "After the first review sent the work back, Bello moved the revisions to the configured revision coder."})
+            self._set_agent("revision", state="working", doing="Taking over the revisions")
+            self._set_agent("coder", state="closed", doing="Handed over to the revision coder")
+
+    def _on_thread_closed(self, event: dict[str, Any]) -> None:
+        thread = (event.get("actor") or {}).get("thread")
+        agent_id = self.thread_agent.get(thread or "")
+        if agent_id and agent_id.startswith("sub:"):
+            agent = self.agents[agent_id]
+            doing = "Closed after delivering the result" if agent.result_delivered else "Closed"
+            self._set_agent(agent_id, closed=True, state="closed", doing=doing)
+
+    def _on_thread_status(self, event: dict[str, Any]) -> None:
+        return
+
+    def _on_turn_started(self, event: dict[str, Any]) -> None:
+        agent_id = self._agent_for_thread((event.get("actor") or {}).get("thread"), event)
+        if agent_id in {"coder", "revision"} or (agent_id or "").startswith("sub:"):
+            agent = self.agents[agent_id]
+            agent.turn_active = True
+            if agent.state not in {"working", "waiting"}:
+                self._set_agent(agent_id, state="working", doing=agent.doing if agent.doing not in {"Starting", ""} else "Working")
+
+    def _on_turn_finished(self, event: dict[str, Any]) -> None:
+        data = event["data"]
+        thread = (event.get("actor") or {}).get("thread")
+        agent_id = self._agent_for_thread(thread, event)
+        if agent_id is None:
+            return
+        agent = self.agents[agent_id]
+        agent.turn_active = False
+        if data.get("status") == "failed" and agent_id in {"coder", "revision"} or (data.get("status") == "failed" and agent_id.startswith("sub:")):
+            self._add_node(agent_id, "error", L.Label("Turn failed" + (f": {data.get('error')}" if data.get("error") else ""), "template:turn-failed"),
+                           event["ts"], status="fail", icon="error", color="fail", details={"text": data.get("error") or "The provider returned a failed turn."})
+            self._mark(agent.last_node or "", "error", "Turn failed")
+        if agent_id in {"coder", "revision"} and agent.state == "working":
+            waiting = self._coder_waiting_reason()
+            self._set_agent(agent_id, state="waiting" if waiting else "idle", doing=waiting or "Between turns")
+
+    def _coder_waiting_reason(self) -> str | None:
+        if "completion" in self.active_reviews:
+            return "Waiting for completion review"
+        if "adversary" in self.active_reviews:
+            return "Waiting: the adversary is attacking the build"
+        if "runtime" in self.active_reviews:
+            return "Waiting for the runtime check"
+        return None
+
+    # --- items
+    def _on_item_unrecorded(self, event: dict[str, Any]) -> None:
+        agent_id = self._agent_for_thread((event.get("actor") or {}).get("thread"), event)
+        if agent_id is None or not (agent_id in {"coder", "revision"} or agent_id.startswith("sub:")):
+            return
+        self.unrecorded[agent_id] = self.unrecorded.get(agent_id, 0) + 1
+        self.unrecorded_total += 1
+        if not self.run["activity"] and not any(note.startswith("Recorded by an older") for note in self.run["notes"]):
+            self.run["notes"].append("Recorded by an older Bello version: agent messages, reasoning and most tool details "
+                                     "were not recorded, so the map shows what the run's files allow. Steps that left no "
+                                     "content are counted on the next node.")
+            self._op(["run", {"notes": self.run["notes"]}])
+
+    def _on_item_started(self, event: dict[str, Any]) -> None:
+        self._item(event, finished=False)
+
+    def _on_item_finished(self, event: dict[str, Any]) -> None:
+        self._item(event, finished=True)
+
+    def _item(self, event: dict[str, Any], *, finished: bool) -> None:
+        data = event["data"]
+        actor = event.get("actor") or {}
+        thread = actor.get("thread")
+        agent_id = self._agent_for_thread(thread, event)
+        if agent_id is None:
+            return
+        item_type = data.get("type")
+        item_id = data.get("item") or (event.get("refs") or {}).get("item")
+        if event.get("refs", {}).get("upgrade") and agent_id in self.unrecorded and self.unrecorded[agent_id] > 0:
+            self.unrecorded[agent_id] -= 1
+            self.unrecorded_total -= 1
+        if agent_id in {"runtime", "triage", "completion", "adversary"}:
+            self._reviewer_step(agent_id, data, event, finished)
+            return
+        if item_type == "reasoning":
+            if data.get("text"):
+                self.last_reasoning[agent_id] = data["text"]
+            return
+        if item_type in {"userMessage", "hookPrompt"}:
+            return
+        if item_type == "dynamicToolCall" and str(data.get("tool") or "") in DELEGATION_TOOLS:
+            return
+        if item_type == "dynamicToolCall" and not data.get("tool") and self._folds_into_spawn(agent_id, event.get("ts")):
+            # Older runs: the unnamed tool call right after a child started is the spawn call itself.
+            return
+        if item_type == "agentMessage" and not finished:
+            return
+        key = (thread or "", item_id or "")
+        ref = self.item_nodes.get(key) if item_id else None
+        if ref is not None:
+            self._finish_item(ref, agent_id, data, event, finished)
+            return
+        if item_type == "agentMessage":
+            self._message_node(agent_id, data, event, key)
+            return
+        if item_type == "contextCompaction":
+            self._native_compaction(agent_id, data, event, key, finished)
+            return
+        kind, label, icon = self._item_kind_and_title(agent_id, data)
+        if kind is None:
+            return
+        status = "run" if not finished else self._item_status(data)
+        pills = self._item_pills(data, finished)
+        details = self._item_details(agent_id, data, event)
+        ts = event["ts"]
+        t1 = ts if finished else None
+        group = self._try_group(agent_id, kind, label, ts, data, finished)
+        if group is not None:
+            node_id, member = group
+            if item_id:
+                self.item_nodes[key] = ItemRef(node_id, member if member >= 0 else None)
+            return
+        node_id = self._add_node(agent_id, kind, label, ts, status=status, icon=icon, pills=pills, details=details, t1=t1,
+                                 muted=(data.get("src") in {"events"}))
+        if item_id:
+            self.item_nodes[key] = ItemRef(node_id)
+        if isinstance(event.get("seq"), int):
+            self.seq_nodes[event["seq"]] = node_id
+        if status == "fail":
+            self._mark(node_id, "failure", label.title)
+        self._agent_doing_from(agent_id, node_id)
+        self._deliver_pending_signals(agent_id, node_id)
+
+    def _item_kind_and_title(self, agent_id: str, data: dict[str, Any]) -> tuple[str | None, L.Label, str]:
+        item_type = data.get("type")
+        if item_type == "commandExecution":
+            command = data.get("command")
+            if not command and data.get("redacted"):
+                return "exec", L.Label("Run a command (private input, not shown)", "template:redacted"), "exec"
+            shape = L.command_shape(command) if command else None
+            seen = self.commands_seen.setdefault(agent_id, set())
+            short = shape.short if shape else ""
+            rerun = bool(shape and shape.kind == "run" and short in seen)
+            if shape and shape.kind == "run" and short:
+                seen.add(short)
+            label = L.command_title(command, rerun=rerun)
+            kind = {"read": "read", "search": "search", "list": "list", "fetch": "web", "write": "write"}.get(shape.kind if shape else "run", "exec")
+            icon = {"read": "read", "search": "search", "list": "list", "web": "web", "write": "write"}.get(kind, "exec")
+            return kind, label, icon
+        if item_type == "fileChange":
+            changes = data.get("changes") or []
+            paths = [change.get("path") for change in changes if change.get("path")] or data.get("paths") or []
+            kinds = [change.get("kind") for change in changes if change.get("kind")]
+            total = data.get("changes_total") or len(paths) or None
+            if not paths and data.get("workspace_changed_total") is not None:
+                return "write", L.Label("Edit files", "template:write-unknown"), "write"
+            return "write", L.write_title(paths, kinds=kinds, total=total, project_root=self.config.get("project_root")), "write"
+        if item_type == "fileRead":
+            tool = data.get("tool")
+            paths = data.get("paths") or []
+            if tool == "search":
+                query = data.get("query")
+                return "search", L.Label(f"Search for {L._clip(query, 48)}" if query else "Search the code", "template:search"), "search"
+            if tool == "list_directory":
+                return "list", L.Label("List " + (L.short_path(paths[0], self.config.get("project_root")) if paths else "files"), "template:list"), "list"
+            if tool == "view_image":
+                return "read", L.Label("View " + (L.short_path(paths[0]) if paths else "an image"), "template:view-image"), "read"
+            return "read", L.read_title(paths, self.config.get("project_root")), "read"
+        if item_type == "mcpToolCall":
+            return "tool", L.tool_title(data.get("tool"), data.get("server")), "tool"
+        if item_type == "dynamicToolCall":
+            if not data.get("tool"):
+                return "tool", L.Label("Use a tool (name not recorded)", "template:tool-unknown"), "tool"
+            return "tool", L.tool_title(data.get("tool")), "tool"
+        if item_type == "webSearch":
+            return "web", L.web_title(data.get("query"), data.get("url")), "web"
+        if item_type == "imageView":
+            paths = data.get("paths") or []
+            return "read", L.Label("View " + (L.short_path(paths[0]) if paths else "an image"), "template:view-image"), "read"
+        if item_type == "collabAgentToolCall":
+            return None, L.Label("", ""), ""
+        if item_type == "plan":
+            return "plan", L.plan_title(None), "plan"
+        if item_type in {"enteredReviewMode", "exitedReviewMode"}:
+            return "think", L.Label("Review mode", "template:review-mode"), "think"
+        return "unknown", L.Label(f"{item_type or 'Step'}", "template:unknown-item"), "unknown"
+
+    def _item_status(self, data: dict[str, Any]) -> str:
+        status = data.get("status")
+        exit_code = data.get("exit")
+        trace = data.get("trace") or {}
+        if data.get("timed_out"):
+            return "fail"
+        if status in {"declined"}:
+            return "deny"
+        if status in {"interrupted", "cancelled"}:
+            return "info"
+        if isinstance(exit_code, int) and exit_code != 0:
+            return "fail"
+        if status == "failed":
+            return "fail"
+        if trace.get("trusted_validation_outcome") == "failed":
+            return "fail"
+        return "ok"
+
+    def _item_pills(self, data: dict[str, Any], finished: bool) -> list[list[Any]]:
+        pills: list[list[Any]] = []
+        if not finished:
+            pills.append(["running", "run", 1])
+            return pills
+        exit_code = data.get("exit")
+        summary = test_summary(data.get("output_tail"))
+        trace = data.get("trace") or {}
+        if data.get("timed_out"):
+            pills.append(["timed out", "fail"])
+        elif data.get("status") == "declined":
+            pills.append(["declined", "fail"])
+        elif data.get("status") in {"interrupted", "cancelled"}:
+            pills.append([data["status"], "muted"])
+        elif isinstance(exit_code, int) and exit_code != 0:
+            text = f"exit {exit_code}"
+            if summary:
+                text += f" · {summary[0]} of {summary[1]} pass"
+            pills.append([text, "fail", 0, 1])
+        elif summary:
+            pills.append([f"{summary[0]} of {summary[1]} pass", "ok" if summary[0] == summary[1] else "fail"])
+        elif trace.get("trusted_validation_outcome") == "passed" and trace.get("validation_type") in {"behavioral", "behavior_demo"}:
+            pills.append(["checks pass", "ok"])
+        if trace.get("should_wake_runtime_supervisor"):
+            pills.append(["woke the runtime", "runtime"])
+        return pills
+
+    def _item_details(self, agent_id: str, data: dict[str, Any], event: dict[str, Any]) -> dict[str, Any]:
+        details = {key: data.get(key) for key in ("type", "command", "cwd", "exit", "duration_ms", "timed_out", "status",
+                                                    "output_tail", "output_chars", "tool", "server", "query", "url", "error",
+                                                    "redacted", "src", "trace", "workspace_changed", "workspace_changed_total",
+                                                    "actions") if data.get(key) is not None}
+        changes = data.get("changes") or []
+        paths = [change.get("path") for change in changes if change.get("path")] or data.get("paths") or []
+        if paths:
+            details["files"] = paths
+            details["files_total"] = data.get("changes_total") or len(paths)
+        details["item"] = data.get("item")
+        details["seq"] = event.get("seq")
+        said = self.last_message.get(agent_id)
+        if said:
+            details["said_before"] = said
+        reasoning = self.last_reasoning.pop(agent_id, None)
+        if reasoning:
+            details["reasoning"] = reasoning
+        details["async_tools"] = None
+        return details
+
+    def _finish_item(self, ref: ItemRef, agent_id: str, data: dict[str, Any], event: dict[str, Any], finished: bool) -> None:
+        node = self.nodes.get(ref.node)
+        if node is None:
+            return
+        info = self.details.setdefault(ref.node, {})
+        if ref.member is not None:
+            members = (node.get("g") or {}).get("m") or []
+            if ref.member < len(members):
+                member = dict(members[ref.member])
+                if finished:
+                    member["st"] = self._item_status(data)
+                    member["t1"] = event["ts"]
+                    member["p"] = self._item_pills(data, True)
+                members = list(members)
+                members[ref.member] = member
+                group = dict(node["g"])
+                group["m"] = members
+                running = any(m.get("st") == "run" for m in members)
+                self._update_node(ref.node, g=group, st="run" if running else "ok", t1=None if running else event["ts"])
+                info.setdefault("member_details", {})[ref.member] = self._item_details(agent_id, data, event)
+            return
+        if finished:
+            merged = {**info, **{k: v for k, v in self._item_details(agent_id, data, event).items() if v is not None}}
+            if info.get("said_before") and "said_before" not in self._item_details(agent_id, data, event):
+                merged["said_before"] = info["said_before"]
+            self.details[ref.node] = merged
+            status = self._item_status(data)
+            pills = [pill for pill in node.get("p", []) if pill[1] in {"distill", "muted"} and pill[0] != "running"
+                     and not pill[0].startswith("waiting")]
+            pills = self._item_pills(data, True) + [p for p in pills if p not in self._item_pills(data, True)]
+            approval = info.get("approval_pill")
+            if approval:
+                pills.append(approval)
+            distill = info.get("distill_pill")
+            if distill and distill not in pills:
+                pills.append(distill)
+            if data.get("type") == "commandExecution" and data.get("command") and node.get("ts") == "template:command-unknown":
+                label = L.command_title(data["command"])
+                self._update_node(ref.node, t=label.title, ts=label.source)
+            self._update_node(ref.node, st=status, t1=event["ts"], p=pills)
+            if status == "fail":
+                self._mark(ref.node, "failure", node.get("t", ""))
+            self._agent_doing_from(agent_id, ref.node)
+
+    def _message_node(self, agent_id: str, data: dict[str, Any], event: dict[str, Any], key: tuple[str, str]) -> None:
+        text = str(data.get("text") or "")
+        if not text.strip() and not data.get("redacted"):
+            return
+        if READY_MARKER in text:
+            self._ready_node(agent_id, event, text=text, item_key=key)
+            return
+        label = L.message_title(text) if text else L.Label("Message (private input, not shown)", "template:redacted")
+        if label.source == "template:message-structured":
+            label = L.Label("Structured result", "template:message-structured")
+        node_id = self._add_node(agent_id, "think", label, event["ts"], shape="ring", status="ok", icon="think",
+                                 details={"message": text, "message_chars": data.get("text_chars"), "src": data.get("src"),
+                                          "item": data.get("item"), "seq": event.get("seq"),
+                                          "reasoning": self.last_reasoning.pop(agent_id, None)})
+        if key[1]:
+            self.item_nodes[key] = ItemRef(node_id)
+        if isinstance(event.get("seq"), int):
+            self.seq_nodes[event["seq"]] = node_id
+        self.last_message[agent_id] = text[:600]
+        self._agent_doing_from(agent_id, node_id)
+        self._deliver_pending_signals(agent_id, node_id)
+        if self.pending_ready_seq is not None and event.get("seq") == self.pending_ready_seq:
+            self.pending_ready_seq = None
+
+    def _ready_node(self, agent_id: str, event: dict[str, Any], *, text: str | None = None,
+                    item_key: tuple[str, str] | None = None) -> str:
+        again = self.ready_node is not None
+        node_id = self._add_node(agent_id, "ready", L.ready_title(again=again), event["ts"], status="ok", icon="ready",
+                                 wait_after=True, details={
+                                     "text": "The coder says the task is done. Completion review wakes up, and the coder waits.",
+                                     "message": (text or "").replace(READY_MARKER, "").strip()[:600] or None,
+                                     "seq": event.get("seq")})
+        if item_key and item_key[1]:
+            self.item_nodes[item_key] = ItemRef(node_id)
+        self.ready_node = node_id
+        self.ready_seq = event.get("seq")
+        self._mark(node_id, "ready", "Declare ready")
+        self._set_agent(agent_id, doing="Declaring readiness", state="waiting")
+        return node_id
+
+    def _native_compaction(self, agent_id: str, data: dict[str, Any], event: dict[str, Any], key: tuple[str, str],
+                           finished: bool) -> None:
+        before = data.get("ctx_before") or self.agents[agent_id].ctx
+        node_id = self._add_node(agent_id, "nnfc", L.compaction_title(before, None), event["ts"], status="run" if not finished else "ok",
+                                 icon="nnfc", pills=[["compressing", "nnfc", 1]] if not finished else [],
+                                 details={"engine": "codex", "before": before,
+                                          "text": "No Need For Context rebuilt the context from what still matters for the task."})
+        self.item_nodes[key] = ItemRef(node_id)
+        self.details[node_id]["awaiting_after"] = True
+        self._mark(node_id, "compaction", "NNFC")
+
+    def _try_group(self, agent_id: str, kind: str, label: L.Label, ts: float | None, data: dict[str, Any],
+                   finished: bool) -> tuple[str, int] | None:
+        if kind not in LOOK_KINDS:
+            return None
+        agent = self.agents.get(agent_id)
+        if agent is None or agent.last_node is None:
+            return None
+        last = self.nodes.get(agent.last_node)
+        if last is None or last.get("k") not in LOOK_KINDS | {"look"}:
+            return None
+        if last["id"] not in self.rows[-GROUP_WINDOW_ROWS:]:
+            return None
+        last_ts = last.get("t1") or last.get("t0")
+        if ts is not None and last_ts is not None and ts - last_ts > GROUP_WINDOW_SECONDS:
+            return None
+        member = {"t": label.title, "k": kind, "t0": ts, "t1": ts if finished else None,
+                  "st": self._item_status(data) if finished else "run", "p": [],
+                  "files": [p for p in ((data.get("paths") or []) + [c.get("path") for c in data.get("changes") or [] if c.get("path")])][:10]}
+        if label.source == "template:read-command" or kind == "read":
+            files = L.command_shape(data.get("command")).targets if data.get("command") else tuple(data.get("paths") or [])
+            member["files"] = [str(f) for f in files][:10]
+        if kind == "search":
+            member["files"] = []
+        group = last.get("g")
+        if group is None:
+            first = {"t": last["t"], "k": last["k"], "t0": last.get("t0"), "t1": last.get("t1"), "st": last.get("st"), "p": [],
+                     "files": self.details.get(last["id"], {}).get("group_files") or self._files_of(last["id"])}
+            group = {"n": 1, "m": [first]}
+            self.details[last["id"]]["member_details"] = {0: {k: v for k, v in self.details[last["id"]].items() if k != "member_details"}}
+        if group["n"] >= MAX_GROUP_MEMBERS:
+            # Very long groups keep counting but stop listing members.
+            group = dict(group)
+            group["n"] += 1
+            self._update_node(last["id"], g=group, t=self._group_title(group).title)
+            return last["id"], -1
+        members = list(group["m"]) + [member]
+        group = {"n": group["n"] + 1, "m": members}
+        title = self._group_title(group)
+        running = any(m.get("st") == "run" for m in members)
+        self._update_node(last["id"], g=group, t=title.title, ts=title.source, k="look", i="read",
+                          st="run" if running else "ok", t1=None if running else ts)
+        self.details[last["id"]].setdefault("member_details", {})[len(members) - 1] = self._item_details(agent_id, data, {"seq": None})
+        return last["id"], len(members) - 1
+
+    def _files_of(self, node_id: str) -> list[str]:
+        info = self.details.get(node_id, {})
+        files = info.get("files") or []
+        if not files and info.get("command"):
+            files = list(L.command_shape(info["command"]).targets)
+        return [str(f) for f in files][:10]
+
+    def _group_title(self, group: dict[str, Any]) -> L.Label:
+        members = group.get("m") or []
+        reads: list[str] = []
+        unnamed_reads = searches = lists = 0
+        for member in members:
+            kind = member.get("k")
+            if kind == "read":
+                names = [_display_file(name) for name in (member.get("files") or [])]
+                if names:
+                    reads.extend(name for name in names if name not in reads)
+                else:
+                    unnamed_reads += 1
+            elif kind == "search":
+                searches += 1
+            elif kind == "list":
+                lists += 1
+        parts: list[str] = []
+        read_count = len(reads) + unnamed_reads
+        if read_count == 1 and reads:
+            parts.append(f"read {reads[0]}")
+        elif read_count == 2 and len(reads) == 2:
+            parts.append(f"read {reads[0]} and {reads[1]}")
+        elif read_count:
+            parts.append(f"read {L.plural(read_count, 'file')}")
+        if searches:
+            parts.append("search once" if searches == 1 else f"search {searches} times")
+        if lists:
+            parts.append("list files" if lists == 1 else f"list files {lists} times")
+        if not parts:
+            parts.append(L.plural(len(members), "step"))
+        title = parts[0] if len(parts) == 1 else ", ".join(parts[:-1]) + " and " + parts[-1]
+        extra = max(0, group.get("n", len(members)) - len(members))
+        if extra:
+            title += f" (+{extra} more)"
+        return L.Label(title[0].upper() + title[1:], "template:group")
+
+    def _agent_doing_from(self, agent_id: str, node_id: str) -> None:
+        node = self.nodes.get(node_id)
+        agent = self.agents.get(agent_id)
+        if node is None or agent is None:
+            return
+        title = node.get("t", "")
+        if node.get("st") == "run":
+            if node.get("k") == "exec":
+                doing = f"Waiting for {title.removeprefix('Run ').removeprefix('Rerun ')}"
+                self._set_agent(agent_id, state="waiting", doing=doing)
+                return
+            self._set_agent(agent_id, state="working", doing=_ing(title))
+            return
+        if node.get("k") == "think":
+            self._set_agent(agent_id, state="working", doing=title)
+            return
+        if node.get("k") == "ready":
+            return
+        self._set_agent(agent_id, state="working", doing=_ing(title) if node.get("st") != "fail" else f"{title} failed")
+
+    def _deliver_pending_signals(self, agent_id: str, node_id: str) -> None:
+        if agent_id not in {"coder", "revision"} or not self.pending_signal:
+            return
+        remaining = []
+        for source, color, kind, _ts in self.pending_signal:
+            self._edge(source, node_id, kind, color)
+        self.pending_signal = remaining
+
+    def _on_item_plan(self, event: dict[str, Any]) -> None:
+        agent_id = self._agent_for_thread((event.get("actor") or {}).get("thread"), event)
+        if agent_id is None or agent_id in {"runtime", "triage", "completion", "adversary"}:
+            return
+        data = event["data"]
+        steps = data.get("steps") or []
+        label = L.plan_title(steps)
+        agent = self.agents[agent_id]
+        last = self.nodes.get(agent.last_node or "")
+        if last is not None and last.get("k") == "plan":
+            self._update_node(last["id"], t=label.title)
+            self.details[last["id"]].update({"steps": steps, "explanation": data.get("explanation")})
+            return
+        self._add_node(agent_id, "plan", label, event["ts"], status="ok", icon="plan",
+                       details={"steps": steps, "explanation": data.get("explanation")})
+
+    # --- usage and context
+    def _on_usage_thread(self, event: dict[str, Any]) -> None:
+        agent_id = self._agent_for_thread((event.get("actor") or {}).get("thread"), event)
+        if agent_id is None:
+            return
+        data = event["data"]
+        context = data.get("context")
+        self.usage_seen = True
+        if not context:
+            return
+        agent = self.agents[agent_id]
+        previous = agent.ctx
+        self._set_agent(agent_id, ctx=context)
+        if agent.last_node:
+            node = self.nodes.get(agent.last_node)
+            if node is not None and (previous is None or abs((node.get("cx") or 0) - context) > max(500, 0.03 * context)):
+                self._update_node(agent.last_node, cx=context)
+                self.details[agent.last_node]["ctx"] = context
+        # Native Codex compaction: the next measured context is the size after.
+        for node_id in reversed(self.rows[-40:]):
+            info = self.details.get(node_id, {})
+            if info.get("awaiting_after") and self.nodes[node_id].get("a") == agent_id:
+                info["awaiting_after"] = False
+                before = info.get("before")
+                info["after"] = context
+                pills = [[f"{_ktok(before)} → {_ktok(context)} tok", "nnfc"]] if before else []
+                self._update_node(node_id, st="ok", p=pills, t1=event["ts"])
+                if before and before > context:
+                    self.savings["nnfc_tokens"] += before - context
+                    self.savings["nnfc_events"] += 1
+                    self._push_savings()
+                break
+
+    def _on_usage_rate_limits(self, event: dict[str, Any]) -> None:
+        self.rate_limits = event["data"]
+        primary = (event["data"] or {}).get("primary") or {}
+        if primary.get("used_pct") is not None:
+            self.run["rateLimit"] = primary.get("used_pct")
+            self._op(["run", {"rateLimit": primary.get("used_pct")}])
+
+    def _on_context_compacted(self, event: dict[str, Any]) -> None:
+        self._compaction(event, failed=False)
+
+    def _on_context_compaction_failed(self, event: dict[str, Any]) -> None:
+        self._compaction(event, failed=True)
+
+    def _compaction(self, event: dict[str, Any], *, failed: bool) -> None:
+        agent_id = self._agent_for_thread((event.get("actor") or {}).get("thread"), event)
+        if agent_id is None:
+            return
+        data = event["data"]
+        before, after = data.get("before"), data.get("after")
+        lane_agent = agent_id if agent_id in self.agents and self.agents[agent_id].lane != WATCH else None
+        if lane_agent is None:
+            return
+        if failed:
+            category = data.get("category") or data.get("failure") or data.get("stage")
+            label = L.compaction_title(before, after, failed=True)
+            node_id = self._add_node(agent_id, "nnfc", label, event["ts"], status="info", icon="nnfc",
+                                     pills=[[f"skipped: {str(category).replace('_', ' ')}" if category else "skipped", "muted"]],
+                                     muted=True, details={"before": before, "projected": data.get("projected"),
+                                                          "category": category, "stage": data.get("stage"),
+                                                          "text": "No Need For Context tried to compress the context and kept the original instead."})
+            return
+        label = L.compaction_title(before, after)
+        pills = [[f"{_ktok(before)} → {_ktok(after)} tok", "nnfc"]] if before is not None and after is not None else []
+        node_id = self._add_node(agent_id, "nnfc", label, event["ts"], status="ok", icon="nnfc", pills=pills,
+                                 details={"before": before, "after": after, "threshold": data.get("threshold"),
+                                          "summarized_rounds": data.get("summarized_rounds"),
+                                          "retained_rounds": data.get("retained_rounds"), "engine": data.get("engine"),
+                                          "text": (f"The context passed the {_ktok(data.get('threshold'))} threshold. " if data.get("threshold") else "")
+                                          + "No Need For Context rebuilt it from what still matters for the task."})
+        self._mark(node_id, "compaction", "NNFC")
+        if after is not None:
+            self._set_agent(agent_id, ctx=after)
+            self._update_node(node_id, cx=after)
+        if data.get("threshold") and not self.agents[agent_id].ctx_limit:
+            self._set_agent(agent_id, ctx_limit=data["threshold"])
+        if before is not None and after is not None and before > after:
+            self.savings["nnfc_tokens"] += before - after
+            self.savings["nnfc_events"] += 1
+            self._push_savings()
+
+    # --- reviews
+    def _review_node_for(self, use_case: str, wake: Any, event: dict[str, Any], *, create: bool = True) -> Review | None:
+        key = (use_case, wake if isinstance(wake, int) else None)
+        review = self.reviews.get(key) if key[1] is not None else None
+        if review is None and key[1] is None:
+            active = self.active_reviews.get(use_case)
+            if active is not None:
+                review = active
+        if review is not None or not create:
+            return review
+        return None
+
+    def _start_review(self, use_case: str, event: dict[str, Any], *, finished: bool) -> Review:
+        data = event["data"]
+        wake = data.get("wake")
+        agent_id = {"triage": "triage", "runtime": "runtime", "completion": "completion", "adversary": "adversary"}[use_case]
+        self._ensure_agent(agent_id)
+        thread = data.get("thread")
+        if thread:
+            self.thread_agent.setdefault(thread, agent_id)
+        ts = event["ts"]
+        if use_case == "completion":
+            self._set_phase("Completion review", ts)
+        elif use_case == "adversary":
+            self._set_phase("Adversary", ts)
+        kind, icon, shape = {
+            "triage": ("triage", "triage", "diamond-sm"),
+            "runtime": ("alert", "alert", "diamond"),
+            "completion": ("review", "review", "diamond"),
+            "adversary": ("attack", "attack", "diamond"),
+        }[use_case]
+        if use_case == "triage":
+            label = L.triage_title(data.get("triggers"), None)
+            pills = [["checking", "muted", 1]]
+        elif use_case == "runtime":
+            label = L.runtime_title(None, wake=wake)
+            pills = [["checking", "runtime", 1]]
+        elif use_case == "completion":
+            attempt = data.get("attempt")
+            label = L.completion_title(None, attempt)
+            pills = [["reviewing", "completion", 1]]
+        else:
+            label = L.adversary_title(None, running=True, run=data.get("run"))
+            pills = [["attacking", "adversary", 1]]
+        node_id = self._add_node(agent_id, kind, label, ts, lane=WATCH, shape=shape, status="run", icon=icon, pills=pills,
+                                 muted=use_case == "triage", details={"use_case": use_case, "wake": wake, "model": data.get("model"),
+                                                                      "triggers": data.get("triggers"), "summary": data.get("summary"),
+                                                                      "item": data.get("item"), "src": data.get("src")})
+        review = Review(node=node_id, use_case=use_case, wake=wake if isinstance(wake, int) else None, started=ts)
+        if use_case == "adversary":
+            self.adversary_runs += 1
+        if review.wake is not None:
+            self.reviews[(use_case, review.wake)] = review
+        self.active_reviews[use_case] = review
+        self.last_review[use_case] = review
+        agent = self.agents[agent_id]
+        self._set_agent(agent_id, state="working", doing=self._review_doing(use_case, data))
+        if agent.model is None and data.get("model"):
+            self._set_agent(agent_id, model=data["model"], engine=L_engine(data["model"]))
+        # Connections into the new supervision node.
+        if use_case == "triage":
+            self._edge(self._trigger_source(data), node_id, "trigger", "triage")
+        elif use_case == "runtime":
+            triage = self.reviews.get(("triage", review.wake)) if review.wake is not None else None
+            if triage is not None:
+                self._edge(triage.node, node_id, "signal", "runtime")
+            else:
+                self._edge(self._trigger_source(data), node_id, "trigger", "runtime")
+        elif use_case == "completion":
+            ready = self.ready_node
+            if ready is not None:
+                self._edge(ready, node_id, "signal", "completion")
+        elif use_case == "adversary":
+            completion = self.last_review.get("completion")
+            if completion is not None and completion.decision in {"accept", None}:
+                self._edge(completion.node, node_id, "signal", "completion")
+            elif self.ready_node:
+                self._edge(self.ready_node, node_id, "signal", "completion")
+        if agent_id in {"completion", "adversary"} or use_case == "runtime":
+            coder = self.agents.get("coder")
+            if coder and use_case in {"completion", "adversary"}:
+                self._set_agent("coder", state="waiting", doing=self._coder_waiting_reason() or coder.doing)
+        return review
+
+    def _review_doing(self, use_case: str, data: dict[str, Any]) -> str:
+        if use_case == "triage":
+            return f"Checking: {L.trigger_words(data.get('triggers'))}"
+        if use_case == "runtime":
+            wake = data.get("wake")
+            return f"Checking the coder{f' (wake #{wake})' if wake is not None else ''}"
+        if use_case == "completion":
+            attempt = data.get("attempt")
+            return f"Reviewing{f' attempt {attempt}' if attempt else ''}"
+        run, max_runs = data.get("run"), data.get("max_runs")
+        return f"Attacking the build{f' (run {run} of {max_runs})' if run and max_runs else ''}"
+
+    def _trigger_source(self, data: dict[str, Any]) -> str | None:
+        item = data.get("item")
+        if item:
+            for (thread, item_id), ref in self.item_nodes.items():
+                if item_id == item:
+                    return ref.node
+        seq = data.get("seq") or (data.get("wake") - 1 if isinstance(data.get("wake"), int) else None)
+        if isinstance(seq, int):
+            for candidate in range(seq, max(seq - 6, 0), -1):
+                if candidate in self.seq_nodes:
+                    return self.seq_nodes[candidate]
+        coder = self.agents.get("coder")
+        return coder.last_node if coder else None
+
+    def _on_triage_started(self, event: dict[str, Any]) -> None:
+        self._start_review("triage", event, finished=False)
+
+    def _on_triage_decision(self, event: dict[str, Any]) -> None:
+        data = event["data"]
+        review = self._review_node_for("triage", data.get("wake"), event)
+        if review is None:
+            review = self._start_review("triage", event, finished=True)
+        decision = data.get("decision") or review.decision
+        if review.finished and review.decision == decision:
+            # The second source (log or activity) for the same triage adds details only.
+            self._merge_review_details(review, data)
+            return
+        review.finished = True
+        review.decision = decision
+        self.active_reviews.pop("triage", None)
+        label = L.triage_title(data.get("triggers") or self.details[review.node].get("triggers"), decision or "noop",
+                               reason_code=data.get("reason_code"))
+        if decision is None:
+            label = L.Label(f"Triage: {L.trigger_words(data.get('triggers'))}, could not decide", "template:triage-error")
+        pill = ["escalate", "runtime"] if decision == "escalate" else (["no wake", "muted"] if decision == "noop" else ["error", "fail"])
+        self._update_node(review.node, t=label.title, ts=label.source, st="ok" if decision else "fail", p=[pill], t1=event["ts"])
+        self._merge_review_details(review, data)
+        if decision == "escalate" and not self.run.get("activity") and review.wake is not None \
+                and ("runtime", review.wake) not in self.reviews:
+            # Without an activity log the full review is recorded only when it ends;
+            # an escalation always starts it, so show it from here.
+            self._start_review("runtime", {"ts": event["ts"], "data": {"wake": review.wake, "triggers": data.get("triggers"),
+                                                                         "summary": data.get("summary"), "src": "inferred"}},
+                               finished=False)
+        if decision == "noop" and not self.details[review.node].get("counted"):
+            self.details[review.node]["counted"] = True
+            self.savings["triage_noops"] += 1
+            if data.get("packet_chars"):
+                self.savings["triage_chars"] += int(data["packet_chars"])
+                self.savings["triage_measured"] += 1
+            self._push_savings()
+        if data.get("packet_chars"):
+            self.details[review.node]["packet_chars"] = data["packet_chars"]
+        self._set_agent("triage", state="idle", doing="Waiting for a trigger")
+
+    def _gap_before_update(self, ts: float | None, label: str) -> None:
+        """A long review that ends without new rows still gets its time-gap marker."""
+        if ts is None or self.last_row_ts is None or ts - self.last_row_ts < GAP_SECONDS or not self.rows:
+            return
+        last = self.nodes[self.rows[-1]]
+        if last.get("h") in {"gap", "ph"}:
+            return
+        self._insert_thin("gap", f"{_minutes(ts - self.last_row_ts)} {label}", self.last_row_ts)
+        self.last_row_ts = ts
+
+    def _merge_review_details(self, review: Review, data: dict[str, Any]) -> None:
+        info = self.details.setdefault(review.node, {})
+        for key in ("decision", "reason", "message", "reason_code", "latency_ms", "model", "effort", "triggers", "summary",
+                    "attempt", "run", "max_runs", "findings", "forward", "report_chars", "packet_chars", "status", "error",
+                    "behavior_surface", "files_reviewed", "uncovered", "gaps", "fallback", "thread", "wake_offset", "ready_seq"):
+            value = data.get(key)
+            if value is not None and value != [] and (info.get(key) is None or key in {"decision", "reason", "message"}):
+                info[key] = value
+        sources = info.setdefault("sources", [])
+        if data.get("src") and data["src"] not in sources:
+            sources.append(data["src"])
+
+    def _on_runtime_review_started(self, event: dict[str, Any]) -> None:
+        self._start_review("runtime", event, finished=False)
+
+    def _on_runtime_review_finished(self, event: dict[str, Any]) -> None:
+        data = event["data"]
+        review = self._review_node_for("runtime", data.get("wake"), event)
+        if review is None:
+            if data.get("status") == "error" and data.get("src") == "activity":
+                review = self._start_review("runtime", event, finished=True)
+            else:
+                review = self._start_review("runtime", event, finished=True)
+        decision = data.get("decision")
+        self._merge_review_details(review, data)
+        if decision is None and review.decision is not None:
+            return
+        if not review.finished:
+            self._gap_before_update(event.get("ts"), "waiting for the runtime check")
+        review.finished = True
+        review.decision = decision
+        self.active_reviews.pop("runtime", None)
+        if data.get("status") == "error":
+            self._update_node(review.node, t=f"Runtime check failed (wake #{review.wake})" if review.wake else "Runtime check failed",
+                              ts="template:runtime-error", st="fail", p=[["failed", "fail"]], t1=event["ts"])
+            self._set_agent("runtime", state="idle", doing="Watching the coder")
+            return
+        info = self.details.get(review.node, {})
+        self_test = "self-test" in str(info.get("summary") or data.get("summary") or "").lower()
+        label = L.runtime_title(decision, wake=review.wake, self_test=self_test)
+        icon = "alert"
+        pill = {"intervene": ["sent to the coder", "runtime"], "restart": ["restart", "runtime"], "pause": ["paused the run", "runtime"],
+                "noop": ["no action", "muted"], "approve": ["approved", "ok"], "deny": ["denied", "fail"],
+                "complete": ["complete", "ok"]}.get(str(decision), [str(decision), "muted"])
+        self._update_node(review.node, t=label.title, ts=label.source, st="ok", p=[pill], t1=event["ts"], i=icon,
+                          muted=1 if decision == "noop" else None)
+        if decision in {"intervene", "restart", "pause"}:
+            self._mark(review.node, "intervention", label.title)
+            if decision == "intervene":
+                self.pending_signal.append((review.node, "runtime", "signal", event["ts"]))
+        message = data.get("message")
+        if decision == "intervene" and message:
+            self._set_agent("runtime", state="idle", doing=f"Last: steps in ({L._clip(message, 60)})")
+        else:
+            self._set_agent("runtime", state="idle", doing="Watching the coder")
+
+    def _on_completion_review_started(self, event: dict[str, Any]) -> None:
+        self._start_review("completion", event, finished=False)
+
+    def _on_completion_review_finished(self, event: dict[str, Any]) -> None:
+        data = event["data"]
+        review = self._review_node_for("completion", data.get("wake"), event)
+        if review is None:
+            # Without an activity log the review is recorded only when it ends. Its
+            # packet names the readiness marker, whose time is known from events.
+            ready_seq = data.get("ready_seq")
+            ready_ts = data.get("ready_ts") if isinstance(data.get("ready_ts"), (int, float)) else None
+            if ready_seq is not None and ready_seq != self.ready_seq:
+                self._ready_from_sequence(ready_seq, {"ts": ready_ts if ready_ts is not None else event["ts"], "seq": ready_seq})
+            if event["ts"] - (self.last_row_ts or event["ts"]) >= GAP_SECONDS:
+                self._set_phase("Completion review", self.last_row_ts)
+            self._gap_before_update(event["ts"], "waiting for completion review")
+            review = self._start_review("completion", event, finished=True)
+        self._merge_review_details(review, data)
+        decision = data.get("decision")
+        if decision is None:
+            if data.get("status") == "error":
+                self._update_node(review.node, st="fail", p=[["failed", "fail"]], t1=event["ts"])
+                self.active_reviews.pop("completion", None)
+            return
+        if not review.finished:
+            self._gap_before_update(event.get("ts"), "waiting for completion review")
+        review.finished = True
+        review.decision = decision
+        self.active_reviews.pop("completion", None)
+        attempt = data.get("attempt") or self.details[review.node].get("attempt")
+        label = L.completion_title(decision, attempt)
+        pill = {"accept": ["accept", "completion"], "return": ["send back", "warn"], "restart": ["restart", "runtime"]}.get(decision, [decision, "muted"])
+        self._update_node(review.node, t=label.title, ts=label.source, st="ok", p=[pill], t1=event["ts"])
+        self._mark(review.node, "review", label.title)
+        if decision == "accept":
+            self._set_agent("completion", state="done", doing=f"Accepted{f' attempt {attempt}' if attempt else ''}")
+            max_runs = self.config.get("max_adversary_runs") or 0
+            runs = self.adversary_runs
+            if (not self.run.get("activity") and "adversary" in self.agents and runs < max_runs
+                    and "adversary" not in self.active_reviews):
+                self._start_review("adversary", {"ts": event["ts"], "data": {"wake": review.wake, "src": "inferred",
+                                                                              "run": runs + 1, "max_runs": max_runs}},
+                                   finished=False)
+        elif decision == "return":
+            self._set_agent("completion", state="sleeping", doing=f"Sent the work back{f' (attempt {attempt})' if attempt else ''}")
+            self.pending_signal.append((review.node, "completion", "signal", event["ts"]))
+            self._set_phase_after_return()
+        else:
+            self._set_agent("completion", state="sleeping", doing=f"Asked for a restart{f' (attempt {attempt})' if attempt else ''}")
+        coder = self.agents.get("coder")
+        if coder and coder.state == "waiting" and decision != "accept":
+            self._set_agent("coder", state="working", doing="Reading the review")
+
+    def _set_phase_after_return(self) -> None:
+        self._fix_phase_pending = True
+
+    def _ready_from_sequence(self, seq: int, event: dict[str, Any]) -> None:
+        node = self.seq_nodes.get(seq)
+        if node is not None and self.nodes[node].get("k") == "think":
+            self._update_node(node, k="ready", i="ready", t=L.ready_title(again=self.ready_node is not None).title,
+                              ts="template:ready", w=1)
+            self.ready_node = node
+            self.ready_seq = seq
+            return
+        coder = "revision" if "revision" in self.agents and self.agents["revision"].threads else "coder"
+        self._ready_node(coder, {"ts": event["ts"], "seq": seq})
+
+    def _on_completion_anchor(self, event: dict[str, Any]) -> None:
+        data = event["data"]
+        review = self.reviews.get(("completion", data.get("wake")))
+        if review is not None:
+            info = self.details[review.node]
+            info["changed_files"] = data.get("changed_files")
+            info["validations"] = data.get("validations")
+            info["packet_mode"] = data.get("packet_mode")
+
+    def _on_adversary_started(self, event: dict[str, Any]) -> None:
+        self._start_review("adversary", event, finished=False)
+
+    def _on_adversary_report(self, event: dict[str, Any]) -> None:
+        data = event["data"]
+        review = self.active_reviews.get("adversary") or self._review_node_for("adversary", data.get("wake"), event)
+        if review is None:
+            review = self._start_review("adversary", event, finished=True)
+        self._merge_review_details(review, data)
+        if data.get("status") == "error":
+            review.finished = True
+            self.active_reviews.pop("adversary", None)
+            self._update_node(review.node, t="Adversary could not finish", ts="template:adversary-error", st="fail",
+                              p=[["failed", "fail"]], t1=event["ts"])
+            self._set_agent("adversary", state="done", doing="Failed")
+            return
+        findings = data.get("findings")
+        label = L.Label("Adversary: possible findings, checking them" if findings else "Adversary: no findings",
+                        "template:adversary-report")
+        self._update_node(review.node, t=label.title, ts=label.source, p=[["checking the report", "adversary", 1]] if findings else [["no findings", "muted"]],
+                          st="run" if findings else "ok", t1=None if findings else event["ts"])
+        if not findings:
+            review.finished = True
+            self.active_reviews.pop("adversary", None)
+            run, max_runs = data.get("run"), data.get("max_runs")
+            self._set_agent("adversary", state="done", doing=f"Done, {run} of {max_runs} runs used" if run and max_runs else "Done")
+
+    def _on_adversary_normalizing(self, event: dict[str, Any]) -> None:
+        review = self.last_review.get("adversary")
+        if review is not None:
+            self._set_agent("adversary", state="working", doing="Checking the report's findings")
+
+    def _on_adversary_normalized(self, event: dict[str, Any]) -> None:
+        data = event["data"]
+        review = self.last_review.get("adversary")
+        if review is None:
+            review = self._start_review("adversary", event, finished=True)
+        if self.details[review.node].get("normalized"):
+            self._merge_review_details(review, data)
+            return
+        self.details[review.node]["normalized"] = True
+        self._merge_review_details(review, {**data, "decision": None})
+        info = self.details[review.node]
+        info["normalizer_reason"] = data.get("reason")
+        info["report_to_coder"] = data.get("message")
+        forward = data.get("forward")
+        count = _finding_count(data.get("reason"))
+        if forward:
+            label = L.adversary_title(count if count is not None else None)
+            if count is None:
+                label = L.Label("Adversary: findings sent to the coder", "template:adversary")
+            pill = [f"{L.plural(count, 'finding')}" if count else "findings", "adversary"]
+            self.pending_signal.append((review.node, "adversary", "signal", event["ts"]))
+            self._mark(review.node, "adversary", label.title)
+        else:
+            label = L.adversary_title(0)
+            pill = ["no findings", "muted"]
+        review.finished = True
+        review.decision = "findings" if forward else "none"
+        self.active_reviews.pop("adversary", None)
+        self._update_node(review.node, t=label.title, ts=label.source, st="ok", p=[pill], t1=event["ts"])
+        run, max_runs = info.get("run"), info.get("max_runs")
+        self._set_agent("adversary", state="done", doing=f"Done, {run} of {max_runs} runs used" if run and max_runs else "Done")
+        if forward:
+            self._fix_phase_pending = True
+
+    def _on_adversary_limit(self, event: dict[str, Any]) -> None:
+        data = event["data"]
+        run, max_runs = data.get("run"), data.get("max_runs")
+        self._set_agent("adversary", doing=f"Done, {run} of {max_runs} runs used" if run and max_runs else "Run limit reached")
+
+    # --- reviewer threads' own steps (commands run by completion review, adversary probes)
+    def _reviewer_step(self, agent_id: str, data: dict[str, Any], event: dict[str, Any], finished: bool) -> None:
+        use_case = {"runtime": "runtime", "triage": "triage", "completion": "completion", "adversary": "adversary"}[agent_id]
+        review = self.active_reviews.get(use_case) or self.last_review.get(use_case)
+        if review is None:
+            return
+        info = self.details[review.node]
+        steps = info.setdefault("steps", [])
+        item_type = data.get("type")
+        if item_type in {"reasoning", "userMessage"}:
+            return
+        if item_type == "agentMessage":
+            if finished and data.get("text"):
+                info["last_message"] = str(data["text"])[:600]
+            return
+        if not finished:
+            return
+        kind, label, _icon = self._item_kind_and_title(agent_id, data)
+        if kind is None:
+            return
+        steps.append({"title": label.title, "status": self._item_status(data), "ts": event["ts"],
+                      "command": data.get("command"), "exit": data.get("exit"), "output_tail": data.get("output_tail")})
+        if len(steps) > 200:
+            del steps[:-200]
+        review.steps += 1
+        node = self.nodes[review.node]
+        pills = [pill for pill in node.get("p", []) if not pill[0].endswith(" commands") and not pill[0].endswith(" steps")
+                 and not pill[0].endswith(" step")]
+        pills.append([L.plural(review.steps, "step"), "muted"])
+        self._update_node(review.node, p=pills)
+
+    # --- approvals
+    def _item_ref(self, thread: str | None, item: str | None) -> ItemRef | None:
+        if not item:
+            return None
+        if thread and (thread, item) in self.item_nodes:
+            return self.item_nodes[(thread, item)]
+        for (t, i), ref in self.item_nodes.items():
+            if i == item:
+                return ref
+        return None
+
+    def _on_approval_requested(self, event: dict[str, Any]) -> None:
+        data = event["data"]
+        thread = (event.get("actor") or {}).get("thread")
+        ref = self._item_ref(thread, data.get("item"))
+        agent_id = self._agent_for_thread(thread, event)
+        if agent_id in {"runtime", "triage", "completion", "adversary"}:
+            return
+        if ref is None and agent_id is not None:
+            # Older runs: the approval request is the only record of this command.
+            command = data.get("command")
+            label = L.command_title(command) if command else L.Label("Ask for approval", "template:approval-request")
+            kind = {"read": "read", "search": "search", "list": "list", "fetch": "web", "write": "write"}.get(
+                L.command_shape(command).kind if command else "run", "exec")
+            node_id = self._add_node(agent_id, kind, label, event["ts"], status="run", icon=kind if kind != "exec" else "exec",
+                                     pills=[["waiting for approval", "warn", 1]],
+                                     details={"command": command, "item": data.get("item"), "src": "approval",
+                                              "said_before": self.last_message.get(agent_id)})
+            if data.get("item") and thread:
+                self.item_nodes[(thread, data["item"])] = ItemRef(node_id)
+            if command:
+                self.approvals_by_command.append((command, ItemRef(node_id)))
+            self._agent_doing_from(agent_id, node_id)
+            return
+        if ref is None:
+            return
+        if data.get("command"):
+            self.approvals_by_command.append((data["command"], ref))
+        node = self.nodes[ref.node]
+        pills = [pill for pill in node.get("p", []) if pill[0] != "running"] + [["waiting for approval", "warn", 1]]
+        self._update_node(ref.node, p=pills)
+        self.details[ref.node]["approval_command"] = data.get("command")
+
+    def _on_approval_resolved(self, event: dict[str, Any]) -> None:
+        data = event["data"]
+        thread = (event.get("actor") or {}).get("thread")
+        ref = self._item_ref(thread, data.get("item"))
+        self._approval_outcome(ref, thread, data, event, decision="deny" if data.get("denied") else "approve", by=data.get("by"))
+
+    def _on_approval_reviewed(self, event: dict[str, Any]) -> None:
+        data = event["data"]
+        thread = (event.get("actor") or {}).get("thread")
+        ref = self._item_ref(thread, data.get("item"))
+        if ref is None and data.get("command"):
+            # Wake records name the command, not the item: match the latest request for it.
+            for index in range(len(self.approvals_by_command) - 1, -1, -1):
+                command, candidate = self.approvals_by_command[index]
+                if command == data["command"]:
+                    ref = candidate
+                    del self.approvals_by_command[index]
+                    break
+        self._approval_outcome(ref, thread, data, event, decision=data.get("decision"), by="runtime")
+
+    def _approval_outcome(self, ref: ItemRef | None, thread: str | None, data: dict[str, Any], event: dict[str, Any], *,
+                          decision: str | None, by: str | None) -> None:
+        denied = decision in {"deny", "decline", "cancel", "abort", "denied"}
+        if ref is not None:
+            node = self.nodes[ref.node]
+            info = self.details[ref.node]
+            if info.get("approval_done"):
+                info.setdefault("approval", {}).update({k: v for k, v in data.items() if v is not None})
+                return
+            info["approval_done"] = True
+            info["approval"] = {"decision": decision, "by": by, "reason": data.get("reason"), "wake": data.get("wake")}
+            pill = ["denied", "fail"] if denied else [f"approved by {by or 'policy'}", "ok"]
+            info["approval_pill"] = pill
+            pills = [p for p in node.get("p", []) if not p[0].startswith("waiting for approval")] + [pill]
+            status = node.get("st")
+            if status == "run" and info.get("src") == "approval":
+                status = "fail" if denied else "ok"
+            self._update_node(ref.node, p=pills, st="deny" if denied else status)
+        if denied:
+            command = data.get("command") or (self.details[ref.node].get("command") if ref else None)
+            agent = "runtime" if by == "runtime" else "runtime"
+            self._ensure_agent("runtime")
+            node_id = self._add_node(agent, "deny", L.runtime_title("deny", command=command), event["ts"], lane=WATCH, shape="diamond",
+                                     status="deny", icon="deny", denied=True, pills=[["denied", "fail"]],
+                                     details={"decision": "deny", "reason": data.get("reason"), "command": command,
+                                              "by": by, "wake": data.get("wake")})
+            self._mark(node_id, "deny", "Denied")
+            if ref is not None:
+                self._edge(node_id, ref.node, "signal", "runtime")
+
+    # --- milestones from the activity log
+    def _on_mark_ready(self, event: dict[str, Any]) -> None:
+        seq = event["data"].get("seq")
+        if isinstance(seq, int) and seq in self.seq_nodes:
+            node = self.seq_nodes[seq]
+            if self.nodes[node].get("k") == "ready":
+                self.ready_node = node
+                return
+            if self.nodes[node].get("k") == "think":
+                self._update_node(node, k="ready", i="ready", t=L.ready_title(again=self.ready_node is not None).title,
+                                  ts="template:ready", w=1)
+                self.ready_node = node
+                return
+        coder = "revision" if "revision" in self.agents and self.agents["revision"].threads else "coder"
+        self._ready_node(coder, event)
+
+    def _on_mark_deliver(self, event: dict[str, Any]) -> None:
+        data = event["data"]
+        text = str(data.get("text") or "")
+        source, title, color = self._delivery_source(text)
+        coder = "revision" if "revision" in self.agents and self.agents["revision"].threads and self.agents["revision"].state != "sleeping" else "coder"
+        if getattr(self, "_fix_phase_pending", False) and source in {"completion", "adversary"}:
+            self._fix_phase_pending = False
+            self._set_phase("Fixes", event["ts"])
+        node_id = self._add_node(coder, "recv", L.Label(title, "template:deliver"), event["ts"], shape="ring", status="ok", icon="recv",
+                                 details={"message": text, "message_chars": data.get("chars"), "source": source,
+                                          "new_turn": data.get("new_turn"),
+                                          "text": "Bello delivered this message to the coder."})
+        if self.pending_signal:
+            for src_node, signal_color, kind, _ts in self.pending_signal:
+                self._edge(src_node, node_id, kind, signal_color)
+            self.pending_signal = []
+        self._set_agent(coder, state="working", doing=_ing(title.replace("Read ", "Read ")))
+
+    def _delivery_source(self, text: str) -> tuple[str, str, str]:
+        def matches(node: str | None, *keys: str) -> bool:
+            if not node:
+                return False
+            info = self.details.get(node, {})
+            for key in keys:
+                value = info.get(key)
+                if isinstance(value, str) and value and (value[:120] in text or text[:120] in value):
+                    return True
+            return False
+
+        runtime = self.last_review.get("runtime")
+        completion = self.last_review.get("completion")
+        adversary = self.last_review.get("adversary")
+        if adversary and matches(adversary.node, "report_to_coder", "message"):
+            return "adversary", "Read the adversary's findings", "adversary"
+        if completion and matches(completion.node, "message"):
+            return "completion", "Read the review's notes", "completion"
+        if runtime and matches(runtime.node, "message"):
+            return "runtime", "Read the runtime intervention", "runtime"
+        lowered = text.lower()
+        if "denied" in lowered and "approval" in lowered:
+            return "approval", "Read why an action was denied", "runtime"
+        if "goal" in lowered and ("continue" in lowered or "next" in lowered):
+            return "goal", "Goal: keep going", "coder"
+        return "bello", "Get a message from Bello", "coder"
+
+    def _on_mark_restart(self, event: dict[str, Any]) -> None:
+        data = event["data"]
+        self._restart_divider(data.get("reason"), (data.get("generation") or 0) + 1, event["ts"])
+
+    def _restart_divider(self, reason: str | None, generation: int | None, ts: float | None) -> None:
+        key = (generation, (reason or "")[:80])
+        if key in self.restart_keys:
+            return
+        self.restart_keys.add(key)
+        label = L.restart_title(generation, reason)
+        node_id = self._add_node("system", "restart", label, ts, lane=CODER, status="info", icon="restart",
+                                 details={"reason": reason, "generation": generation,
+                                          "text": "Bello restarted the coder with a fresh context. A new generation begins."})
+        self._update_node(node_id, h="div")
+        self._mark(node_id, "restart", label.title)
+        self.phase = "Coding"
+        self.ready_node = None
+
+    # --- subagents (activity log)
+    def _on_subagent_spawned(self, event: dict[str, Any]) -> None:
+        data = event["data"]
+        child = data.get("child")
+        parent = data.get("parent")
+        if not child:
+            return
+        agent_id = self.thread_agent.get(child)
+        if agent_id is None:
+            actor = {"thread": child, "parent": parent, "model": data.get("model"), "effort": data.get("effort")}
+            agent_id = self._agent_for_thread(child, {"ts": event["ts"], "actor": actor})
+        if agent_id is None or not agent_id.startswith("sub:"):
+            return
+        message = data.get("message")
+        agent = self.agents[agent_id]
+        agent.task = message
+        agent.task_version += 1
+        self._set_agent(agent_id, model=agent.model or data.get("model"), engine=agent.engine or L_engine(data.get("model")),
+                        effort=agent.effort or data.get("effort"))
+        self._op(["agent", agent.wire()])
+        start = self.sub_start.get(agent_id)
+        if start is not None and message:
+            label = L.subagent_start_title(message)
+            self._update_node(start, t=label.title, ts=label.source)
+            self.details[start]["task"] = message
+            self.details[start]["task_chars"] = data.get("message_chars")
+        spawn = self._spawn_for_child(agent_id)
+        if spawn is not None:
+            tasks = self.details[spawn].setdefault("tasks", {})
+            tasks[agent_id] = message
+
+    def _spawn_for_child(self, agent_id: str) -> str | None:
+        start = self.sub_start.get(agent_id)
+        for edge in self.edge_index.get(start or "", []):
+            if edge["k"] == "spawn" and edge["to"] == start:
+                return edge["f"]
+        return None
+
+    def _on_subagent_message_in(self, event: dict[str, Any]) -> None:
+        data = event["data"]
+        agent_id = self.thread_agent.get(data.get("child") or "")
+        if agent_id is None:
+            return
+        self._add_node(agent_id, "recv", L.Label("Get a new message from its parent", "template:child-message"), event["ts"],
+                       shape="ring", status="ok", icon="recv", details={"message": data.get("message")})
+
+    def _on_subagent_result(self, event: dict[str, Any]) -> None:
+        data = event["data"]
+        child_agent = self.thread_agent.get(data.get("child") or "")
+        parent_agent = self._agent_for_thread(data.get("parent"))
+        if child_agent is None or parent_agent is None:
+            return
+        child = self.agents[child_agent]
+        if not data.get("messages") and not data.get("text"):
+            return
+        if child.result_delivered and child.last_node and self.nodes[child.last_node].get("k") == "send":
+            return
+        last = child.last_node
+        if last and self.nodes[last].get("k") == "think":
+            self._update_node(last, k="send", i="send")
+        sub_name = child.name.replace("Sub ", "Sub ")
+        recv = self._add_node(parent_agent, "recv", L.receive_result_title(sub_name[:8] if len(sub_name) > 8 else sub_name),
+                              event["ts"], shape="ring", status="ok", icon="recv",
+                              details={"message": data.get("text"), "message_chars": data.get("text_chars"),
+                                       "text": f"The result of {child.name} arrived."})
+        self._edge(last, recv, "result", "subagent")
+        child.result_delivered = True
+        self._set_agent(child_agent, doing="Delivered its result" if not child.closed else "Closed after delivering the result")
+
+    def _on_subagent_closed(self, event: dict[str, Any]) -> None:
+        agent_id = self.thread_agent.get(event["data"].get("child") or "")
+        if agent_id is None:
+            return
+        agent = self.agents[agent_id]
+        self._set_agent(agent_id, closed=True, state="closed",
+                        doing="Closed after delivering the result" if agent.result_delivered else "Closed")
+
+    # --- distiller and Smart Execution
+    def _on_coder_distill(self, event: dict[str, Any]) -> None:
+        data = event["data"]
+        before, after = data.get("in_bytes"), data.get("out_bytes")
+        if data.get("outcome") != "changed" or not before or after is None:
+            return
+        self.savings["distiller_bytes"] += max(0, before - after)
+        self.savings["distiller_events"] += 1
+        self._push_savings()
+        thread = (event.get("actor") or {}).get("thread")
+        ref = self._item_ref(thread, data.get("item"))
+        if ref is None and data.get("engine") == "codex":
+            ref = self._running_coder_command()
+        if ref is None:
+            self.distill_unattributed += 1
+            return
+        node = self.nodes[ref.node]
+        pill = [f"log {_kb(before)} → {_kb(after)}", "distill"]
+        self.details[ref.node]["distill"] = {"in": before, "out": after, "engine": data.get("engine"),
+                                             "matched": "by item" if data.get("item") else "by time (the only running command)"}
+        self.details[ref.node]["distill_pill"] = pill
+        self._update_node(ref.node, p=[p for p in node.get("p", []) if not p[0].startswith("log ")] + [pill])
+
+    def _running_coder_command(self) -> ItemRef | None:
+        running = [ref for ref in self.item_nodes.values() if ref.member is None and self.nodes.get(ref.node, {}).get("st") == "run"
+                   and self.nodes[ref.node].get("k") == "exec" and self.nodes[ref.node].get("a") in {"coder", "revision"}]
+        return running[-1] if len(running) == 1 else None
+
+    def _on_coder_job(self, event: dict[str, Any]) -> None:
+        data = event["data"]
+        thread = (event.get("actor") or {}).get("thread")
+        ref = self._item_ref(thread, data.get("item"))
+        info = self.details.setdefault(ref.node, {}) if ref else None
+        if data.get("state") == "queued":
+            if ref is not None:
+                node = self.nodes[ref.node]
+                self._update_node(ref.node, p=[p for p in node.get("p", []) if p[0] != "running"] + [["queued", "muted", 1]])
+            else:
+                self.pending_jobs = getattr(self, "pending_jobs", {})
+                self.pending_jobs[data.get("item")] = event["ts"]
+        elif data.get("state") == "slot" and info is not None:
+            info["queued_ms"] = data.get("waited_ms")
+
+    # --- errors and controller events
+    def _on_health_error(self, event: dict[str, Any]) -> None:
+        data = event["data"]
+        thread = (event.get("actor") or {}).get("thread")
+        agent_id = self._agent_for_thread(thread, event) if thread else None
+        if agent_id is None or self.agents.get(agent_id) is None or self.agents[agent_id].lane == WATCH:
+            agent_id = "coder"
+        message = data.get("message") or event.get("summary")
+        retry = data.get("will_retry")
+        label = L.Label(("Provider error, retrying" if retry else "Provider error") + (f": {L._clip(message, 60)}" if message else ""),
+                        "template:provider-error")
+        node_id = self._add_node(agent_id, "error", label, event["ts"], status="fail", icon="error", color="fail",
+                                 details={"message": message, "will_retry": retry, "text": "The model provider reported an error."})
+        self._mark(node_id, "error", label.title)
+
+    def _on_health_review_retry(self, event: dict[str, Any]) -> None:
+        data = event["data"]
+        self.health.setdefault("review_retries", 0)
+        self.health["review_retries"] += 1
+
+    def _on_controller(self, event: dict[str, Any]) -> None:
+        data = event["data"]
+        event_type = data.get("event_type") or ""
+        ts = event["ts"]
+        reason = data.get("reason")
+        if event_type == "controller/restart":
+            self._restart_divider(reason, (event.get("gen") or 0) + 1, ts)
+            return
+        if event_type.startswith("completion/"):
+            decision = event_type.split("/", 1)[1]
+            review = self.last_review.get("completion")
+            if decision in {"accept", "return", "restart"} and review is not None:
+                self._merge_review_details(review, {"decision": decision, "reason": reason})
+                return
+            if decision in {"budget_finalize", "review_disabled_finalize"}:
+                self._ensure_agent("completion")
+                self._add_node("completion", "review", L.Label("Review budget reached: finishing the run", "template:budget-finalize"),
+                               ts, lane=WATCH, shape="diamond", status="ok", icon="review", details={"reason": reason,
+                               "decision_detail": data.get("decision_detail"),
+                               "text": "The configured review budget is used up, so Bello finishes the run."})
+                return
+            if decision == "no_marker_idle_review":
+                return
+            if decision == "deferred_for_subagents":
+                self._add_node("coder", "unknown", L.Label("Completion waits for active subagents", "template:deferred"), ts,
+                               status="info", icon="gap", details={"reason": reason})
+                return
+            if decision == "readiness_validation_waived":
+                return
+        if event_type == "goal/auto_next":
+            self._add_node("coder", "goal", L.Label("Goal: keep going", "template:goal-auto-next"), ts, status="ok", icon="goal",
+                           details={"reason": reason, "text": "Goal mode continued the coder after a turn that ended without the readiness marker."})
+            return
+        if event_type == "coder/profile_switch":
+            return
+        if event_type.startswith("adversary/"):
+            if event_type == "adversary/required_unavailable":
+                self._add_node("adversary", "error", L.Label("Adversary unavailable", "template:adversary-unavailable"), ts,
+                               lane=WATCH, shape="diamond", status="fail", icon="error", details={"reason": reason})
+            return
+        if event_type.startswith("provider/"):
+            label = L.Label("Provider gave no answer; " + ("retrying" if "retry" in event_type else "handled"), "template:provider")
+            node = self._add_node("coder", "error", label, ts, status="fail", icon="error", color="fail",
+                                  details={"reason": reason, "event_type": event_type})
+            self._mark(node, "error", label.title)
+            return
+        if event_type in {"subagent/profile_denied", "subagent/depth_denied"}:
+            agent_id = self._agent_for_thread((event.get("actor") or {}).get("thread")) or "coder"
+            self._add_node(agent_id, "deny", L.Label("Subagent not allowed: " + L._clip(reason or "outside the allowed profile", 60),
+                                                     "template:subagent-denied"), ts, status="deny", icon="deny", denied=True,
+                           details={"reason": reason})
+            return
+        if event_type.startswith("integrity/") or event_type == "runtime/restart_rejected":
+            node = self._add_node("runtime", "alert", L.Label(L._clip(event_type.replace("/", ": ").replace("_", " "), 80),
+                                                              "template:integrity"), ts, lane=WATCH, status="fail", icon="alert",
+                                  details={"reason": reason, "event_type": event_type})
+            self._mark(node, "intervention", event_type)
+            return
+        if event_type == "runtime/goal_advisory":
+            self._add_node("runtime", "alert", L.Label("Runtime: Goal advice for the coder", "template:goal-advice"), ts, lane=WATCH,
+                           status="ok", icon="goal", details={"reason": reason})
+            return
+        if event_type in {"user/input"}:
+            self._add_node("coder", "recv", L.Label("Message from you", "template:user-input"), ts, shape="ring", status="ok",
+                           icon="recv", details={"message": reason})
+            return
+        if event_type in {"completion/deferred_for_subagents"}:
+            return
+        # Unknown controller events: render generically with their summary.
+        self._add_node("system", "unknown", L.Label(L._clip(event.get("summary") or event_type, 90), "template:unknown-event"), ts,
+                       lane=WATCH, shape="diamond-sm", status="info", icon="unknown", muted=True,
+                       details={"event_type": event_type, "reason": reason, "text": "Bello recorded this event; the map does not know this kind yet."})
+
+    def _on_log(self, event: dict[str, Any]) -> None:
+        kind = event["kind"].removeprefix("log.")
+        ts = event["ts"]
+        if kind == "coder_workspace_preserved":
+            self._add_node("bello", "report", L.Label("Unaccepted workspace preserved for recovery", "template:preserved"), ts,
+                           lane=CODER, status="info", icon="report", details=event["data"])
+        elif kind == "completion_accept_gate_rejection":
+            self._add_node("completion", "review", L.Label("Accept gate: the coder must address one more check", "template:accept-gate"),
+                           ts, lane=WATCH, shape="diamond-sm", status="info", icon="review", details=event["data"])
+        elif kind == "fresh_generation_continuation_started":
+            self._restart_divider("continue in a fresh generation", None, ts)
+
+    def _on_runtime_trigger(self, event: dict[str, Any]) -> None:
+        data = event["data"]
+        item = (event.get("refs") or {}).get("item")
+        ref = self._item_ref(None, item) if item else None
+        if ref is None and isinstance(event.get("seq"), int):
+            node = self.seq_nodes.get(event["seq"])
+            ref = ItemRef(node) if node else None
+        if ref is None:
+            return
+        info = self.details.setdefault(ref.node, {})
+        info["trace"] = {k: v for k, v in data.items() if v is not None}
+        if data.get("should_wake_runtime_supervisor"):
+            node = self.nodes[ref.node]
+            pills = node.get("p", [])
+            if not any(p[0] == "woke the runtime" for p in pills):
+                self._update_node(ref.node, p=pills + [["woke the runtime", "runtime"]])
+
+    def _on_run_final_report(self, event: dict[str, Any]) -> None:
+        self.run["finalReport"] = True
+        self._op(["run", {"finalReport": True}])
+
+    # ------------------------------------------------------------------ now markers
+    def _refresh_now(self) -> None:
+        now: dict[str, dict[str, Any]] = {}
+        for agent_id, agent in self.agents.items():
+            if agent.hidden:
+                continue
+            if agent_id in {"runtime", "triage", "completion", "adversary"}:
+                review = self.active_reviews.get(agent_id)
+                if review is not None and not review.finished:
+                    now[agent_id] = {"node": review.node, "waiting": False}
+                continue
+            if agent.closed or agent.state in {"closed", "done"} or not agent.last_node:
+                continue
+            if agent_id in {"coder", "revision"} and agent.state == "sleeping":
+                continue
+            node = self.nodes.get(agent.last_node, {})
+            waiting = agent.state == "waiting" or node.get("w") == 1
+            now[agent_id] = {"node": agent.last_node, "waiting": waiting}
+        if self.run.get("status") in TERMINAL:
+            final = self.done_node or self.final_status_node
+            now = {"bello": {"node": final, "waiting": False}} if final else {}
+        if now != self.now:
+            self.now = now
+            self._op(["now", now])
+        if "adversary" in self.active_reviews:
+            phase = "adversary"
+        elif "completion" in self.active_reviews:
+            phase = "completion review"
+        elif self.root is None:
+            phase = "starting"
+        else:
+            phase = "coding"
+        if self.run.get("livePhase") != phase:
+            self.run["livePhase"] = phase
+            self._op(["run", {"livePhase": phase}])
+
+    # ------------------------------------------------------------------ savings
+    def _push_savings(self) -> None:
+        self._op(["savings", self.savings_view()])
+
+    def savings_view(self) -> dict[str, Any]:
+        s = self.savings
+        activity = self.run.get("activity")
+        parts = []
+        distill_tokens = s["distiller_bytes"] / 4.0
+        parts.append({
+            "key": "distiller", "label": "Log distiller",
+            "recorded": bool(s["distiller_events"]) or bool(activity), "estimate": bool(s["distiller_events"]),
+            "tokens": int(round(distill_tokens)),
+            "text": (f"The distiller cut {s['distiller_events']} command outputs by {s['distiller_bytes']:,} bytes before the coder read them."
+                     if s["distiller_events"] else ("No output was distilled in this run." if activity else
+                                                    "Not recorded by this Bello version.")),
+            "formula": "tokens ≈ bytes removed ÷ 4" if s["distiller_events"] else None,
+        })
+        parts.append({
+            "key": "nnfc", "label": "No Need For Context",
+            "recorded": bool(s["nnfc_events"]) or bool(activity) or bool(self.run.get("nnfc")), "estimate": False,
+            "tokens": int(s["nnfc_tokens"]),
+            "text": (f"{s['nnfc_events']} compressions removed {s['nnfc_tokens']:,} tokens from the context (before minus after, as recorded)."
+                     if s["nnfc_events"] else "No context compression in this run."),
+            "formula": "sum of (tokens before − tokens after)" if s["nnfc_events"] else None,
+        })
+        triage_tokens = s["triage_chars"] / 4.0
+        if s["triage_measured"]:
+            text = (f"Triage answered {s['triage_noops']} trigger{'s' if s['triage_noops'] != 1 else ''} without waking the full runtime. "
+                    f"Those packets held {s['triage_chars']:,} characters the full runtime would have read.")
+        elif s["triage_noops"]:
+            text = (f"Triage answered {s['triage_noops']} trigger{'s' if s['triage_noops'] != 1 else ''} without waking the full runtime; "
+                    "the size of what was skipped is not recorded by this Bello version.")
+        else:
+            text = "Triage did not skip a runtime wake in this run."
+        parts.append({
+            "key": "triage", "label": "Cheap triage", "recorded": bool(s["triage_measured"]) or not s["triage_noops"],
+            "estimate": bool(s["triage_measured"]), "tokens": int(round(triage_tokens)), "text": text,
+            "formula": "tokens ≈ skipped packet characters ÷ 4 (input only; the runtime's own output is not counted)" if s["triage_measured"] else None,
+        })
+        total = sum(part["tokens"] for part in parts if part["recorded"])
+        return {"total": total, "parts": parts}
+
+    # ------------------------------------------------------------------ views
+    def snapshot(self) -> dict[str, Any]:
+        return {
+            "v": 1, "epoch": self.epoch, "cursor": self.cursor,
+            "run": dict(self.run), "agents": [agent.wire() for agent in sorted(self.agents.values(), key=lambda a: a.order)],
+            "rows": [self.nodes[node_id] for node_id in self.rows], "edges": list(self.edges), "now": dict(self.now),
+            "savings": self.savings_view(), "marks": list(self.marks),
+        }
+
+    def agent_name(self, agent_id: str) -> str:
+        if agent_id == "task":
+            return "Task"
+        if agent_id in {"bello", "system"}:
+            return "Bello"
+        agent = self.agents.get(agent_id)
+        return agent.name if agent else agent_id
+
+    def node_details(self, node_id: str) -> dict[str, Any] | None:
+        member_index = None
+        if "#" in node_id:
+            node_id, _, suffix = node_id.partition("#")
+            try:
+                member_index = int(suffix)
+            except ValueError:
+                return None
+        node = self.nodes.get(node_id)
+        if node is None:
+            return None
+        info = self.details.get(node_id, {})
+        if member_index is not None:
+            members = (node.get("g") or {}).get("m") or []
+            if member_index >= len(members):
+                return None
+            member = members[member_index]
+            member_info = (info.get("member_details") or {}).get(member_index) or {}
+            return describe(self, {**node, **member, "id": f"{node_id}#{member_index}", "g": None}, member_info, member=True)
+        return describe(self, node, info)
+
+    def agent_details(self, agent_id: str) -> dict[str, Any] | None:
+        agent = self.agents.get(agent_id)
+        if agent is None:
+            return None
+        blocks: list[dict[str, Any]] = []
+        task = agent.task
+        label = agent.task_label
+        if agent.role in {"coder", "revision"}:
+            task = self.task_text or ""
+            label = "Task, from " + (str(self.config.get("task_path") or "TASK.md").split("/")[-1])
+        if agent.role == "subagent" and not task:
+            blocks.append({"type": "partial", "text": "The task its parent gave it is not recorded by this Bello version."})
+        if agent.role == "subagent" and agent.closed and not agent.result_delivered and not self.run.get("activity"):
+            blocks.append({"type": "partial", "text": "How its result reached the parent is not recorded by this Bello version."})
+        if agent.threads:
+            blocks.append({"type": "kv", "label": "Threads", "items": [["Thread" if len(agent.threads) == 1 else f"Thread {i + 1}", t, True]
+                                                                       for i, t in enumerate(agent.threads[:6])]})
+        if agent.ctx_limit:
+            blocks.append({"type": "text", "text": f"No Need For Context compresses this agent's context at {agent.ctx_limit:,} tokens."})
+        return {"id": agent_id, "roleText": ROLE_TEXT.get(agent.role, ""), "task": (task or "")[:6000] or None,
+                "taskLabel": label, "blocks": blocks}
+
+
+def _display_file(name: str) -> str:
+    text = str(name)
+    if text.startswith(("/", "~")) and "/workspace/" not in text:
+        return text.replace("\\", "/").rstrip("/").split("/")[-1]
+    return L.short_path(text)
+
+
+def L_engine(model: Any) -> str | None:
+    if not isinstance(model, str) or "/" not in model:
+        return None
+    provider = model.split("/", 1)[0]
+    if provider.startswith("openai-codex") or provider == "codex":
+        return "Codex"
+    if provider.startswith("claude-code"):
+        return "Claude Code"
+    return "Pi"
+
+
+_FINDINGS = re.compile(r"(\d+)\s+(?:valid\s+|confirmed\s+|kept\s+)?findings?", re.I)
+
+
+def _finding_count(reason: Any) -> int | None:
+    if not isinstance(reason, str):
+        return None
+    match = _FINDINGS.search(reason)
+    return int(match.group(1)) if match else None
+
+
+def describe(builder: MapBuilder, node: dict[str, Any], info: dict[str, Any], *, member: bool = False) -> dict[str, Any]:
+    """Plain-words details for the panel. Only recorded values are used."""
+
+    kind = node.get("k")
+    agent_id = node.get("a") or "system"
+    agent = builder.agents.get(agent_id)
+    blocks: list[dict[str, Any]] = []
+    text = info.get("text") or ""
+    status_text = None
+    status_color = None
+    st = node.get("st")
+    if node.get("h") in {"ph", "gap"}:
+        return {"id": node["id"], "agentName": "", "kindLabel": KIND_LABEL.get(kind, ""), "title": node.get("t"),
+                "t0": node.get("t0"), "t1": None, "status": "done", "text": text, "blocks": []}
+    if st == "run":
+        status_text, status_color = "in progress", "run"
+    elif st == "fail":
+        status_text, status_color = "failed", "fail"
+    elif st == "deny":
+        status_text, status_color = "denied", "fail"
+    elif st == "info":
+        status_text, status_color = "noted", "muted"
+    else:
+        status_text, status_color = "done", "ok"
+    said = info.get("said_before")
+    if kind in {"exec", "read", "search", "list", "web", "write", "tool"}:
+        if said:
+            text = said
+        elif not text:
+            text = {"exec": "The agent ran a command.", "read": "The agent read files.", "search": "The agent searched the code.",
+                    "list": "The agent listed files.", "web": "The agent looked something up on the web.",
+                    "write": "The agent changed files.", "tool": "The agent used a tool."}[kind]
+    if info.get("redacted"):
+        blocks.append({"type": "partial", "text": "This step named a private input (the coder-only plan), so its text is not recorded."})
+    if kind == "think":
+        message = info.get("message")
+        text = ""
+        if message:
+            blocks.append({"type": "quote", "label": "What the agent said", "text": message + (" …" if (info.get("message_chars") or 0) > len(message) else "")})
+    if kind in {"recv", "send"} and info.get("message"):
+        blocks.append({"type": "quote", "label": "Message", "text": info["message"]})
+    if kind == "task" and info.get("task"):
+        blocks.append({"type": "quote", "label": "Task", "text": info["task"][:3000]})
+    if kind == "spawned":
+        task = info.get("task")
+        blocks.append({"type": "quote", "label": "Task from the parent", "text": task} if task else
+                      {"type": "partial", "text": "The task its parent gave it is not recorded by this Bello version."})
+    if kind == "spawn":
+        items = []
+        for child in (info.get("spawned") or []):
+            child_agent = builder.agents.get(child)
+            if child_agent is None:
+                continue
+            items.append({"agent": child, "name": child_agent.name, "model": child_agent.model,
+                          "task": (info.get("tasks") or {}).get(child) or child_agent.task, "node": builder.sub_start.get(child)})
+        if items:
+            blocks.append({"type": "spawns", "label": "Spawned subagents", "items": items})
+    files = info.get("files") or []
+    if files:
+        blocks.append({"type": "files", "label": "Files", "items": [L.short_path(f, builder.config.get("project_root")) for f in files[:24]],
+                       "more": max(0, (info.get("files_total") or len(files)) - min(24, len(files)))})
+    elif kind == "write" and info.get("workspace_changed_total") is not None:
+        blocks.append({"type": "partial", "text": "Which files this change touched is not recorded by this Bello version. "
+                                                  f"The workspace had {info['workspace_changed_total']} changed files at this point."})
+    if info.get("command") and kind in {"exec", "read", "search", "list", "web", "write", "approval"}:
+        exit_code = info.get("exit")
+        result = None
+        result_color = None
+        if st == "run":
+            result, result_color = "running", "run"
+        elif info.get("timed_out"):
+            result, result_color = "timed out", "fail"
+        elif isinstance(exit_code, int):
+            summary = test_summary(info.get("output_tail"))
+            result = f"exit {exit_code}" + (f" · {summary[0]} of {summary[1]} pass" if summary else "")
+            result_color = "ok" if exit_code == 0 else "fail"
+        duration = info.get("duration_ms")
+        note_parts = []
+        if duration is not None:
+            note_parts.append(f"It took {duration / 1000:.1f} s.")
+        if info.get("queued_ms"):
+            note_parts.append(f"Smart Execution queued it for {info['queued_ms'] / 1000:.1f} s until a slot was free.")
+        if info.get("distill"):
+            note_parts.append("The output went through the log distiller before the agent read it.")
+        if info.get("approval"):
+            approval = info["approval"]
+            if approval.get("decision") in {"deny", "decline"}:
+                note_parts.append(f"The {approval.get('by') or 'runtime'} denied it" + (f": {approval.get('reason')}" if approval.get("reason") else "."))
+            else:
+                note_parts.append(f"It needed approval; the {approval.get('by') or 'policy'} approved it" + (f": {approval.get('reason')}" if approval.get("reason") else "."))
+        trace = info.get("trace") or {}
+        if trace.get("validation_type"):
+            outcome = trace.get("trusted_validation_outcome")
+            note_parts.append(f"Bello counted it as a {str(trace['validation_type']).replace('_', ' ')} check" + (f" that {outcome}." if outcome else "."))
+        blocks.append({"type": "command", "label": "Command" + (" · Smart Execution" if info.get("queued_ms") is not None else ""),
+                       "cmd": info["command"], "result": result, "resultColor": result_color, "cwd": None,
+                       "note": " ".join(note_parts) or None})
+        if info.get("output_tail"):
+            blocks.append({"type": "output", "label": "Output, last lines", "text": info["output_tail"]})
+    elif kind == "exec" and info.get("src") in {"events"}:
+        blocks.append({"type": "partial", "text": "The command line is not recorded by this Bello version."})
+    distill = info.get("distill")
+    if distill:
+        before, after = distill.get("in"), distill.get("out")
+        pct = round((1 - after / before) * 100) if before else 0
+        blocks.append({"type": "bars", "label": "Log distiller", "a": before, "b": after, "unit": "bytes",
+                       "aLabel": "Raw command output", "bLabel": "What the agent read", "color": "distill",
+                       "note": f"{pct}% less for the agent to read (≈ {int(before / 4):,} → {int(after / 4):,} tokens, estimated at 4 bytes per token)"})
+        if distill.get("matched", "").startswith("by time"):
+            blocks.append({"type": "partial", "text": "The native Codex distiller does not name the command; this one was matched by time."})
+    if kind == "nnfc":
+        before, after = info.get("before"), info.get("after")
+        if before is not None and after is not None:
+            blocks.append({"type": "bars", "label": "No Need For Context", "a": before, "b": after, "unit": "tok",
+                           "aLabel": "Context before", "bLabel": "Context after", "color": "nnfc",
+                           "note": f"The context is {round((1 - after / before) * 100) if before else 0}% smaller"})
+        elif before is not None:
+            blocks.append({"type": "kv", "label": "No Need For Context", "items": [["Context before", f"{before:,} tok", True],
+                                                                                  ["Context after", "not measured yet", False]]})
+        if info.get("summarized_rounds") is not None:
+            blocks.append({"type": "kv", "items": [["Rounds summarized", info.get("summarized_rounds")],
+                                                   ["Rounds kept", info.get("retained_rounds")]]})
+        if info.get("category"):
+            blocks.append({"type": "kv", "items": [["Why it was skipped", str(info["category"]).replace("_", " ")],
+                                                   ["Stage", info.get("stage")]]})
+    if kind in {"triage", "alert", "review", "attack", "deny"}:
+        decision = info.get("decision")
+        reason = info.get("reason") or info.get("normalizer_reason")
+        message = info.get("message") or info.get("report_to_coder")
+        if kind == "triage":
+            triggers = L.trigger_words(info.get("triggers"))
+            if decision == "noop":
+                text = (f"Triage checked the {triggers} trigger and decided the full runtime was not needed"
+                        + (f": {L.TRIAGE_REASON_WORDS.get(info.get('reason_code'), info.get('reason_code'))}." if info.get("reason_code") else "."))
+            elif decision == "escalate":
+                text = f"Triage checked the {triggers} trigger and escalated to the full runtime" + (f" as wake #{info.get('wake')}." if info.get("wake") else ".")
+            elif st == "run":
+                text = f"Triage is checking the {triggers} trigger."
+            if info.get("packet_chars"):
+                blocks.append({"type": "kv", "label": "Skipped runtime wake", "items": [
+                    ["Packet size", f"{info['packet_chars']:,} characters", True],
+                    ["≈ tokens (estimate)", f"{int(info['packet_chars'] / 4):,}", True]]})
+        elif reason:
+            text = reason if not text or kind in {"alert", "review", "deny"} else text
+        if kind == "attack":
+            run, max_runs = info.get("run"), info.get("max_runs")
+            text = (f"Attacked a separate copy of the project" + (f" (run {run} of {max_runs})." if run and max_runs else ".")
+                    + (f" {info['normalizer_reason']}" if info.get("normalizer_reason") else ""))
+        if decision or message:
+            blocks.append({"type": "decision", "label": "Decision", "decision": str(decision).replace("_", " ") if decision else None,
+                           "color": {"accept": "ok", "noop": "muted", "intervene": "runtime", "return": "warn", "deny": "fail",
+                                     "restart": "runtime", "escalate": "runtime"}.get(str(decision), "muted"),
+                           "reason": reason if kind not in {"alert", "review", "deny"} else None,
+                           "message": message, "messageLabel": "Sent to the coder" if kind != "attack" else "Findings sent to the coder"})
+        surface = info.get("behavior_surface") or []
+        if surface:
+            blocks.append({"type": "checklist", "label": "Behavior surface", "items": [
+                {"text": item.get("text") or "", "status": item.get("status") or "", "color": "ok" if item.get("status") in {"verified", "covered"} else "muted"}
+                for item in surface]})
+        for key, label_text in (("uncovered", "Uncovered behaviors"), ("gaps", "Validation gaps")):
+            if info.get(key):
+                blocks.append({"type": "checklist", "label": label_text, "items": [{"text": t, "status": "•", "color": "warn"} for t in info[key]]})
+        if info.get("changed_files"):
+            blocks.append({"type": "files", "label": "Files in the review", "items": [L.short_path(f) for f in info["changed_files"][:24]],
+                           "more": max(0, len(info["changed_files"]) - 24)})
+        steps = info.get("steps") or []
+        if steps:
+            blocks.append({"type": "members", "label": f"What it ran ({len(steps)})",
+                           "items": [{"title": step["title"] + (f" · exit {step['exit']}" if isinstance(step.get("exit"), int) else ""),
+                                      "clock": _clock(step.get("ts"), builder.run.get("started"))} for step in steps[-30:]]})
+        meta = []
+        if info.get("wake") is not None:
+            meta.append(["Wake", f"#{info['wake']}"])
+        if info.get("latency_ms") is not None:
+            meta.append(["Took", f"{info['latency_ms'] / 1000:.1f} s"])
+        if info.get("attempt"):
+            meta.append(["Attempt", info["attempt"]])
+        if info.get("report_chars"):
+            meta.append(["Report", f"{info['report_chars']:,} characters"])
+        if meta:
+            blocks.append({"type": "kv", "items": meta})
+    if kind == "restart":
+        reason = info.get("reason")
+        if reason:
+            blocks.append({"type": "quote", "label": "Why", "text": reason})
+    if kind == "plan" and info.get("steps"):
+        blocks.append({"type": "checklist", "label": "Plan", "items": [
+            {"text": step.get("step") or "", "status": {"completed": "done", "inProgress": "now", "pending": "next"}.get(step.get("status"), step.get("status") or ""),
+             "color": "ok" if step.get("status") == "completed" else ("run" if step.get("status") == "inProgress" else "muted")}
+            for step in info["steps"]]})
+    if kind == "done" and info.get("files"):
+        pass
+    if info.get("reasoning") and kind not in {"think"}:
+        blocks.append({"type": "quote", "label": "Reasoning summary before this step", "text": info["reasoning"]})
+    elif info.get("reasoning") and kind == "think":
+        blocks.append({"type": "quote", "label": "Reasoning summary", "text": info["reasoning"]})
+    if info.get("unrecorded_before"):
+        blocks.append({"type": "partial", "text": f"{L.plural(info['unrecorded_before'], 'earlier step')} of this agent (messages, reasoning or tool calls) "
+                                                  "left no content in this Bello version's files."})
+    group = node.get("g")
+    if group and not member:
+        blocks.append({"type": "members", "label": f"Steps in this group ({group.get('n')})",
+                       "items": [{"title": m.get("t"), "clock": _clock(m.get("t0"), builder.run.get("started"))} for m in (group.get("m") or [])[:60]]})
+    if agent is not None and agent.role not in {"triage"} and kind not in {"phase", "gap"}:
+        model = info.get("model") or info.get("agent_model") or agent.model
+        blocks.append({"type": "agent", "role": agent.role, "model": model, "effort": info.get("agent_effort") or agent.effort,
+                       "ctx": node.get("cx") if node.get("cx") is not None else info.get("ctx"), "ctxLimit": agent.ctx_limit})
+    links = []
+    for edge in builder.edge_index.get(node["id"], []):
+        other = edge["to"] if edge["f"] == node["id"] else edge["f"]
+        other_node = builder.nodes.get(other)
+        if other_node is None:
+            continue
+        links.append({"dir": "to" if edge["f"] == node["id"] else "from", "node": other, "title": other_node.get("t"), "agent": other_node.get("a")})
+    if links:
+        blocks.append({"type": "links", "items": links[:12]})
+    source = node.get("ts") or ""
+    title_source = {"message": "the agent's own words", "task": "the task file", "command": "the command line"}.get(
+        source, "a fixed template from recorded data" if source.startswith("template:") else source)
+    return {
+        "id": node["id"], "agentName": builder.agent_name(agent_id), "kindLabel": KIND_LABEL.get(kind, kind or ""),
+        "title": node.get("t"), "titleSource": title_source, "t0": node.get("t0"), "t1": node.get("t1"),
+        "status": "running" if st == "run" else "done", "statusText": status_text, "statusColor": status_color,
+        "text": text, "blocks": blocks,
+    }
+
+
+def _clock(ts: float | None, start: float | None) -> str:
+    if ts is None or start is None:
+        return ""
+    seconds = max(0, int(round(ts - start)))
+    minutes, seconds = divmod(seconds, 60)
+    hours, minutes = divmod(minutes, 60)
+    return f"{hours}:{minutes:02d}:{seconds:02d}" if hours else f"{minutes:02d}:{seconds:02d}"

@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Bello run map</title>
+<link rel="stylesheet" href="/static/style.css">
+<script type="module" src="/static/app.js"></script>
+</head>
+<body>
+<div id="app">
+  <header class="top">
+    <div class="brand">
+      <span class="brandName"><span>Bello</span><span class="brandProject" id="project"></span></span>
+      <span class="brandTask" id="taskTitle">Connecting…</span>
+    </div>
+    <div class="spacer"></div>
+    <div class="statusBox" id="badges"></div>
+    <div class="statusBox">
+      <span class="statusChip" id="statusChip"><span class="statusDot" id="statusDot"></span><span id="statusText">connecting</span></span>
+      <span class="runClock" id="runClock">00:00</span>
+    </div>
+    <button type="button" class="savedBtn btBtn" id="savedBtn" aria-label="Tokens saved, show the breakdown">
+      <span class="savedLabel">Tokens saved</span>
+      <span class="savedValue" id="savedValue">0</span>
+      <span class="savedBreak" id="savedBreak"></span>
+    </button>
+  </header>
+  <nav class="chips" id="chips" aria-label="Agents"></nav>
+  <div class="main">
+    <section class="treeSection" aria-label="Run tree">
+      <div class="treeBox" id="treeBox" tabindex="-1">
+        <div class="treeInner" id="treeInner">
+          <div class="laneHeads" id="laneHeads"></div>
+        </div>
+      </div>
+      <div class="overview" id="overview" role="navigation" aria-label="Overview of the run"></div>
+      <div class="toolbar" role="toolbar" aria-label="Map controls" id="toolbar">
+        <span id="replayControls" hidden></span>
+        <button type="button" class="tbtn btBtn" id="followBtn" aria-pressed="true">Follow</button>
+        <button type="button" class="tbtn btBtn" id="nowBtn">Jump to now</button>
+        <span class="tsep" aria-hidden="true"></span>
+        <span class="tlabel" id="showLabel">Show</span>
+        <button type="button" class="tbtn ghost btBtn" id="fltSubagents" aria-pressed="true">Subagents</button>
+        <button type="button" class="tbtn ghost btBtn" id="fltWatch" aria-pressed="true">Supervision</button>
+        <button type="button" class="tbtn ghost btBtn" id="fltTriage" aria-pressed="true">Triage</button>
+        <span class="tfill"></span>
+        <input class="field" id="search" type="search" placeholder="Search the map" aria-label="Search the map" autocomplete="off" spellcheck="false">
+        <span class="searchCount" id="searchCount" aria-live="polite"></span>
+      </div>
+    </section>
+    <aside class="panel" id="panel" aria-label="Details"></aside>
+  </div>
+</div>
+</body>
+</html>

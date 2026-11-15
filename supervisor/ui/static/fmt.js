@@ -1,0 +1,94 @@
+// Formatting helpers and the design's color tokens (DESIGN.md "Colors and type").
+
+export const BG = '#0D0F12';
+
+export const COLORS = {
+  task: '#E8EBEF',
+  coder: '#5EC8FF',
+  revision: '#5EC8FF',
+  subagent: '#A99BFF',
+  runtime: '#FFB547',
+  triage: '#9AA3B2',
+  completion: '#63DB98',
+  adversary: '#FF7A8C',
+  bello: '#63DB98',
+  system: '#9AA3B2',
+};
+
+export const PILL = {
+  ok: '#7BE3AA',
+  run: '#FFD08A',
+  fail: '#FF8E9C',
+  distill: '#73D9CB',
+  nnfc: '#5EC8FF',
+  muted: '#9AA3B2',
+  runtime: '#FFB547',
+  completion: '#63DB98',
+  adversary: '#FF7A8C',
+  subagent: '#A99BFF',
+  coder: '#5EC8FF',
+  warn: '#FFD08A',
+};
+
+export function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
+
+export function hexA(hex, a) {
+  const n = parseInt(String(hex).slice(1), 16);
+  return 'rgba(' + ((n >> 16) & 255) + ', ' + ((n >> 8) & 255) + ', ' + (n & 255) + ', ' + a + ')';
+}
+
+export function clock(sec) {
+  sec = Math.max(0, Math.round(sec || 0));
+  const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
+  const mm = String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0');
+  return h ? h + ':' + mm : mm;
+}
+
+export function dur(sec) {
+  sec = Math.max(0, Math.round(sec || 0));
+  if (sec < 1) return '<1s';
+  if (sec < 60) return sec + 's';
+  if (sec < 3600) { const m = Math.floor(sec / 60), s = sec % 60; return m + 'm ' + String(s).padStart(2, '0') + 's'; }
+  const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60);
+  return h + 'h ' + String(m).padStart(2, '0') + 'm';
+}
+
+export function kTok(n) {
+  if (n == null || !isFinite(n)) return '–';
+  if (n >= 1e6) return (n / 1e6).toFixed(1) + 'M';
+  return n >= 1000 ? (n / 1000).toFixed(1) + 'k' : String(Math.round(n));
+}
+
+export function num(n) {
+  if (n == null || !isFinite(n)) return '–';
+  return Math.round(n).toLocaleString('en-US');
+}
+
+export function wallTime(epoch) {
+  if (!epoch) return '';
+  const d = new Date(epoch * 1000);
+  return d.toLocaleString('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
+}
+
+// Small DOM builder: el('span', {class: 'x', style: {left: '4px'}}, 'text', child)
+export function el(tag, attrs, ...children) {
+  const node = document.createElement(tag);
+  if (attrs) {
+    for (const key of Object.keys(attrs)) {
+      const value = attrs[key];
+      if (value == null || value === false) continue;
+      if (key === 'class') node.className = value;
+      else if (key === 'style') Object.assign(node.style, value);
+      else if (key === 'text') node.textContent = value;
+      else if (key.startsWith('on') && typeof value === 'function') node.addEventListener(key.slice(2), value);
+      else node.setAttribute(key, value === true ? '' : String(value));
+    }
+  }
+  for (const child of children) {
+    if (child == null || child === false) continue;
+    node.append(child instanceof Node ? child : document.createTextNode(String(child)));
+  }
+  return node;
+}
+
+export function clear(node) { while (node.firstChild) node.removeChild(node.firstChild); return node; }

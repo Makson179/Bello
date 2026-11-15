@@ -1,0 +1,576 @@
+"""Every plain-words title on the run map comes from this module.
+
+Titles are written from recorded data by fixed rules; nothing here calls a
+model. Each function returns a :class:`Label` that records which rule produced
+the title (``source``), so an optional rewriting step can later replace titles
+from one source without touching the map builder.
+
+Sources:
+
+* ``template:<rule>``: a fixed sentence filled with recorded values;
+* ``message``: the agent's own words (its message, shortened);
+* ``task``: the first heading of the task file;
+* ``command``: the shortened command line.
+"""
+from __future__ import annotations
+
+import os
+import re
+import shlex
+from dataclasses import dataclass
+from urllib.parse import urlparse
+
+TITLE_LIMIT = 96
+
+
+@dataclass(frozen=True)
+class Label:
+    title: str
+    source: str
+
+    def as_dict(self) -> dict[str, str]:
+        return {"title": self.title, "source": self.source}
+
+
+def _clip(text: str, limit: int = TITLE_LIMIT) -> str:
+    text = " ".join(str(text or "").split())
+    if len(text) <= limit:
+        return text
+    cut = text[: limit - 1].rstrip()
+    space = cut.rfind(" ")
+    if space > limit * 0.6:
+        cut = cut[:space]
+    return cut.rstrip(" ,;:.-") + "…"
+
+
+def plural(count: int, one: str, many: str | None = None) -> str:
+    return f"{count} {one if count == 1 else (many or one + 's')}"
+
+
+def _join_names(names: list[str], total: int | None = None) -> str:
+    total = len(names) if total is None else total
+    if total <= 0 or not names:
+        return ""
+    if total == 1:
+        return names[0]
+    if total == 2 and len(names) >= 2:
+        return f"{names[0]} and {names[1]}"
+    if total == 3 and len(names) >= 3:
+        return f"{names[0]}, {names[1]} and {names[2]}"
+    shown = names[:2]
+    return f"{', '.join(shown)} and {total - len(shown)} more"
+
+
+def short_path(path: str, project_root: str | None = None) -> str:
+    text = str(path or "").replace("\\", "/")
+    if project_root:
+        root = project_root.replace("\\", "/").rstrip("/") + "/"
+        if text.startswith(root):
+            text = text[len(root):]
+    marker = "/workspace/"
+    if text.startswith("/") and marker in text:
+        # Snapshot workspaces live in a temporary directory; show the project-relative part.
+        text = text.split(marker, 1)[1]
+    text = text.removeprefix("./")
+    if len(text) <= 40:
+        return text
+    parts = [part for part in text.split("/") if part]
+    if len(parts) >= 2 and len(parts[-2]) + len(parts[-1]) < 38:
+        return f"{parts[-2]}/{parts[-1]}"
+    return parts[-1] if parts else text
+
+
+# --- task -----------------------------------------------------------------
+
+def task_title(task_text: str | None, fallback: str | None = None) -> Label:
+    for line in (task_text or "").splitlines():
+        stripped = line.strip()
+        if not stripped:
+            continue
+        heading = stripped.lstrip("#").strip()
+        if heading.lower() in {"task", "the task", "goal"}:
+            continue
+        return Label(f"Task: {_lower_first(_clip(heading, 88))}", "task")
+    if fallback:
+        return Label(f"Task: {fallback}", "template:task-file")
+    return Label("Task", "template:task")
+
+
+def task_heading(task_text: str | None) -> str:
+    for line in (task_text or "").splitlines():
+        stripped = line.strip().lstrip("#").strip()
+        if stripped and stripped.lower() not in {"task", "the task", "goal"}:
+            return _clip(stripped, 120)
+    return ""
+
+
+def _lower_first(text: str) -> str:
+    if len(text) > 1 and text[0].isupper() and not text[1].isupper():
+        return text[0].lower() + text[1:]
+    return text
+
+
+# --- commands -------------------------------------------------------------
+
+_SHELL_WRAPPERS = {"bash", "sh", "zsh", "dash", "fish", "pwsh", "powershell", "cmd", "cmd.exe"}
+_READ_PROGRAMS = {"cat", "head", "tail", "less", "more", "nl", "bat", "type", "Get-Content"}
+_SEARCH_PROGRAMS = {"rg", "grep", "egrep", "fgrep", "ag", "ack", "git-grep", "Select-String", "findstr"}
+_LIST_PROGRAMS = {"ls", "find", "tree", "fd", "dir", "Get-ChildItem", "du"}
+_FETCH_PROGRAMS = {"curl", "wget", "Invoke-WebRequest", "iwr"}
+_RUNNERS = {"npm", "npx", "pnpm", "yarn", "bun", "deno", "cargo", "go", "make", "gradle", "mvn", "dotnet",
+            "pytest", "tox", "uv", "poetry", "pip", "pip3", "git", "docker", "node", "python", "python3", "ruby",
+            "bundle", "rake", "java", "swift", "xcodebuild", "cmake", "ctest", "jest", "vitest", "mocha", "tsc",
+            "eslint", "ruff", "mypy", "black", "prettier", "bash", "sh", "zsh"}
+
+
+@dataclass(frozen=True)
+class CommandShape:
+    kind: str  # run | read | search | list | fetch
+    program: str
+    short: str
+    targets: tuple[str, ...] = ()
+
+
+def unwrap_shell(command: str) -> str:
+    """Strip ``/bin/zsh -lc '...'``-style wrappers so the real command shows."""
+
+    text = str(command or "").strip()
+    for _ in range(3):
+        try:
+            parts = shlex.split(text, posix=True)
+        except ValueError:
+            return text
+        if len(parts) >= 3 and os.path.basename(parts[0]) in _SHELL_WRAPPERS and parts[1] in {"-c", "-lc", "-ic", "/c", "-Command", "-command"}:
+            text = parts[2].strip()
+            continue
+        break
+    return text
+
+
+def split_top_level(text: str, *, pipes: bool = False) -> list[str]:
+    """Split a shell line on ``&&``, ``||``, ``;`` and newlines (or on ``|``) outside quotes."""
+
+    parts: list[str] = []
+    current: list[str] = []
+    quote = ""
+    index = 0
+    while index < len(text):
+        char = text[index]
+        if quote:
+            current.append(char)
+            if char == "\\" and quote == '"' and index + 1 < len(text):
+                current.append(text[index + 1])
+                index += 2
+                continue
+            if char == quote:
+                quote = ""
+            index += 1
+            continue
+        if char in {"'", '"'}:
+            quote = char
+            current.append(char)
+            index += 1
+            continue
+        if char == "\\" and index + 1 < len(text):
+            current.append(text[index:index + 2])
+            index += 2
+            continue
+        two = text[index:index + 2]
+        if pipes:
+            if char == "|" and two != "||":
+                parts.append("".join(current))
+                current = []
+                index += 1
+                continue
+        elif two in {"&&", "||"}:
+            parts.append("".join(current))
+            current = []
+            index += 2
+            continue
+        elif char in {";", "\n"}:
+            parts.append("".join(current))
+            current = []
+            index += 1
+            continue
+        current.append(char)
+        index += 1
+    parts.append("".join(current))
+    return [part.strip() for part in parts if part.strip()]
+
+
+_TRIVIAL = re.compile(r"^(cd|pushd|popd|set|export|source|\.|pwd|true|clear|echo|printf|sleep|wait)\b")
+
+
+def _segments(text: str) -> list[str]:
+    segments = split_top_level(text)
+    meaningful = [segment for segment in segments if not _TRIVIAL.match(segment) or _redirect_target(segment)]
+    return meaningful or segments
+
+
+def _redirect_target(segment: str) -> str | None:
+    match = re.search(r"(?<![0-9&])>>?\s*([^\s|;&<>]+)", segment)
+    if not match:
+        return None
+    target = match.group(1).strip("'\"")
+    if target in {"/dev/null", "&1", "&2"} or target.startswith("&"):
+        return None
+    return target
+
+
+def _tokens(segment: str) -> list[str]:
+    segment = re.split(r"<<-?\s*['\"]?\w+['\"]?", segment, maxsplit=1)[0]
+    try:
+        tokens = shlex.split(segment, posix=True)
+    except ValueError:
+        tokens = segment.split()
+    # Drop leading environment assignments such as OPENSSL_CONF=... and sudo/time.
+    while tokens and (re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", tokens[0]) or tokens[0] in {"sudo", "time", "env", "exec", "nohup"}):
+        tokens = tokens[1:]
+    return tokens
+
+
+def _read_targets(segment: str) -> tuple[str, ...] | None:
+    tokens = _tokens(split_top_level(segment, pipes=True)[0] if segment else segment)
+    if not tokens:
+        return None
+    program = os.path.basename(tokens[0])
+    args = tokens[1:]
+    plain = [arg for arg in args if not arg.startswith("-")]
+    if program == "sed" and "-n" in args:
+        return tuple(arg for arg in plain if not re.match(r"^[0-9,$]+[pl]?$", arg) and ("/" in arg or "." in arg))
+    if program in _READ_PROGRAMS and not _redirect_target(segment):
+        return tuple(arg for arg in plain if not arg.isdigit())
+    return None
+
+
+def command_shape(command: str) -> CommandShape:
+    text = unwrap_shell(command)
+    segments = _segments(text)
+    segment = segments[0] if segments else text
+    pipeline = split_top_level(segment, pipes=True)
+    tokens = _tokens(pipeline[0] if pipeline else segment)
+    if not tokens:
+        return CommandShape("run", "", _clip(text, 60))
+    program = os.path.basename(tokens[0])
+    if program in {"command", "which", "type", "where"} and len(tokens) > 1 and tokens[1] in {"-v", "-V"}:
+        tokens = [program] + tokens[2:]
+    args = tokens[1:]
+    plain_args = [arg for arg in args if not arg.startswith("-")]
+    target = _redirect_target(segment)
+    if program in {"for", "while", "until", "if", "case", "do", "{", "("}:
+        return CommandShape("run", program, "a shell loop" if program in {"for", "while", "until"} else "a shell script", ())
+    if target and program in {"cat", "echo", "printf", "tee"}:
+        return CommandShape("write", program, program, (target,))
+    if program == "tee" and plain_args:
+        return CommandShape("write", program, program, tuple(plain_args[:3]))
+    reads = _read_targets(segment)
+    if reads is not None:
+        # Collect files from every following read in the same chain.
+        files = list(reads)
+        for other in segments[1:]:
+            more = _read_targets(other)
+            if more is None:
+                break
+            files.extend(more)
+        return CommandShape("read", program, program, tuple(dict.fromkeys(files))[:8])
+    if program in _SEARCH_PROGRAMS or (program == "git" and plain_args[:1] == ["grep"]):
+        if program == "rg" and "--files" in args:
+            return CommandShape("list", program, program, ())
+        pattern = next((arg for arg in plain_args if arg != "grep"), "")
+        return CommandShape("search", program, program, (pattern,) if pattern else ())
+    if program in _LIST_PROGRAMS:
+        return CommandShape("list", program, program, tuple(plain_args[:2]))
+    if program in _FETCH_PROGRAMS:
+        urls = [arg for arg in args if re.match(r"^https?://", arg)]
+        return CommandShape("fetch", program, program, tuple(urls[:3]))
+    if program in {"command", "which", "type", "where"} and plain_args:
+        return CommandShape("run", program, f"a check for {plain_args[0]}", ())
+    if program in {"python", "python3", "py", "node", "ruby", "perl", "deno", "bun"} and args[:1] in (["-c"], ["-e"], ["--eval"]):
+        return CommandShape("run", program, f"a {program} snippet", ())
+    if program in {"python", "python3", "py"} and len(args) >= 2 and args[0] == "-m":
+        return CommandShape("run", program, f"{program} -m {args[1]}", ())
+    short = program
+    if args:
+        first = args[0]
+        if first.startswith("-"):
+            following = next((arg for arg in args[1:] if not arg.startswith("-")), None)
+            short = f"{program} {first}" + (f" {short_path(following)}" if following else "")
+        else:
+            short = f"{program} {short_path(first) if ('/' in first or '.' in first) else first}"
+    return CommandShape("run", program, _clip(short, 56))
+
+
+def command_title(command: str | None, *, rerun: bool = False) -> Label:
+    if not command:
+        return Label("Run a command", "template:command-unknown")
+    shape = command_shape(command)
+    if shape.kind == "write":
+        names = [short_path(target) for target in shape.targets if target]
+        return Label(f"Write {_join_names(names)}" if names else "Write a file", "template:write-command")
+    if shape.kind == "read":
+        names = [os.path.basename(target) if os.path.isabs(target) or target.startswith("~") else short_path(target)
+                 for target in shape.targets if target]
+        names = list(dict.fromkeys(names))
+        return Label(f"Read {_join_names(names)}" if names else "Read a file", "template:read-command")
+    if shape.kind == "search":
+        pattern = shape.targets[0] if shape.targets else ""
+        return Label(f"Search for {_clip(pattern, 48)}" if pattern else "Search the code", "template:search-command")
+    if shape.kind == "list":
+        return Label("List files", "template:list-command")
+    if shape.kind == "fetch":
+        hosts = [urlparse(url).netloc for url in shape.targets if urlparse(url).netloc]
+        hosts = list(dict.fromkeys(hosts))
+        return Label(f"Fetch {_join_names(hosts)}" if hosts else "Fetch a web page", "template:fetch-command")
+    verb = "Rerun" if rerun else "Run"
+    return Label(f"{verb} {shape.short}", "command")
+
+
+def command_group_kind(command: str | None) -> str:
+    """Kind used for map node grouping and icons: run, read, search, list, fetch."""
+
+    return command_shape(command).kind if command else "run"
+
+
+# --- files ----------------------------------------------------------------
+
+def write_title(paths: list[str], *, kinds: list[str] | None = None, total: int | None = None,
+                project_root: str | None = None) -> Label:
+    names = list(dict.fromkeys(short_path(path, project_root) for path in paths if path))
+    count = total if total is not None else len(names)
+    if not names and count:
+        return Label(f"Write {plural(count, 'file')}", "template:write-count")
+    if not names:
+        return Label("Edit files", "template:write-unknown")
+    kinds = kinds or []
+    verb = "Delete" if kinds and all(kind == "delete" for kind in kinds) else "Write"
+    return Label(f"{verb} {_join_names(names, count)}", "template:write")
+
+
+def read_title(paths: list[str], project_root: str | None = None) -> Label:
+    names = list(dict.fromkeys(short_path(path, project_root) for path in paths if path))
+    if not names:
+        return Label("Read a file", "template:read")
+    return Label(f"Read {_join_names(names)}", "template:read")
+
+
+# --- tools and web ----------------------------------------------------------
+
+def web_title(query: str | None = None, url: str | None = None) -> Label:
+    if url:
+        host = urlparse(url).netloc or url
+        return Label(f"Open {_clip(host, 60)}", "template:web-open")
+    if query:
+        return Label(f"Search the web for {_clip(query, 60)}", "template:web-search")
+    return Label("Search the web", "template:web-search")
+
+
+def tool_title(tool: str | None, server: str | None = None) -> Label:
+    name = str(tool or "").strip() or "a tool"
+    if server:
+        return Label(f"Use {server}: {_clip(name, 48)}", "template:mcp-tool")
+    return Label(f"Use {_clip(name, 56)}", "template:tool")
+
+
+def plan_title(steps: list[dict[str, str]] | None) -> Label:
+    steps = steps or []
+    done = sum(1 for step in steps if str(step.get("status", "")).lower() in {"completed", "complete", "done"})
+    if steps:
+        return Label(f"Update the plan: {done} of {len(steps)} steps done", "template:plan")
+    return Label("Update the plan", "template:plan")
+
+
+# --- messages ----------------------------------------------------------------
+
+_SENTENCE_END = re.compile(r"(?<=[.!?])\s+(?=[A-Z0-9\"'(`])")
+
+
+def message_title(text: str | None, *, limit: int = 90) -> Label:
+    """The agent's own short statement, or its first sentence."""
+
+    raw = str(text or "").strip()
+    if not raw:
+        return Label("Message", "template:message-empty")
+    # Skip Markdown headings and list markers; take the first meaningful line.
+    lines = [line.strip() for line in raw.splitlines() if line.strip()]
+    first = ""
+    for line in lines:
+        candidate = re.sub(r"^(#+|[-*]|\d+[.)])\s*", "", line).strip().strip("*_`").strip()
+        if candidate and not candidate.startswith("```") and not candidate.startswith("{"):
+            first = candidate
+            break
+    if not first:
+        return Label("Structured answer", "template:message-structured")
+    if len(first) <= limit:
+        sentence = first
+    else:
+        sentence = _SENTENCE_END.split(first, 1)[0]
+    return Label(_clip(sentence.rstrip(":"), limit), "message")
+
+
+# --- subagents -----------------------------------------------------------------
+
+def spawn_title(count: int) -> Label:
+    return Label(f"Spawn {plural(count, 'subagent')}", "template:spawn")
+
+
+def subagent_start_title(task: str | None) -> Label:
+    if task:
+        first = message_title(task, limit=70)
+        if first.source == "message":
+            return Label(f"Start: {_lower_first(first.title)}", "message")
+    return Label("Start", "template:subagent-start")
+
+
+def send_result_title(parent_name: str = "the coder") -> Label:
+    return Label(f"Send the result to {parent_name}", "template:subagent-send")
+
+
+def receive_result_title(sub_name: str) -> Label:
+    return Label(f"Get the result from {sub_name}", "template:subagent-receive")
+
+
+def subagent_name(thread_id: str | None) -> str:
+    return f"Sub {str(thread_id or '')[:8]}" if thread_id else "Subagent"
+
+
+def subagent_tag(thread_id: str | None) -> str:
+    return f"SUB {str(thread_id or '')[:4].upper()}" if thread_id else "SUB"
+
+
+# --- supervision -----------------------------------------------------------------
+
+TRIGGER_WORDS = {
+    "nonzero_exit": "command failed",
+    "timeout": "command timed out",
+    "large_diff": "large diff",
+    "suspicious_file_touched": "file change",
+    "restart_budget": "no progress",
+    "runtime_control_replacement": "runtime controls changed",
+    "repeated_same_failing_validation": "repeated failure",
+    "validation_regression": "tests regressed",
+    "masked_validation": "masked test result",
+    "failed_validation": "tests failed",
+    "approval": "approval request",
+    "human_message": "message from you",
+    "goal_progress_review": "Goal progress check",
+    "idle": "coder went quiet",
+}
+# Most telling first.
+_TRIGGER_PRIORITY = ["repeated_same_failing_validation", "validation_regression", "masked_validation",
+                     "restart_budget", "runtime_control_replacement", "timeout", "failed_validation",
+                     "nonzero_exit", "large_diff", "suspicious_file_touched"]
+
+TRIAGE_REASON_WORDS = {
+    "routine_progress": "routine progress",
+    "benign_diff": "benign diff",
+    "expected_test_iteration": "expected test iteration",
+    "needs_supervisor_judgment": "needs a closer look",
+    "failed_validation": "tests failed",
+    "drift_or_risk": "drift or risk",
+    "uncertain": "uncertain",
+}
+
+
+def trigger_words(reasons: list[str] | None) -> str:
+    reasons = [str(reason) for reason in (reasons or []) if reason]
+    if not reasons:
+        return "check"
+    ranked = sorted(reasons, key=lambda reason: _TRIGGER_PRIORITY.index(reason) if reason in _TRIGGER_PRIORITY else 99)
+    return TRIGGER_WORDS.get(ranked[0], ranked[0].replace("_", " "))
+
+
+def triage_title(reasons: list[str] | None, decision: str | None, *, reason_code: str | None = None) -> Label:
+    what = trigger_words(reasons)
+    if reason_code == "failed_validation" and what in {"command failed", "check"}:
+        what = "tests failed"
+    if decision is None:
+        return Label(f"Triage: {what}, checking", "template:triage-running")
+    outcome = "wake the runtime" if decision == "escalate" else "no wake"
+    return Label(f"Triage: {what}, {outcome}", "template:triage")
+
+
+def runtime_title(decision: str | None, *, wake: int | None = None, command: str | None = None,
+                  self_test: bool = False) -> Label:
+    tail = f" (wake #{wake})" if wake is not None else ""
+    if self_test:
+        return Label("Runtime self-test" + (": ready" if decision else ""), "template:runtime-self-test")
+    if decision is None:
+        return Label(f"Runtime checks the coder{tail}", "template:runtime-running")
+    if decision == "intervene":
+        return Label(f"Runtime steps in{tail}", "template:runtime-intervene")
+    if decision == "restart":
+        return Label(f"Runtime asks to restart the coder{tail}", "template:runtime-restart")
+    if decision == "pause":
+        return Label(f"Runtime pauses the run{tail}", "template:runtime-pause")
+    if decision == "approve":
+        target = command_title(command).title if command else "a request"
+        return Label(f"Runtime approves: {_lower_first(target)}", "template:runtime-approve")
+    if decision == "deny":
+        target = command_title(command).title if command else "a request"
+        return Label(f"Runtime denies: {_lower_first(target)}", "template:runtime-deny")
+    if decision == "complete":
+        return Label(f"Runtime marks the task complete{tail}", "template:runtime-complete")
+    return Label(f"Runtime: no action needed{tail}", "template:runtime-noop")
+
+
+def completion_title(decision: str | None, attempt: int | None) -> Label:
+    tail = f", attempt {attempt}" if attempt else ""
+    if decision is None:
+        return Label(f"Completion review{tail}", "template:completion-running")
+    if decision == "return":
+        return Label(f"Completion review: send back{tail}", "template:completion-return")
+    return Label(f"Completion review: {decision}{tail}", "template:completion")
+
+
+def adversary_title(findings: int | None, *, running: bool = False, run: int | None = None) -> Label:
+    if running:
+        return Label(f"Adversary attacks the build{f' (run {run})' if run else ''}", "template:adversary-running")
+    if findings is None:
+        return Label("Adversary report", "template:adversary")
+    if findings == 0:
+        return Label("Adversary: no findings", "template:adversary")
+    return Label(f"Adversary: {plural(findings, 'finding')}", "template:adversary")
+
+
+def approval_title(command: str | None, *, kind: str = "command", denied: bool = False) -> Label:
+    what = command_title(command).title if command else ("a file change" if kind == "file" else "a request")
+    if denied:
+        return Label(f"Denied: {_lower_first(what)}", "template:approval-denied")
+    return Label(f"Ask to {_lower_first(what)}", "template:approval-request")
+
+
+def compaction_title(before: int | None, after: int | None, *, failed: bool = False) -> Label:
+    if failed:
+        return Label("Context compression skipped", "template:nnfc-failed")
+    return Label("Compress context with NNFC", "template:nnfc")
+
+
+def ready_title(again: bool = False) -> Label:
+    return Label("Declare ready again" if again else "Declare ready", "template:ready")
+
+
+def restart_title(generation: int | None, reason: str | None) -> Label:
+    base = f"Restart: generation {generation}" if generation is not None else "Restart"
+    if reason:
+        return Label(f"{base}: {_lower_first(_clip(reason, 64))}", "template:restart")
+    return Label(base, "template:restart")
+
+
+def done_title(applied: bool | None, paths: int | None) -> Label:
+    if applied:
+        return Label("Patch applied to the workspace", "template:patch-applied")
+    return Label("Run finished", "template:run-finished")
+
+
+def status_words(status: str | None) -> str:
+    return {
+        "starting": "starting",
+        "running": "running",
+        "paused": "paused",
+        "restarting": "restarting",
+        "complete": "complete",
+        "escalated": "escalated",
+        "stuck": "stuck",
+        "provider_failure": "provider failure",
+        "exited": "exited",
+    }.get(str(status or ""), str(status or "unknown").replace("_", " "))

@@ -1,0 +1,411 @@
+// Virtualized run tree. Only rows and edges near the viewport exist in the DOM,
+// so runs with tens of thousands of nodes scroll smoothly. Geometry, sizes and
+// edge paths follow edgeView() and renderVals() in the prototype.
+
+import { BG, COLORS, PILL, clamp, clock, el, hexA } from './fmt.js';
+import { icon } from './icons.js';
+import { ROW_H } from './model.js';
+
+const SVG_NS = 'http://www.w3.org/2000/svg';
+const OVERSCAN_PX = 600;
+const DEFAULT_CTX_LIMIT = 32000;
+
+const MARK_COLORS = {
+  intervention: '#FFB547', review: '#63DB98', failure: '#FF8E9C', compaction: '#5EC8FF',
+  adversary: '#FF7A8C', restart: '#FFD08A', error: '#FF8E9C', deny: '#FF8E9C', ready: '#63DB98',
+};
+
+export function agentColor(model, agentId) {
+  if (agentId === 'task') return COLORS.task;
+  if (agentId === 'bello') return COLORS.bello;
+  const agent = model.agents.get(agentId);
+  return agent ? (COLORS[agent.role] || COLORS.system) : COLORS.system;
+}
+
+export function agentTag(model, agentId) {
+  const agent = model.agents.get(agentId);
+  if (agentId === 'bello') return 'DONE';
+  return agent ? agent.tag : String(agentId || '').toUpperCase();
+}
+
+export class TreeView {
+  constructor(model, { box, inner, heads, overview }, handlers) {
+    this.model = model;
+    this.box = box;
+    this.inner = inner;
+    this.heads = heads;
+    this.overview = overview;
+    this.handlers = handlers;
+    this.rowEls = new Map();
+    this.selected = '';
+    this.matches = new Set();
+    this.follow = true;
+    this.lastCount = 0;
+    this.userIntentAt = 0;
+    this.programmaticUntil = 0;
+    this.frame = 0;
+    this.svg = document.createElementNS(SVG_NS, 'svg');
+    this.svg.setAttribute('class', 'edgeLayer');
+    this.svg.setAttribute('aria-hidden', 'true');
+    this.inner.appendChild(this.svg);
+    this.emptyEl = el('div', { class: 'empty', hidden: true });
+    this.inner.appendChild(this.emptyEl);
+    const intent = () => { this.userIntentAt = performance.now(); };
+    for (const name of ['wheel', 'touchstart', 'pointerdown']) box.addEventListener(name, intent, { passive: true });
+    box.addEventListener('keydown', (event) => {
+      if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(event.key)) intent();
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        if (this.selected && (event.target === box || event.target.classList.contains('row'))) {
+          event.preventDefault();
+          this.moveSelection(event.key === 'ArrowDown' ? 1 : -1);
+        }
+      }
+    });
+    box.addEventListener('scroll', () => this.onScroll(), { passive: true });
+    window.addEventListener('resize', () => this.schedule());
+    this.overview.addEventListener('click', (event) => this.onOverviewClick(event));
+  }
+
+  schedule() {
+    if (this.frame) return;
+    this.frame = requestAnimationFrame(() => { this.frame = 0; this.render(); });
+  }
+
+  onScroll() {
+    const view = this.model.view();
+    const now = performance.now();
+    if (this.follow && now > this.programmaticUntil && now - this.userIntentAt < 1500) {
+      const last = view.items[view.items.length - 1];
+      if (last && last.y + last.h < this.box.scrollTop + this.box.clientHeight - 60) {
+        this.follow = false;
+        this.handlers.onFollowChange(false);
+      }
+    }
+    this.schedule();
+  }
+
+  setFollow(value) {
+    this.follow = value;
+    if (value) this.scrollToNewest(true);
+  }
+
+  scrollToNewest(force) {
+    const view = this.model.view();
+    const last = view.items[view.items.length - 1];
+    if (!last) return;
+    const y = last.y + last.h / 2;
+    const target = Math.max(0, y - this.box.clientHeight + 140);
+    const far = Math.abs(target - this.box.scrollTop) > this.box.clientHeight * 2;
+    this.programmaticUntil = performance.now() + (far || force ? 120 : 900);
+    if (force || far) this.box.scrollTop = target;
+    else if (y > this.box.scrollTop + this.box.clientHeight - 100 || y < this.box.scrollTop) this.box.scrollTo({ top: target, behavior: 'smooth' });
+  }
+
+  scrollToNode(id, { center = true } = {}) {
+    const view = this.model.view();
+    const index = view.indexOf.get(id);
+    if (index == null) return false;
+    const item = view.items[index];
+    const target = center ? item.y + item.h / 2 - this.box.clientHeight / 2 : item.y - 60;
+    this.programmaticUntil = performance.now() + 150;
+    this.box.scrollTop = Math.max(0, target);
+    this.schedule();
+    return true;
+  }
+
+  moveSelection(step) {
+    const view = this.model.view();
+    let index = view.indexOf.get(this.selected);
+    if (index == null) return;
+    do { index += step; } while (index >= 0 && index < view.items.length && ['ph', 'gap'].includes(view.items[index].n.h));
+    if (index < 0 || index >= view.items.length) return;
+    const node = view.items[index].n;
+    this.handlers.onSelect(node.id, { keyboard: true });
+    const item = view.items[index];
+    if (item.y < this.box.scrollTop + 50 || item.y + item.h > this.box.scrollTop + this.box.clientHeight - 20) this.scrollToNode(node.id);
+  }
+
+  render() {
+    const model = this.model;
+    const view = model.view();
+    const textX = model.textX();
+    const width = Math.max(this.box.clientWidth, textX + 560);
+    this.inner.style.height = view.height + 'px';
+    this.inner.style.width = width + 'px';
+    this.renderHeads();
+    const empty = view.items.length === 0;
+    this.emptyEl.hidden = !empty;
+    if (empty) this.emptyEl.textContent = this.handlers.emptyText();
+    const top = Math.max(0, this.box.scrollTop - OVERSCAN_PX);
+    const bottom = this.box.scrollTop + this.box.clientHeight + OVERSCAN_PX;
+    const i0 = model.indexAtY(top);
+    let i1 = model.indexAtY(bottom);
+    if (i1 >= view.items.length) i1 = view.items.length - 1;
+    const keep = new Set();
+    for (let i = i0; i <= i1; i++) {
+      const item = view.items[i];
+      const key = item.n.id;
+      keep.add(key);
+      let entry = this.rowEls.get(key);
+      const stamp = this.stampFor(item);
+      if (!entry || entry.stamp !== stamp) {
+        const elNew = this.buildRow(item, textX);
+        if (entry) entry.el.replaceWith(elNew); else this.inner.appendChild(elNew);
+        entry = { el: elNew, stamp };
+        this.rowEls.set(key, entry);
+      }
+      entry.el.style.top = item.y + 'px';
+    }
+    for (const [key, entry] of this.rowEls) {
+      if (!keep.has(key)) { entry.el.remove(); this.rowEls.delete(key); }
+    }
+    this.renderEdges(i0, i1, top, bottom, width);
+    this.renderOverview();
+    if (this.follow && view.items.length !== this.lastCount) this.scrollToNewest(false);
+    this.lastCount = view.items.length;
+  }
+
+  stampFor(item) {
+    const n = item.n;
+    const current = this.model.currentAgents(n.id).map((a) => a + ':' + (this.model.now[a].waiting ? 1 : 0)).join(',');
+    const groupOpen = n.g ? (this.model.expanded.has(n.id) ? 'o' : 'c') : '';
+    return [n._v || 0, current, this.selected === n.id ? 's' : '', this.matches.has(n.id) ? 'm' : '',
+      this.model.isFresh(n.id) ? 'f' : '', groupOpen, this.model.textX(), item.h, item.member ? 'mb' : ''].join('|');
+  }
+
+  renderHeads() {
+    const model = this.model;
+    const key = model.maxLane + '|' + model.filters.watch + '|' + model.filters.subagents;
+    if (this.headsKey === key) return;
+    this.headsKey = key;
+    this.heads.replaceChildren();
+    if (model.filters.watch) this.heads.appendChild(el('span', { class: 'laneHead', style: { left: model.laneX(0) + 'px' }, text: 'WATCH' }));
+    this.heads.appendChild(el('span', { class: 'laneHead', style: { left: model.laneX(1) + 'px' }, text: 'CODER' }));
+    if (model.maxLane >= 2 && model.filters.subagents) {
+      const last = Math.min(model.maxLane, 9);
+      const center = (model.laneX(2) + model.laneX(Math.max(2, last))) / 2;
+      this.heads.appendChild(el('span', { class: 'laneHead', style: { left: Math.max(center, model.laneX(2) + 20) + 'px' }, text: 'SUBAGENTS' }));
+    }
+  }
+
+  buildRow(item, textX) {
+    const n = item.n;
+    const model = this.model;
+    if (n.h === 'ph' || n.h === 'gap') {
+      const thin = el('div', { class: 'thin', style: { height: item.h + 'px', paddingLeft: textX + 'px' } });
+      if (n.h === 'ph') {
+        thin.append(el('span', { class: 'phaseLabel', text: n.t }), el('span', { class: 'phaseRule' }));
+      } else {
+        thin.append(el('span', { class: 'gapLabel', text: n.t }));
+      }
+      return thin;
+    }
+    if (n.h === 'div') {
+      const div = el('button', { type: 'button', class: 'divider btRow' + (this.selected === n.id ? ' selected' : ''), 'aria-label': n.t });
+      div.style.paddingLeft = (textX - 25) + 'px';
+      const ic = el('span', { class: 'rowIcon', style: { color: '#FFD08A' } }, icon(n.i || 'restart'));
+      div.append(ic, el('span', { class: 'rowTitle', text: n.t }), el('span', { class: 'rowFill' }), el('span', { class: 'rowClock', text: this.clockOf(n.t0) }));
+      div.addEventListener('click', () => this.handlers.onSelect(n.id));
+      return div;
+    }
+    const color = n.c ? (PILL[n.c] || COLORS[n.c] || agentColor(model, n.a)) : agentColor(model, n.a);
+    const x = model.laneX(n.l);
+    const current = model.currentAgents(n.id);
+    const selected = this.selected === n.id;
+    const running = n.t1 == null && n.st === 'run';
+    const classes = ['row', 'btRow'];
+    if (selected) classes.push('selected');
+    if (n.dn) classes.push('denied');
+    if (this.matches.has(n.id)) classes.push('match');
+    if (model.isFresh(n.id)) classes.push('fresh');
+    const row = el('button', {
+      type: 'button', class: classes.join(' '), 'aria-pressed': selected ? 'true' : 'false',
+      'aria-label': n.t + ', ' + this.agentName(n.a) + ', ' + this.clockOf(n.t0),
+    });
+    row.style.height = ROW_H + 'px';
+    row.addEventListener('click', (event) => {
+      if (n.g && event.target.closest && event.target.closest('.groupToggle')) { model.toggleGroup(n.id); return; }
+      this.handlers.onSelect(n.id);
+    });
+    row.addEventListener('dblclick', () => { if (n.g) model.toggleGroup(n.id); });
+    if (current.length) {
+      const agentId = current[0];
+      const cc = agentColor(model, agentId);
+      const waiting = !!(model.now[agentId] && model.now[agentId].waiting);
+      const pulse = el('span', { class: 'pulse', 'aria-hidden': 'true' });
+      Object.assign(pulse.style, { left: x + 'px', background: hexA(cc, 0.35) });
+      if (waiting) pulse.style.animationDuration = '3s';
+      const ring = el('span', { class: 'ring', 'aria-hidden': 'true' });
+      Object.assign(ring.style, { left: x + 'px', border: '2px ' + (waiting ? 'dashed' : 'solid') + ' ' + cc });
+      row.append(pulse, ring);
+    }
+    row.appendChild(this.buildDot(n, x, color, selected, item.member));
+    const text = el('span', { class: 'rowText' });
+    text.style.left = (item.member ? textX + 24 : textX) + 'px';
+    for (const agentId of current.slice(0, 2)) {
+      const cc = agentColor(model, agentId);
+      text.appendChild(el('span', { class: 'tag', style: { color: cc, background: hexA(cc, 0.14) }, text: agentTag(model, agentId) }));
+    }
+    if (n.g) {
+      const open = model.expanded.has(n.id);
+      const toggle = el('span', { class: 'groupToggle' + (open ? ' open' : ''), title: open ? 'Collapse' : 'Expand' }, icon('chevron', 13));
+      text.appendChild(toggle);
+    }
+    const muted = n.muted || model.agentRole(n.a) === 'triage';
+    const iconColor = muted ? '#8C95A2' : (n.ic ? (PILL[n.ic] || color) : color);
+    text.appendChild(el('span', { class: 'rowIcon', style: { color: iconColor } }, icon(n.i || n.k)));
+    const title = el('span', { class: 'rowTitle', text: n.t });
+    title.style.color = muted ? '#A9B1BC' : (running ? '#F2F4F7' : (n.pr ? '#A9B1BC' : '#C9CED6'));
+    title.style.fontWeight = running ? '500' : '400';
+    text.appendChild(title);
+    for (const pill of n.p || []) {
+      const pc = PILL[pill[1]] || COLORS[pill[1]] || '#9AA3B2';
+      const span = el('span', { class: 'pill' + (pill[2] ? ' blink' : '') + (pill[3] ? ' keep' : ''), text: pill[0] });
+      span.style.color = pc;
+      span.style.background = hexA(pc, 0.13);
+      text.appendChild(span);
+    }
+    text.appendChild(el('span', { class: 'rowFill' }));
+    text.appendChild(el('span', { class: 'rowClock', text: this.clockOf(n.t0) }));
+    row.appendChild(text);
+    return row;
+  }
+
+  buildDot(n, x, color, selected, member) {
+    let size = 10, fill = color, border = 'none', radius = '50%', rot = 'none';
+    const shape = n.s || 'dot';
+    if (shape === 'big' || shape === 'bigring') size = 16;
+    if (shape === 'bigring') { fill = BG; border = '2px solid ' + color; }
+    if (shape === 'ring') { size = 11; fill = BG; border = '2px solid ' + color; }
+    if (shape === 'diamond') { size = 11; radius = '2px'; rot = 'rotate(45deg)'; }
+    if (shape === 'diamond-sm') { size = 8; radius = '2px'; rot = 'rotate(45deg)'; }
+    if (member) size = Math.min(size, 7);
+    const ring = selected ? '0 0 0 3px ' + BG + ', 0 0 0 5px #F2F4F7' : '0 0 0 3px ' + BG;
+    const dot = el('span', { class: 'dot', 'aria-hidden': 'true' });
+    Object.assign(dot.style, {
+      left: (x - size / 2) + 'px', top: (22 - size / 2) + 'px', width: size + 'px', height: size + 'px',
+      background: fill, border, borderRadius: radius, transform: rot, boxShadow: ring,
+    });
+    return dot;
+  }
+
+  renderEdges(i0, i1, top, bottom, width) {
+    const model = this.model;
+    const view = model.view();
+    const svg = this.svg;
+    const height = Math.max(1, bottom - top);
+    svg.setAttribute('width', width);
+    svg.setAttribute('height', height);
+    svg.style.top = top + 'px';
+    svg.style.width = width + 'px';
+    svg.style.height = height + 'px';
+    const parts = [];
+    const yOf = (i) => view.items[i].y + view.items[i].h / 2 - top;
+    const xOf = (i) => model.laneX(view.items[i].n.l);
+    for (const e of model.edgesInRange(Math.max(0, i0 - 1), i1 + 1)) {
+      let a = e.from, b = e.to;
+      if (a > b) { const t = a; a = b; b = t; }
+      const A = view.items[a].n, B = view.items[b].n;
+      const x1 = xOf(a), x2 = xOf(b), y2 = yOf(b);
+      const y1 = e.k === 'trigger' ? Math.max(yOf(a), y2 - 32) : yOf(a);
+      let d;
+      if (x1 === x2) d = 'M ' + x1 + ' ' + y1 + ' L ' + x2 + ' ' + y2;
+      else if (e.k === 'spawn') d = 'M ' + x1 + ' ' + y1 + ' C ' + x1 + ' ' + (y1 + 20) + ' ' + x2 + ' ' + (y1 + 12) + ' ' + x2 + ' ' + (y1 + 32) + ' L ' + x2 + ' ' + y2;
+      else d = 'M ' + x1 + ' ' + y1 + ' L ' + x1 + ' ' + (y2 - 32) + ' C ' + x1 + ' ' + (y2 - 12) + ' ' + x2 + ' ' + (y2 - 20) + ' ' + x2 + ' ' + y2;
+      let color, sw, dash = 'none', op = 0.6;
+      if (e.k === 'lane' || e.k === 'wait') {
+        color = agentColor(model, e.agent);
+        const agent = model.agents.get(e.agent);
+        const limit = (agent && agent.ctxLimit) || DEFAULT_CTX_LIMIT;
+        sw = e.cx != null ? 1.6 + 3.9 * clamp(e.cx / limit, 0, 1) : 1.6;
+        op = 0.55;
+        if (e.k === 'wait') { dash = '2 7'; sw = 2; op = 0.6; }
+      } else if (e.k === 'spawn') {
+        color = COLORS.subagent; sw = 1.8; op = 0.8;
+      } else if (e.k === 'result') {
+        color = agentColor(model, A.a); sw = 1.8; dash = '5 5'; op = 0.8;
+      } else if (e.k === 'trigger') {
+        color = '#9AA3B2'; sw = 1.2; dash = '1 5'; op = 0.7;
+      } else {
+        color = COLORS[e.c] || PILL[e.c] || agentColor(model, A.a); sw = 1.8; dash = '5 5'; op = 0.8;
+      }
+      const fresh = model.isFresh(B.id);
+      parts.push({ d, color, sw, dash, op, fresh, key: (e.id || e.k + a + '-' + b) });
+    }
+    const signature = top + '|' + parts.map((p) => p.key + ':' + p.d + ':' + (+p.sw).toFixed(2) + ':' + p.color + ':' + p.fresh).join(';');
+    if (signature === this.edgeSignature) return;
+    this.edgeSignature = signature;
+    svg.replaceChildren();
+    for (const p of parts) {
+      const path = document.createElementNS(SVG_NS, 'path');
+      path.setAttribute('d', p.d);
+      path.setAttribute('fill', 'none');
+      path.setAttribute('stroke', p.color);
+      path.setAttribute('stroke-width', (+p.sw).toFixed(2));
+      path.setAttribute('stroke-dasharray', p.dash);
+      path.setAttribute('stroke-linecap', 'round');
+      path.setAttribute('opacity', p.op);
+      if (p.fresh) path.setAttribute('class', 'edgeFresh');
+      svg.appendChild(path);
+    }
+  }
+
+  renderOverview() {
+    const model = this.model;
+    const view = model.view();
+    const strip = this.overview;
+    const boxTop = this.box.offsetTop;
+    const h = this.box.clientHeight;
+    strip.style.top = (boxTop + 4) + 'px';
+    strip.style.height = Math.max(0, h - 8) + 'px';
+    const stripH = Math.max(1, h - 8);
+    const key = view.items.length + '|' + model.marks.length + '|' + stripH + '|' + view.height;
+    if (key !== this.overviewKey) {
+      this.overviewKey = key;
+      strip.replaceChildren();
+      const used = new Set();
+      for (const mark of model.marks) {
+        let index = view.indexOf.get(mark.id);
+        if (index == null) continue;
+        const y = Math.round((view.items[index].y / Math.max(1, view.height)) * stripH);
+        const slot = mark.type + ':' + y;
+        if (used.has(slot)) continue;
+        used.add(slot);
+        const m = el('span', { class: 'mark', title: mark.label || mark.type });
+        m.style.top = y + 'px';
+        m.style.background = MARK_COLORS[mark.type] || '#9AA3B2';
+        strip.appendChild(m);
+      }
+      this.viewEl = el('span', { class: 'view' });
+      strip.appendChild(this.viewEl);
+    }
+    if (this.viewEl) {
+      const total = Math.max(1, view.height);
+      this.viewEl.style.top = Math.round(this.box.scrollTop / total * stripH) + 'px';
+      this.viewEl.style.height = Math.max(6, Math.round(h / total * stripH)) + 'px';
+    }
+    strip.hidden = view.items.length < 2;
+  }
+
+  onOverviewClick(event) {
+    const rect = this.overview.getBoundingClientRect();
+    const fraction = clamp((event.clientY - rect.top) / Math.max(1, rect.height), 0, 1);
+    const view = this.model.view();
+    this.userIntentAt = performance.now();
+    if (this.follow) { this.follow = false; this.handlers.onFollowChange(false); }
+    this.box.scrollTop = Math.max(0, fraction * view.height - this.box.clientHeight / 2);
+  }
+
+  clockOf(t0) {
+    const start = this.model.run.started;
+    if (t0 == null || start == null) return '';
+    return clock(t0 - start);
+  }
+
+  agentName(id) {
+    if (id === 'task') return 'Task';
+    if (id === 'bello') return 'Bello';
+    const agent = this.model.agents.get(id);
+    return agent ? agent.name : id;
+  }
+}
