@@ -2569,6 +2569,14 @@ def describe(builder: MapBuilder, node: dict[str, Any], info: dict[str, Any], *,
         if info.get("changed_files"):
             blocks.append({"type": "files", "label": "Files in the review", "items": [L.short_path(f) for f in info["changed_files"][:24]],
                            "more": max(0, len(info["changed_files"]) - 24)})
+        compactions = [entry for entry in info.get("compactions") or [] if entry.get("before")]
+        if compactions:
+            blocks.append({"type": "checklist", "label": "No Need For Context (this reviewer's context)", "items": [
+                {"text": (f"{entry['before']:,} → {entry['after']:,} tokens" if entry.get("after") is not None and not entry.get("failed")
+                          else f"{entry['before']:,} tokens, compression skipped"
+                          + (f" ({str(entry.get('category')).replace('_', ' ')})" if entry.get("category") else "")),
+                 "status": "done" if not entry.get("failed") else "skip", "color": "nnfc" if not entry.get("failed") else "muted"}
+                for entry in compactions]})
         steps = info.get("steps") or []
         if steps:
             blocks.append({"type": "members", "label": f"What it ran ({len(steps)})",
