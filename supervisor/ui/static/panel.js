@@ -273,7 +273,7 @@ export class Panel {
       if (this.renderedKey !== key) return;
     }
     const color = COLORS[agent.role] || COLORS.system;
-    const busy = isBusy(model.run, agent);
+    const busy = isBusy(this.model.run, agent);
     const stack = el('div', { class: 'stack node' });
     stack.appendChild(el('div', { class: 'panelHead' },
       el('span', { class: 'agentLabel', style: { color } }, el('span', { class: 'chipDot', style: { background: color } }), 'Agent'), this.closeButton()));
