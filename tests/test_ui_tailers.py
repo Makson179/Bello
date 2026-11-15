@@ -27,7 +27,7 @@ from supervisor import state as state_module
 from supervisor.activity import ActivityLog
 from supervisor.state import ACTIVITY, StateStore
 from supervisor.ui.engine import RUN_FILES, Engine
-from supervisor.ui.safe_files import RunFiles, UnsafePath, is_allowed_state_path
+from supervisor.ui.safe_files import FileIdentity, RunFiles, UnsafePath, is_allowed_state_path
 from supervisor.ui.sources import ReplayReader, RunReader
 from supervisor.ui.tailers import HEAD_BYTES, DocWatcher, JournalReader, JsonlTailer
 from tests.support import activity_run
@@ -597,23 +597,44 @@ def test_tailer_reads_complete_lines_only(run: SimpleNamespace) -> None:
     assert tailer.poll().records == []
 
 
-def test_tailer_follows_appends_made_by_atomic_replace(run: SimpleNamespace) -> None:
+@pytest.mark.parametrize("inode_numbers", ["as reported", "reused"])
+def test_tailer_follows_appends_made_by_atomic_replace(run: SimpleNamespace, monkeypatch: pytest.MonkeyPatch,
+                                                       inode_numbers: str) -> None:
     store = StateStore(run.project)
     path = run.state / "events.jsonl"
+    # Inode numbers cannot show the replacement: ext4 hands a freed number to the next file,
+    # APFS does not, Windows numbers are not stable. Count the replacements instead.
+    replaced: list[tuple[str, Path]] = []
+    real_replace = state_module._atomic_replace
+
+    def counting_replace(source: str, destination: Path) -> None:
+        if Path(destination).name == "events.jsonl":
+            replaced.append((source, Path(destination)))
+        real_replace(source, destination)
+
+    monkeypatch.setattr(state_module, "_atomic_replace", counting_replace)
+    if inode_numbers == "reused":
+        # Every replacement gets the number of the file it replaced (what ext4 can do).
+        monkeypatch.setattr(FileIdentity, "from_stat", classmethod(
+            lambda cls, metadata: cls(metadata.st_size, metadata.st_mtime_ns, 1, metadata.st_dev)))
     tailer = JsonlTailer(run.files, "events.jsonl")
     assert tailer.poll().records == []  # not created yet: nothing, and no reset
-    inodes, seen = [], []
+    seen: list[tuple[int, Any]] = []
+    appends = 0
     for index in range(40):  # well past HEAD_BYTES of history
         store.append_text_locked("events.jsonl", json.dumps({"sequence": index, "pad": "x" * (index % 9)}) + "\n")
+        appends += 1
         if index % 4 == 3:  # sometimes two appends land between polls
             store.append_text_locked("events.jsonl", json.dumps({"sequence": index, "extra": True}) + "\n")
-        inodes.append(path.stat().st_ino)
+            appends += 1
         batch = tailer.poll()
         assert (batch.reset, batch.reason, batch.invalid_lines) == (False, "", 0)
         assert batch.records
         seen.extend(batch.records)
         assert tailer.poll().records == []  # nothing new until the next append
-    assert all(a != b for a, b in zip(inodes, inodes[1:])), "premise: every append replaces the inode"
+    _premise(len(replaced) == appends and len({source for source, _ in replaced}) == appends
+             and all(source != str(path) for source, _ in replaced),
+             "every append writes a new temporary file and replaces events.jsonl with it")
     data = path.read_bytes()
     assert [offset for offset, _ in seen] == _offsets(data)
     assert [record for _, record in seen] == [json.loads(line) for line in data.splitlines()]
