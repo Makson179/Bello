@@ -122,7 +122,7 @@ def serve(project: Path | None, *, port: int = 0, open_browser: bool = True, rep
 @click.option("--speed", default=30.0, show_default=True, type=click.FloatRange(0.0, 1000.0),
               help="Replay speed factor; 0 shows the whole run at once.")
 @click.option("--until", default=None, metavar="TIME",
-              help="Stop the replay at this run time (seconds or 14:07) and keep it paused.")
+              help="Pause the replay at this run time (seconds or 14:07); Play continues it.")
 @click.option("--announce-json", is_flag=True, hidden=True)
 @click.option("--exit-with-parent", type=int, default=None, hidden=True)
 def ui_command(project: Path | None, port: int, no_open: bool, replay_dir: Path | None, speed: float,

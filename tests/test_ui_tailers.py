@@ -1404,6 +1404,21 @@ def test_replay_until_stops_and_stays_paused_there(recorded: RunFiles) -> None:
     assert run["status"] == "running"  # the outcome stays hidden
 
 
+def test_play_after_the_until_stop_continues_the_replay(recorded: RunFiles) -> None:
+    clock = _FakeClock(1000.0)
+    replay = ReplayReader(recorded, speed=10, until=100, clock=clock)
+    start = replay.start_ts
+    replay.poll()
+    clock.now += 1000
+    replay.poll()
+    assert replay.playing is False and replay.current_ts() == pytest.approx(start + 100)
+    replay.set_playing(True)
+    clock.now += 2
+    replay.poll()
+    assert replay.playing is True and replay.until is None
+    assert replay.current_ts() == pytest.approx(min(start + 120, replay.end_ts))
+
+
 def test_replay_restart_starts_over(recorded: RunFiles) -> None:
     clock = _FakeClock(1000.0)
     replay = ReplayReader(recorded, speed=10, clock=clock)
