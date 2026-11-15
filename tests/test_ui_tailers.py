@@ -1487,6 +1487,16 @@ def test_replay_restart_starts_over(recorded: RunFiles) -> None:
     assert engine.snapshot()["run"]["status"] == "complete"
 
 
+def test_play_at_the_end_of_a_replay_plays_it_again(recorded: RunFiles) -> None:
+    engine = Engine(recorded, replay=ReplayReader(recorded, speed=10, until=10 ** 6, clock=_FakeClock(1000.0)))
+    engine.step()
+    _premise(engine.snapshot()["run"]["replay"]["finished"] is True, "the replay opened at its end")
+    epoch = engine.epoch
+    result = engine.replay_control("play", None)
+    assert result["ok"] is True and result["replay"]["playing"] is True and result["replay"]["finished"] is False
+    assert engine.epoch != epoch  # started over, like Restart
+
+
 def test_replay_hides_the_outcome_until_the_final_docs(recorded: RunFiles) -> None:
     state = recorded.state_dir
     on_disk = json.loads((state / "config.json").read_text(encoding="utf-8"))

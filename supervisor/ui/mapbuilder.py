@@ -59,10 +59,27 @@ WORDS_ING = {
 }
 
 
+WORDS_PAST = {
+    "Write": "Wrote", "Read": "Read", "Run": "Ran", "Rerun": "Reran", "Search": "Searched",
+    "Spawn": "Spawned", "Fetch": "Fetched", "Update": "Updated", "Use": "Used", "Compress": "Compressed",
+    "Declare": "Declared", "Get": "Got", "Send": "Sent", "Start": "Started", "List": "Listed",
+    "Open": "Opened", "Delete": "Deleted", "View": "Viewed", "Edit": "Edited", "Ask": "Asked",
+}
+
+
 def _ing(title: str) -> str:
     first, _, rest = title.partition(" ")
     if first in WORDS_ING:
         return f"{WORDS_ING[first]} {rest}".strip()
+    return title
+
+
+def _past(title: str) -> str:
+    """What an agent did, once the step is over ("Fetched example.org", not "Fetching example.org")."""
+
+    first, _, rest = title.partition(" ")
+    if first in WORDS_PAST:
+        return f"{WORDS_PAST[first]} {rest}".strip()
     return title
 
 
@@ -257,6 +274,7 @@ class MapBuilder:
                         "triage_noops": 0, "triage_chars": 0, "triage_measured": 0}
         self.root: str | None = None
         self.done_node: str | None = None
+        self.finalize_node: str | None = None  # "Review budget reached: finishing the run"
         self.final_status_node: str | None = None
         self.usage_seen = False
         self.rate_limits: dict[str, Any] | None = None
@@ -426,7 +444,7 @@ class MapBuilder:
                 return node_id
         lane = parent.lane if parent else CODER
         node_id = self._add_node(parent_agent, "spawn", L.spawn_title(1), ts, lane=lane, status="ok", icon="spawn",
-                                 details={"text": "Split off work that can run in parallel to a subagent."})
+                                 details={"text": "Split off work that can run in parallel."})
         self.spawn_nodes[parent_agent] = (node_id, ts, len(self.rows) - 1)
         return node_id
 
@@ -661,6 +679,7 @@ class MapBuilder:
             update["ended"] = self.run.get("lastTs")
         self.run.update(update)
         self._op(["run", update])
+        self._push_savings()  # which savings are off comes from the config
         if status in TERMINAL:
             self._finish_run(status, event.get("ts"))
 
@@ -731,7 +750,9 @@ class MapBuilder:
                                             "files": paths, "files_total": data.get("paths_total"),
                                             "patch_bytes": data.get("patch_bytes")})
         completion = self.last_review.get("completion")
-        if completion and completion.decision in {"accept", None}:
+        if self.finalize_node is not None:
+            self._edge(self.finalize_node, self.done_node, "signal", "completion")
+        elif completion and completion.decision in {"accept", None}:
             self._edge(completion.node, self.done_node, "signal", "completion")
         elif self.last_review.get("adversary"):
             self._edge(self.last_review["adversary"].node, self.done_node, "signal", "completion")
@@ -1030,6 +1051,11 @@ class MapBuilder:
                                                     "actions") if data.get(key) is not None}
         changes = data.get("changes") or []
         paths = [change.get("path") for change in changes if change.get("path")] or data.get("paths") or []
+        if not paths and data.get("type") == "commandExecution" and data.get("command"):
+            # A shell write (echo ... >> FILE, tee, touch): its title names the files, so the panel does too.
+            shape = L.command_shape(data.get("command"))
+            if shape and shape.kind == "write":
+                paths = list(shape.targets)
         if paths:
             details["files"] = paths
             details["files_total"] = data.get("changes_total") or len(paths)
@@ -1268,7 +1294,7 @@ class MapBuilder:
                 doing = f"Ran {short}" + (f": {pills[0]}" if pills else "")
             self._set_agent(agent_id, state="working", doing=doing)
             return
-        self._set_agent(agent_id, state="working", doing=_ing(title) if node.get("st") != "fail" else f"{title} failed")
+        self._set_agent(agent_id, state="working", doing=_past(title) if node.get("st") != "fail" else f"{title} failed")
 
     def _deliver_pending_signals(self, agent_id: str, node_id: str) -> None:
         if agent_id not in {"coder", "revision"} or not self.pending_signal:
@@ -1478,13 +1504,27 @@ class MapBuilder:
             completion = self.last_review.get("completion")
             if completion is not None and completion.decision in {"accept", None}:
                 self._edge(completion.node, node_id, "signal", "completion")
-            elif self.ready_node:
+            elif self._unreviewed_ready():
                 self._edge(self.ready_node, node_id, "signal", "completion")
         if agent_id in {"completion", "adversary"} or use_case == "runtime":
             coder = self.agents.get("coder")
             if coder and use_case in {"completion", "adversary"}:
                 self._set_agent("coder", state="waiting", doing=self._coder_waiting_reason() or coder.doing)
         return review
+
+    def _unreviewed_ready(self) -> bool:
+        """Whether the latest "Declare ready" came after the last completion review.
+
+        A ready that a review already answered (and sent back) is not what the
+        adversary or the end of the run follows from.
+        """
+
+        if self.ready_node is None:
+            return False
+        review = self.last_review.get("completion")
+        if review is None or review.node not in self.nodes:
+            return True
+        return self.rows.index(self.ready_node) > self.rows.index(review.node)
 
     def _review_doing(self, use_case: str, data: dict[str, Any]) -> str:
         if use_case == "triage":
@@ -2166,10 +2206,13 @@ class MapBuilder:
                 return
             if decision in {"budget_finalize", "review_disabled_finalize"}:
                 self._ensure_agent("completion")
-                self._add_node("completion", "review", L.Label("Review budget reached: finishing the run", "template:budget-finalize"),
-                               ts, lane=WATCH, shape="diamond", status="ok", icon="review", details={"reason": reason,
-                               "decision_detail": data.get("decision_detail"),
-                               "text": "The configured review budget is used up, so Bello finishes the run."})
+                node = self._add_node("completion", "review", L.Label("Review budget reached: finishing the run", "template:budget-finalize"),
+                                      ts, lane=WATCH, shape="diamond", status="ok", icon="review", details={"reason": reason,
+                                      "decision_detail": data.get("decision_detail"),
+                                      "text": "The configured review budget is used up, so Bello finishes the run."})
+                if self._unreviewed_ready():
+                    self._edge(self.ready_node, node, "signal", "completion")
+                self.finalize_node = node
                 return
             if decision == "no_marker_idle_review":
                 return
@@ -2272,7 +2315,8 @@ class MapBuilder:
             if agent_id in {"coder", "revision"} and agent.state == "sleeping":
                 continue
             node = self.nodes.get(agent.last_node, {})
-            waiting = agent.state == "waiting" or node.get("w") == 1
+            # A node marked as a wait stops counting once the agent works again (reading the review).
+            waiting = agent.state == "waiting" or (node.get("w") == 1 and agent.state != "working")
             now[agent_id] = {"node": agent.last_node, "waiting": waiting}
         if self.run.get("status") in TERMINAL:
             final = self.done_node or self.final_status_node
@@ -2513,7 +2557,7 @@ def describe(builder: MapBuilder, node: dict[str, Any], info: dict[str, Any], *,
                        "more": max(0, (info.get("files_total") or len(files)) - min(24, len(files)))})
     elif kind == "write" and info.get("workspace_changed_total") is not None:
         blocks.append({"type": "partial", "text": "Which files this change touched is not recorded by this Bello version. "
-                                                  f"The workspace had {info['workspace_changed_total']} changed files at this point."})
+                                                  f"The workspace had {L.plural(info['workspace_changed_total'], 'changed file')} at this point."})
     if info.get("command") and kind in {"exec", "read", "search", "list", "web", "write", "approval"}:
         exit_code = info.get("exit")
         result = None
@@ -2568,7 +2612,7 @@ def describe(builder: MapBuilder, node: dict[str, Any], info: dict[str, Any], *,
                            "note": f"The context is {round((1 - after / before) * 100) if before else 0}% smaller"})
         elif before is not None:
             blocks.append({"type": "kv", "label": "No Need For Context", "items": [["Context before", f"{before:,} tok", True],
-                                                                                  ["Context after", "not measured yet", False]]})
+                                                                                  ["Context after", "unchanged (skipped)" if info.get("category") else "not measured yet", False]]})
         if info.get("summarized_rounds") is not None:
             blocks.append({"type": "kv", "items": [["Rounds summarized", info.get("summarized_rounds")],
                                                    ["Rounds kept", info.get("retained_rounds")]]})
@@ -2602,7 +2646,9 @@ def describe(builder: MapBuilder, node: dict[str, Any], info: dict[str, Any], *,
             blocks.append({"type": "decision", "label": "Decision", "decision": str(decision).replace("_", " ") if decision else None,
                            "color": {"accept": "ok", "noop": "muted", "intervene": "runtime", "return": "warn", "deny": "fail",
                                      "restart": "runtime", "escalate": "runtime"}.get(str(decision), "muted"),
-                           "reason": reason if kind not in {"alert", "review", "deny"} else None,
+                           # The adversary's normalized reason is already in the description above.
+                           "reason": reason if kind not in {"alert", "review", "deny"} and not (
+                               kind == "attack" and reason == info.get("normalizer_reason")) else None,
                            "message": message, "messageLabel": "Sent to the coder" if kind != "attack" else "Findings sent to the coder"})
         surface = info.get("behavior_surface") or []
         if surface:
@@ -2685,8 +2731,11 @@ def describe(builder: MapBuilder, node: dict[str, Any], info: dict[str, Any], *,
                       "approve": "approval", "deny": "denial"}.get(str(info.get("decision")), "check")
     elif kind == "review":
         kind_label = {"accept": "accept", "return": "send back", "restart": "restart"}.get(str(info.get("decision")), "review")
+    agent_name = builder.agent_name(agent_id)
+    if kind_label.lower() == agent_name.lower():
+        kind_label = ""  # not "Task task"
     return {
-        "id": node["id"], "agentName": builder.agent_name(agent_id), "kindLabel": kind_label,
+        "id": node["id"], "agentName": agent_name, "kindLabel": kind_label,
         "title": node.get("t"), "titleSource": title_source, "t0": node.get("t0"), "t1": node.get("t1"),
         "status": "running" if st == "run" else "done", "statusText": status_text, "statusColor": status_color,
         "text": text, "blocks": blocks,

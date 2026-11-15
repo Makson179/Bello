@@ -328,6 +328,8 @@ class Engine:
         if replay is None:
             return None
         with self.cond:
+            if action == "play" and replay.finished():
+                action = "restart"  # Play at the end plays the replay again
             if action == "play":
                 replay.set_playing(True)
             elif action == "pause":

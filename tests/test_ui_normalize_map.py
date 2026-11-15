@@ -1382,3 +1382,59 @@ def test_test_summary(output: str, summary: tuple[int, int]) -> None:
                                     "All checks passed!", "TASK.md\n"])
 def test_test_summary_ignores_unrelated_output(output: str | None) -> None:
     assert mapbuilder.test_summary(output) is None
+
+
+# --------------------------------------------------------------------------- review fixes (interaction pass)
+
+def _sample(name: str, tmp_path: Path) -> MapBuilder:
+    from supervisor.ui.engine import Engine
+    from tests.support.ui_sample_fixtures import extract
+
+    project = extract(name, tmp_path)
+    files = RunFiles.for_project(project)
+    engine = Engine(files, replay=ReplayReader(files, speed=0), sample_layout=True)
+    engine.step()
+    engine.step()
+    return engine.builder
+
+
+def test_a_shell_write_lists_the_files_its_title_names(tmp_path: Path) -> None:
+    builder = _sample("legacy-goal", tmp_path)
+    rows = builder.snapshot()["rows"]
+    write = one_row(rows, "Write GOAL_MAP.md")
+    details = builder.node_details(write["id"])
+    assert block(details, "files")["items"] == ["GOAL_MAP.md"]
+    assert "not recorded" not in details["text"]
+
+
+def test_a_skipped_compression_keeps_its_context_instead_of_waiting_for_a_measure(tmp_path: Path) -> None:
+    builder = _sample("legacy-goal", tmp_path)
+    skipped = find_rows(builder.snapshot()["rows"], "Context compression skipped")
+    assert skipped
+    items = block(builder.node_details(skipped[0]["id"]), "kv", "No Need For Context")["items"]
+    assert ["Context after", "unchanged (skipped)", False] in items
+
+
+def test_the_end_of_a_budget_finished_run_follows_from_the_finishing_review(tmp_path: Path) -> None:
+    builder = _sample("legacy-pi", tmp_path)
+    snapshot = builder.snapshot()
+    rows = snapshot["rows"]
+    finalize = one_row(rows, "Review budget reached: finishing the run")
+    done = one_row(rows, "Patch applied to the workspace")
+    ready = one_row(rows, "Declare ready")
+    adversary = [row for row in rows if row.get("a") == "adversary"][0]
+    assert has_edge(snapshot, finalize, done, "signal")
+    # The ready that completion already sent back does not lead to the adversary.
+    assert not has_edge(snapshot, ready, adversary, "signal")
+
+
+def test_a_config_change_updates_which_savings_are_off(tmp_path: Path) -> None:
+    builder = MapBuilder(task_text=None, project_name="p", epoch="t")
+    builder.flush()
+    before = len(builder.ops)
+    builder.apply([{"v": 1, "kind": "run.config", "ts": START, "role": "system", "summary": "config",
+                    "data": {"status": "running", "nnfc": {"enabled": False}, "cheap_runtime": False, "log_distiller": False}}])
+    builder.flush()
+    sent = [op for _, batch in builder.ops[before:] for op in batch if op[0] == "savings"]
+    assert sent, "the page gets the new savings view"
+    assert {part["key"]: part.get("off") for part in sent[-1][1]["parts"]} == {"distiller": True, "nnfc": True, "triage": True}
