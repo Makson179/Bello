@@ -1,0 +1,40 @@
+run status=complete generation=0 restarts=0 activity=False notes=1
+agent coder role=coder lane=1 state=done model=openrouter/mistralai/devstral-small-2507 effort=off ctxLimit=None nodes=15 doing='Done: checks pass'
+agent runtime role=runtime lane=0 state=closed model=openrouter/mistralai/devstral-small-2507 effort=off ctxLimit=None nodes=2 doing='Watched the whole run'
+agent completion role=completion lane=0 state=closed model=openrouter/mistralai/devstral-small-2507 effort=off ctxLimit=None nodes=2 doing='Sent the work back (attempt 1)'
+agent adversary role=adversary lane=0 state=done model=openrouter/mistralai/devstral-small-2507 effort=off ctxLimit=None nodes=1 doing='Done, 1 of 1 runs used'
+   0 00:00 L1 task         task    ok     Task: TASK.md <template:task-file>
+   1 ---- ph: Coding
+   2 00:28 L0 runtime      alert   ok M   Runtime self-test: ready <template:runtime-self-test> [no action|muted]
+   3 00:32 L1 coder        look    ok     Read 4 files <template:group> group=4
+   4 01:11 L1 coder        write   ok     Edit files <template:write-unknown>
+   5 01:29 L1 coder        write   ok     Edit files <template:write-unknown>
+   6 01:35 L1 coder        exec    ok     Run python demo_wrap.py <command> [checks pass|ok]
+   7 03:46 L1 coder        exec    fail     Run a python snippet <command> [exit 1|fail]
+   8 04:06 L1 coder        write   ok     Edit files <template:write-unknown>
+   9 04:14 L1 coder        exec    ok     Run python tools/smoke_wrap.py <command> [checks pass|ok]
+  10 04:22 L1 coder        exec    ok     Rerun a python snippet <command> [checks pass|ok]
+  11 04:28 L1 coder        exec    ok     Rerun python demo_wrap.py <command> [checks pass|ok]
+  12 06:40 L1 coder        ready   ok W   Declare ready <template:ready>
+  13 ---- ph: Completion review
+  14 12:51 L0 completion   review  ok     Completion review: send back, attempt 1 <template:completion-return> [send back|warn]
+  15 ---- ph: Fixes
+  16 13:10 L1 coder        exec    ok     Rerun a python snippet <command> [checks pass|ok]
+  17 13:48 L1 coder        write   ok     Edit files <template:write-unknown> [woke the runtime|runtime]
+  18 13:52 L1 coder        exec    ok     Run python test_wrap_extra.py <command> [checks pass|ok]
+  19 14:03 L1 coder        exec    ok     Rerun python tools/smoke_wrap.py <command> [checks pass|ok]
+  20 14:08 L1 coder        exec    ok     Rerun python demo_wrap.py <command> [checks pass|ok]
+  21 15:51 L0 runtime      alert   ok     Runtime steps in (wake #96) <template:runtime-intervene> [sent to the coder|runtime]
+  22 ---- ph: Adversary
+  23 22:45 L0 adversary    attack  ok     Adversary: no findings <template:adversary> [no findings|muted]
+  24 23:01 L0 completion   review  ok     Review budget reached: finishing the run <template:budget-finalize>
+  25 23:01 L1 bello        done    ok     Patch applied to the workspace <template:patch-applied>
+edge 12 -> 14 signal completion
+edge 14 -> 16 signal completion
+edge 17 -> 21 trigger runtime
+edge 24 -> 25 signal completion
+now bello -> 25 waiting=False
+savings total=0
+savings distiller tokens=0 recorded=False estimate=False formula=None
+savings nnfc tokens=0 recorded=True estimate=False formula=None
+savings triage tokens=0 recorded=True estimate=False formula=None

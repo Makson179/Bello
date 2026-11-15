@@ -53,11 +53,11 @@ def test_unknown_or_malformed_pi_receipts_stay_empty_and_bounded() -> None:
 
 
 def test_claude_receipts_are_unchanged() -> None:
-    params = {"generation": 1, "retainedRounds": 1, "summarizedRounds": 3, "previousTokens": 28410,
-              "freshTokens": 7260, "configuredThresholdTokens": 12000, "effectiveThresholdTokens": 12000,
+    params = {"generation": 2, "retainedRounds": 2, "summarizedRounds": 5, "previousTokens": 28410,
+              "freshTokens": 7260, "configuredThresholdTokens": 16000, "effectiveThresholdTokens": 16000,
               "historyRepresentation": "quoted-transcript", "trigger": "threshold"}
     assert _bounded_subagent_event_payload("thread/contextCompacted", params) == {
-        "generation": 1, "retained_rounds": 1, "summarized_rounds": 3, "previous_tokens": 28410,
-        "fresh_tokens": 7260, "configured_threshold_tokens": 12000, "effective_threshold_tokens": 12000,
+        "generation": 2, "retained_rounds": 2, "summarized_rounds": 5, "previous_tokens": 28410,
+        "fresh_tokens": 7260, "configured_threshold_tokens": 16000, "effective_threshold_tokens": 16000,
         "history_representation": "quoted-transcript", "trigger": "threshold",
     }

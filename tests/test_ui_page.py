@@ -1,6 +1,6 @@
 """The run-map page in a real headless browser.
 
-Each test serves a recorded run with the real engine and server, opens the
+Each test serves a scripted run with the real engine and server, opens the
 page in Chrome or Chromium over the DevTools protocol and drives it with real
 mouse, wheel, touch and key events. Any JavaScript exception, unhandled
 rejection, console error or CSP violation fails the test. Without an installed
@@ -24,9 +24,9 @@ from supervisor.ui.engine import Engine
 from supervisor.ui.safe_files import RunFiles
 from supervisor.ui.server import MapServer
 from supervisor.ui.sources import ReplayReader
-from tests.support.activity_run import write_run
+from tests.support.activity_story import write_run
 from tests.support.browser import Browser, find_browser
-from tests.support.ui_sample_fixtures import extract
+from tests.support.scripted_runs import write
 
 CHROME = find_browser()
 pytestmark = pytest.mark.skipif(CHROME is None, reason="no Chrome, Chromium or Edge installed")
@@ -71,11 +71,7 @@ def serving(project: Path, *, sample: bool = False, until: float | None = None, 
 
 
 def _project(kind: str, tmp_path: Path) -> tuple[Path, bool]:
-    if kind == "activity-story":
-        project = tmp_path / "story"
-        write_run(project)
-        return project, False
-    return extract(kind, tmp_path), True
+    return write(kind, tmp_path)
 
 
 @contextlib.contextmanager
@@ -381,3 +377,14 @@ def test_a_replay_that_ends_before_the_outcome_reads_as_stopped_at_its_end(brows
         assert page.eval("document.querySelectorAll('#treeInner .pulse').length") == 0
         assert page.eval("[...document.querySelectorAll('#treeInner .tag')].map((t) => t.textContent)") in ([], ["STOPPED"])
         assert "The recording ends here" in page.eval("document.getElementById('panel').innerText")
+
+
+def test_the_savings_breakdown_of_an_old_run_names_each_part(browser: Browser, tmp_path: Path) -> None:
+    """Before its first triage skip an old run has measured nothing yet: triage reads 0 tokens, not "not recorded"."""
+
+    project, sample = _project("legacy-codex", tmp_path)
+    breakdown = "document.getElementById('savedBreak').textContent"
+    with serving(project, sample=sample, until=60) as url, opened(browser, url) as page:
+        assert page.wait_for(f"{breakdown} !== '' && {breakdown}") == "distiller not recorded · NNFC off · triage 0"
+    with serving(project, sample=sample) as url, opened(browser, url) as page:
+        page.wait_for(f"{breakdown} === 'distiller not recorded · NNFC off · triage not recorded'", message="the breakdown at the end")

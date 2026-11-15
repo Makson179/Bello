@@ -3,7 +3,7 @@ live following in the engine, replay pacing, and the promise that the UI never
 writes into a run folder.
 
 Run folders are written by Bello's real writers (``StateStore`` and
-``ActivityLog``, through ``tests.support.activity_run``) or byte by byte where a
+``ActivityLog``, through ``tests.support.activity_story``) or byte by byte where a
 test needs an exact layout. The engine is always driven by calling ``step()``.
 """
 from __future__ import annotations
@@ -30,8 +30,8 @@ from supervisor.ui.engine import RUN_FILES, Engine
 from supervisor.ui.safe_files import FileIdentity, RunFiles, UnsafePath, is_allowed_state_path
 from supervisor.ui.sources import ReplayReader, RunReader
 from supervisor.ui.tailers import HEAD_BYTES, DocWatcher, JournalReader, JsonlTailer
-from tests.support import activity_run
-from tests.support.activity_run import CODER, START, write_run
+from tests.support import activity_story
+from tests.support.activity_story import CODER, START, write_run
 
 try:  # POSIX only; used to prove the UI never takes a lock
     import fcntl
@@ -52,7 +52,7 @@ JOURNAL_THREADS = {
         "transcript": [{"role": "user", "content": SECRET}],
         "turns": [{"id": "t1", "items": [{"type": "agentMessage", "text": SECRET}]}],
     },
-    activity_run.SUB1: {
+    activity_story.SUB1: {
         "engine": "claude-code", "qualifiedModel": "claude-code/claude-sonnet-5", "effort": "medium",
         "belloRole": "subagent", "parentThreadId": CODER, "ephemeral": True, "closed": True,
         "messages": [{"role": "assistant", "content": SECRET}], "systemPrompt": SECRET,
@@ -61,10 +61,10 @@ JOURNAL_THREADS = {
 JOURNAL_SUMMARIES = {
     CODER: {"engine": "codex", "model": "openai-codex/gpt-5.6-sol", "effort": "high", "role": "coder", "parent": None,
             "closed": False, "ephemeral": False, "last_turn_status": "completed"},
-    activity_run.SUB1: {"engine": "claude-code", "model": "claude-code/claude-sonnet-5", "effort": "medium",
+    activity_story.SUB1: {"engine": "claude-code", "model": "claude-code/claude-sonnet-5", "effort": "medium",
                         "role": "subagent", "parent": CODER, "closed": True, "ephemeral": True, "last_turn_status": None},
 }
-JOURNAL_TOOLS = [(CODER, "call-1", "completed"), (activity_run.SUB1, "call-2", "running")]
+JOURNAL_TOOLS = [(CODER, "call-1", "completed"), (activity_story.SUB1, "call-2", "running")]
 
 
 # --------------------------------------------------------------------------- helpers
@@ -178,7 +178,7 @@ class _FakeClock:
 
 
 class _RunClock:
-    """The writer clock of tests.support.activity_run: seconds after START."""
+    """The writer clock of tests.support.activity_story: seconds after START."""
 
     def __init__(self, seconds: float = 0.0) -> None:
         self.now = START + seconds
@@ -187,10 +187,10 @@ class _RunClock:
         return self.now
 
 
-def _attach(project: Path, store: StateStore, *, at: float, **meta: Any) -> activity_run.Writer:
+def _attach(project: Path, store: StateStore, *, at: float, **meta: Any) -> activity_story.Writer:
     """A real writer continuing an existing folder (after a resume or a fresh init)."""
 
-    writer = activity_run.Writer.__new__(activity_run.Writer)
+    writer = activity_story.Writer.__new__(activity_story.Writer)
     writer.project = project
     writer.store = store
     writer.clock = _RunClock(at)
@@ -200,7 +200,7 @@ def _attach(project: Path, store: StateStore, *, at: float, **meta: Any) -> acti
     return writer
 
 
-def _coder_starts(writer: activity_run.Writer, thread: str = CODER, *, at: float = 1, turn: str = TURN) -> None:
+def _coder_starts(writer: activity_story.Writer, thread: str = CODER, *, at: float = 1, turn: str = TURN) -> None:
     writer.at(at)
     writer.thread(thread, model="openai-codex/gpt-5.6-sol", effort="high", role="coder")
     writer.activity.bind("coder", thread, generation=0)
@@ -888,7 +888,7 @@ def test_journal_reads_a_finished_wal_database_without_touching_its_folder(run: 
     assert reader.poll() is True
     assert reader.threads == JOURNAL_SUMMARIES
     assert reader.tools_by_call == {"call-1": {"thread_id": CODER, "status": "completed"},
-                                    "call-2": {"thread_id": activity_run.SUB1, "status": "running"}}
+                                    "call-2": {"thread_id": activity_story.SUB1, "status": "running"}}
     assert _changes(before, _tree(engines)) == {}
     assert reader.poll() is False  # unchanged journal: no reload
     assert _changes(before, _tree(engines)) == {}
@@ -998,7 +998,7 @@ def test_journal_in_a_project_whose_path_contains_a_percent_escape(tmp_path: Pat
 # =========================================================================== 5. live following
 
 def test_engine_follows_new_lines_and_wait_ops_returns_only_newer_ops(tmp_path: Path) -> None:
-    writer = activity_run.Writer(tmp_path / "proj")
+    writer = activity_story.Writer(tmp_path / "proj")
     engine = Engine(RunFiles.for_project(writer.project))
     engine.step()
     epoch = engine.epoch
@@ -1073,7 +1073,7 @@ def test_an_idle_poll_adds_no_ops(tmp_path: Path) -> None:
 
 
 def test_a_page_following_ops_sees_the_same_agents_as_a_snapshot(tmp_path: Path) -> None:
-    writer = activity_run.Writer(tmp_path / "proj")
+    writer = activity_story.Writer(tmp_path / "proj")
     _coder_starts(writer)
     engine = Engine(RunFiles.for_project(writer.project))
     engine.step()
@@ -1093,7 +1093,7 @@ def test_a_page_following_ops_sees_the_same_agents_as_a_snapshot(tmp_path: Path)
 
 @pytest.mark.parametrize("poll_between", [True, False], ids=["poll-after-clear", "poll-after-new-lines"])
 def test_engine_starts_a_new_map_for_a_fresh_run(tmp_path: Path, poll_between: bool) -> None:
-    writer = activity_run.Writer(tmp_path / "proj")
+    writer = activity_story.Writer(tmp_path / "proj")
     project, state = writer.project, writer.project / ".supervisor"
     _coder_starts(writer)
     writer.message(CODER, TURN, "m-1", "First run: reading the task.", 4)
@@ -1133,14 +1133,14 @@ def test_engine_starts_a_new_map_for_a_fresh_run(tmp_path: Path, poll_between: b
 
 def test_a_new_map_after_a_reset_still_gets_the_unchanged_config(tmp_path: Path) -> None:
     project = tmp_path / "proj"
-    first = activity_run.Writer(project)
+    first = activity_story.Writer(project)
     _coder_starts(first)
     first.message(CODER, TURN, "m-1", "First run.", 4)
     engine = Engine(RunFiles.for_project(project))
     engine.step()
     old = engine.snapshot()
     _premise(old["run"]["status"] == "running" and "runtime" in {a["id"] for a in old["agents"]}, "config applied")
-    second = activity_run.Writer(project)  # the same run started again: fresh init with the same config
+    second = activity_story.Writer(project)  # the same run started again: fresh init with the same config
     _coder_starts(second, at=600)
     second.message(CODER, TURN, "m-2", "Second run.", 605)
     engine.step()
@@ -1170,7 +1170,7 @@ def test_engine_keeps_the_map_across_a_resume(tmp_path: Path) -> None:
     assert [row["id"] for row in engine.snapshot()["rows"]] == old_ids
     assert engine.snapshot()["run"]["status"] == "running"
 
-    resumed = _attach(project, store, at=3000, run_id="c75df77f-d33c-4d9d-837b-7c77dee8a963", mode="resume",
+    resumed = _attach(project, store, at=3000, run_id=activity_story.RUN_ID, mode="resume",
                       generation=1, first_seq=store.max_event_sequence())
     resumed.message(CODER, "turn-coder-3", "m-resume", "Picking up where the run stopped.", 3005)
     engine.step()
@@ -1194,7 +1194,7 @@ def _decorate(project: Path, state: Path) -> None:
     (project / "GOAL_MAP.md").write_text("# Goal map\n\n- [ ] ship\n", encoding="utf-8")
     (state / "PROGRESS.md").write_text("# Progress\n\n- one step\n", encoding="utf-8")
     (state / "engines" / "claude").mkdir(parents=True, exist_ok=True)
-    (state / "engines" / "claude" / "threads.json").write_text(json.dumps({"threads": {activity_run.SUB1: {
+    (state / "engines" / "claude" / "threads.json").write_text(json.dumps({"threads": {activity_story.SUB1: {
         "model": "claude-sonnet-5", "turns": [{"items": [{"type": "agentMessage", "id": "s1-final", "text": "done"}]}]}}}),
         encoding="utf-8")
     (state / "engines" / "commands").mkdir(parents=True, exist_ok=True)
@@ -1228,12 +1228,12 @@ def test_the_ui_never_writes_into_the_run_folder(tmp_path: Path, private_tmp: Pa
         write_run(project)
         _journal(state, JOURNAL_THREADS)
     else:  # a run in progress: a snapshot root is logged and the journal writer is still open
-        writer = activity_run.Writer(project)
+        writer = activity_story.Writer(project)
         _coder_starts(writer)
         writer.message(CODER, TURN, "m-1", "Reading the task.", 4)
         writer.item(CODER, TURN, "c-1", _command("c-1", done=True), start=6, end=9)
         writer.log({"type": "coder_workspace_snapshot_created", "snapshot_root": str(snapshot_root)})
-        writer.wake("runtime_monitor", 7, activity_run.RUNTIME, {"decision": "noop", "reason": "fine"},
+        writer.wake("runtime_monitor", 7, activity_story.RUNTIME, {"decision": "noop", "reason": "fine"},
                     {"current_summary": "Runtime trigger", "triggering_item_id": "c-1"})
         connection = _journal(state, JOURNAL_THREADS, keep_open=True)
     _decorate(project, state)
@@ -1315,7 +1315,7 @@ def test_the_ui_never_writes_into_the_run_folder(tmp_path: Path, private_tmp: Pa
     assert (locks, flocks) == ([], [])
     assert list(private_tmp.iterdir()) == []  # private journal copies are removed again
     # The map did read what it was given.
-    assert texts["task"]["text"] == activity_run.TASK
+    assert texts["task"]["text"] == activity_story.TASK
     expected_goal = "# Goal map\n\n- [ ] ship\n" if scenario == "finished" else "# Snapshot goal map\n"
     assert texts["goal_map"]["text"] == expected_goal
     assert texts["progress"]["text"] == "# Progress\n\n- one step\n"

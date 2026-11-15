@@ -76,7 +76,7 @@ def test_disabled_activity_log_is_never_armed(tmp_path, monkeypatch):
 
 def test_start_with_run_starts_a_loopback_map_child_that_stops_with_the_run(tmp_path, monkeypatch):
     from supervisor.ui.cli import UI_ENV_URL, start_with_run, stop_with_run
-    from tests.support.activity_run import write_run
+    from tests.support.activity_story import write_run
 
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")

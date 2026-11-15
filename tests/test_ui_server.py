@@ -4,7 +4,7 @@ Every server here binds 127.0.0.1 (and ::1) on a free port and is driven with
 ``http.client``, ``urllib`` with proxies disabled, or raw sockets; every read
 has a deadline. Engines are either a scripted stub implementing the
 ``MapEngine`` protocol or the real :class:`Engine` over a run folder written by
-``tests.support.activity_run.write_run``. The last section pins bugs these tests found.
+``tests.support.activity_story.write_run``. The last section pins bugs these tests found.
 """
 from __future__ import annotations
 
@@ -46,7 +46,7 @@ from supervisor.ui.security import COOKIE_NAME, CSRF_HEADER, MAX_SESSIONS, cooki
 from supervisor.ui.server import MAX_BODY, STATIC_FILES, MapServer
 from supervisor.ui.sources import ReplayReader
 from supervisor.watchdog import WORKER_ENV
-from tests.support.activity_run import TASK, write_run
+from tests.support.activity_story import TASK, write_run
 
 TIMEOUT = 5.0
 SNAPSHOT_KEYS = {"v", "epoch", "cursor", "run", "agents", "rows", "edges", "now", "savings", "marks"}
@@ -413,7 +413,7 @@ def test_the_real_engine_is_served(live):
 def test_large_json_is_gzipped_only_when_the_client_asks(live):
     plain = call(live.server, "GET", "/api/map", headers={"Cookie": live.cookie})
     assert plain.status == 200 and plain.header("Content-Encoding") is None
-    assert len(plain.body) > 4096, "the sample map should be large enough to compress"
+    assert len(plain.body) > 4096, "the story map should be large enough to compress"
     packed = call(live.server, "GET", "/api/map", headers={"Cookie": live.cookie, "Accept-Encoding": "gzip"})
     assert packed.status == 200
     assert packed.header("Content-Encoding") == "gzip" and packed.header("Vary") == "Accept-Encoding"
@@ -1096,7 +1096,7 @@ def test_details_of_the_real_map(live):
     for row in rows:
         blocks = get(f"/api/node/{row['id']}").json().get("blocks") or []
         offsets += [block["offset"] for block in blocks if block.get("type") == "packet"]
-    assert offsets, "the sample run has reviews built from wake records"
+    assert offsets, "the story has reviews built from wake records"
     wake = get(f"/api/wake/{offsets[0]}")
     assert wake.status == 200 and wake.json()["offset"] == offsets[0]
     assert {"use_case", "wake", "status", "packet", "decision"} <= set(wake.json())
@@ -1125,7 +1125,7 @@ def _done_node_reply(project: Path) -> Reply:
             cookie = open_session(server)
             rows = call(server, "GET", "/api/map", headers={"Cookie": cookie}).json()["rows"]
             done = [row["id"] for row in rows if row.get("k") == "done"]
-            assert len(done) == 1, "the sample run ends with the applied patch"
+            assert len(done) == 1, "the story ends with the applied patch"
             return call(server, "GET", f"/api/node/{done[0]}", headers={"Cookie": cookie})
     finally:
         engine.stop()

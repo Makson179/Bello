@@ -6,10 +6,12 @@ events (version 1, ``supervisor/ui/schema/ui-event-v1.json``) and
 :class:`MapBuilder` turns those into rows, edges, agents and savings, plus the
 operation log the page replays.
 
-Run folders come from three places:
+Run folders come from four places:
 
 * the deterministic, invented story written by the real writers
-  (``tests/support/activity_run.py``);
+  (``tests/support/activity_story.py``);
+* three scripted runs in the format of Bello 0.8.1 and earlier, written by the
+  real writers (``tests/support/scripted_runs.py``);
 * hand-built folders in the format of Bello versions without an activity log;
 * short scripts written through the real :class:`supervisor.activity.ActivityLog`
   with a fixed clock (only ``.supervisor/activity.jsonl``).
@@ -39,12 +41,11 @@ from supervisor.ui.mapbuilder import MapBuilder
 from supervisor.ui.normalize import Normalizer
 from supervisor.ui.safe_files import RunFiles
 from supervisor.ui.sources import ReplayReader
-from tests.support.activity_run import CODER, START, SUB1, SUB2, write_run
+from tests.support.activity_story import (CODER, CODER_MODEL, REVIEW_MODEL, RUN_ID, RUNTIME_MESSAGE, START, SUB1, SUB1_TASK,
+                                         SUB2, TASK, write_run)
 
 SCHEMA_PATH = Path(supervisor.ui.__file__).parent / "schema" / "ui-event-v1.json"
-STORY_RUN_ID = "c75df77f-d33c-4d9d-837b-7c77dee8a963"
 STORY_TASK_TITLE = "Task: build a Markdown table formatter"
-RUNTIME_MESSAGE = "Look at the two failing cases and the row-padding code, fix them, then rerun only the formatter tests."
 ENGINE_NAMES = {"Codex", "Claude Code", "Pi", None}
 
 
@@ -377,17 +378,17 @@ def test_story_event_envelopes(story: Built) -> None:
         assert 0 < len(event["summary"]) <= 200, event
         assert "\n" not in event["summary"], event
     # Documents come before the first record and at the end; everything else at its recorded time
-    # (the activity log header at START, the applied patch 2262 s later).
+    # (the activity log header at START, the applied patch 2102 s later).
     meta = next(event for event in events if event["kind"] == "run.meta")
     assert meta["ts"] == START
     assert START - 60 < min(event["ts"] for event in events) < START
-    assert max(event["ts"] for event in events) == START + 2262
+    assert max(event["ts"] for event in events) == START + 2102
     first_records = events[: events.index(meta)]
     assert first_records and all(event["kind"].startswith("run.") for event in first_records)
     # The run id is known from the activity log header on.
-    assert {event["run"] for event in events} == {"", STORY_RUN_ID}
-    assert meta["run"] == STORY_RUN_ID
-    assert all(event["run"] == STORY_RUN_ID for event in events[events.index(meta):])
+    assert {event["run"] for event in events} == {"", RUN_ID}
+    assert meta["run"] == RUN_ID
+    assert all(event["run"] == RUN_ID for event in events[events.index(meta):])
 
 
 def test_story_event_roles_and_actors(story: Built) -> None:
@@ -403,7 +404,7 @@ def test_story_event_roles_and_actors(story: Built) -> None:
         assert event["role"] == "subagent"
         assert event["actor"]["subagent"] is True
         assert event["actor"]["parent"] == CODER
-        assert event["actor"]["model"] == "claude-code/claude-sonnet-5"
+        assert event["actor"]["model"] == REVIEW_MODEL
     coder_items = [e for e in story.events if e["kind"].startswith("item.") and (e["actor"] or {}).get("thread") == CODER]
     assert coder_items and {e["role"] for e in coder_items} == {"coder"}
     assert {e["actor"]["engine"] for e in coder_items} == {"codex"}
@@ -620,7 +621,7 @@ def test_story_root_is_the_task(story: Built) -> None:
     assert root["t"].startswith(STORY_TASK_TITLE)
     assert root["ts"] == "task"
     assert story.snapshot["run"]["task"] == "Build a Markdown table formatter"
-    assert story.snapshot["run"]["id"] == STORY_RUN_ID
+    assert story.snapshot["run"]["id"] == RUN_ID
     assert story.snapshot["run"]["status"] == "complete" and story.snapshot["run"]["live"] is False
 
 
@@ -668,21 +669,21 @@ def test_story_npm_test_node(story: Built) -> None:
     rerun = one_row(rows, "Rerun npm test")
     assert index_of(rows, npm) < index_of(rows, rerun)
     assert npm["a"] == "coder" and npm["l"] == 1 and npm["st"] == "fail"
-    assert ["exit 255 · 6 of 8 pass", "fail"] == npm["p"][0][:2]
-    assert "log 27.3 KB → 3.8 KB" in pill_texts(npm)
-    assert {"exit 255 · 6 of 8 pass", "log 27.6 KB → 4.1 KB"} <= set(pill_texts(rerun))
+    assert ["exit 1 · 7 of 9 pass", "fail"] == npm["p"][0][:2]
+    assert "log 31.2 KB → 4.1 KB" in pill_texts(npm)
+    assert {"exit 1 · 7 of 9 pass", "log 30.9 KB → 4.0 KB"} <= set(pill_texts(rerun))
 
     details = story.builder.node_details(npm["id"])
     command = block(details, "command")
     assert command["cmd"] == "npm test", "the /bin/zsh -lc wrapper is removed"
-    assert command["result"] == "exit 255 · 6 of 8 pass" and command["resultColor"] == "fail"
+    assert command["result"] == "exit 1 · 7 of 9 pass" and command["resultColor"] == "fail"
     assert "Smart Execution" in command["label"]
     bars = block(details, "bars", "Log distiller")
-    assert (bars["a"], bars["b"], bars["unit"]) == (27280, 3760, "bytes")
+    assert (bars["a"], bars["b"], bars["unit"]) == (31240, 4120, "bytes")
     agent = block(details, "agent")
-    assert agent["role"] == "coder" and agent["model"] == "openai-codex/gpt-5.6-sol" and agent["ctxLimit"] == 32000
+    assert agent["role"] == "coder" and agent["model"] == CODER_MODEL and agent["ctxLimit"] == 36000
     assert details["statusText"] == "failed"
-    assert "6 of 8 tests passed" in details["text"]
+    assert "7 of 9 tests passed" in details["text"]
 
 
 def test_story_triage_on_the_watch_lane(story: Built) -> None:
@@ -695,7 +696,7 @@ def test_story_triage_on_the_watch_lane(story: Built) -> None:
     assert has_edge(snapshot, one_row(rows, "Run npm test"), quiet, "trigger")
     assert has_edge(snapshot, one_row(rows, "Rerun npm test"), loud, "trigger")
     quiet_details = story.builder.node_details(quiet["id"])
-    assert block(quiet_details, "kv", "Skipped runtime wake")["items"][0][1] == "36,000 characters"
+    assert block(quiet_details, "kv", "Skipped runtime wake")["items"][0][1] == "42,000 characters"
 
 
 def test_story_runtime_intervention_reaches_the_coder(story: Built) -> None:
@@ -747,7 +748,7 @@ def test_story_milestones_in_order(story: Built) -> None:
     assert snapshot["now"] == {"bello": {"node": patch["id"], "waiting": False}}
     # The agent chips end in plain words.
     doing = {agent["id"]: (agent["state"], agent["doing"]) for agent in snapshot["agents"]}
-    assert doing["coder"] == ("done", "Done: 13 of 13 tests pass")
+    assert doing["coder"] == ("done", "Done: 15 of 15 tests pass")
     assert doing[f"sub:{SUB1}"] == doing[f"sub:{SUB2}"] == ("closed", "Closed after delivering the result")
     assert doing["completion"] == ("done", "Accepted attempt 2")
     assert doing["adversary"] == ("done", "Done, 1 of 1 runs used")
@@ -773,20 +774,20 @@ def test_story_phase_rows(story: Built) -> None:
 
 def test_story_savings(story: Built) -> None:
     savings = story.snapshot["savings"]
-    # The story records: distiller in/out bytes per command, native compaction 34,299 -> 9,073 tokens,
-    # three triage no-ops with 36,000-character packets.
+    # The story records: distiller in/out bytes per command, native compaction 41,850 -> 11,420 tokens,
+    # three triage no-ops with 42,000-character packets.
     removed = sum(e["data"]["in_bytes"] - e["data"]["out_bytes"] for e in story.events if e["kind"] == "coder.distill")
-    assert removed == 78000
+    assert removed == 83400
     distiller, nnfc, triage = (savings_part(story.snapshot, key) for key in ("distiller", "nnfc", "triage"))
-    assert distiller["tokens"] == removed // 4 == 19500
+    assert distiller["tokens"] == removed // 4 == 20850
     assert distiller["estimate"] is True and distiller["recorded"] is True
     assert nnfc["tokens"] == 41850 - 11420 == 30430
     assert nnfc["estimate"] is False and nnfc["recorded"] is True
-    assert triage["tokens"] == 3 * 36000 // 4 == 27000
+    assert triage["tokens"] == 3 * 42000 // 4 == 31500
     assert triage["estimate"] is True and triage["recorded"] is True
     for part in (distiller, triage):
         assert part["formula"], part
-    assert savings["total"] == 71726 == sum(part["tokens"] for part in savings["parts"] if part["recorded"])
+    assert savings["total"] == 82780 == sum(part["tokens"] for part in savings["parts"] if part["recorded"])
 
 
 def test_story_savings_text_uses_the_singular(story: Built) -> None:
@@ -800,9 +801,9 @@ def test_story_subagent_agent_details(story: Built) -> None:
         details = story.builder.agent_details(f"sub:{sub}")
         assert details["task"] == spawned[sub]
         assert details["taskLabel"] == "Task from the coder"
-    assert story.builder.agent_details(f"sub:{SUB1}")["task"].startswith("Survey how common Markdown renderers treat tables")
+    assert story.builder.agent_details(f"sub:{SUB1}")["task"] == SUB1_TASK
     coder = story.builder.agent_details("coder")
-    assert coder["task"].startswith("# Build a Markdown table formatter") and coder["taskLabel"] == "Task, from TASK.md"
+    assert coder["task"] == TASK and coder["taskLabel"] == "Task, from TASK.md"
     assert story.builder.agent_details("nobody") is None
     assert story.builder.node_details("n999999") is None
 
@@ -1192,7 +1193,8 @@ def test_savings_texts_for_a_single_event(tmp_path: Path) -> None:
     ("curl -sL https://registry.npmjs.org/react", "Fetch registry.npmjs.org"),
     ("wget -q -O - \"https://example.org/a\"", "Fetch example.org"),
     ("curl https://a.example.com/x https://b.example.org/y", "Fetch a.example.com and b.example.org"),
-    ('curl -sL -o /tmp/spec.html "https://spec.example.org" && curl -sL -o /tmp/guide.html "https://guide.example.net"', "Fetch spec.example.org"),
+    ('curl -sL -o /tmp/spec.html "https://spec.example.org" && curl -sL -o /tmp/guide.html "https://guide.example.net"',
+     "Fetch spec.example.org"),
     # writes through the shell
     ("cat > notes/plan.md <<'EOF'\n# Plan\nEOF", "Write notes/plan.md"),
     ("cat <<'EOF' > out.txt\nhello\nEOF", "Write out.txt"),
@@ -1342,8 +1344,7 @@ def test_small_templates() -> None:
     assert L.spawn_title(1).title == "Spawn 1 subagent" and L.spawn_title(2).title == "Spawn 2 subagents"
     # A short task is kept whole; a long one is cut to its first sentence and clipped.
     assert L.subagent_start_title("Derive the table rules. Then test them.").title == "Start: derive the table rules. Then test them."
-    assert L.subagent_start_title("Survey how common Markdown renderers treat tables: alignment rows, escaped pipes and wide "
-                                  "characters. Report only pages you actually read.").title \
+    assert L.subagent_start_title(SUB1_TASK).title \
         == "Start: survey how common Markdown renderers treat tables: alignment rows…"
     assert L.subagent_start_title(None).title == "Start"
     assert L.ready_title().title == "Declare ready" and L.ready_title(again=True).title == "Declare ready again"
@@ -1386,20 +1387,20 @@ def test_test_summary_ignores_unrelated_output(output: str | None) -> None:
 
 # --------------------------------------------------------------------------- review fixes (interaction pass)
 
-def _sample(name: str, tmp_path: Path) -> MapBuilder:
+def _scripted(name: str, tmp_path: Path) -> MapBuilder:
     from supervisor.ui.engine import Engine
-    from tests.support.ui_sample_fixtures import extract
+    from tests.support.scripted_runs import write
 
-    project = extract(name, tmp_path)
+    project, sample_layout = write(name, tmp_path)
     files = RunFiles.for_project(project)
-    engine = Engine(files, replay=ReplayReader(files, speed=0), sample_layout=True)
+    engine = Engine(files, replay=ReplayReader(files, speed=0), sample_layout=sample_layout)
     engine.step()
     engine.step()
     return engine.builder
 
 
 def test_a_shell_write_lists_the_files_its_title_names(tmp_path: Path) -> None:
-    builder = _sample("legacy-goal", tmp_path)
+    builder = _scripted("legacy-goal", tmp_path)
     rows = builder.snapshot()["rows"]
     write = one_row(rows, "Write GOAL_MAP.md")
     details = builder.node_details(write["id"])
@@ -1408,7 +1409,7 @@ def test_a_shell_write_lists_the_files_its_title_names(tmp_path: Path) -> None:
 
 
 def test_a_skipped_compression_keeps_its_context_instead_of_waiting_for_a_measure(tmp_path: Path) -> None:
-    builder = _sample("legacy-goal", tmp_path)
+    builder = _scripted("legacy-goal", tmp_path)
     skipped = find_rows(builder.snapshot()["rows"], "Context compression skipped")
     assert skipped
     items = block(builder.node_details(skipped[0]["id"]), "kv", "No Need For Context")["items"]
@@ -1416,7 +1417,7 @@ def test_a_skipped_compression_keeps_its_context_instead_of_waiting_for_a_measur
 
 
 def test_the_end_of_a_budget_finished_run_follows_from_the_finishing_review(tmp_path: Path) -> None:
-    builder = _sample("legacy-pi", tmp_path)
+    builder = _scripted("legacy-pi", tmp_path)
     snapshot = builder.snapshot()
     rows = snapshot["rows"]
     finalize = one_row(rows, "Review budget reached: finishing the run")

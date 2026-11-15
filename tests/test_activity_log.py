@@ -162,13 +162,13 @@ def test_compaction_receipts_and_native_codex_context_before(tmp_path):
     log.notification("thread/contextCompaction", {"status": "completed", "tokensBefore": 50000, "tokensAfter": 9000,
                                                   "requestedThresholdTokens": 48000, "contextWindow": 200000, "attempts": 1},
                      seq=3, thread_id="p", turn_id="u", item_id=None)
-    log.notification("thread/contextCompacted", {"previousTokens": 28410, "freshTokens": 7260, "summarizedRounds": 3,
-                                                 "retainedRounds": 1, "effectiveThresholdTokens": 12000, "trigger": "threshold"},
+    log.notification("thread/contextCompacted", {"previousTokens": 28410, "freshTokens": 7260, "summarizedRounds": 5,
+                                                 "retainedRounds": 2, "effectiveThresholdTokens": 16000, "trigger": "threshold"},
                      seq=4, thread_id="c", turn_id=None, item_id=None)
     _, _, native, pi, claude = _records(tmp_path / "activity.jsonl")
     assert native["type"] == "contextCompaction" and native["ctx_before"] == 34000
     assert pi == {**pi, "engine": "pi", "status": "completed", "before": 50000, "after": 9000, "threshold": 48000}
-    assert claude["before"] == 28410 and claude["after"] == 7260 and claude["summarized_rounds"] == 3
+    assert claude["before"] == 28410 and claude["after"] == 7260 and claude["summarized_rounds"] == 5
 
 
 def test_private_input_filter_removes_free_text_but_keeps_shape(tmp_path):

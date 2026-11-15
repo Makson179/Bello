@@ -1,22 +1,28 @@
-"""Golden run maps: the three recorded design samples and the activity-log story.
+"""Golden run maps: the scripted runs.
 
-Each run is replayed to the end through the real reader, normalizer and map
-builder, rendered as text and compared with tests/fixtures/ui_samples/*.map.txt.
-Set BELLO_UPDATE_GOLDEN=1 to rewrite the snapshots after an intended change.
+Each run is written by a script with Bello's own writers and invented content:
+the activity-log story (``tests/support/activity_story.py``) and three runs in
+the format of Bello 0.8.1 and earlier, without an activity log
+(``tests/support/legacy_codex.py``, ``legacy_goal.py``, ``legacy_pi.py``, see
+``legacy_run.py``). Each is replayed to the end through the real reader,
+normalizer and map builder, rendered as text and compared with
+tests/fixtures/ui_maps/*.map.txt. Set BELLO_UPDATE_GOLDEN=1 to rewrite the
+snapshots after an intended change.
 """
 from __future__ import annotations
 
 import os
-import warnings
 from pathlib import Path
 
 import pytest
 
-from supervisor.ui.engine import Engine
+from supervisor.ui.engine import RUN_FILES, Engine
 from supervisor.ui.mapbuilder import MapBuilder
 from supervisor.ui.safe_files import RunFiles
 from supervisor.ui.sources import ReplayReader
-from tests.support.ui_sample_fixtures import FIXTURES, SAMPLES, extract
+from tests.support.scripted_runs import LEGACY, RUNS, write
+
+FIXTURES = Path(__file__).resolve().parent / "fixtures" / "ui_maps"
 
 
 def _clock(ts, start) -> str:
@@ -68,6 +74,7 @@ def _build(project: Path, *, sample_layout: bool) -> MapBuilder:
 def _compare(name: str, text: str) -> None:
     golden = FIXTURES / f"{name}.map.txt"
     if os.environ.get("BELLO_UPDATE_GOLDEN") == "1" or not golden.exists():
+        golden.parent.mkdir(parents=True, exist_ok=True)
         golden.write_text(text, encoding="utf-8")
         if os.environ.get("BELLO_UPDATE_GOLDEN") != "1":
             pytest.fail(f"golden {golden.name} was missing and has been written; review and rerun")
@@ -75,37 +82,68 @@ def _compare(name: str, text: str) -> None:
     assert text == golden.read_text(encoding="utf-8"), f"map for {name} changed; rerun with BELLO_UPDATE_GOLDEN=1 if intended"
 
 
-@pytest.mark.parametrize("name", SAMPLES)
-def test_recorded_sample_maps_match_their_golden_snapshot(tmp_path: Path, name: str) -> None:
-    project = extract(name, tmp_path)
-    builder = _build(project, sample_layout=True)
-    _compare(name, render(builder))
+@pytest.mark.parametrize("name", list(RUNS))
+def test_scripted_run_maps_match_their_golden_snapshot(tmp_path: Path, name: str) -> None:
+    project, sample_layout = write(name, tmp_path)
+    _compare(name, render(_build(project, sample_layout=sample_layout)))
 
 
-def test_activity_log_story_map_matches_its_golden_snapshot(tmp_path: Path) -> None:
-    from tests.support.activity_run import write_run
-
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        project = write_run(tmp_path / "activity-run")
-    builder = _build(project, sample_layout=False)
-    _compare("activity-run", render(builder))
-
-
-@pytest.mark.parametrize("name", SAMPLES)
+@pytest.mark.parametrize("name", list(RUNS))
 def test_replaying_twice_builds_the_same_map(tmp_path: Path, name: str) -> None:
-    project = extract(name, tmp_path)
-    assert render(_build(project, sample_layout=True)) == render(_build(project, sample_layout=True))
+    project, sample_layout = write(name, tmp_path)
+    assert render(_build(project, sample_layout=sample_layout)) == render(_build(project, sample_layout=sample_layout))
 
 
-def test_live_load_and_replay_agree_on_the_finished_sample(tmp_path: Path) -> None:
+@pytest.mark.parametrize("name", list(RUNS))
+def test_writing_a_run_twice_gives_the_same_files(tmp_path: Path, name: str) -> None:
+    first, _ = write(name, tmp_path / "a")
+    second, _ = write(name, tmp_path / "b")
+    names = sorted(str(path.relative_to(first)) for path in first.rglob("*") if path.is_file() and path.suffix != ".lock")
+    assert names == sorted(str(path.relative_to(second)) for path in second.rglob("*") if path.is_file() and path.suffix != ".lock")
+    assert render(_build(first, sample_layout=RUNS[name][1])) == render(_build(second, sample_layout=RUNS[name][1]))
+
+
+@pytest.mark.parametrize("name", LEGACY)
+def test_live_load_and_replay_agree_on_a_finished_old_run(tmp_path: Path, name: str) -> None:
     """Attaching to a finished run (first load) and replaying it give the same tree."""
 
-    project = extract("legacy-codex", tmp_path)
+    project, sample_layout = write(name, tmp_path)
     files = RunFiles.for_project(project)
-    live = Engine(files, sample_layout=True)
+    live = Engine(files, sample_layout=sample_layout)
     live.step()
-    replayed = _build(project, sample_layout=True)
+    replayed = _build(project, sample_layout=sample_layout)
     live_titles = [live.builder.nodes[node_id].get("t") for node_id in live.builder.rows]
     replay_titles = [replayed.nodes[node_id].get("t") for node_id in replayed.rows]
     assert live_titles == replay_titles
+
+
+@pytest.mark.parametrize("name", LEGACY)
+def test_every_step_agent_review_packet_and_file_of_an_old_run_opens(tmp_path: Path, name: str) -> None:
+    """What the page asks for when a row, a chip or a review packet is clicked, for every row and agent of the run."""
+
+    project, sample_layout = write(name, tmp_path)
+    files = RunFiles.for_project(project)
+    for engine in (Engine(files, replay=ReplayReader(files, speed=0), sample_layout=sample_layout),
+                   Engine(files, sample_layout=sample_layout)):
+        for _ in range(5):
+            engine.step()
+        snapshot = engine.snapshot()
+        packets = 0
+        for row in snapshot["rows"]:
+            details = engine.node_details(row["id"])
+            assert details is not None and details["id"] == row["id"], row
+            assert isinstance(details.get("blocks"), list), row
+            for block in details.get("blocks") or []:
+                if block.get("type") == "packet":
+                    wake = engine.wake_record(block["offset"])
+                    assert wake is not None and wake["offset"] == block["offset"], block
+                    packets += 1
+        assert packets, "an old run has reviews built from wake records"
+        for agent in snapshot["agents"]:
+            details = engine.agent_details(agent["id"])
+            assert details is not None and details["id"] == agent["id"], agent
+        for file_name in RUN_FILES:
+            opened = engine.run_file(file_name)
+            assert opened is not None and opened["name"] == file_name
+        # The Pi run was archived as JSONL plus config only: it has no TASK.md to show.
+        assert bool(engine.run_file("task")["text"]) is (name != "legacy-pi")
