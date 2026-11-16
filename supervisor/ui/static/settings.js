@@ -1,8 +1,9 @@
 // Settings: a short list of display options, kept in this browser. They live in a cookie
-// for 127.0.0.1, which the browser shares across ports, so every map that `bello ui`
-// opens finds them again; the map server never reads it. Where cookies are off they go to
-// localStorage (kept per address), and where that is off too they last until the page
-// closes. Every read and write is wrapped, and stored values are checked against a fixed list.
+// for the map's host (127.0.0.1), which the browser shares across ports, so every map that
+// `bello ui` opens finds them again; the map server ignores the cookie. Where cookies are
+// off they go to localStorage (kept per address), and where that is off too they last until
+// the page closes. Every read and write is wrapped, and stored values are checked against a
+// fixed list. They are display settings only: nothing in them is private.
 
 import { el } from './fmt.js';
 
@@ -88,8 +89,10 @@ export class Settings {
       raw = readStorage();
       this.values = clean(raw);
       // Settings kept by an older page in localStorage move to the cookie once.
-      if (raw ? writeCookie(this.values) : cookiesWork()) this.where = 'cookie';
-      else this.where = storage() ? 'local' : '';
+      if (raw ? writeCookie(this.values) : cookiesWork()) {
+        this.where = 'cookie';
+        if (raw) { try { storage().removeItem(STORAGE_KEY); } catch (err) { /* kept there too; harmless */ } }
+      } else this.where = storage() ? 'local' : '';
     }
     this.values = clean(raw);
   }
@@ -102,7 +105,11 @@ export class Settings {
     const next = clean(Object.assign({}, this.values, { [key]: value }));
     if (next[key] === this.values[key]) return;
     this.values = next;
-    if (writeCookie(this.values)) this.where = 'cookie';
+    // Another map (another port) may have changed other settings since this page loaded:
+    // write this one change on top of what the cookie holds now.
+    const current = this.where === 'cookie' ? readCookie() : null;
+    const merged = current ? clean(Object.assign({}, clean(current), { [key]: next[key] })) : this.values;
+    if (writeCookie(merged)) { this.where = 'cookie'; this.values = merged; }
     else {
       try {
         const store = storage();
@@ -186,7 +193,8 @@ export function renderSettings(root, settings, { onBack, describer }) {
     if (line && line.textContent !== text) line.textContent = text;
     const port = location.port;
     note.textContent = settings.where === 'cookie'
-      ? 'Kept in this browser for 127.0.0.1, so every map you open with bello ui finds them again, whatever its port. Only this page reads them.'
+      ? 'Kept in this browser in a cookie for ' + (location.hostname || 'this address') + ', so every map you open with bello ui '
+        + 'finds them again, whatever its port. The map server ignores it.'
       : settings.where === 'local'
         ? 'Kept in this browser for this address only (cookies are off).' + (port ? ' bello ui picks a new port on each start: start it with --port ' + port + ' to find them again.' : '')
         : 'This browser does not keep them: they last until the page is closed.';

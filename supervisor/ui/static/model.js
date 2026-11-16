@@ -17,8 +17,9 @@ const DENSITY = {
 export const MAX_VISIBLE_LANES = 8;
 
 const isThin = (node) => node.h === 'ph' || node.h === 'gap';
-const SUBAGENT_NAME = /\bSubagent \d+\b/g;
-const HAS_SUBAGENT_NAME = /\bSubagent \d+\b/;
+// Bello's start-order names, also lowercased inside a sentence ("Send to subagent 1: …").
+const SUBAGENT_NAME = /\b(Subagent|subagent) (\d+)\b/g;
+const HAS_SUBAGENT_NAME = /\b[Ss]ubagent \d+\b/;
 
 function emptyNarr() { return { rows: new Map(), agents: new Map(), task: null, by: [], info: {}, v: 0 }; }
 
@@ -60,6 +61,7 @@ export class MapModel {
     this.now = snapshot.now || {};
     this.savings = snapshot.savings || {};
     this.narr = narrFrom(snapshot.narr);
+    this._namesV = -1;  // the names cache belongs to the previous map
     this.freshUntil = new Map();
     this._dirtyView = true;
     this.version = (this.version || 0) + 1;
@@ -158,14 +160,15 @@ export class MapModel {
   named(text) {
     if (!text || !this.showNarr || !this.narr.agents.size) return text || '';
     if (this._namesV !== this.narr.v) {
-      this._names = new Map();
+      this._names = new Map();  // start-order number -> the describer's name
       for (const [id, entry] of this.narr.agents) {
         const agent = this.agents.get(id);
-        if (agent && entry && entry.n) this._names.set(agent.name, entry.n);
+        const number = agent && /^Subagent (\d+)$/.exec(agent.name || '');
+        if (number && entry && entry.n) this._names.set(number[1], entry.n);
       }
       this._namesV = this.narr.v;
     }
-    return String(text).replace(SUBAGENT_NAME, (name) => this._names.get(name) || name);
+    return String(text).replace(SUBAGENT_NAME, (whole, word, number) => this._names.get(number) || whole);
   }
 
   // An agent's name as the page shows it: the describer's name for a subagent, else Bello's.
@@ -456,7 +459,8 @@ export class MapModel {
   // The pills worth a place on a row: not the ones whose words are already in the title,
   // and not the reviewers' step counts or compression counts (those are in the panel).
   shownPills(node) {
-    const title = (node.t || '').toLowerCase();
+    // Against the title the row shows: a model title rarely repeats Bello's verdict words.
+    const title = this.title(node).toLowerCase();
     return (node.p || []).filter((pill) => {
       const text = String(pill[0] || '').toLowerCase();
       if (!text || title.includes(text)) return false;

@@ -482,7 +482,9 @@ function describerLine() {
   const steps = [...narr.rows.keys()].filter((id) => (model.byId.get(id) || {}).key).length, names = narr.agents.size;
   const counts = [steps ? steps + (steps === 1 ? ' step' : ' steps') : '', names ? names + (names === 1 ? ' subagent name' : ' subagent names') : '']
     .filter(Boolean).join(' and ');
-  if (info.state === 'failed' && !steps) return 'The describer stopped without descriptions: ' + (info.reason || 'an error') + '. The map shows Bello\'s own titles.';
+  if (info.state === 'failed' && !steps && !names && !narr.task) {
+    return 'The describer stopped without descriptions: ' + (info.reason || 'an error') + '. The map shows Bello\'s own titles.';
+  }
   if (steps || names || narr.task) {
     let text = 'This run has descriptions from ' + (by || 'a model') + (counts ? ' (' + counts + ')' : '') + '.';
     if (info.state === 'on' && runCanMove()) text = 'The describer is writing descriptions with ' + (by || 'a model') + (counts ? ': ' + counts + ' so far' : '') + '.';
@@ -514,7 +516,7 @@ function applySettings() {
   } else if (narrated) {
     tree.schedule();
     term.schedule();
-    if (state.sel) panel.render(state.sel.kind !== 'node');
+    if (state.sel) panel.render(true);  // the person changed it: the open panel shows the other titles
     if (term.query) term.setQuery(term.query);
   }
   if (narrated) renderHeader();

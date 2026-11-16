@@ -85,7 +85,9 @@ export class TerminalView {
   lines() {
     const model = this.model;
     const notes = this.handlers.notes();
-    const key = model.rowsVersion + '|' + this.query + '|' + model.rows.length + '|' + JSON.stringify(notes);
+    // A description or a name that arrives can match the filter too.
+    const key = model.rowsVersion + '|' + this.query + '|' + model.rows.length + '|' + JSON.stringify(notes)
+      + '|' + (this.query ? model.narr.v + ':' + model.showNarr : '');
     if (this.cache && this.cache.key === key) return this.cache.list;
     const q = this.query.trim().toLowerCase();
     let list = model.rows;
@@ -235,10 +237,15 @@ export class TerminalView {
       keep.add(node.id);
       let entry = this.lineEls.get(node.id);
       const owned = !!(this.owned && !node.note && !isThin(node) && model.view().owner.get(node.id) === this.owned);
-      const stamp = [node._v || 0, model.timeMode, model.run.started || 0, this.query, model.title(node), model.narr.v].join('|');
+      const agent = model.agents.get(node.a);
+      const stamp = [node._v || 0, model.timeMode, model.run.started || 0, this.query, model.title(node),
+        agent ? model.agentLabel(agent) : ''].join('|');
       if (!entry || entry.stamp !== stamp) {
         const elNew = this.buildLine(node);
+        // A rebuilt line keeps the keyboard focus it had.
+        const focused = entry && document.activeElement === entry.el;
         if (entry) entry.el.replaceWith(elNew); else this.inner.appendChild(elNew);
+        if (focused) elNew.focus({ preventScroll: true });
         entry = { el: elNew, stamp };
         this.lineEls.set(node.id, entry);
       }

@@ -338,7 +338,8 @@ export class TreeView {
     let current = model.currentAgents(n.id).map((a) => a + ':' + (markers[a].waiting ? 1 : 0)).join(',');
     if (current && isStopped(model.run)) current += ':stopped';
     if (current && (n.a === 'bello' || model.run.ended)) current += ':' + (model.run.status || '') + (model.run.ended ? ':ended' : '');
-    return [n._v || 0, current, textX, item.h, model.timeMode, model.run.started || 0, isPausedReplay(model.run), model.title(n)].join('|');
+    return [n._v || 0, current, textX, item.h, model.timeMode, model.run.started || 0, isPausedReplay(model.run), model.title(n),
+      agentName(model, n.a)].join('|');
   }
 
   renderHeads(view) {

@@ -239,8 +239,8 @@ def test_the_map_draws_key_steps_and_the_terminal_lists_every_action(browser: Br
 
 SETTINGS_COOKIE = ("(() => { const c = document.cookie.split(';').map((s) => s.trim()).find((s) => s.startsWith('bello_map_settings='));"
                    " return c ? decodeURIComponent(c.slice(19)) : null; })()")
-COOKIE_NOTE = ("Kept in this browser for 127.0.0.1, so every map you open with bello ui finds them again, whatever its port. "
-               "Only this page reads them.")
+COOKIE_NOTE = ("Kept in this browser in a cookie for 127.0.0.1, so every map you open with bello ui finds them again, "
+               "whatever its port. The map server ignores it.")
 
 
 def test_settings_change_what_the_map_shows_and_persist_in_this_browser(browser: Browser, tmp_path: Path) -> None:
@@ -256,6 +256,7 @@ def test_settings_change_what_the_map_shows_and_persist_in_this_browser(browser:
         assert all(page.eval("[...document.querySelectorAll('#settingsScreen .setHint')].map((e) => e.textContent.length > 20)"))
         note = page.eval("document.querySelector('#settingsScreen .setNote').textContent")
         assert note == COOKIE_NOTE, note
+        assert "127.0.0.1" in note
 
         page.click("#settingsScreen [data-key='subagents'] input")
         page.click("#settingsScreen [data-key='triage'] input")
@@ -861,6 +862,7 @@ def test_descriptions_name_the_steps_the_subagents_and_the_task_and_a_setting_hi
         # The agent card: the new name with Bello's short tag beside it.
         page.eval(f"window.__belloMap.select('agent', {_js(NS.agents(project, sample=sample)['Subagent 1'])}, {{from: 'panel'}}); 0")
         page.wait_for(f"{PANEL_TITLE} === 'Renderer surveySub 1'", message="the agent card")
+        assert page.eval("document.querySelector('#panel h2').getAttribute('aria-label')") == "Renderer survey (Sub 1)"
         assert page.eval("document.querySelector('#panel .nnote').textContent") == "Named by claude-haiku-5-5 · Bello calls it Subagent 1"
         page.eval("window.__belloMap.closePanel(); 0")
         # Settings: the line about this run's descriptions, then the setting turns them off everywhere.
@@ -901,13 +903,110 @@ def test_a_description_that_arrives_live_changes_only_the_title_text(browser: Br
             const r = e.getBoundingClientRect(); return [e.dataset.id, Math.round(r.top), Math.round(r.height), Math.round(r.width)]; })
             .sort((a, b) => (a[0] < b[0] ? -1 : 1)))()"""
         before = page.eval(geometry)
+        command_top = "Math.round(document.querySelector('#panel .jobCmd').getBoundingClientRect().top)"
+        top = page.eval(command_top)
         NS.write(project, NS.record(steps=[{"key": keys["Run npm test"]["key"], "title": "First test run fails two checks",
                                             "summary": "The coder ran npm test. Two of eight checks failed."}],
                                     task="Markdown table formatter"))
         page.wait_for(f"!!document.querySelector({_js(_row('First test run fails two checks'))})", timeout=10, message="the new title")
-        page.wait_for(f"{PANEL_TITLE} === 'First test run fails two checks' && !!document.querySelector('#panel .nsum')",
-                      message="the open panel's title and summary")
+        page.wait_for(f"{PANEL_TITLE} === 'First test run fails two checks'", message="the open panel's title")
         page.wait_for(NEXT_FRAMES)
         assert page.eval(geometry) == before, "rows and lines keep their place and size"
         assert page.eval("document.querySelector('#panel .jobCmd').dataset.kept === '1'"), "the panel was patched, not redrawn"
+        assert page.eval(command_top) == top and page.eval("document.querySelector('#panel .nsum') === null"), \
+            "nothing in the open panel moves: the summary waits for the next time the step opens"
         assert page.eval("document.getElementById('taskTitle').textContent") == "Markdown table formatter"
+        # Opened again, the step starts with its summary.
+        page.eval("window.__belloMap.closePanel(); 0")
+        page.eval(MARK_PANEL)
+        page.click(_row("First test run fails two checks"))
+        page.wait_for(f"{PANEL_OPEN} && {PANEL_REDRAWN} && !!document.querySelector('#panel .nsum')", message="the summary")
+
+
+def test_described_review_steps_keep_their_verdict_and_the_terminal_keeps_the_keyboard(browser: Browser, tmp_path: Path) -> None:
+    project = tmp_path / "verdict"
+    write_run(project)
+    keys = NS.keys(project)
+    NS.write(project, NS.record(steps=[{"key": keys["Completion review: accept, attempt 1"]["key"],
+                                        "title": "Reviewer checks the finished formatter", "summary": "It looked at the work."}]))
+    with serving(project, live=True) as url, opened(browser, url) as page:
+        row = _row("Reviewer checks the finished formatter")
+        page.eval(f"window.__belloMap.tree.scrollToNode(window.__belloMap.findNode('Reviewer checks the finished formatter')); 0")
+        page.wait_for(f"!!document.querySelector({_js(row)})", message="the described review")
+        assert "accept" in page.eval(f"[...document.querySelectorAll({_js(row + ' .pill')})].map((e) => e.textContent).join(' ')"), \
+            "the verdict pill stays: the model's title does not repeat it"
+        line = _line_for(page, "Rerun npm test")
+        page.eval(f"document.querySelector({_js(line)}).focus(); 0")
+        NS.write(project, NS.record(steps=[{"key": keys["Declare ready"]["key"], "title": "Coder says the formatter is done",
+                                            "summary": "The coder declared the task ready."}]))
+        page.wait_for("window.__belloMap.model.title(window.__belloMap.model.byId.get("
+                      f"{_js(keys['Declare ready']['node'])})) === 'Coder says the formatter is done'", message="the new description")
+        page.wait_for(NEXT_FRAMES)
+        assert page.eval(f"document.activeElement === document.querySelector({_js(line)})"), "the focused line keeps the focus"
+
+
+def test_names_that_arrive_while_a_step_is_open_change_its_text_in_place(browser: Browser, tmp_path: Path) -> None:
+    project = tmp_path / "names"
+    write_run(project)
+    subs = NS.agents(project)
+    with serving(project, live=True) as url, opened(browser, url) as page:
+        page.eval(f"window.__belloMap.tree.scrollToNode(window.__belloMap.findNode('Result from Subagent 2')); 0")
+        page.wait_for(f"!!document.querySelector({_js(_row('Result from Subagent 2'))})", message="the row")
+        page.eval(MARK_PANEL)
+        page.click(_row("Result from Subagent 2"))
+        page.wait_for(f"{PANEL_OPEN} && {PANEL_REDRAWN} && {PANEL_TITLE} === 'Result from Subagent 2'", message="the panel")
+        page.eval("document.querySelector('#panel .stack').dataset.kept = '1'; 0")
+        NS.write(project, NS.record(agents=[{"key": subs["Subagent 2"], "name": "Width rules"}]))
+        page.wait_for(f"{PANEL_TITLE} === 'Result from Width rules'", message="the new name in the open panel")
+        text = page.eval("document.getElementById('panel').textContent")
+        assert "The result of Width rules arrived." in text and "Subagent 2" not in text.replace("Bello calls it Subagent 2", "")
+        assert page.eval("document.querySelector('#panel .stack').dataset.kept === '1'"), "patched in place"
+        # The setting turns them off again, also in the open panel.
+        page.eval("window.__belloMap.settings.set('narration', false); 0")
+        page.wait_for(f"{PANEL_TITLE} === 'Result from Subagent 2'", message="Bello's name again")
+
+
+def test_the_filter_finds_descriptions_that_arrive_while_it_is_on(browser: Browser, tmp_path: Path) -> None:
+    project = tmp_path / "filter"
+    write_run(project)
+    keys = NS.keys(project)
+    with serving(project, live=True) as url, opened(browser, url) as page:
+        page.click("#termSearch")
+        page.type("renderers agree")
+        page.wait_for("document.getElementById('termCount').textContent === '0 lines'", message="no match yet")
+        NS.write(project, NS.record(steps=[{"key": keys["Result from Subagent 1"]["key"], "title": "Survey comes back",
+                                            "summary": "Five renderers agree on escaped pipes."}]))
+        page.wait_for("document.getElementById('termCount').textContent === '1 line'", timeout=10, message="the arriving match")
+        page.wait_for("window.__belloMap.tree.matches.size === 1", message="its key step lit up on the map")
+
+
+def test_two_maps_open_at_once_keep_each_others_settings(browser: Browser, tmp_path: Path) -> None:
+    project, sample = _project("activity-story", tmp_path)
+    with serving(project, sample=sample) as url, opened(browser, url) as page:
+        result = page.wait_for("""import('/static/settings.js').then(({ Settings }) => {
+            const a = new Settings(), b = new Settings();   // two pages, each with its own copy
+            a.set('narration', false);
+            b.set('density', 'comfortable');
+            return JSON.stringify(new Settings().values); })""", message="two pages' settings")
+        values = json.loads(result)
+        assert values["narration"] is False and values["density"] == "comfortable"
+
+
+def test_long_model_names_and_titles_wrap_inside_the_panel(browser: Browser, tmp_path: Path) -> None:
+    project = tmp_path / "long"
+    write_run(project)
+    keys = NS.keys(project)
+    subs = NS.agents(project)
+    NS.write(project, NS.record(agents=[{"key": subs["Subagent 1"], "name": "Tableformatteredgecasereviewer"},
+                                        {"key": subs["Subagent 2"], "name": "Columnwidthandalignmentrules"}],
+                                steps=[{"key": keys["Subagent 1 starts"]["key"], "title": "Startofthereviewerforedgecasesandotherthings",
+                                        "summary": "It starts."}]))
+    with serving(project) as url, opened(browser, url) as page:
+        page.eval(MARK_PANEL)
+        page.click(_row("Spawn 2 subagents"))
+        page.wait_for(f"{PANEL_OPEN} && {PANEL_REDRAWN} && !!document.querySelector('#panel .cardLabel')", message="the spawn panel")
+        page.wait_for(NEXT_FRAMES)
+        assert page.eval("(() => { const p = document.getElementById('panel'); return p.scrollWidth <= p.clientWidth + 1; })()"), \
+            "nothing widens the panel"
+        assert page.eval("[...document.querySelectorAll('#panel .ptag')].every((t) => t.getBoundingClientRect().height < 24)"), \
+            "the Sub N tags stay on one line"
