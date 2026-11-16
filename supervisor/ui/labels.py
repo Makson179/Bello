@@ -359,10 +359,74 @@ def command_title(command: str | None, *, rerun: bool = False) -> Label:
     return Label(f"{verb} {shape.short}", "command")
 
 
-def command_group_kind(command: str | None) -> str:
-    """Kind used for map node grouping and icons: run, read, search, list, fetch."""
+# Test runners, as Bello itself counts behavioral validation
+# (``_posix_tokens_are_behavioral_validation`` in the controller), plus bun and deno.
+_TEST_RUNNERS = {"pytest", "py.test", "mocha", "jest", "ava", "tap", "vitest", "playwright", "cypress", "tox", "rspec",
+                 "nox", "phpunit", "ctest"}
+_TEST_SUBCOMMAND = {"go", "cargo", "mvn", "mvnw", "gradle", "gradlew", "swift", "dotnet", "make", "bun", "deno"}
+_TEST_MODULES = {"pytest", "unittest", "tox", "nose", "nose2"}
+_TEST_SCRIPT = re.compile(r"(^|[._-])tests?([._-]|$)")
+_SCRIPT_OPERAND = re.compile(r"[\w./ -]+\.(?:py|js|mjs|cjs|ts|rb|sh)", re.IGNORECASE)
 
-    return command_shape(command).kind if command else "run"
+
+def _segment_runs_tests(tokens: list[str]) -> bool:
+    if not tokens:
+        return False
+    program = os.path.basename(tokens[0]).lower()
+    args = tokens[1:]
+    if program == "npx":
+        while args and args[0] in {"--yes", "-y", "--no-install"}:
+            args = args[1:]
+        return bool(args) and not args[0].startswith("-") and _segment_runs_tests(args)
+    if program in _TEST_RUNNERS:
+        return not (program == "pytest" and {"--collect-only", "--co", "--version", "-h", "--help"} & set(args))
+    if program in {"npm", "pnpm", "yarn"}:
+        args = args[1:] if args[:1] in (["run"], ["run-script"]) else args
+        return bool(args) and (args[0] in {"test", "t"} or args[0].startswith("test:"))
+    if program in {"node", "nodejs"} and args[:1] == ["--test"]:
+        return True
+    if program in _TEST_SUBCOMMAND:
+        return args[:1] == ["test"]
+    if re.fullmatch(r"python(?:3(?:\.\d+)?)?|py", program):
+        index = 0
+        while index < len(args) and args[index].startswith("-"):
+            if args[index] == "-c":
+                return False
+            if args[index] == "-m":
+                module = args[index + 1] if index + 1 < len(args) else ""
+                return module in _TEST_MODULES and not (module == "pytest" and "--collect-only" in args)
+            index += 2 if args[index] in {"-W", "-X"} else 1
+        script = args[index] if index < len(args) else ""
+        if os.path.basename(script) == "manage.py":
+            return args[index + 1:index + 2] == ["test"]
+        return bool(script) and _script_is_test(script)
+    if program in {"node", "nodejs", "ruby", "bash", "sh", "zsh", "deno", "bun", "ts-node", "tsx"}:
+        script = next((arg for arg in args if not arg.startswith("-")), "")
+        return bool(script) and not {"-c", "-e", "--eval", "--check", "-n"} & set(args[:1]) and _script_is_test(script)
+    return _script_is_test(tokens[0])
+
+
+def _script_is_test(script: str) -> bool:
+    if not _SCRIPT_OPERAND.fullmatch(script):
+        return False
+    stem = script.replace("\\", "/").rsplit("/", 1)[-1].rsplit(".", 1)[0].lower()
+    return bool(_TEST_SCRIPT.search(stem))
+
+
+def is_test_command(command: str | None) -> bool:
+    """Whether a command line runs tests, by the rules Bello uses for behavioral validation.
+
+    Each top-level part of the (unwrapped) shell line is checked on its own, so a
+    test file named in ``cat``, ``grep`` or ``echo`` arguments does not count.
+    """
+
+    if not command:
+        return False
+    for segment in split_top_level(unwrap_shell(command)):
+        for part in split_top_level(segment, pipes=True)[:1]:
+            if _segment_runs_tests(_tokens(part)):
+                return True
+    return False
 
 
 # --- files ----------------------------------------------------------------
@@ -456,12 +520,10 @@ def spawn_title(count: int) -> Label:
     return Label(f"Spawn {plural(count, 'subagent')}", "template:spawn")
 
 
-def subagent_start_title(task: str | None) -> Label:
-    if task:
-        first = message_title(task, limit=70)
-        if first.source == "message":
-            return Label(f"Start: {_lower_first(first.title)}", "message")
-    return Label("Start", "template:subagent-start")
+def subagent_start_title(name: str) -> Label:
+    """The first step of a subagent's lane; the task excerpt is shown next to it (``task_excerpt``)."""
+
+    return Label(f"{name} starts", "template:subagent-start")
 
 
 def send_result_title(parent_name: str = "the coder") -> Label:
@@ -472,12 +534,53 @@ def receive_result_title(sub_name: str) -> Label:
     return Label(f"Get the result from {sub_name}", "template:subagent-receive")
 
 
-def subagent_name(thread_id: str | None) -> str:
-    return f"Sub {str(thread_id or '')[:8]}" if thread_id else "Subagent"
+# Subagents are named by the order they started in: "Subagent 1", "Subagent 2", ...
+def subagent_name(order: int) -> str:
+    return f"Subagent {order}"
 
 
-def subagent_tag(thread_id: str | None) -> str:
-    return f"SUB {str(thread_id or '')[:4].upper()}" if thread_id else "SUB"
+def subagent_tag(order: int) -> str:
+    return f"SUB {order}"
+
+
+def subagent_short(order: int) -> str:
+    return f"Sub {order}"
+
+
+# "In workspace /tmp/x/workspace: read ..." and similar openings name where the
+# subagent works, not what it does.
+_WHERE_PREFIX = re.compile(r"^\s*(?:in|inside|from|within|work(?:ing)? in|you are (?:working )?in)\s+"
+                           r"(?:the\s+)?(?:(?:git\s+)?(?:workspace|repo(?:sitory)?|project|directory|folder|worktree|checkout)\s+)?"
+                           r"(?:at\s+)?[`'\"]?[~./\\][^\s`'\"]*[`'\"]?\s*[:,.;-]*\s*", re.I)
+_GENERIC_HEADINGS = {"task", "the task", "your task", "subtask", "goal", "context", "instructions", "assignment"}
+_ABS_PATH = re.compile(r"(?<![\w.])(?:/|~/)(?:[\w.@+-]+/)+([\w.@+-]+)")
+
+
+def task_excerpt(task: str | None, limit: int = 64) -> str:
+    """The first words of a task, cleaned for a subtitle: no workspace prefix, no Markdown, short paths.
+
+    "In workspace /tmp/x/workspace: read only tests/test_slug.py, implement slugify ..."
+    becomes "Read only tests/test_slug.py, implement slugify ...".
+    """
+
+    lines = [line.strip() for line in str(task or "").splitlines()]
+    text = ""
+    for line in lines:
+        candidate = re.sub(r"^(#+|[-*+]|\d+[.)]|>)\s*", "", plain(line)).strip().strip("*_`").strip()
+        if not candidate or candidate.startswith(("```", "{", "[")):
+            continue
+        if line.startswith("#") and candidate.lower().rstrip(":") in _GENERIC_HEADINGS:
+            continue
+        text = candidate
+        break
+    for _ in range(2):
+        text = _WHERE_PREFIX.sub("", text, count=1)
+    text = _ABS_PATH.sub(lambda match: match.group(1), text)
+    text = " ".join(text.split()).strip(" :;,-")
+    if not text:
+        return ""
+    text = _clip(text, limit)
+    return text[0].upper() + text[1:] if text[0].islower() else text
 
 
 # --- supervision -----------------------------------------------------------------

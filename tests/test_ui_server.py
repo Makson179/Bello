@@ -49,7 +49,7 @@ from supervisor.watchdog import WORKER_ENV
 from tests.support.activity_story import TASK, write_run
 
 TIMEOUT = 5.0
-SNAPSHOT_KEYS = {"v", "epoch", "cursor", "run", "agents", "rows", "edges", "now", "savings", "marks"}
+SNAPSHOT_KEYS = {"v", "epoch", "cursor", "run", "agents", "rows", "edges", "now", "savings"}
 DOCUMENTS = ("task", "goal_map", "progress", "decisions", "final_report", "handoff")
 _DEFAULT_HOST = object()
 
@@ -282,8 +282,7 @@ class StubEngine:
         with self._cond:
             return {"v": 1, "epoch": self.epoch, "cursor": self._batches[-1][0],
                     "run": {"project": "stub", "status": "running"}, "agents": [{"id": "coder"}],
-                    "rows": [{"id": "n1", "t": "Task"}], "edges": [], "now": {}, "savings": {"total": 0, "parts": []},
-                    "marks": []}
+                    "rows": [{"id": "n1", "t": "Task"}], "edges": [], "now": {}, "savings": {"total": 0, "parts": []}}
 
     def _newer(self, cursor: int) -> list[tuple[int, list[Any]]]:
         return [batch for batch in self._batches if batch[0] > cursor]

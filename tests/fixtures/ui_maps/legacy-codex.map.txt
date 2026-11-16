@@ -1,99 +1,105 @@
 run status=complete generation=0 restarts=0 activity=False notes=1
-agent coder role=coder lane=1 state=done model=openai-codex/gpt-5.5-codex effort=high ctxLimit=None nodes=35 doing='Done'
-agent sub:d254c5de-6a3 role=subagent lane=2 state=closed model=claude-code/claude-haiku-5 effort=low ctxLimit=None nodes=12 doing='Closed'
-agent sub:5c8a48eb-35c role=subagent lane=3 state=closed model=claude-code/claude-haiku-5 effort=low ctxLimit=None nodes=2 doing='Closed'
-agent runtime role=runtime lane=0 state=closed model=openai-codex/gpt-5.5-mini effort=medium ctxLimit=None nodes=4 doing='Watched the whole run'
-agent triage role=triage lane=0 state=closed model=openai-codex/gpt-5.5-mini effort=None ctxLimit=None nodes=6 doing='Done'
-agent completion role=completion lane=0 state=done model=claude-code/claude-opus-5 effort=high ctxLimit=None nodes=2 doing='Accepted attempt 2'
-agent adversary role=adversary lane=0 state=done model=openai-codex/gpt-5.5-codex-max effort=high ctxLimit=None nodes=1 doing='Done, 1 of 1 runs used'
-   0 00:00 L1 task         task    ok     Task: tally: count words from the command line <task>
+agent coder role=coder name='Coder' short='Coder' lane=1 state=done model=openai-codex/gpt-5.5-codex effort=high ctxLimit=None nodes=41 doing='Done'
+agent sub:d254c5de-6a3 role=subagent name='Subagent 1' short='Sub 1' lane=2 state=closed model=claude-code/claude-haiku-5 effort=low ctxLimit=None nodes=12 doing='Closed'
+agent sub:5c8a48eb-35c role=subagent name='Subagent 2' short='Sub 2' lane=3 state=closed model=claude-code/claude-haiku-5 effort=low ctxLimit=None nodes=2 doing='Closed'
+agent runtime role=runtime name='Runtime' short='Runtime' lane=0 state=closed model=openai-codex/gpt-5.5-mini effort=medium ctxLimit=None nodes=4 doing='Watched the whole run'
+agent triage role=triage name='Triage' short='Triage' lane=0 state=closed model=openai-codex/gpt-5.5-mini effort=None ctxLimit=None nodes=6 doing='Done'
+agent completion role=completion name='Completion' short='Completion' lane=0 state=done model=claude-code/claude-opus-5 effort=high ctxLimit=None nodes=2 doing='Accepted attempt 2'
+agent adversary role=adversary name='Adversary' short='Adversary' lane=0 state=done model=openai-codex/gpt-5.5-codex-max effort=high ctxLimit=None nodes=1 doing='Done, 1 of 1 runs used'
+   0 00:00 L1 task         task    task    ok K    Task: tally: count words from the command line <task>
    1 ---- ph: Coding
-   2 00:10 L0 runtime      alert   ok M   Runtime self-test: ready <template:runtime-self-test> [no action|muted]
-   3 00:20 L1 coder        look    ok     Read TASK.md and list files <template:group> group=2
-   4 00:22 L1 coder        exec    ok     Run git status <command>
-   5 01:10 L1 coder        spawn   ok     Spawn 2 subagents <template:spawn>
-   6 01:10 L2 sub:d254c5de spawned ok     Start <template:subagent-start>
-   7 01:11 L3 sub:5c8a48eb spawned ok     Start <template:subagent-start>
-   8 01:20 L2 sub:d254c5de web     ok     Fetch docs.python.org <template:fetch-command> [approved by runtime|ok]
-   9 01:45 L1 coder        web     ok     Search the web 3 times <template:group> group=3
-  10 02:30 L3 sub:5c8a48eb think   ok     Test matrix: ordering ties, case folding, apostrophes, --top 0, empty input, stdin… <message>
-  11 02:40 L2 sub:d254c5de think   ok     Both reference pages are saved under /tmp/tally-ref. Next I check their sizes. <message>
-  12 02:46 L2 sub:d254c5de exec    ok     Run wc -c /tmp/tally-ref/argparse.html <command> [approved by runtime|ok]
-  13 03:10 L2 sub:d254c5de web     ok     Fetch www.rfc-editor.org <template:fetch-command> [approved by runtime|ok]
-  14 03:31 L1 coder        write   ok     Edit files <template:write-unknown> [woke the runtime|runtime]
-  15 03:46 L0 triage       triage  ok M   Triage: file change, no wake <template:triage> [no wake|muted]
-  16 03:52 L1 coder        exec    ok     Run git diff <command>
-  17 03:55 L1 coder        exec    fail     Run python3 -m pytest <command> [exit 1|fail]
-  18 03:56 L1 coder        exec    fail     Run python3 -m py_compile <command> [exit 1|fail]
-  19 04:04 L2 sub:d254c5de search  ok     Search for "quoted" <template:search-command> [approved by runtime|ok]
-  20 04:18 L2 sub:d254c5de think   ok     RFC 4180 says fields with commas, quotes or line breaks must be enclosed in double quotes. <message>
-  21 04:23 L1 coder        write   ok     Edit files <template:write-unknown> [woke the runtime|runtime]
-  22 04:24 L1 coder        exec    ok     Run python3 -m pip <command> [approved by runtime|ok]
-  23 04:45 L0 triage       triage  ok M   Triage: file change, no wake <template:triage> [no wake|muted]
-  24 04:50 L1 coder        tool    fail     Use a tool <template:tool>
-  25 04:53 L1 coder        exec    fail     Rerun python3 -m pytest <command> [exit 1|fail] [woke the runtime|runtime]
-  26 04:56 L1 coder        exec    fail     Rerun python3 -m pytest <command> [exit 1|fail] [woke the runtime|runtime]
-  27 05:00 L2 sub:d254c5de exec    ok     Run a shell loop <command> [approved by runtime|ok]
-  28 05:18 L0 runtime      alert   ok     Runtime steps in (wake #96) <template:runtime-intervene> [sent to the coder|runtime]
-  29 05:22 L1 coder        exec    fail     Run python3 -m tally <command> [exit 2|fail]
-  30 05:24 L2 sub:d254c5de exec    ok     Run a python3 snippet <command> [approved by runtime|ok]
-  31 05:36 L0 triage       triage  ok M   Triage: repeated failure, wake the runtime <template:triage> [escalate|runtime]
-  32 05:36 L0 runtime      alert   ok     Runtime asks to restart the coder (wake #104) <template:runtime-restart> [restart|runtime]
-  33 06:13 L1 coder        exec    ok     Rerun python3 -m pytest <command> [checks pass|ok]
-  34 06:20 L1 coder        exec    ok     Run python3 -m tally <command> [checks pass|ok] [approved by runtime|ok]
-  35 06:32 L2 sub:d254c5de read    ok     Read rfc4180.txt <template:read-command> [approved by runtime|ok]
-  36 06:44 L2 sub:d254c5de think   ok     argparse handles - as a positional value, so tally - can read standard input. <message>
-  37 06:51 L1 coder        write   ok     Edit files <template:write-unknown>
-  38 06:56 L1 coder        exec    ok     Rerun python3 -m pytest <command> [checks pass|ok]
-  39 07:00 L1 coder        tool    ok     Use a tool (name not recorded) <template:tool-unknown>
-  40 07:11 L2 sub:d254c5de think   ok     Reference notes <message>
-  41 07:26 L1 coder        exec    ok     Run a check for tally <command> [checks pass|ok]
-  42 07:33 L1 coder        exec    ok     Rerun python3 -m py_compile <command>
-  43 07:50 L1 coder        ready   ok W   Declare ready <template:ready>
-  44 ---- ph: Completion review
-  45 08:51 L0 completion   review  ok     Completion review: accept, attempt 1 <template:completion> [accept|completion]
-  46 ---- ph: Adversary
-  47 08:51 L0 adversary    attack  ok     Adversary: 2 findings <template:adversary> [2 findings|adversary]
-  48 ---- ph: Fixes
-  49 12:10 L1 coder        look    ok     Read 3 files and search once <template:group> group=4
-  50 12:16 L1 coder        write   ok     Write tests/fixtures/commas.txt <template:write-command>
-  51 13:11 L1 coder        write   ok     Edit files <template:write-unknown>
-  52 13:23 L1 coder        write   ok     Edit files <template:write-unknown>
-  53 13:36 L1 coder        write   ok     Edit files <template:write-unknown> [woke the runtime|runtime]
-  54 13:44 L0 triage       triage  ok M   Triage: large diff, no wake <template:triage> [no wake|muted]
-  55 13:50 L1 coder        exec    ok     Rerun python3 -m py_compile <command>
-  56 13:53 L1 coder        exec    ok     Rerun python3 -m pytest <command> [checks pass|ok]
-  57 14:07 L1 coder        exec    fail     Rerun python3 -m pytest <command> [exit 1|fail] [woke the runtime|runtime]
-  58 14:18 L0 triage       triage  ok M   Triage: repeated failure, wake the runtime <template:triage> [escalate|runtime]
-  59 14:18 L0 runtime      alert   ok M   Runtime: no action needed (wake #180) <template:runtime-noop> [no action|muted]
-  60 14:22 L1 coder        search  ok     Search for isatty <template:search-command>
-  61 ---- gap: 5 min waiting for the runtime check
-  62 19:19 L1 coder        write   ok     Edit files <template:write-unknown> [woke the runtime|runtime]
-  63 19:24 L1 coder        exec    ok     Rerun python3 -m pytest <command> [checks pass|ok]
-  64 19:26 L0 triage       triage  ok M   Triage: large diff, no wake <template:triage> [no wake|muted]
-  65 19:32 L1 coder        exec    ok     Rerun git status <command>
-  66 19:40 L1 coder        ready   ok W   Declare ready again <template:ready>
-  67 ---- ph: Completion review
-  68 21:02 L0 completion   review  ok     Completion review: accept, attempt 2 <template:completion> [accept|completion]
-  69 21:03 L1 bello        done    ok     Patch applied to the workspace <template:patch-applied>
-edge 5 -> 6 spawn subagent
-edge 5 -> 7 spawn subagent
-edge 14 -> 15 trigger triage
-edge 21 -> 23 trigger triage
-edge 26 -> 28 trigger runtime
-edge 28 -> 29 signal runtime
-edge 29 -> 31 trigger triage
+   2 00:10 L0 runtime      alert   watch   ok M    Runtime self-test: ready <template:runtime-self-test> [no action|muted]
+   3 00:20 L1 coder        read    read    ok      Read TASK.md <template:read-command>
+   4 00:21 L1 coder        list    list    ok      List files <template:list-command>
+   5 00:22 L1 coder        exec    exec    ok      Run git status <command>
+   6 01:10 L1 coder        spawn   spawn   ok K    Spawn 2 subagents <template:spawn>
+   7 01:10 L2 sub:d254c5de spawned spawned ok K    Subagent 1 starts <template:subagent-start>
+   8 01:11 L3 sub:5c8a48eb spawned spawned ok K    Subagent 2 starts <template:subagent-start>
+   9 01:20 L2 sub:d254c5de web     web     ok      Fetch docs.python.org <template:fetch-command> [approved by runtime|ok]
+  10 01:45 L1 coder        web     web     ok      Search the web <template:web-search>
+  11 01:52 L1 coder        web     web     ok      Search the web <template:web-search>
+  12 01:58 L1 coder        web     web     ok      Search the web <template:web-search>
+  13 02:30 L3 sub:5c8a48eb think   think   ok      Test matrix: ordering ties, case folding, apostrophes, --top 0, empty input, stdin… <message>
+  14 02:40 L2 sub:d254c5de think   think   ok      Both reference pages are saved under /tmp/tally-ref. Next I check their sizes. <message>
+  15 02:46 L2 sub:d254c5de exec    exec    ok      Run wc -c /tmp/tally-ref/argparse.html <command> [approved by runtime|ok]
+  16 03:10 L2 sub:d254c5de web     web     ok      Fetch www.rfc-editor.org <template:fetch-command> [approved by runtime|ok]
+  17 03:31 L1 coder        write   write   ok      Edit files <template:write-unknown> [woke the runtime|runtime]
+  18 03:46 L0 triage       triage  triage  ok KM   Triage: file change, no wake <template:triage> [no wake|muted]
+  19 03:52 L1 coder        exec    exec    ok      Run git diff <command>
+  20 03:55 L1 coder        exec    exec    fail K    Run python3 -m pytest <command> [exit 1|fail]
+  21 03:56 L1 coder        exec    exec    fail      Run python3 -m py_compile <command> [exit 1|fail]
+  22 04:04 L2 sub:d254c5de search  search  ok      Search for "quoted" <template:search-command> [approved by runtime|ok]
+  23 04:18 L2 sub:d254c5de think   think   ok      RFC 4180 says fields with commas, quotes or line breaks must be enclosed in double quotes. <message>
+  24 04:23 L1 coder        write   write   ok      Edit files <template:write-unknown> [woke the runtime|runtime]
+  25 04:24 L1 coder        exec    exec    ok      Run python3 -m pip <command> [approved by runtime|ok]
+  26 04:45 L0 triage       triage  triage  ok KM   Triage: file change, no wake <template:triage> [no wake|muted]
+  27 04:50 L1 coder        tool    tool    fail      Use a tool <template:tool>
+  28 04:53 L1 coder        exec    exec    fail K    Rerun python3 -m pytest <command> [exit 1|fail] [woke the runtime|runtime]
+  29 04:56 L1 coder        exec    exec    fail K    Rerun python3 -m pytest <command> [exit 1|fail] [woke the runtime|runtime]
+  30 05:00 L2 sub:d254c5de exec    exec    ok      Run a shell loop <command> [approved by runtime|ok]
+  31 05:18 L0 runtime      alert   alert   ok K    Runtime steps in (wake #96) <template:runtime-intervene> [sent to the coder|runtime]
+  32 05:22 L1 coder        exec    exec    fail K    Run python3 -m tally <command> [exit 2|fail]
+  33 05:24 L2 sub:d254c5de exec    exec    ok      Run a python3 snippet <command> [approved by runtime|ok]
+  34 05:36 L0 triage       triage  triage  ok KM   Triage: repeated failure, wake the runtime <template:triage> [escalate|runtime]
+  35 05:36 L0 runtime      alert   alert   ok K    Runtime asks to restart the coder (wake #104) <template:runtime-restart> [restart|runtime]
+  36 06:13 L1 coder        exec    exec    ok K    Rerun python3 -m pytest <command> [checks pass|ok]
+  37 06:20 L1 coder        exec    exec    ok K    Run python3 -m tally <command> [checks pass|ok] [approved by runtime|ok]
+  38 06:32 L2 sub:d254c5de read    read    ok      Read rfc4180.txt <template:read-command> [approved by runtime|ok]
+  39 06:44 L2 sub:d254c5de think   think   ok      argparse handles - as a positional value, so tally - can read standard input. <message>
+  40 06:51 L1 coder        write   write   ok      Edit files <template:write-unknown>
+  41 06:56 L1 coder        exec    exec    ok K    Rerun python3 -m pytest <command> [checks pass|ok]
+  42 07:00 L1 coder        tool    tool    ok      Use a tool (name not recorded) <template:tool-unknown>
+  43 07:11 L2 sub:d254c5de think   think   ok      Reference notes <message>
+  44 07:26 L1 coder        exec    exec    ok K    Run a check for tally <command> [checks pass|ok]
+  45 07:33 L1 coder        exec    exec    ok      Rerun python3 -m py_compile <command>
+  46 07:50 L1 coder        ready   ready   ok KW   Declare ready <template:ready>
+  47 ---- ph: Completion review
+  48 08:51 L0 completion   review  review  ok K    Completion review: accept, attempt 1 <template:completion> [accept|completion]
+  49 ---- ph: Adversary
+  50 08:51 L0 adversary    attack  attack  ok K    Adversary: 2 findings <template:adversary> [2 findings|adversary]
+  51 ---- ph: Fixes
+  52 12:10 L1 coder        read    read    ok      Read src/tally/cli.py <template:read-command>
+  53 12:11 L1 coder        read    read    ok      Read src/tally/formats.py <template:read-command>
+  54 12:12 L1 coder        search  search  ok      Search for read_stdin|format_csv|format_json|format_table|… <template:search-command>
+  55 12:13 L1 coder        read    read    ok      Read stopwords.txt <template:read-command>
+  56 12:16 L1 coder        write   write   ok      Write tests/fixtures/commas.txt <template:write-command>
+  57 13:11 L1 coder        write   write   ok      Edit files <template:write-unknown>
+  58 13:23 L1 coder        write   write   ok      Edit files <template:write-unknown>
+  59 13:36 L1 coder        write   write   ok      Edit files <template:write-unknown> [woke the runtime|runtime]
+  60 13:44 L0 triage       triage  triage  ok KM   Triage: large diff, no wake <template:triage> [no wake|muted]
+  61 13:50 L1 coder        exec    exec    ok      Rerun python3 -m py_compile <command>
+  62 13:53 L1 coder        exec    exec    ok K    Rerun python3 -m pytest <command> [checks pass|ok]
+  63 14:07 L1 coder        exec    exec    fail K    Rerun python3 -m pytest <command> [exit 1|fail] [woke the runtime|runtime]
+  64 14:18 L0 triage       triage  triage  ok KM   Triage: repeated failure, wake the runtime <template:triage> [escalate|runtime]
+  65 14:18 L0 runtime      alert   watch   ok KM   Runtime: no action needed (wake #180) <template:runtime-noop> [no action|muted]
+  66 14:22 L1 coder        search  search  ok      Search for isatty <template:search-command>
+  67 ---- gap: 5 min waiting for the runtime check
+  68 19:19 L1 coder        write   write   ok      Edit files <template:write-unknown> [woke the runtime|runtime]
+  69 19:24 L1 coder        exec    exec    ok K    Rerun python3 -m pytest <command> [checks pass|ok]
+  70 19:26 L0 triage       triage  triage  ok KM   Triage: large diff, no wake <template:triage> [no wake|muted]
+  71 19:32 L1 coder        exec    exec    ok      Rerun git status <command>
+  72 19:40 L1 coder        ready   ready   ok KW   Declare ready again <template:ready>
+  73 ---- ph: Completion review
+  74 21:02 L0 completion   review  review  ok K    Completion review: accept, attempt 2 <template:completion> [accept|completion]
+  75 21:03 L1 bello        done    done    ok K    Patch applied to the workspace <template:patch-applied>
+edge 6 -> 7 spawn subagent
+edge 6 -> 8 spawn subagent
+edge 17 -> 18 trigger triage
+edge 24 -> 26 trigger triage
+edge 29 -> 31 trigger runtime
 edge 31 -> 32 signal runtime
-edge 43 -> 45 signal completion
-edge 45 -> 47 signal completion
-edge 47 -> 49 signal adversary
-edge 53 -> 54 trigger triage
-edge 57 -> 58 trigger triage
-edge 58 -> 59 signal runtime
-edge 62 -> 64 trigger triage
-edge 66 -> 68 signal completion
-edge 68 -> 69 signal completion
-now bello -> 69 waiting=False
+edge 32 -> 34 trigger triage
+edge 34 -> 35 signal runtime
+edge 46 -> 48 signal completion
+edge 48 -> 50 signal completion
+edge 59 -> 60 trigger triage
+edge 50 -> 62 signal adversary
+edge 63 -> 64 trigger triage
+edge 64 -> 65 signal runtime
+edge 68 -> 70 trigger triage
+edge 72 -> 74 signal completion
+edge 74 -> 75 signal completion
+now bello -> 75 waiting=False
 savings total=0
 savings distiller tokens=0 recorded=False estimate=False formula=None
 savings nnfc tokens=0 recorded=True estimate=False formula=None

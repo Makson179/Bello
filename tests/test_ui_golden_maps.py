@@ -38,19 +38,21 @@ def render(builder: MapBuilder) -> str:
     lines = [f"run status={run.get('status')} generation={run.get('generation')} restarts={run.get('restarts')} "
              f"activity={bool(run.get('activity'))} notes={len(run.get('notes') or [])}"]
     for agent in sorted(builder.agents.values(), key=lambda a: (a.order, a.id)):
-        lines.append(f"agent {agent.id[:16]} role={agent.role} lane={agent.lane} state={agent.state} model={agent.model} "
-                     f"effort={agent.effort} ctxLimit={agent.ctx_limit} nodes={agent.nodes} doing={agent.doing!r}")
+        lines.append(f"agent {agent.id[:16]} role={agent.role} name={agent.name!r} short={agent.short!r} lane={agent.lane} "
+                     f"state={agent.state} model={agent.model} effort={agent.effort} ctxLimit={agent.ctx_limit} "
+                     f"nodes={agent.nodes} doing={agent.doing!r}" + (f" subtitle={agent.subtitle!r}" if agent.subtitle else ""))
     index = {node_id: number for number, node_id in enumerate(builder.rows)}
     for number, node_id in enumerate(builder.rows):
         node = builder.nodes[node_id]
         if node.get("h") in {"ph", "gap"}:
             lines.append(f"{number:4d} ---- {node['h']}: {node['t']}")
             continue
-        flags = "".join(flag for flag, key in (("P", "pr"), ("D", "dn"), ("M", "muted"), ("W", "w")) if node.get(key))
-        group = f" group={node['g']['n']}" if node.get("g") else ""
+        # K: a key step, drawn on the map (every row is a line in the terminal).
+        flags = "".join(flag for flag, key in (("K", "key"), ("P", "pr"), ("D", "dn"), ("M", "muted"), ("W", "w")) if node.get(key))
+        sub = f" · {node['sub']}" if node.get("sub") else ""
         pills = " ".join(f"[{pill[0]}|{pill[1]}]" for pill in node.get("p") or [])
         lines.append(f"{number:4d} {_clock(node.get('t0'), start)} L{node.get('l')} {str(node.get('a'))[:12]:12} "
-                     f"{node.get('k'):7} {node.get('st')} {flags:3} {node.get('t')} <{node.get('ts')}>{group} {pills}".rstrip())
+                     f"{node.get('k'):7} {node.get('i'):7} {node.get('st')} {flags:4} {node.get('t')}{sub} <{node.get('ts')}> {pills}".rstrip())
     for edge in builder.edges:
         lines.append(f"edge {index.get(edge['f'], '?')} -> {index.get(edge['to'], '?')} {edge['k']} {edge['c']}")
     for agent_id, now in sorted(builder.now.items()):

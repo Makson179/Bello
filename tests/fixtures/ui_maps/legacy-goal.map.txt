@@ -1,39 +1,39 @@
 run status=complete generation=0 restarts=0 activity=False notes=1
-agent coder role=coder lane=1 state=done model=claude-code/claude-opus-5-1 effort=medium ctxLimit=20000 nodes=26 doing='Done: checks pass'
-agent runtime role=runtime lane=0 state=closed model=claude-code/claude-haiku-5-1 effort=medium ctxLimit=None nodes=1 doing='Watched the whole run'
-agent completion role=completion lane=0 state=done model=claude-code/claude-opus-5-1 effort=medium ctxLimit=None nodes=1 doing='Accepted attempt 1'
-   0 00:00 L1 task         task    ok     Task: retire compat.old_round <task>
+agent coder role=coder name='Coder' short='Coder' lane=1 state=done model=claude-code/claude-opus-5-1 effort=medium ctxLimit=20000 nodes=26 doing='Done: checks pass'
+agent runtime role=runtime name='Runtime' short='Runtime' lane=0 state=closed model=claude-code/claude-haiku-5-1 effort=medium ctxLimit=None nodes=1 doing='Watched the whole run'
+agent completion role=completion name='Completion' short='Completion' lane=0 state=done model=claude-code/claude-opus-5-1 effort=medium ctxLimit=None nodes=1 doing='Accepted attempt 1'
+   0 00:00 L1 task         task    task    ok K    Task: retire compat.old_round <task>
    1 ---- ph: Coding
-   2 00:04 L0 runtime      alert   ok M   Runtime self-test: ready <template:runtime-self-test> [no action|muted]
-   3 00:08 L1 coder        read    fail     Read TASK.md and CONTRIBUTING.md <template:read-command> [exit 1|fail]
-   4 00:11 L1 coder        exec    ok     Run python3 tools/import_graph.py <command> [checks pass|ok]
-   5 00:22 L1 coder        nnfc    info M   Context compression skipped <template:nnfc-failed> [skipped: not reducing|muted]
-   6 00:26 L1 coder        think   ok     The graph shows module edges but not which names they import; asking it for old_round. <message>
-   7 00:28 L1 coder        exec    fail     Rerun python3 tools/import_graph.py <command> [exit 1|fail]
-   8 00:28 L1 coder        read    fail     Read ledgerkit/compat/__init__.py <template:read-command> [exit 1|fail]
-   9 00:38 L1 coder        nnfc    info M   Context compression skipped <template:nnfc-failed> [skipped: not reducing|muted]
-  10 00:40 L1 coder        think   ok     compat is a plain module, and the usage line offers --csv; writing the edges with names… <message>
-  11 00:42 L1 coder        exec    ok     Rerun python3 tools/import_graph.py <command> [checks pass|ok]
-  12 00:54 L1 coder        nnfc    ok     Compress context with NNFC <template:nnfc> [38.6k → 9.7k tok|nnfc]
-  13 00:58 L1 coder        read    ok     Read deps.csv <template:read-command>
-  14 01:09 L1 coder        nnfc    ok     Compress context with NNFC <template:nnfc> [27.4k → 8.9k tok|nnfc]
-  15 01:14 L1 coder        write   ok     Edit files <template:write-unknown>
-  16 01:15 L1 coder        search  ok     Search for old_round <template:search-command>
-  17 01:27 L1 coder        nnfc    ok     Compress context with NNFC <template:nnfc> [31.7k → 9.3k tok|nnfc]
-  18 01:32 L1 coder        think   ok     Three modules name old_round directly; adding them to the goal map, then looking for… <message>
-  19 01:34 L1 coder        write   ok     Write GOAL_MAP.md <template:write-command>
-  20 01:46 L1 coder        nnfc    ok     Compress context with NNFC <template:nnfc> [29.9k → 9.1k tok|nnfc]
-  21 01:48 L1 coder        think   ok     The report package star-imports compat, so it picks up old_round as well: four importers. <message>
-  22 01:49 L1 coder        write   ok     Write CHANGELOG.md <template:write-command>
-  23 02:02 L1 coder        nnfc    ok     Compress context with NNFC <template:nnfc> [23.4k → 2.7k tok|nnfc]
-  24 02:04 L1 coder        think   ok     Step 1 is done: GOAL_MAP.md lists the four importers and CHANGELOG.md notes them. <message>
-  25 02:04 L1 coder        goal    ok     Goal: keep going <template:goal-auto-next>
-  26 02:08 L1 coder        read    ok     Read TASK.md, CHANGELOG.md and 1 more <template:read-command>
-  27 02:13 L1 coder        write   ok     Write ledgerkit/deprecation.py <template:write-command> [checks pass|ok]
-  28 02:16 L1 coder        ready   ok W   Declare ready <template:ready>
+   2 00:04 L0 runtime      alert   watch   ok M    Runtime self-test: ready <template:runtime-self-test> [no action|muted]
+   3 00:08 L1 coder        read    read    fail      Read TASK.md and CONTRIBUTING.md <template:read-command> [exit 1|fail]
+   4 00:11 L1 coder        exec    exec    ok K    Run python3 tools/import_graph.py <command> [checks pass|ok]
+   5 00:22 L1 coder        nnfc    nnfc    info M    Context compression skipped <template:nnfc-failed> [skipped: not reducing|muted]
+   6 00:26 L1 coder        think   think   ok      The graph shows module edges but not which names they import; asking it for old_round. <message>
+   7 00:28 L1 coder        exec    exec    fail K    Rerun python3 tools/import_graph.py <command> [exit 1|fail]
+   8 00:28 L1 coder        read    read    fail      Read ledgerkit/compat/__init__.py <template:read-command> [exit 1|fail]
+   9 00:38 L1 coder        nnfc    nnfc    info M    Context compression skipped <template:nnfc-failed> [skipped: not reducing|muted]
+  10 00:40 L1 coder        think   think   ok      compat is a plain module, and the usage line offers --csv; writing the edges with names… <message>
+  11 00:42 L1 coder        exec    exec    ok K    Rerun python3 tools/import_graph.py <command> [checks pass|ok]
+  12 00:54 L1 coder        nnfc    nnfc    ok      Compress context with NNFC <template:nnfc> [38.6k → 9.7k tok|nnfc]
+  13 00:58 L1 coder        read    read    ok      Read deps.csv <template:read-command>
+  14 01:09 L1 coder        nnfc    nnfc    ok      Compress context with NNFC <template:nnfc> [27.4k → 8.9k tok|nnfc]
+  15 01:14 L1 coder        write   write   ok      Edit files <template:write-unknown>
+  16 01:15 L1 coder        search  search  ok      Search for old_round <template:search-command>
+  17 01:27 L1 coder        nnfc    nnfc    ok      Compress context with NNFC <template:nnfc> [31.7k → 9.3k tok|nnfc]
+  18 01:32 L1 coder        think   think   ok      Three modules name old_round directly; adding them to the goal map, then looking for… <message>
+  19 01:34 L1 coder        write   write   ok      Write GOAL_MAP.md <template:write-command>
+  20 01:46 L1 coder        nnfc    nnfc    ok      Compress context with NNFC <template:nnfc> [29.9k → 9.1k tok|nnfc]
+  21 01:48 L1 coder        think   think   ok      The report package star-imports compat, so it picks up old_round as well: four importers. <message>
+  22 01:49 L1 coder        write   write   ok      Write CHANGELOG.md <template:write-command>
+  23 02:02 L1 coder        nnfc    nnfc    ok      Compress context with NNFC <template:nnfc> [23.4k → 2.7k tok|nnfc]
+  24 02:04 L1 coder        think   think   ok      Step 1 is done: GOAL_MAP.md lists the four importers and CHANGELOG.md notes them. <message>
+  25 02:04 L1 coder        goal    goal    ok      Goal: keep going <template:goal-auto-next>
+  26 02:08 L1 coder        read    read    ok      Read TASK.md, CHANGELOG.md and 1 more <template:read-command>
+  27 02:13 L1 coder        write   write   ok      Write ledgerkit/deprecation.py <template:write-command> [checks pass|ok]
+  28 02:16 L1 coder        ready   ready   ok KW   Declare ready <template:ready>
   29 ---- ph: Completion review
-  30 02:32 L0 completion   review  ok     Completion review: accept, attempt 1 <template:completion> [accept|completion]
-  31 02:33 L1 bello        done    ok     Patch applied to the workspace <template:patch-applied>
+  30 02:32 L0 completion   review  review  ok K    Completion review: accept, attempt 1 <template:completion> [accept|completion]
+  31 02:33 L1 bello        done    done    ok K    Patch applied to the workspace <template:patch-applied>
 edge 28 -> 30 signal completion
 edge 30 -> 31 signal completion
 now bello -> 31 waiting=False

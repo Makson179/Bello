@@ -168,7 +168,6 @@ class ClientModel:
         self.edges: list[dict[str, Any]] = []
         self.now: dict[str, Any] = {}
         self.savings: dict[str, Any] = {}
-        self.marks: list[dict[str, Any]] = []
         self.orphan_updates: list[str] = []
 
     def apply(self, ops: list[list[Any]]) -> None:
@@ -196,8 +195,6 @@ class ClientModel:
                 self.now = op[1]
             elif kind == "savings":
                 self.savings = op[1]
-            elif kind == "mark":
-                self.marks.append(op[1])
             else:
                 raise AssertionError(f"an operation the page does not know: {kind!r}")
 
@@ -212,7 +209,6 @@ class ClientModel:
         assert self.edges == snapshot["edges"]
         assert self.now == snapshot["now"]
         assert self.savings == snapshot["savings"]
-        assert self.marks == snapshot["marks"]
         assert sorted(self.agents) == sorted(agent["id"] for agent in snapshot["agents"])
         assert [self.agents[agent["id"]] for agent in snapshot["agents"]] == snapshot["agents"]
         # Every run field the operations set holds its final value.
@@ -298,6 +294,19 @@ class ActivityScript:
     def close(self, child: str, *, parent: str = LEAD) -> "ActivityScript":
         self.log.client_event("child.close", {"parent": parent, "child": child})
         self.note("thread/closed", {"threadId": child}, thread=child)
+        return self
+
+    def result(self, child: str, text: str, *, parent: str = LEAD) -> "ActivityScript":
+        """The subagent's last message and its result reaching the parent (the thread stays open)."""
+
+        self.say(text, thread=child)
+        self.log.client_event("child.result", {"parent": parent, "child": child, "findings": [text]})
+        return self
+
+    def plan(self, *steps: tuple[str, str], thread: str = LEAD) -> "ActivityScript":
+        self.note("turn/plan/updated", {"threadId": thread, "turnId": "turn-1",
+                                       "plan": [{"step": step, "status": status} for step, status in steps]},
+                  thread=thread, turn="turn-1")
         return self
 
     def begin(self, item: dict[str, Any], *, thread: str = LEAD) -> str:
@@ -512,7 +521,6 @@ def test_incremental_build_matches_the_batch_build(story: Built, incremental: In
     assert live["agents"] == batch["agents"]
     assert live["savings"] == batch["savings"]
     assert live["now"] == batch["now"]
-    assert live["marks"] == batch["marks"]
     assert live["run"] == batch["run"]
     # At most one batch per event in the live build (events that change nothing send nothing),
     # a single batch in the other.
@@ -634,10 +642,15 @@ def test_story_spawns_two_subagents_on_their_own_lanes(story: Built) -> None:
     by_id = {row["id"]: row for row in rows}
     starts = [by_id[e["to"]] for e in spawn_edges]
     assert {start["a"] for start in starts} == {f"sub:{SUB1}", f"sub:{SUB2}"}
-    assert all(start["k"] == "spawned" and start["l"] >= 2 and start["t"].startswith("Start:") for start in starts)
+    assert all(start["k"] == "spawned" and start["l"] >= 2 and start["key"] == 1 for start in starts)
     assert len({start["l"] for start in starts}) == 2, "each subagent has its own lane"
     start1 = next(start for start in starts if start["a"] == f"sub:{SUB1}")
-    assert start1["t"].startswith("Start: survey how common Markdown renderers treat tables")
+    # Named by start order; the first words of its task are the subtitle.
+    assert start1["t"] == "Subagent 1 starts"
+    assert start1["sub"] == "Survey how common Markdown renderers treat tables: alignment…"
+    names = {agent["id"]: (agent["name"], agent["short"], agent["tag"], agent["subtitle"]) for agent in snapshot["agents"]}
+    assert names[f"sub:{SUB1}"] == ("Subagent 1", "Sub 1", "SUB 1", start1["sub"])
+    assert names[f"sub:{SUB2}"][:3] == ("Subagent 2", "Sub 2", "SUB 2")
     lanes = {agent["id"]: agent["lane"] for agent in snapshot["agents"]}
     for sub in (SUB1, SUB2):
         assert {row["l"] for row in agent_rows(snapshot, f"sub:{sub}")} == {lanes[f"sub:{sub}"]}
@@ -646,21 +659,60 @@ def test_story_spawns_two_subagents_on_their_own_lanes(story: Built) -> None:
     assert len(results) == 2
     for edge in results:
         assert by_id[edge["f"]]["a"].startswith("sub:")
-        assert by_id[edge["to"]]["a"] == "coder" and by_id[edge["to"]]["t"].startswith("Get the result from Sub ")
+        assert by_id[edge["to"]]["a"] == "coder" and by_id[edge["to"]]["t"] in {"Get the result from Subagent 1",
+                                                                                  "Get the result from Subagent 2"}
+        assert by_id[edge["to"]]["key"] == 1
     details = story.builder.node_details(spawn["id"])
     spawned = block(details, "spawns")["items"]
     assert [item["agent"] for item in spawned] == [f"sub:{SUB1}", f"sub:{SUB2}"]
     assert all(item["task"] for item in spawned)
 
 
-def test_story_first_look_steps_are_grouped(story: Built) -> None:
-    group = one_row(story.rows, "Read TASK.md and list files")
-    assert group["a"] == "coder" and group["k"] == "look"
-    assert group["g"]["n"] == 2
-    assert [m["t"] for m in group["g"]["m"]] == ["Read TASK.md", "List files"]
-    member = story.builder.node_details(f"{group['id']}#0")
-    assert block(member, "command")["cmd"] == "sed -n '1,200p' TASK.md"
-    assert story.builder.node_details(f"{group['id']}#2") is None
+def test_story_first_look_steps_are_rows_of_their_own_and_not_key_steps(story: Built) -> None:
+    read, listing = one_row(story.rows, "Read TASK.md"), one_row(story.rows, "List files")
+    assert (read["a"], read["k"], listing["k"]) == ("coder", "read", "list")
+    assert index_of(story.rows, listing) == index_of(story.rows, read) + 1
+    assert not read.get("key") and not listing.get("key")
+    assert not any("g" in row for row in story.rows), "nothing is folded into group rows"
+    assert block(story.builder.node_details(read["id"]), "command")["cmd"] == "sed -n '1,200p' TASK.md"
+
+
+def test_story_key_steps(story: Built) -> None:
+    """The map draws the key steps; every row (key or not) is a line in the terminal."""
+
+    keys = [(row["a"], row["t"]) for row in story.rows if row.get("key")]
+    assert keys == [
+        ("task", "Task: build a Markdown table formatter"),
+        ("coder", "Spawn 2 subagents"),
+        (f"sub:{SUB1}", "Subagent 1 starts"),
+        (f"sub:{SUB2}", "Subagent 2 starts"),
+        ("triage", "Triage: file change, no wake"),
+        ("coder", "Run npm test"),
+        ("coder", "Get the result from Subagent 2"),
+        ("triage", "Triage: tests failed, no wake"),
+        ("coder", "Rerun npm test"),
+        ("triage", "Triage: repeated failure, wake the runtime"),
+        ("runtime", "Runtime steps in (wake #236)"),
+        ("coder", "Read the runtime intervention"),
+        ("coder", "Get the result from Subagent 1"),
+        ("coder", "Run node test/format.test.js"),
+        ("coder", "Declare ready"),
+        ("completion", "Completion review: accept, attempt 1"),
+        ("adversary", "Adversary: 2 findings"),
+        ("coder", "Read the adversary's findings"),
+        ("triage", "Triage: large diff, no wake"),
+        ("coder", "Run node test/run-tests.js"),
+        ("coder", "Declare ready again"),
+        ("completion", "Completion review: accept, attempt 2"),
+        ("bello", "Patch applied to the workspace"),
+    ]
+    small = {row["k"] for row in story.rows if not row.get("key") and not row.get("h")}
+    assert small == {"read", "list", "web", "think", "write", "send", "nnfc"}
+    # A supervisor's signal goes to the coder's next key step, never to a small step.
+    by_id = {row["id"]: row for row in story.rows}
+    for edge in story.snapshot["edges"]:
+        if edge["k"] == "signal":
+            assert by_id[edge["to"]].get("key") == 1, edge
 
 
 def test_story_npm_test_node(story: Built) -> None:
@@ -820,9 +872,14 @@ def test_story_agents_name_engines_the_same_way(story: Built) -> None:
                 assert op[1]["engine"] in ENGINE_NAMES, op
 
 
-def test_story_group_node_kind_label_is_plain_words(story: Built) -> None:
-    group = one_row(story.rows, "Read TASK.md and list files")
-    assert story.builder.node_details(group["id"])["kindLabel"] != "look"
+def test_story_read_kind_label_is_plain_words(story: Built) -> None:
+    assert story.builder.node_details(one_row(story.rows, "Read TASK.md")["id"])["kindLabel"] == "read"
+
+
+def test_story_task_details_hold_the_run_facts(story: Built) -> None:
+    facts = dict((item[0], item[1]) for item in block(story.builder.node_details(story.rows[0]["id"]), "kv", "This run")["items"])
+    assert facts["Status"] == "complete" and facts["Goal mode"] == "off"
+    assert facts["No Need For Context"] == "at 36,000 tokens" and facts["Activity log"] == "yes"
 
 
 # =========================================================================== 5. runs without an activity log
@@ -938,108 +995,139 @@ def test_savings_parts_switched_off_in_the_config(tmp_path: Path) -> None:
 SUB_A, SUB_B, SUB_C, SUB_D, SUB_E = (f"5ab00000-0000-4000-8000-00000000000{n}" for n in range(1, 6))
 
 
-def test_subagent_lanes_are_reused_only_after_close(tmp_path: Path, validator: Draft202012Validator) -> None:
+def test_subagent_lanes_are_reused_once_a_subagent_finished(tmp_path: Path, validator: Draft202012Validator) -> None:
+    """The map is as wide as the number of subagents working at the same time."""
+
     script = ActivityScript(tmp_path / "proj")
     script.at(10).spawn(SUB_A, "Research the parser's error messages.")
     script.at(11).spawn(SUB_B, "Write a fuzz corpus for the parser.")
     script.at(20).command("rg -n 'raise ParseError' src", thread=SUB_A)
-    script.at(30).close(SUB_A)
+    script.at(30).close(SUB_A)                                   # finished: closed
     script.at(35).say("The research is in; two more pieces next.")
     script.at(40).spawn(SUB_C, "Check the error codes against the docs.")
-    script.at(41).spawn(SUB_D, "Benchmark the tokenizer.")
-    script.at(50).spawn(SUB_E, "Minimize the failing corpus files.", parent=SUB_B)
+    script.at(45).result(SUB_B, "The corpus has 40 files.")      # finished: its result came back
+    script.at(50).spawn(SUB_D, "Benchmark the tokenizer.")
+    script.at(55).spawn(SUB_E, "Minimize the failing corpus files.", parent=SUB_D)
     events = script.events()
     assert schema_errors(validator, events) == []
     builder = build_map(script.project, events)
     snapshot = builder.snapshot()
     lanes = {agent["id"]: agent["lane"] for agent in snapshot["agents"]}
     assert lanes[f"sub:{SUB_A}"] == 2
-    assert lanes[f"sub:{SUB_B}"] == 3, "lane 2 is still taken by the open subagent A"
+    assert lanes[f"sub:{SUB_B}"] == 3, "lane 2 is still taken by the working subagent A"
     assert lanes[f"sub:{SUB_C}"] == 2, "A closed, so its lane is free again"
-    assert lanes[f"sub:{SUB_D}"] == 4, "B and C hold lanes 3 and 2"
-    assert lanes[f"sub:{SUB_E}"] > lanes[f"sub:{SUB_B}"], "a subagent's subagent goes further right"
-    assert lanes[f"sub:{SUB_E}"] not in {lanes[f"sub:{SUB_C}"], lanes[f"sub:{SUB_D}"]}
-    closed = {agent["id"]: agent["closed"] for agent in snapshot["agents"] if agent["id"].startswith("sub:")}
-    assert closed == {f"sub:{SUB_A}": True, f"sub:{SUB_B}": False, f"sub:{SUB_C}": False, f"sub:{SUB_D}": False,
-                      f"sub:{SUB_E}": False}
+    assert lanes[f"sub:{SUB_D}"] == 3, "B delivered its result, so its lane is free again"
+    assert lanes[f"sub:{SUB_E}"] == 4, "a subagent's subagent goes right of its parent"
+    assert max(lanes.values()) == 4
     for row in snapshot["rows"]:
         if row.get("a", "").startswith("sub:"):
             assert row["l"] == lanes[row["a"]], row
     spawns = [row["t"] for row in agent_rows(snapshot, "coder") if row["k"] == "spawn"]
-    assert spawns == ["Spawn 2 subagents", "Spawn 2 subagents"]
-    [nested] = [row for row in agent_rows(snapshot, f"sub:{SUB_B}") if row["k"] == "spawn"]
-    assert nested["t"] == "Spawn 1 subagent" and nested["l"] == lanes[f"sub:{SUB_B}"]
+    assert spawns == ["Spawn 2 subagents", "Spawn 1 subagent", "Spawn 1 subagent"]
+    [nested] = [row for row in agent_rows(snapshot, f"sub:{SUB_D}") if row["k"] == "spawn"]
+    assert nested["t"] == "Spawn 1 subagent" and nested["l"] == lanes[f"sub:{SUB_D}"] and nested["key"] == 1
     [start_e] = [row for row in agent_rows(snapshot, f"sub:{SUB_E}") if row["k"] == "spawned"]
     assert has_edge(snapshot, nested, start_e, "spawn")
-    assert start_e["t"] == "Start: minimize the failing corpus files."
+    assert (start_e["t"], start_e["sub"]) == ("Subagent 5 starts", "Minimize the failing corpus files.")
+    names = [agent["name"] for agent in snapshot["agents"] if agent["role"] == "subagent"]
+    assert names == ["Subagent 1", "Subagent 2", "Subagent 3", "Subagent 4", "Subagent 5"]
 
 
-def test_consecutive_reads_and_searches_collapse_into_one_group(tmp_path: Path) -> None:
+def test_a_finished_subagent_that_works_again_moves_to_a_free_lane(tmp_path: Path) -> None:
     script = ActivityScript(tmp_path / "proj")
+    script.at(10).spawn(SUB_A, "Research the parser's error messages.")
+    script.at(20).result(SUB_A, "Three message styles.")
+    script.at(25).spawn(SUB_B, "Write a fuzz corpus for the parser.")       # takes lane 2 from the finished A
+    script.at(30).command("cat src/errors.py", thread=SUB_A)              # A works again
+    script.at(40).command("ls corpus", thread=SUB_B)
+    snapshot = script.build().snapshot()
+    rows_a = agent_rows(snapshot, f"sub:{SUB_A}")
+    rows_b = agent_rows(snapshot, f"sub:{SUB_B}")
+    assert [row["l"] for row in rows_a] == [2, 2, 3], "A's new step goes to a lane of its own"
+    assert {row["l"] for row in rows_b} == {2}
+    lanes = {agent["id"]: agent["lane"] for agent in snapshot["agents"]}
+    assert (lanes[f"sub:{SUB_A}"], lanes[f"sub:{SUB_B}"]) == (3, 2)
+
+
+def test_every_action_is_a_row_and_only_key_steps_carry_the_flag(tmp_path: Path) -> None:
+    script = ActivityScript(tmp_path / "proj")
+    script.at(5).plan(("Read the parser", "inProgress"), ("Fix the errors", "pending"))
     script.at(10).command("cat src/a.py")
     script.at(12).command("sed -n '1,40p' src/b.py")
-    script.at(14).command("head -n 20 src/c.py")
-    script.at(16).command("rg -n TODO src")
-    script.at(20).write(ws("src/a.py"))
-    script.at(25).command("cat src/d.py")
-    script.at(26).command("ls src")
-    script.at(30).say("The parser needs one more test.")
-    script.at(35).command("cat src/e.py")
+    script.at(14).command("rg -n TODO src")
+    script.at(16).web("parser error message style")
+    script.at(18).write(ws("src/a.py"))
+    script.at(20).say("The parser needs one more test.")
+    script.at(22).command("npm run build")
+    script.at(24).command("/bin/zsh -lc 'npm test'", output="# pass 3\n# fail 0\n")
+    script.at(30).command("node scripts/check.js", output="Ran 4 tests in 0.010s\n\nOK\n")   # a test by its output
+    script.at(36).command("node scripts/check.js", output="all good\n")
+    script.at(40).plan(("Read the parser", "completed"), ("Fix the errors", "inProgress"))
+    script.at(42).spawn(SUB_A, "Collect parser error samples.")
+    script.at(50).result(SUB_A, "Found three samples.")
     builder = script.build()
-    coder = agent_rows(builder.snapshot(), "coder")
-    assert [row["t"] for row in coder] == ["Read 3 files and search once", "Write src/a.py", "Read src/d.py and list files",
-                                          "The parser needs one more test.", "Read src/e.py"]
-    group = coder[0]
-    assert group["k"] == "look" and group["st"] == "ok"
-    assert group["g"]["n"] == 4
-    members = group["g"]["m"]
-    assert [m["t"] for m in members] == ["Read src/a.py", "Read src/b.py", "Read src/c.py", "Search for TODO"]
-    assert [m["k"] for m in members] == ["read", "read", "read", "search"]
-    assert all(m["st"] == "ok" for m in members)
-    assert group["t0"] == T0 + 10 and group["t1"] == T0 + 17
-    listed = block(builder.node_details(group["id"]), "members")
-    assert listed["label"] == "Steps in this group (4)"
-    assert [item["title"] for item in listed["items"]] == [m["t"] for m in members]
-    second = builder.node_details(f"{group['id']}#1")
-    assert second["title"] == "Read src/b.py"
-    assert block(second, "command")["cmd"] == "sed -n '1,40p' src/b.py"
-    assert builder.node_details(f"{group['id']}#4") is None
-    assert builder.node_details(f"{group['id']}#x") is None
-    assert coder[2]["g"]["n"] == 2 and [m["k"] for m in coder[2]["g"]["m"]] == ["read", "list"]
-    assert "g" not in coder[4]
+    rows = [row for row in builder.snapshot()["rows"] if not row.get("h")]
+    assert [(row["t"], row.get("key", 0)) for row in rows] == [
+        ("Task: tidy the parser", 1),
+        ("Update the plan: 0 of 2 steps done", 1),        # the coder's plan
+        ("Read src/a.py", 0),
+        ("Read src/b.py", 0),
+        ("Search for TODO", 0),
+        ("Search the web for parser error message style", 0),
+        ("Write src/a.py", 0),
+        ("The parser needs one more test.", 0),
+        ("Run npm run build", 0),
+        ("Run npm test", 1),
+        ("Run node scripts/check.js", 1),
+        ("Rerun node scripts/check.js", 0),
+        ("Update the plan: 1 of 2 steps done", 0),        # later updates of the plan: the terminal only
+        ("Spawn 1 subagent", 1),
+        ("Subagent 1 starts", 1),
+        ("Send to the coder: Found three samples.", 0),
+        ("Get the result from Subagent 1", 1),
+    ]
+    assert not any("g" in row for row in rows)
 
 
-def test_web_searches_group_separately_from_reads(tmp_path: Path) -> None:
+def test_a_command_becomes_a_key_step_when_its_output_shows_a_test_run(tmp_path: Path) -> None:
     script = ActivityScript(tmp_path / "proj")
-    for at, query in ((10, "parser error message style"), (12, "python exception chaining"), (14, "rust miette diagnostics")):
-        script.at(at).web(query)
-    script.at(16).command("cat src/a.py")              # another family: a new node
-    script.at(18).web("error codes registry")          # after a read: a new node
-    coder = agent_rows(script.build().snapshot(), "coder")
-    assert [row["t"] for row in coder] == ["Search the web for parser error message style and 2 more searches",
-                                          "Read src/a.py", "Search the web for error codes registry"]
-    group = coder[0]
-    assert group["g"]["n"] == 3 and [m["k"] for m in group["g"]["m"]] == ["web", "web", "web"]
-    assert group["st"] == "ok" and all(m["st"] == "ok" for m in group["g"]["m"])
+    item = {"type": "commandExecution", "command": "node scripts/check.js", "cwd": "/work"}
+    script.at(10)
+    item_id = script.begin(item)
+    script.at(20).end(item_id, {**item, "exitCode": 1, "aggregatedOutput": "# pass 2\n# fail 1\n"})
+    builder = new_builder(script.project)
+    flags = []
+    for event in script.events():
+        builder.apply([event])
+        builder.flush()
+        rows = [row for row in builder.snapshot()["rows"] if row.get("t") == "Run node scripts/check.js"]
+        if rows:
+            flags.append(rows[0].get("key", 0))
+    assert flags[0] == 0 and flags[-1] == 1
+    upds = [op for _cursor, ops in builder.ops for op in ops if op[0] == "upd" and op[2].get("key") == 1]
+    assert upds, "the page learns about the new key step through an update"
 
 
-def test_group_window_in_time_and_rows(tmp_path: Path) -> None:
+def test_runtime_self_test_is_not_a_key_step_and_runtime_icons_tell_watch_from_act(tmp_path: Path) -> None:
     script = ActivityScript(tmp_path / "proj")
-    script.at(5).spawn(SUB_A, "Collect parser error samples.")
-    script.at(10).command("cat src/a.py")
-    script.at(12).say("Sample one.", thread=SUB_A)
-    script.at(13).say("Sample two.", thread=SUB_A)
-    script.at(14).command("cat src/b.py")                 # two rows of another agent in between: still one group
-    for n in range(mapbuilder.GROUP_WINDOW_ROWS):
-        script.at(20 + n).say(f"Sample {n + 3}.", thread=SUB_A)
-    script.at(40).command("cat src/c.py")                 # the group fell out of the row window
-    script.at(41 + mapbuilder.GROUP_WINDOW_SECONDS + 1).command("cat src/d.py")  # too long after c.py finished
-    snapshot = script.build().snapshot()
-    reads = [row for row in agent_rows(snapshot, "coder") if row["k"] in {"read", "look"}]
-    assert [row["t"] for row in reads] == ["Read src/a.py and src/b.py", "Read src/c.py", "Read src/d.py"]
-    rows = snapshot["rows"]
-    before_d = rows[index_of(rows, reads[2]) - 1]
-    assert before_d.get("h") == "gap" and before_d["t"] == "3 min with no new steps"
+    script.at(5)
+    script.log.review("started", "runtime", wake=1, seq=script.seq, summary="Startup structured-output self-test")
+    script.at(6)
+    script.log.review("finished", "runtime", wake=1, decision="noop", status="decision", summary="Startup structured-output self-test")
+    script.at(10)
+    script.log.review("started", "runtime", wake=7, seq=script.seq, summary="Runtime trigger (nonzero_exit)")
+    script.at(12)
+    script.log.review("finished", "runtime", wake=7, decision="noop", status="decision")
+    script.at(20)
+    script.log.review("started", "runtime", wake=9, seq=script.seq, summary="Runtime trigger (nonzero_exit)")
+    script.at(22)
+    script.log.review("finished", "runtime", wake=9, decision="intervene", status="decision", message="Rerun only the parser tests.")
+    rows = [row for row in script.build().snapshot()["rows"] if row.get("a") == "runtime"]
+    assert [(row["t"], row.get("key", 0), row["i"]) for row in rows] == [
+        ("Runtime self-test: ready", 0, "watch"),
+        ("Runtime: no action needed (wake #7)", 1, "watch"),
+        ("Runtime steps in (wake #9)", 1, "alert"),
+    ]
 
 
 def test_time_gaps_get_plain_words_rows(tmp_path: Path) -> None:
@@ -1342,15 +1430,60 @@ def test_task_title_fallback_and_heading() -> None:
 
 def test_small_templates() -> None:
     assert L.spawn_title(1).title == "Spawn 1 subagent" and L.spawn_title(2).title == "Spawn 2 subagents"
-    # A short task is kept whole; a long one is cut to its first sentence and clipped.
-    assert L.subagent_start_title("Derive the table rules. Then test them.").title == "Start: derive the table rules. Then test them."
-    assert L.subagent_start_title(SUB1_TASK).title \
-        == "Start: survey how common Markdown renderers treat tables: alignment rows…"
-    assert L.subagent_start_title(None).title == "Start"
+    assert L.subagent_start_title("Subagent 3") == L.Label("Subagent 3 starts", "template:subagent-start")
+    assert (L.subagent_name(3), L.subagent_short(3), L.subagent_tag(3)) == ("Subagent 3", "Sub 3", "SUB 3")
     assert L.ready_title().title == "Declare ready" and L.ready_title(again=True).title == "Declare ready again"
     assert L.adversary_title(2).title == "Adversary: 2 findings" and L.adversary_title(0).title == "Adversary: no findings"
     assert L.compaction_title(41850, 11420).title == "Compress context with NNFC"
     assert L.done_title(True, 9).title == "Patch applied to the workspace"
+
+
+@pytest.mark.parametrize(("task", "excerpt"), [
+    pytest.param(SUB1_TASK, "Survey how common Markdown renderers treat tables: alignment…", id="long"),
+    pytest.param("Derive the table rules.", "Derive the table rules.", id="short"),
+    pytest.param("In workspace /private/var/folders/c3/T/bello-coder-1gx/workspace: read only tests/test_slug.py, implement "
+                 "slugify in textkit/slug.py only, run only: python3 -m unittest tests.test_slug. Report briefly.",
+                 "Read only tests/test_slug.py, implement slugify in…", id="workspace-prefix"),
+    pytest.param("## Task\n\nYou are in /tmp/work. Fix **the parser** in /tmp/work/src/parser.py so `make test` passes.",
+                 "Fix the parser in parser.py so make test passes.", id="heading-markdown-paths"),
+    pytest.param("In the repo at ./app, list every TODO.", "List every TODO.", id="relative-repo"),
+    pytest.param("", "", id="empty"),
+    pytest.param(None, "", id="none"),
+])
+def test_task_excerpt_is_a_short_cleaned_subtitle(task: str | None, excerpt: str) -> None:
+    assert L.task_excerpt(task) == excerpt
+
+
+@pytest.mark.parametrize(("command", "runs_tests"), [
+    ("python3 -m unittest tests.test_slug", True),
+    ("python3 -I -m unittest discover -s tests -t . 2>&1 | tail -5", True),
+    ("/bin/zsh -lc 'npm test'", True),
+    ("npm run test:unit", True),
+    ("yarn test", True),
+    ("npx vitest run", True),
+    ("pytest -q", True),
+    ("go test ./...", True),
+    ("cargo test", True),
+    ("make test", True),
+    ("node --test test/format.test.js", True),
+    ("node test/run-tests.js", True),
+    ("python3 tests/test_parser.py", True),
+    ("cd app && npm test", True),
+    ("python3 manage.py test", True),
+    ("pytest --collect-only", False),
+    ("make", False),
+    ("node --check game.js", False),
+    ("cat tests/test_slug.py", False),
+    ("grep -n 'def test' tests/test_slug.py", False),
+    ("echo pytest", False),
+    ("npm install --save-dev jest", False),
+    ("python3 -c 'import unittest'", False),
+    ("mkdir test", False),
+    ("git status", False),
+    ("", False),
+])
+def test_test_runs_are_recognized_by_bellos_rules(command: str, runs_tests: bool) -> None:
+    assert L.is_test_command(command) is runs_tests
 
 
 # =========================================================================== 8. test summaries

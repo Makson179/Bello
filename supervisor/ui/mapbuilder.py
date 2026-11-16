@@ -2,13 +2,16 @@
 
 The builder owns the map model the page renders: agents and their state,
 lanes, rows (nodes, phase headers, time gaps, restart dividers), edges, where
-each agent is now, overview marks and savings. Every change is also appended
-to an operation log; the page applies the same operations, so it can resume
-from a cursor.
+each agent is now and savings. Every change is also appended to an operation
+log; the page applies the same operations, so it can resume from a cursor.
 
 Rules follow DESIGN.md: the task is the root, the coder's actions form the
 trunk (lane 1), subagents take lanes to the right (lane 2+), supervision has
 the watch lane (lane 0). Titles come only from :mod:`supervisor.ui.labels`.
+
+Every action is its own row. Rows that are key steps carry ``key: 1`` (see
+:meth:`MapBuilder._is_key`): the page draws only those on the map and lists
+every row in its terminal, so both come from the same data.
 """
 from __future__ import annotations
 
@@ -22,9 +25,6 @@ from . import labels as L
 WATCH, CODER = 0, 1
 MAX_SUB_LANES = 64
 GAP_SECONDS = 180.0
-GROUP_WINDOW_ROWS = 6
-GROUP_WINDOW_SECONDS = 180.0
-MAX_GROUP_MEMBERS = 300
 READY_MARKER = "BELLO_READY_FOR_REVIEW"
 TERMINAL = {"complete", "escalated", "stuck", "provider_failure", "exited"}
 DELEGATION_TOOLS = {"spawn_agent", "send_message", "wait_agent", "close_agent",
@@ -47,9 +47,14 @@ KIND_LABEL = {
     "triage": "triage", "alert": "runtime", "review": "review", "attack": "attack", "approval": "approval",
     "deny": "denied", "error": "error", "restart": "restart", "goal": "goal", "report": "report",
     "revision": "revision coder", "partial": "not recorded", "unknown": "event", "phase": "phase", "gap": "time gap",
-    "look": "reading",
 }
-LOOK_KINDS = {"read", "search", "list"}
+# Kinds that are always key steps on the map. Others depend on what the row holds (``MapBuilder._is_key``).
+KEY_KINDS = {"task", "spawn", "spawned", "ready", "done", "report", "triage", "review", "attack", "deny", "error",
+             "restart", "revision"}
+# Deliveries from these senders are a supervisor's verdict reaching the coder.
+KEY_DELIVERY_SOURCES = {"runtime", "completion", "adversary", "approval"}
+SHORT_NAMES = {"coder": "Coder", "revision": "Revision", "runtime": "Runtime", "triage": "Triage",
+               "completion": "Completion", "adversary": "Adversary"}
 DOC_KINDS = {"run.config", "run.journal", "run.health", "run.metrics", "run.final_report", "run.handoff", "run.phase"}
 WORDS_ING = {
     "Write": "Writing", "Read": "Reading", "Run": "Running", "Rerun": "Rerunning", "Search": "Searching",
@@ -186,7 +191,6 @@ class Review:
 @dataclass
 class ItemRef:
     node: str
-    member: int | None = None
 
 
 @dataclass
@@ -215,9 +219,12 @@ class AgentState:
     task_version: int = 0
     result_delivered: bool = False
     turn_active: bool = False
+    short: str = ""
+    subtitle: str = ""
 
     def wire(self) -> dict[str, Any]:
-        return {"id": self.id, "role": self.role, "name": self.name, "tag": self.tag, "lane": self.lane,
+        return {"id": self.id, "role": self.role, "name": self.name, "short": self.short or self.name, "tag": self.tag,
+                "subtitle": self.subtitle, "lane": self.lane,
                 "order": self.order, "model": self.model, "engine": engine_name(self.engine, self.model), "effort": self.effort,
                 "state": self.state, "doing": self.doing, "ctx": self.ctx, "ctxLimit": self.ctx_limit,
                 "nodes": self.nodes, "closed": self.closed, "hidden": self.hidden, "parent": self.parent,
@@ -248,7 +255,6 @@ class MapBuilder:
         self.details: dict[str, dict[str, Any]] = {}
         self.edges: list[dict[str, Any]] = []
         self.edge_index: dict[str, list[dict[str, Any]]] = {}
-        self.marks: list[dict[str, Any]] = []
         self.now: dict[str, dict[str, Any]] = {}
         self.item_nodes: dict[tuple[str, str], ItemRef] = {}
         self.reviews: dict[tuple[str, int | None], Review] = {}
@@ -257,6 +263,9 @@ class MapBuilder:
         self.lane_owner: dict[int, str | None] = {}
         self.spawn_nodes: dict[str, tuple[str, float, int]] = {}  # parent agent -> (spawn node, ts, row)
         self.sub_start: dict[str, str] = {}
+        self.sub_count = 0
+        self.result_node: dict[str, str | None] = {}  # subagent -> its last node when it delivered its result
+        self.plans_seen: set[tuple[str, int]] = set()  # (agent, generation) with a plan already on the map
         self.last_message: dict[str, str] = {}
         self.last_reasoning: dict[str, str] = {}
         self.unrecorded: dict[str, int] = {}
@@ -328,7 +337,8 @@ class MapBuilder:
             name, tag = names.get(agent_id, (fields.pop("name", agent_id), fields.pop("tag", agent_id.upper())))
             lane = fields.pop("lane", CODER if role in {"coder", "revision"} else WATCH)
             agent = AgentState(id=agent_id, role=role, name=name, tag=tag, lane=lane,
-                               order=AGENT_ORDER.get(agent_id, 10 + len(self.agents)))
+                               order=AGENT_ORDER.get(agent_id, 10 + len(self.agents)),
+                               short=fields.pop("short", None) or SHORT_NAMES.get(agent_id, name))
             agent.state, agent.doing = self._initial_state(role)
             self.agents[agent_id] = agent
         for key, value in fields.items():
@@ -413,7 +423,10 @@ class MapBuilder:
         lane = self._allocate_lane(max(parent_lane, CODER))
         model = actor.get("model")
         self.thread_agent[thread] = agent_id
-        self._ensure_agent(agent_id, role="subagent", name=L.subagent_name(thread), tag=L.subagent_tag(thread), lane=lane,
+        self.sub_count += 1
+        number = self.sub_count
+        self._ensure_agent(agent_id, role="subagent", name=L.subagent_name(number), tag=L.subagent_tag(number),
+                           short=L.subagent_short(number), lane=lane,
                            parent=parent_agent, model=model, engine=actor.get("engine") or L_engine(model),
                            effort=actor.get("effort"), task_label="Task from the " + ("coder" if parent_agent in {"coder", "revision"} else self.agents[parent_agent].name.lower()))
         self.agents[agent_id].threads.append(thread)
@@ -421,7 +434,7 @@ class MapBuilder:
         ts = (event or {}).get("ts") or self.run.get("lastTs") or 0.0
         # The parent's spawn node: one per burst of spawns.
         spawn_node = self._spawn_node(parent_agent, ts)
-        start = self._add_node(agent_id, "spawned", L.subagent_start_title(None), ts, shape="ring",
+        start = self._add_node(agent_id, "spawned", L.subagent_start_title(L.subagent_name(number)), ts, shape="ring",
                                status="ok", icon="spawned", details={"text": "Spawned by its parent, with its own model and an empty context.",
                                                                      "thread": thread, "parent_thread": parent_thread})
         self.sub_start[agent_id] = start
@@ -458,13 +471,32 @@ class MapBuilder:
         return ts - spawned_at <= 5.0 and (last == node_id or last in self.sub_start.values())
 
     def _allocate_lane(self, parent_lane: int) -> int:
+        """The leftmost free lane right of the parent. A lane is free again once its subagent finished."""
+
         for lane in range(parent_lane + 1, parent_lane + 1 + MAX_SUB_LANES):
             if lane < 2:
                 continue
             owner = self.lane_owner.get(lane)
-            if owner is None or self.agents.get(owner) is None or self.agents[owner].closed:
+            if owner is None or self.agents.get(owner) is None or self._sub_finished(self.agents[owner]):
                 return lane
         return parent_lane + 1 + MAX_SUB_LANES
+
+    def _sub_finished(self, agent: AgentState) -> bool:
+        """Closed, or it delivered its result and has done nothing since."""
+
+        if agent.closed:
+            return True
+        return agent.result_delivered and self.result_node.get(agent.id, "") == agent.last_node
+
+    def _rehome(self, agent: AgentState) -> None:
+        """A finished subagent that works again gets a lane of its own if another subagent took its lane."""
+
+        if agent.role != "subagent" or self.lane_owner.get(agent.lane) == agent.id:
+            return
+        parent = self.agents.get(agent.parent or "")
+        lane = self._allocate_lane(max(parent.lane if parent else CODER, CODER))
+        self.lane_owner[lane] = agent.id
+        self._set_agent(agent.id, lane=lane)
 
     # ------------------------------------------------------------------ rows
     def _new_id(self) -> str:
@@ -515,6 +547,8 @@ class MapBuilder:
                   details: dict[str, Any] | None = None, t1: float | None = None, muted: bool = False,
                   denied: bool = False, color: str | None = None, partial: bool = False, wait_after: bool = False) -> str:
         agent = self.agents.get(agent_id) if agent_id not in {"task", "bello", "system"} else None
+        if agent is not None and lane is None:
+            self._rehome(agent)
         if lane is None:
             lane = agent.lane if agent is not None else CODER
         if self.phase is None and kind not in {"task"} and self.root is not None:
@@ -546,6 +580,8 @@ class MapBuilder:
         info.setdefault("agent_effort", agent.effort if agent else None)
         info.setdefault("ctx", agent.ctx if agent else None)
         self.details[node_id] = info
+        if self._is_key(wire, info):
+            wire["key"] = 1
         self.rows.append(node_id)
         self._op(["row", wire])
         if agent is not None:
@@ -565,7 +601,48 @@ class MapBuilder:
         if not changed:
             return
         node.update(changed)
+        if node.get("h") not in {"ph", "gap"}:
+            key = 1 if self._is_key(node, self.details.get(node_id, {})) else 0
+            if key != (node.get("key") or 0):
+                node["key"] = key
+                changed["key"] = key
         self._op(["upd", node_id, changed])
+
+    def _refresh_key(self, node_id: str) -> None:
+        """Recheck a row's key flag after its details changed (a test summary or a trace arrived)."""
+
+        node = self.nodes.get(node_id)
+        if node is None or node.get("h") in {"ph", "gap"}:
+            return
+        key = 1 if self._is_key(node, self.details.get(node_id, {})) else 0
+        if key != (node.get("key") or 0):
+            node["key"] = key
+            self._op(["upd", node_id, {"key": key}])
+
+    def _is_key(self, node: dict[str, Any], info: dict[str, Any]) -> bool:
+        """Whether a row is a key step, drawn on the map. Deterministic, from the row and its details.
+
+        Key: the task, the coder's first plan, subagent spawns and starts, a subagent's result
+        reaching its parent, test runs, every supervisor check (triage, runtime, completion
+        review, adversary) except the runtime's start-up self-test, a supervisor's verdict
+        delivered to the coder, readiness, errors, denials, restarts, the revision coder
+        taking over, and the end of the run. Everything else (reads, edits, searches, other
+        commands, tool calls, messages, plan updates, context compressions) is listed in the
+        terminal only.
+        """
+
+        kind = node.get("k")
+        if node.get("h") == "div" or kind in KEY_KINDS:
+            return True
+        if kind == "alert":
+            return not info.get("self_test")
+        if kind == "recv":
+            return bool(info.get("result_from") or info.get("from_user") or info.get("source") in KEY_DELIVERY_SOURCES)
+        if kind == "plan":
+            return bool(info.get("first_plan"))
+        if kind == "exec":
+            return _is_test_run(info)
+        return False
 
     def _edge(self, source: str | None, target: str | None, kind: str, color: str) -> None:
         if not source or not target or source == target:
@@ -579,11 +656,6 @@ class MapBuilder:
         self.edge_index.setdefault(source, []).append(edge)
         self.edge_index.setdefault(target, []).append(edge)
         self._op(["edge", edge])
-
-    def _mark(self, node_id: str, kind: str, label: str) -> None:
-        mark = {"id": node_id, "type": kind, "label": label}
-        self.marks.append(mark)
-        self._op(["mark", mark])
 
     # ------------------------------------------------------------------ apply
     def apply(self, events: list[dict[str, Any]]) -> None:
@@ -839,7 +911,6 @@ class MapBuilder:
         if data.get("status") == "failed" and agent_id in {"coder", "revision"} or (data.get("status") == "failed" and agent_id.startswith("sub:")):
             self._add_node(agent_id, "error", L.Label("Turn failed" + (f": {data.get('error')}" if data.get("error") else ""), "template:turn-failed"),
                            event["ts"], status="fail", icon="error", color="fail", details={"text": data.get("error") or "The provider returned a failed turn."})
-            self._mark(agent.last_node or "", "error", "Turn failed")
         if agent_id in {"coder", "revision"} and agent.state == "working":
             waiting = self._coder_waiting_reason()
             self._set_agent(agent_id, state="waiting" if waiting else "idle", doing=waiting or "Between turns")
@@ -924,24 +995,12 @@ class MapBuilder:
         details = self._item_details(agent_id, data, event)
         ts = event["ts"]
         t1 = ts if finished else None
-        group = self._try_group(agent_id, kind, label, ts, data, finished)
-        if group is not None:
-            node_id, member = group
-            if item_id:
-                self.item_nodes[key] = ItemRef(node_id, member if member >= 0 else None)
-            return
-        if kind in LOOK_KINDS:
-            details["family"] = "look"
-        elif kind == "web" and data.get("type") == "webSearch":
-            details["family"] = "websearch"
         node_id = self._add_node(agent_id, kind, label, ts, status=status, icon=icon, pills=pills, details=details, t1=t1,
                                  muted=(data.get("src") in {"events"}))
         if item_id:
             self.item_nodes[key] = ItemRef(node_id)
         if isinstance(event.get("seq"), int):
             self.seq_nodes[event["seq"]] = node_id
-        if status == "fail":
-            self._mark(node_id, "failure", label.title)
         self._agent_doing_from(agent_id, node_id)
         self._deliver_pending_signals(agent_id, node_id)
 
@@ -1078,22 +1137,6 @@ class MapBuilder:
         if node is None:
             return
         info = self.details.setdefault(ref.node, {})
-        if ref.member is not None:
-            members = (node.get("g") or {}).get("m") or []
-            if ref.member < len(members):
-                member = dict(members[ref.member])
-                if finished:
-                    member["st"] = self._item_status(data)
-                    member["t1"] = event["ts"]
-                    member["p"] = self._item_pills(data, True)
-                members = list(members)
-                members[ref.member] = member
-                group = dict(node["g"])
-                group["m"] = members
-                running = any(m.get("st") == "run" for m in members)
-                self._update_node(ref.node, g=group, st="run" if running else "ok", t1=None if running else event["ts"])
-                info.setdefault("member_details", {})[ref.member] = self._item_details(agent_id, data, event)
-            return
         if finished:
             merged = {**info, **{k: v for k, v in self._item_details(agent_id, data, event).items() if v is not None}}
             if info.get("said_before") and "said_before" not in self._item_details(agent_id, data, event):
@@ -1113,8 +1156,7 @@ class MapBuilder:
                 label = L.command_title(data["command"])
                 self._update_node(ref.node, t=label.title, ts=label.source)
             self._update_node(ref.node, st=status, t1=event["ts"], p=pills)
-            if status == "fail":
-                self._mark(ref.node, "failure", node.get("t", ""))
+            self._refresh_key(ref.node)
             self._agent_doing_from(agent_id, ref.node)
 
     def _message_node(self, agent_id: str, data: dict[str, Any], event: dict[str, Any], key: tuple[str, str]) -> None:
@@ -1155,7 +1197,6 @@ class MapBuilder:
             self.seq_nodes[event["seq"]] = node_id
         self.ready_node = node_id
         self.ready_seq = event.get("seq")
-        self._mark(node_id, "ready", "Declare ready")
         self._set_agent(agent_id, doing="Declaring readiness", state="waiting")
         return node_id
 
@@ -1168,103 +1209,6 @@ class MapBuilder:
                                           "text": "No Need For Context rebuilt the context from what still matters for the task."})
         self.item_nodes[key] = ItemRef(node_id)
         self.details[node_id]["awaiting_after"] = True
-        self._mark(node_id, "compaction", "NNFC")
-
-    def _try_group(self, agent_id: str, kind: str, label: L.Label, ts: float | None, data: dict[str, Any],
-                   finished: bool) -> tuple[str, int] | None:
-        family = "look" if kind in LOOK_KINDS else ("websearch" if kind == "web" and data.get("type") == "webSearch" else None)
-        if family is None:
-            return None
-        agent = self.agents.get(agent_id)
-        if agent is None or agent.last_node is None:
-            return None
-        last = self.nodes.get(agent.last_node)
-        if last is None or self.details.get(last["id"], {}).get("family") != family:
-            return None
-        if last["id"] not in self.rows[-GROUP_WINDOW_ROWS:]:
-            return None
-        last_ts = last.get("t1") or last.get("t0")
-        if ts is not None and last_ts is not None and ts - last_ts > GROUP_WINDOW_SECONDS:
-            return None
-        member = {"t": label.title, "k": kind, "t0": ts, "t1": ts if finished else None,
-                  "st": self._item_status(data) if finished else "run", "p": [],
-                  "files": [p for p in ((data.get("paths") or []) + [c.get("path") for c in data.get("changes") or [] if c.get("path")])][:10]}
-        if label.source == "template:read-command" or kind == "read":
-            files = L.command_shape(data.get("command")).targets if data.get("command") else tuple(data.get("paths") or [])
-            member["files"] = [str(f) for f in files][:10]
-        if kind == "search":
-            member["files"] = []
-        group = last.get("g")
-        if group is None:
-            first = {"t": last["t"], "k": last["k"], "t0": last.get("t0"), "t1": last.get("t1"), "st": last.get("st"), "p": [],
-                     "files": self.details.get(last["id"], {}).get("group_files") or self._files_of(last["id"])}
-            group = {"n": 1, "m": [first]}
-            self.details[last["id"]]["member_details"] = {0: {k: v for k, v in self.details[last["id"]].items() if k != "member_details"}}
-        if group["n"] >= MAX_GROUP_MEMBERS:
-            # Very long groups keep counting but stop listing members.
-            group = dict(group)
-            group["n"] += 1
-            self._update_node(last["id"], g=group, t=self._group_title(group).title)
-            return last["id"], -1
-        members = list(group["m"]) + [member]
-        group = {"n": group["n"] + 1, "m": members}
-        title = self._group_title(group)
-        running = any(m.get("st") == "run" for m in members)
-        self._update_node(last["id"], g=group, t=title.title, ts=title.source, k="look" if family == "look" else "web",
-                          i="read" if family == "look" else "web", st="run" if running else "ok", t1=None if running else ts)
-        self.details[last["id"]].setdefault("member_details", {})[len(members) - 1] = self._item_details(agent_id, data, {"seq": None})
-        return last["id"], len(members) - 1
-
-    def _files_of(self, node_id: str) -> list[str]:
-        info = self.details.get(node_id, {})
-        files = info.get("files") or []
-        if not files and info.get("command"):
-            files = list(L.command_shape(info["command"]).targets)
-        return [str(f) for f in files][:10]
-
-    def _group_title(self, group: dict[str, Any]) -> L.Label:
-        members = group.get("m") or []
-        reads: list[str] = []
-        unnamed_reads = searches = lists = web = 0
-        for member in members:
-            kind = member.get("k")
-            if kind == "read":
-                names = [_display_file(name) for name in (member.get("files") or [])]
-                if names:
-                    reads.extend(name for name in names if name not in reads)
-                else:
-                    unnamed_reads += 1
-            elif kind == "search":
-                searches += 1
-            elif kind == "list":
-                lists += 1
-            elif kind == "web":
-                web += 1
-        if web and not (reads or unnamed_reads or searches or lists):
-            queries = [m.get("t", "").removeprefix("Search the web for ") for m in members if m.get("t", "").startswith("Search the web for ")]
-            if queries and len(queries) == len(members):
-                return L.Label(f"Search the web for {L._clip(queries[0], 40)} and {L.plural(len(members) - 1, 'more search', 'more searches')}",
-                               "template:group")
-            return L.Label(f"Search the web {len(members)} times", "template:group")
-        parts: list[str] = []
-        read_count = len(reads) + unnamed_reads
-        if read_count == 1 and reads:
-            parts.append(f"read {reads[0]}")
-        elif read_count == 2 and len(reads) == 2:
-            parts.append(f"read {reads[0]} and {reads[1]}")
-        elif read_count:
-            parts.append(f"read {L.plural(read_count, 'file')}")
-        if searches:
-            parts.append("search once" if searches == 1 else f"search {searches} times")
-        if lists:
-            parts.append("list files" if lists == 1 else f"list files {lists} times")
-        if not parts:
-            parts.append(L.plural(len(members), "step"))
-        title = parts[0] if len(parts) == 1 else ", ".join(parts[:-1]) + " and " + parts[-1]
-        extra = max(0, group.get("n", len(members)) - len(members))
-        if extra:
-            title += f" (+{extra} more)"
-        return L.Label(title[0].upper() + title[1:], "template:group")
 
     def _agent_doing_from(self, agent_id: str, node_id: str) -> None:
         node = self.nodes.get(node_id)
@@ -1297,7 +1241,8 @@ class MapBuilder:
         self._set_agent(agent_id, state="working", doing=_past(title) if node.get("st") != "fail" else f"{title} failed")
 
     def _deliver_pending_signals(self, agent_id: str, node_id: str) -> None:
-        if agent_id not in {"coder", "revision"} or not self.pending_signal:
+        # A supervisor's signal lands on the coder's next key step: small steps are not on the map.
+        if agent_id not in {"coder", "revision"} or not self.pending_signal or not self.nodes.get(node_id, {}).get("key"):
             return
         remaining = []
         for source, color, kind, _ts in self.pending_signal:
@@ -1325,7 +1270,6 @@ class MapBuilder:
             self.savings["nnfc_tokens"] += data["before"] - data["after"]
             self.savings["nnfc_events"] += 1
             self._push_savings()
-            self._mark(review.node, "compaction", "NNFC")
 
     def _on_item_plan(self, event: dict[str, Any]) -> None:
         agent_id = self._agent_for_thread((event.get("actor") or {}).get("thread"), event)
@@ -1340,8 +1284,12 @@ class MapBuilder:
             self._update_node(last["id"], t=label.title)
             self.details[last["id"]].update({"steps": steps, "explanation": data.get("explanation")})
             return
+        first = (agent_id, int(self.run.get("generation") or 0))
+        first_plan = agent_id in {"coder", "revision"} and first not in self.plans_seen
+        if first_plan:
+            self.plans_seen.add(first)
         self._add_node(agent_id, "plan", label, event["ts"], status="ok", icon="plan",
-                       details={"steps": steps, "explanation": data.get("explanation")})
+                       details={"steps": steps, "explanation": data.get("explanation"), "first_plan": first_plan})
 
     # --- usage and context
     def _on_usage_thread(self, event: dict[str, Any]) -> None:
@@ -1416,7 +1364,6 @@ class MapBuilder:
                                           "retained_rounds": data.get("retained_rounds"), "engine": data.get("engine"),
                                           "text": (f"The context passed the {_ktok(data.get('threshold'))} threshold. " if data.get("threshold") else "")
                                           + "No Need For Context rebuilt it from what still matters for the task."})
-        self._mark(node_id, "compaction", "NNFC")
         if after is not None:
             self._set_agent(agent_id, ctx=after)
             self._update_node(node_id, cx=after)
@@ -1471,8 +1418,12 @@ class MapBuilder:
         else:
             label = L.adversary_title(None, running=True, run=data.get("run"))
             pills = [["attacking", "adversary", 1]]
+        if use_case == "runtime":
+            icon = "watch"
+        self_test = use_case == "runtime" and "self-test" in str(data.get("summary") or "").lower()
         node_id = self._add_node(agent_id, kind, label, ts, lane=WATCH, shape=shape, status="run", icon=icon, pills=pills,
                                  muted=use_case == "triage", details={"use_case": use_case, "wake": wake, "model": data.get("model"),
+                                                                      "self_test": self_test,
                                                                       "trigger_was_test": use_case == "triage" and self._trigger_was_test(data),
                                                                       "triggers": data.get("triggers"), "summary": data.get("summary"),
                                                                       "item": data.get("item"), "src": data.get("src")})
@@ -1662,15 +1613,15 @@ class MapBuilder:
             return
         info = self.details.get(review.node, {})
         self_test = "self-test" in str(info.get("summary") or data.get("summary") or "").lower()
+        info["self_test"] = self_test
         label = L.runtime_title(decision, wake=review.wake, self_test=self_test)
-        icon = "alert"
+        icon = "alert" if decision in {"intervene", "restart", "pause"} else "watch"
         pill = {"intervene": ["sent to the coder", "runtime"], "restart": ["restart", "runtime"], "pause": ["paused the run", "runtime"],
                 "noop": ["no action", "muted"], "approve": ["approved", "ok"], "deny": ["denied", "fail"],
                 "complete": ["complete", "ok"]}.get(str(decision), [str(decision), "muted"])
         self._update_node(review.node, t=label.title, ts=label.source, st="ok", p=[pill] + self._kept_pills(review.node),
                           t1=event["ts"], i=icon, muted=1 if decision == "noop" else None)
         if decision in {"intervene", "restart", "pause"}:
-            self._mark(review.node, "intervention", label.title)
             if decision == "intervene":
                 self.pending_signal.append((review.node, "runtime", "signal", event["ts"]))
         message = data.get("message")
@@ -1713,7 +1664,6 @@ class MapBuilder:
         pill = {"accept": ["accept", "completion"], "return": ["send back", "warn"], "restart": ["restart", "runtime"]}.get(decision, [decision, "muted"])
         self._update_node(review.node, t=label.title, ts=label.source, st="ok", p=[pill] + self._kept_pills(review.node),
                           t1=event["ts"])
-        self._mark(review.node, "review", label.title)
         if decision == "accept":
             self._set_agent("completion", state="done", doing=f"Accepted{f' attempt {attempt}' if attempt else ''}")
             max_runs = self.config.get("max_adversary_runs") or 0
@@ -1820,7 +1770,6 @@ class MapBuilder:
                 label = L.Label("Adversary: findings sent to the coder", "template:adversary")
             pill = [L.plural(count, "finding") if count else "findings", "adversary"]
             self.pending_signal.append((review.node, "adversary", "signal", event["ts"]))
-            self._mark(review.node, "adversary", label.title)
             self._fix_phase_label = "Fixes"
         else:
             label = L.adversary_title(0)
@@ -1960,7 +1909,6 @@ class MapBuilder:
                                      status="deny", icon="deny", denied=True, pills=[["denied", "fail"]],
                                      details={"decision": "deny", "reason": data.get("reason"), "command": command,
                                               "by": by, "wake": data.get("wake")})
-            self._mark(node_id, "deny", "Denied")
             if ref is not None:
                 self._edge(node_id, ref.node, "signal", "runtime")
 
@@ -2043,7 +1991,6 @@ class MapBuilder:
                                  details={"reason": reason, "generation": generation,
                                           "text": "Bello restarted the coder with a fresh context. A new generation begins."})
         self._update_node(node_id, h="div")
-        self._mark(node_id, "restart", label.title)
         self.phase = "Coding"
         self.ready_node = None
 
@@ -2068,9 +2015,11 @@ class MapBuilder:
                         effort=agent.effort or data.get("effort"))
         self._op(["agent", agent.wire()])
         start = self.sub_start.get(agent_id)
+        excerpt = L.task_excerpt(message) if message else ""
+        if excerpt:
+            self._set_agent(agent_id, subtitle=excerpt)
         if start is not None and message:
-            label = L.subagent_start_title(message)
-            self._update_node(start, t=label.title, ts=label.source)
+            self._update_node(start, sub=excerpt or None)
             self.details[start]["task"] = message
             self.details[start]["task_chars"] = data.get("message_chars")
         spawn = self._spawn_for_child(agent_id)
@@ -2109,13 +2058,13 @@ class MapBuilder:
             parent_name = "the coder" if parent_agent in {"coder", "revision"} else self.agents[parent_agent].name.lower()
             title = self.nodes[last].get("t", "")
             self._update_node(last, k="send", i="send", t=f"Send to {parent_name}: {title}", ts="template:subagent-send+message")
-        sub_name = child.name.replace("Sub ", "Sub ")
-        recv = self._add_node(parent_agent, "recv", L.receive_result_title(sub_name[:8] if len(sub_name) > 8 else sub_name),
+        recv = self._add_node(parent_agent, "recv", L.receive_result_title(child.name),
                               event["ts"], shape="ring", status="ok", icon="recv",
                               details={"message": data.get("text"), "message_chars": data.get("text_chars"),
-                                       "text": f"The result of {child.name} arrived."})
+                                       "result_from": child_agent, "text": f"The result of {child.name} arrived."})
         self._edge(last, recv, "result", "subagent")
         child.result_delivered = True
+        self.result_node[child_agent] = child.last_node
         self._set_agent(child_agent, state="closed" if child.closed else "idle",
                         doing="Delivered its result" if not child.closed else "Closed after delivering the result")
 
@@ -2151,7 +2100,7 @@ class MapBuilder:
         self._update_node(ref.node, p=[p for p in node.get("p", []) if not p[0].startswith("log ")] + [pill])
 
     def _running_coder_command(self) -> ItemRef | None:
-        running = [ref for ref in self.item_nodes.values() if ref.member is None and self.nodes.get(ref.node, {}).get("st") == "run"
+        running = [ref for ref in self.item_nodes.values() if self.nodes.get(ref.node, {}).get("st") == "run"
                    and self.nodes[ref.node].get("k") == "exec" and self.nodes[ref.node].get("a") in {"coder", "revision"}]
         return running[-1] if len(running) == 1 else None
 
@@ -2183,7 +2132,6 @@ class MapBuilder:
                         "template:provider-error")
         node_id = self._add_node(agent_id, "error", label, event["ts"], status="fail", icon="error", color="fail",
                                  details={"message": message, "will_retry": retry, "text": "The model provider reported an error."})
-        self._mark(node_id, "error", label.title)
 
     def _on_health_review_retry(self, event: dict[str, Any]) -> None:
         data = event["data"]
@@ -2237,7 +2185,6 @@ class MapBuilder:
             label = L.Label("Provider gave no answer; " + ("retrying" if "retry" in event_type else "handled"), "template:provider")
             node = self._add_node("coder", "error", label, ts, status="fail", icon="error", color="fail",
                                   details={"reason": reason, "event_type": event_type})
-            self._mark(node, "error", label.title)
             return
         if event_type in {"subagent/profile_denied", "subagent/depth_denied"}:
             agent_id = self._agent_for_thread((event.get("actor") or {}).get("thread")) or "coder"
@@ -2249,7 +2196,6 @@ class MapBuilder:
             node = self._add_node("runtime", "alert", L.Label(L._clip(event_type.replace("/", ": ").replace("_", " "), 80),
                                                               "template:integrity"), ts, lane=WATCH, status="fail", icon="alert",
                                   details={"reason": reason, "event_type": event_type})
-            self._mark(node, "intervention", event_type)
             return
         if event_type == "runtime/goal_advisory":
             self._add_node("runtime", "alert", L.Label("Runtime: Goal advice for the coder", "template:goal-advice"), ts, lane=WATCH,
@@ -2257,7 +2203,7 @@ class MapBuilder:
             return
         if event_type in {"user/input"}:
             self._add_node("coder", "recv", L.Label("Message from you", "template:user-input"), ts, shape="ring", status="ok",
-                           icon="recv", details={"message": reason})
+                           icon="recv", details={"message": reason, "from_user": True})
             return
         if event_type in {"completion/deferred_for_subagents"}:
             return
@@ -2289,6 +2235,7 @@ class MapBuilder:
             return
         info = self.details.setdefault(ref.node, {})
         info["trace"] = {k: v for k, v in data.items() if v is not None}
+        self._refresh_key(ref.node)
         if data.get("should_wake_runtime_supervisor"):
             node = self.nodes[ref.node]
             pills = node.get("p", [])
@@ -2393,7 +2340,7 @@ class MapBuilder:
             "v": 1, "epoch": self.epoch, "cursor": self.cursor,
             "run": dict(self.run), "agents": [agent.wire() for agent in sorted(self.agents.values(), key=lambda a: a.order)],
             "rows": [self.nodes[node_id] for node_id in self.rows], "edges": list(self.edges), "now": dict(self.now),
-            "savings": self.savings_view(), "marks": list(self.marks),
+            "savings": self.savings_view(),
         }
 
     def agent_name(self, agent_id: str) -> str:
@@ -2405,25 +2352,10 @@ class MapBuilder:
         return agent.name if agent else agent_id
 
     def node_details(self, node_id: str) -> dict[str, Any] | None:
-        member_index = None
-        if "#" in node_id:
-            node_id, _, suffix = node_id.partition("#")
-            try:
-                member_index = int(suffix)
-            except ValueError:
-                return None
         node = self.nodes.get(node_id)
         if node is None:
             return None
-        info = self.details.get(node_id, {})
-        if member_index is not None:
-            members = (node.get("g") or {}).get("m") or []
-            if member_index >= len(members):
-                return None
-            member = members[member_index]
-            member_info = (info.get("member_details") or {}).get(member_index) or {}
-            return describe(self, {**node, **member, "id": f"{node_id}#{member_index}", "g": None}, member_info, member=True)
-        return describe(self, node, info)
+        return describe(self, node, self.details.get(node_id, {}))
 
     def agent_details(self, agent_id: str) -> dict[str, Any] | None:
         agent = self.agents.get(agent_id)
@@ -2446,13 +2378,6 @@ class MapBuilder:
             blocks.append({"type": "text", "text": f"No Need For Context compresses this agent's context at {agent.ctx_limit:,} tokens."})
         return {"id": agent_id, "roleText": ROLE_TEXT.get(agent.role, ""), "task": (task or "")[:6000] or None,
                 "taskLabel": label, "blocks": blocks}
-
-
-def _display_file(name: str) -> str:
-    text = str(name)
-    if text.startswith(("/", "~")) and "/workspace/" not in text:
-        return text.replace("\\", "/").rstrip("/").split("/")[-1]
-    return L.short_path(text)
 
 
 _ENGINE_NAMES = {"codex": "Codex", "claude-code": "Claude Code", "pi": "Pi"}
@@ -2496,7 +2421,7 @@ def _finding_count(reason: Any) -> int | None:
     return int(match.group(1)) if match else None
 
 
-def describe(builder: MapBuilder, node: dict[str, Any], info: dict[str, Any], *, member: bool = False) -> dict[str, Any]:
+def describe(builder: MapBuilder, node: dict[str, Any], info: dict[str, Any]) -> dict[str, Any]:
     """Plain-words details for the panel. Only recorded values are used."""
 
     kind = node.get("k")
@@ -2537,6 +2462,8 @@ def describe(builder: MapBuilder, node: dict[str, Any], info: dict[str, Any], *,
         blocks.append({"type": "quote", "label": "Message", "text": info["message"]})
     if kind == "task" and info.get("task"):
         blocks.append({"type": "quote", "label": "Task", "text": info["task"][:3000]})
+    if kind == "task":
+        blocks.append(_run_facts(builder))
     if kind == "spawned":
         task = info.get("task")
         blocks.append({"type": "quote", "label": "Task from the parent", "text": task} if task else
@@ -2705,10 +2632,6 @@ def describe(builder: MapBuilder, node: dict[str, Any], info: dict[str, Any], *,
     if info.get("unrecorded_before"):
         blocks.append({"type": "partial", "text": f"{L.plural(info['unrecorded_before'], 'earlier step')} of this agent (messages, reasoning or tool calls) "
                                                   "left no content in this Bello version's files."})
-    group = node.get("g")
-    if group and not member:
-        blocks.append({"type": "members", "label": f"Steps in this group ({group.get('n')})",
-                       "items": [{"title": m.get("t"), "clock": _clock(m.get("t0"), builder.run.get("started"))} for m in (group.get("m") or [])[:60]]})
     if agent is not None and agent.role not in {"triage"} and kind not in {"phase", "gap"}:
         model = info.get("model") or info.get("agent_model") or agent.model
         blocks.append({"type": "agent", "role": agent.role, "model": model, "effort": info.get("agent_effort") or agent.effort,
@@ -2740,6 +2663,38 @@ def describe(builder: MapBuilder, node: dict[str, Any], info: dict[str, Any], *,
         "status": "running" if st == "run" else "done", "statusText": status_text, "statusColor": status_color,
         "text": text, "blocks": blocks,
     }
+
+
+def _run_facts(builder: MapBuilder) -> dict[str, Any]:
+    """What the header used to show as badges, on demand with the task."""
+
+    run = builder.run
+    items: list[list[Any]] = []
+    if run.get("project"):
+        items.append(["Project", run["project"], True])
+    items.append(["Status", L.status_words(run.get("status"))])
+    if (run.get("generation") or 0) > 0 or (run.get("restarts") or 0) > 0:
+        items.append(["Generation", f"{run.get('generation') or 0} ({L.plural(run.get('restarts') or 0, 'restart')})"])
+    items.append(["Goal mode", "on" if run.get("goal") else "off"])
+    threshold = run.get("nnfcThreshold")
+    items.append(["No Need For Context", f"at {threshold:,} tokens" if threshold else ("on" if run.get("nnfc") else "off")])
+    if run.get("rateLimit") is not None:
+        items.append(["Rate limit used", f"{round(run['rateLimit'])}%"])
+    if run.get("version"):
+        items.append(["Bello", str(run["version"])])
+    items.append(["Activity log", "yes" if run.get("activity") else "no: recorded by an older Bello, partial data"])
+    return {"type": "kv", "label": "This run", "items": items}
+
+
+def _is_test_run(info: dict[str, Any]) -> bool:
+    """A command that ran tests: a test summary in its output, Bello counted it as a behavioral check, or a test runner."""
+
+    if test_summary(info.get("output_tail")):
+        return True
+    trace = info.get("trace") or {}
+    if trace.get("validation_type") in {"behavioral", "behavior_demo"}:
+        return True
+    return L.is_test_command(info.get("command") or info.get("approval_command"))
 
 
 def _duration(seconds: float) -> str:
