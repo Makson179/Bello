@@ -411,8 +411,6 @@ _MUTABLE_CONFIG = {
     "revision_coder_active", "adversary_run_count", "completion_return_count",
     "completion_returns_since_adversary", "last_relevant_edit_sequence", "last_validation_sequence",
     "last_trusted_behavioral_validation_sequence", "last_trusted_passing_behavioral_validation_sequence",
-    # The run map's describer never touches the run: changing it must not block a recovery.
-    "describer",
 }
 _SCALARS = (
     "_generation_has_coder_turn", "_current_turn_action_count", "_last_completion_marker_sequence",

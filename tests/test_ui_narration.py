@@ -143,3 +143,28 @@ def test_the_run_map_package_never_calls_a_model():
         text = path.read_text()
         for forbidden in ("supervisor.runtime", "supervisor.appserver", "supervisor.describer", "RuntimeClient", "from supervisor import describer"):
             assert forbidden not in text, (path.name, forbidden)
+
+
+def test_texts_by_any_valid_model_id_and_names_that_are_plain_words():
+    record = NS.record(model="claude-code/claude-sonnet-5-5[1m]", steps=[{"key": "item:a:b", "title": "Fine", "summary": "Fine."}],
+                       agents=[{"key": "sub:a", "name": "~~Width~~ [rules](x)"}, {"key": "sub:b", "name": "top_words helper"}])
+    parsed = N.parse_record(record)
+    assert parsed["by"]["model"] == "claude-code/claude-sonnet-5-5[1m]"
+    assert parsed["agents"] == [{"key": "sub:b", "name": "top_words helper"}], "names carry no Markdown into Bello's sentences"
+
+
+def test_record_keys_carry_the_record_time_because_some_files_start_over_on_a_resume(tmp_path):
+    keys = NS.keys(_story(tmp_path))
+    assert keys["Read the runtime intervention"]["key"].startswith("rec:activity:")
+    assert "@" in keys["Read the runtime intervention"]["key"]
+
+
+def test_a_new_run_in_the_folder_clears_the_end_of_the_previous_one():
+    from supervisor.ui.mapbuilder import MapBuilder
+
+    builder = MapBuilder(task_text="# Task\n")
+    builder.apply([{"kind": "item.unrecorded", "ts": 1.0, "cursor": "events:0:1", "actor": None, "refs": {}, "data": {}}])
+    builder.apply([{"kind": "run.config", "ts": 2.0, "cursor": "doc:1:2", "actor": None, "refs": {}, "data": {"status": "complete"}}])
+    assert builder.run["ended"] is not None
+    builder.apply([{"kind": "run.config", "ts": 3.0, "cursor": "doc:2:3", "actor": None, "refs": {}, "data": {"status": "running"}}])
+    assert builder.run["ended"] is None and builder.run["live"] is True

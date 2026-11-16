@@ -38,7 +38,11 @@ _EMPHASIS = re.compile(r"[`*]+")
 _ANGLE = re.compile(r"[<>]")
 _SENTENCE_END = re.compile(r"[.!?…]+(?=\s|$)")
 _WORD = re.compile(r"\S+")
-_LABEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._:/+()-]{0,119}")
+# A subagent's name also goes into Bello's own sentences, which the page renders as Markdown:
+# letters, digits, spaces and a few plain marks only.
+_NAME = re.compile(r"[\w][\w .'/+&,-]*")
+_LABEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._:/+()\[\]-]{0,119}")
+_HASH = re.compile(r"[0-9a-f]{8,64}")
 
 
 def valid_key(value: Any) -> str | None:
@@ -95,7 +99,7 @@ def clean_name(value: Any) -> str | None:
         return None
     text = text.rstrip(".").rstrip()
     # A name, not a sentence: and never one of Bello's own agent names.
-    if not text or text.lower().startswith(("subagent", "sub ")) or text.lower() in {
+    if not text or not _NAME.fullmatch(text) or text.lower().startswith(("subagent", "sub ")) or text.lower() in {
             "coder", "runtime", "completion", "adversary", "triage", "bello"}:
         return None
     return text
@@ -126,7 +130,7 @@ def _usage(value: Any) -> dict[str, int]:
     if not isinstance(value, dict):
         return {}
     out: dict[str, int] = {}
-    for key in ("input", "cached_input", "cache_write", "output", "reasoning"):
+    for key in ("input", "cached_input", "cache_write", "output", "reasoning", "input_total"):
         number = _count(value.get(key))
         if number is not None:
             out[key] = number
@@ -185,7 +189,9 @@ def parse_record(data: Any) -> dict[str, Any] | None:
             agents.append({"key": key, "name": name})
     task = data.get("task") if isinstance(data.get("task"), dict) else {}
     task_title = clean_task_title(task.get("title")) if task else None
+    # Which task text the title describes (a hash): a new task in the same folder needs a new title.
+    task_of = task.get("of") if task and isinstance(task.get("of"), str) and _HASH.fullmatch(task["of"]) else None
     if not steps and not agents and task_title is None:
         return None
     return {"kind": "describe", "run": run, "by": by, "steps": steps, "agents": agents, "task": task_title,
-            "usage": _usage(data.get("usage")), "ms": _count(data.get("ms"))}
+            "taskOf": task_of, "usage": _usage(data.get("usage")), "ms": _count(data.get("ms"))}

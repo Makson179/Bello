@@ -229,13 +229,10 @@ class BelloConfig(BaseModel):
     @field_validator("describer", mode="before")
     @classmethod
     def validate_describer(cls, value: Any) -> dict[str, Any]:
-        from supervisor.project_config import DescriberConfig, ProjectConfigError
-        if not isinstance(value, dict) or set(value) - {"enabled", "model", "effort"}:
-            raise ValueError("describer must contain only enabled, model and effort")
-        try:
-            return DescriberConfig(**value).to_json_data()
-        except (ProjectConfigError, TypeError) as exc:
-            raise ValueError(str(exc)) from exc
+        # Never raises: reading the run's own state must not fail on the map's describer.
+        # What cannot be used is read the way the project config reads it.
+        from supervisor.project_config import describer_from_data
+        return describer_from_data(value).to_json_data()
 
     # Runtime-state mirror of the strictly validated ProjectConfig structure. Keep this
     # as JSON data because StateStore patches it with model_copy(update=...), which does

@@ -18,6 +18,7 @@ import pytest
 from click.testing import CliRunner
 
 from supervisor import describer as D
+from supervisor.ui.safe_files import RunFiles
 from tests.support import narration as NS
 from tests.support.activity_story import write_run
 
@@ -40,6 +41,7 @@ class FakeModel:
 
     def __init__(self, *, fail: list[Any] | None = None, answer=None):
         self.prompts: list[str] = []
+        self.timeouts: list[float | None] = []
         self.started = self.stopped = 0
         self.fail = list(fail or [])
         self.answer = answer
@@ -50,8 +52,9 @@ class FakeModel:
     async def stop(self) -> None:
         self.stopped += 1
 
-    async def call(self, prompt: str) -> D.CallResult:
+    async def call(self, prompt: str, *, timeout: float | None = None) -> D.CallResult:
         self.prompts.append(prompt)
+        self.timeouts.append(timeout)
         if self.fail:
             failure = self.fail.pop(0)
             if isinstance(failure, BaseException):
@@ -208,7 +211,8 @@ def test_disabled_means_no_describer_at_all(tmp_path, monkeypatch):
     process = D.start_with_run(project, runtime_model="claude-code/claude-haiku-5-5")
     assert process is not None and started
     command = started[0][0]
-    assert command[:4] == [D.sys.executable, "-m", "supervisor.describer", "follow"]
+    # Outside the project and with -P: nothing in the project can be imported in Bello's place.
+    assert command[:5] == [D.sys.executable, "-P", "-m", "supervisor.describer", "follow"]
     assert command[command.index("--model") + 1] == "claude-code/claude-haiku-5-5"
 
 
@@ -340,7 +344,7 @@ def test_the_model_call_uses_a_private_state_folder_no_tools_and_the_strict_sche
             await model.stop()
 
     root, result = asyncio.run(main())
-    assert result.usage == {"input": 12, "output": 34, "cached_input": 5000}
+    assert result.usage == {"input": 12, "output": 34, "cached_input": 5000, "input_total": 5012}
     assert calls["state_dir"].parent == root and not str(root).startswith(str(tmp_path)) and not root.exists()
     thread, turn = calls["thread"], calls["turn"]
     assert thread["belloRole"] == "describer" and thread["sandbox"] == "read-only" and thread["approvalPolicy"] == "never"
@@ -350,3 +354,216 @@ def test_the_model_call_uses_a_private_state_folder_no_tools_and_the_strict_sche
     schema = D.OUTPUT_SCHEMA
     assert schema["additionalProperties"] is False and set(schema["required"]) == set(schema["properties"])
     assert calls["archived"] == "t-1" and calls["configure"] == {"runtime_enabled": True, "async_tools": False}
+
+
+# --------------------------------------------------------------------------------------------- regressions from the review
+
+def _append_second_run(project: Path, *, at: float, task: str | None = None) -> str:
+    """Start a second run in the folder the way a resume does: a new run.meta, status running, one new test run."""
+
+    state = project / ".supervisor"
+    run_id = "22222222-3333-4444-5555-666666666666"
+    coder = json.loads((state / "config.json").read_text()).get("coder_thread_id") or "coder-thread"
+    lines = [{"v": 1, "ts": at, "kind": "run.meta", "schema": 1, "run_id": run_id, "mode": "resume", "generation": 0,
+              "first_seq": 900, "pid": os.getpid()},
+             {"v": 1, "ts": at + 1, "kind": "item", "seq": 901, "thread": coder, "turn": "t-b", "item": "b-test",
+              "phase": "completed", "type": "commandExecution", "command": "npm test", "exit": 0, "status": "completed",
+              "output_tail": "Tests: 9 passed, 9 total"}]
+    with (state / "activity.jsonl").open("a") as handle:
+        for line in lines:
+            handle.write(json.dumps(line) + "\n")
+    config = json.loads((state / "config.json").read_text())
+    (state / "config.json").write_text(json.dumps({**config, "status": "running"}))
+    if task is not None:
+        (project / "TASK.md").write_text(task)
+    return run_id
+
+
+def test_a_second_run_in_the_same_folder_gets_its_own_descriptions_and_task_title(tmp_path):
+    project = _story(tmp_path)
+    asyncio.run(_describer(project, FakeModel(), lambda: 10_000.0).flush())  # run A, described
+    begun = json.loads((project / ".supervisor" / "activity.jsonl").read_text().splitlines()[-1])["ts"] + 100
+    run_b = _append_second_run(project, at=begun + 1, task="# Task\n\nAdd a JSON export to the formatter.\n")
+    model = FakeModel()
+    stop = asyncio.Event()
+
+    async def main() -> D.Totals:
+        asyncio.get_running_loop().call_later(1.5, stop.set)  # run B never ends here: stop it
+        return await D.follow(project, D.DescriberSettings(model="m/x"), model=model, poll=0.05, started=begun, stop_event=stop)
+
+    totals = asyncio.run(main())
+    assert totals.calls >= 1, "run B is described although the folder's earlier run had finished"
+    prompts = "\n".join(model.prompts)
+    assert "npm test" in prompts and "Spawn 2 subagents" not in prompts, "only run B's steps, not run A's again"
+    assert "Add a JSON export" in model.prompts[0] and "(title wanted)" in model.prompts[0], "a new task needs a new title"
+    b_records = [record for record in _records(project) if record.get("run") == run_b and record["kind"] == "describe"]
+    assert b_records and any(record.get("task") for record in b_records)
+    # The map shows run B's task title, not run A's.
+    builder = NS.build(project).builder
+    assert builder.narr_view()["task"]["t"] == "Markdown table formatter"  # FakeModel's answer, for B's task text
+    assert all(record["task"]["of"] == builder.task_hash for record in b_records if record.get("task"))
+
+
+def test_a_replay_of_a_folder_with_two_runs_shows_the_texts_of_both(tmp_path):
+    project = _story(tmp_path)
+    first = json.loads((project / ".supervisor" / "activity.jsonl").read_text().splitlines()[0])["run_id"]
+    begun = json.loads((project / ".supervisor" / "activity.jsonl").read_text().splitlines()[-1])["ts"] + 100
+    second = _append_second_run(project, at=begun)
+    keys = NS.keys(project)
+    NS.write(project, NS.record(run=first, steps=[{"key": keys["Run npm test"]["key"], "title": "Run A tests", "summary": "A."}]),
+             NS.record(run=second, steps=[{"key": keys["Rerun npm test"]["key"], "title": "Run B text", "summary": "B."}]),
+             NS.record(run="another-folder", steps=[{"key": keys["Declare ready"]["key"], "title": "Never", "summary": "No."}]))
+    rows = NS.build(project).builder.narr_view()["rows"]
+    assert rows[keys["Run npm test"]["node"]]["t"] == "Run A tests" and rows[keys["Rerun npm test"]["node"]]["t"] == "Run B text"
+    assert keys["Declare ready"]["node"] not in rows
+
+
+def test_a_step_still_running_waits_for_its_outcome_until_the_final_flush(tmp_path):
+    project = _story(tmp_path)
+    state = project / ".supervisor"
+    begun = json.loads((state / "activity.jsonl").read_text().splitlines()[-1])["ts"] + 100
+    _append_second_run(project, at=begun)
+    lines = (state / "activity.jsonl").read_text().splitlines()
+    running = json.loads(lines[-1])
+    running.update(phase="started", status="inProgress")
+    for key in ("exit", "output_tail"):
+        running.pop(key)
+    (state / "activity.jsonl").write_text("\n".join(lines[:-1] + [json.dumps(running)]) + "\n")
+    view = D.RunView.open(project)
+    view.poll()
+    now = [10_000.0]
+    describer = D.Describer(view, FakeModel(), clock=lambda: now[0], since=begun)
+    describer.collect()
+    key = next(key for key in describer.pending if key.endswith(":b-test"))
+    assert len(describer.pending) == 2, "run B's resume divider and its test run, nothing of run A"
+    assert describer.pending[key].ready is None
+    now[0] += 3600
+    describer.collect()
+    assert describer.pending[key].ready is None, "a long test run is not described before it ends"
+    assert key not in describer.next_batch()["steps"].values()
+    assert key in describer.next_batch(final=True)["steps"].values(), "the final flush takes it as it is"
+
+
+def test_an_answer_for_a_run_that_was_replaced_meanwhile_is_dropped(tmp_path):
+    project = _story(tmp_path)
+    state = project / ".supervisor"
+
+    def answer(steps, subs, prompt):
+        # While the model thinks, a fresh run starts in the folder: the controller clears it.
+        (state / "events.jsonl").write_text("")
+        (state / "activity.jsonl").write_text(json.dumps({"v": 1, "ts": 3e9, "kind": "run.meta", "run_id": "fresh-run",
+                                                          "mode": "fresh", "pid": 1}) + "\n")
+        return json.dumps({"task_title": "", "subagents": [], "steps": [{"id": s, "title": "Old", "summary": "Old."} for s in steps]})
+
+    describer = _describer(project, FakeModel(answer=answer), lambda: 10_000.0)
+    asyncio.run(describer.describe_once(final=True))
+    assert not [record for record in _records(project) if record["kind"] == "describe"]
+
+
+def test_the_final_flush_and_a_stop_bound_the_describer_s_lifetime(tmp_path, monkeypatch):
+    import time as clock
+
+    project = _story(tmp_path)
+    config = project / ".supervisor" / "config.json"
+    config.write_text(json.dumps({**json.loads(config.read_text()), "status": "running"}))
+    monkeypatch.setattr(D, "FINAL_SECONDS", 1.5)
+    monkeypatch.setattr(D, "CALL_TIMEOUT", 5.0)
+
+    class Slow(FakeModel):
+        async def call(self, prompt, *, timeout=None):
+            self.timeouts.append(timeout)
+            await asyncio.sleep(30)  # a model that hangs, whatever it is told
+            return await super().call(prompt)
+
+    model = Slow()
+    stop = asyncio.Event()
+
+    async def main() -> float:
+        asyncio.get_running_loop().call_later(0.5, stop.set)
+        began = clock.monotonic()
+        await D.run_sidecar(project, D.DescriberSettings(model="m/x"), parent=None, log=lambda message: None,
+                            stop=stop, model=model, poll=0.05, started=0)
+        return clock.monotonic() - began
+
+    took = asyncio.run(main())
+    assert took < 0.5 + 1.5 + 1 + 1, took
+    assert model.started == 1 and model.timeouts
+
+
+def test_the_writer_appends_only_to_a_plain_file(tmp_path):
+    project = _story(tmp_path)
+    files = RunFiles.for_project(project)
+    writer = D.NarrationWriter(files)
+    target = project / ".supervisor" / "narration.jsonl"
+    os.mkfifo(target)
+    with pytest.raises((D.DescriberError, OSError)):
+        writer.append({"v": 1})  # a FIFO never blocks it
+    target.unlink()
+    other = tmp_path / "elsewhere.txt"
+    other.write_text("")
+    os.link(other, target)
+    with pytest.raises(D.DescriberError):
+        writer.append({"v": 1})
+    assert other.read_text() == ""
+    target.unlink()
+    os.symlink(other, target)
+    with pytest.raises((OSError, D.DescriberError, Exception)):
+        writer.append({"v": 1})
+    assert other.read_text() == ""
+
+
+def test_a_model_that_cannot_start_leaves_nothing_behind_and_says_so(tmp_path, monkeypatch):
+    import supervisor.runtime.client as client_module
+
+    roots = []
+
+    class Broken:
+        def __init__(self, *, cwd, state_dir, notification_handler):
+            roots.append(state_dir.parent)
+
+        def configure_run(self, **kwargs):
+            pass
+
+        async def start(self):
+            raise RuntimeError("no login")
+
+        async def stop(self):
+            pass
+
+    monkeypatch.setattr(client_module, "RuntimeClient", Broken)
+    model = D.RuntimeModel(D.DescriberSettings(model="claude-code/claude-haiku-5-5"))
+    with pytest.raises(D.DescriberError, match="could not start"):
+        asyncio.run(model.start())
+    assert roots and not roots[0].exists()
+    project = _story(tmp_path)
+    stop = asyncio.Event()
+    totals = asyncio.run(D.follow(project, D.DescriberSettings(model="claude-code/claude-haiku-5-5"),
+                                  model=D.RuntimeModel(D.DescriberSettings(model="claude-code/claude-haiku-5-5")),
+                                  poll=0.05, started=0, stop_event=stop))
+    assert totals.calls == 0
+    assert [record["state"] for record in _records(project)] == ["failed"]
+    from supervisor.main import cli
+    result = CliRunner().invoke(cli, ["describe", str(_story(tmp_path, "again"))])
+    assert result.exit_code != 0 and "could not start" in result.output and "Traceback" not in result.output
+
+
+def test_the_describer_uses_the_cheapest_effort_the_model_offers(tmp_path):
+    class Client:
+        def __init__(self, efforts):
+            self.efforts = efforts
+
+        async def request(self, method, params, timeout=30):
+            return {"data": [{"qualifiedId": "claude-code/claude-haiku-5-5", "provider": "claude-code", "model": "claude-haiku-5-5",
+                              "supportedEfforts": self.efforts, "available": True}]}
+
+    for efforts, wanted, expected in ((["low", "medium"], "low", "low"), (["high", "xhigh"], "low", "high"),
+                                      ([], "low", "default"), (["medium", "high"], "max", "medium")):
+        model = D.RuntimeModel(D.DescriberSettings(model="claude-code/claude-haiku-5-5", effort=wanted))
+        model._client = Client(efforts)
+        asyncio.run(model._choose_effort())
+        assert model.effort == expected, (efforts, wanted)
+
+
+def test_input_tokens_are_counted_once_for_every_engine():
+    assert D._input_total("claude-code/claude-haiku-5-5", {"input": 2, "cached_input": 700, "cache_write": 3000}) == 3702
+    assert D._input_total("gpt-5.6-luna", {"input": 4000, "cached_input": 3000}) == 4000

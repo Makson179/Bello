@@ -412,7 +412,7 @@ def test_controller_runtime_settings_summary_uses_all_effective_role_values(tmp_
         "no-need-for-context=false "
         "windows-native-root-read=false "
         "log-distiller=false "
-        "describer=on(cli-runtime/low) "
+        "describer=off(no-map) "
         "cheap-runtime=true "
         "multi-agent=off "
         "completion-multi-agent=off "

@@ -25,11 +25,13 @@ fails, the run goes on unchanged and the map keeps Bello's own titles.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import os
 import re
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -58,8 +60,7 @@ TASK_EXCERPT = 1200
 SUBAGENT_EXCERPT = 500
 MAX_PROMPT_CHARS = 16000
 MAX_NAMES_PER_CALL = 6
-# A key step still running (a test run, a review) is described once it ends, or after this long.
-SETTLE_SECONDS = 120.0
+# A key step still running (a test run, a review) is described once it ends, or at the final flush.
 # A subagent's start row waits this long for the task its parent gave it.
 TASK_WAIT_SECONDS = 10.0
 # Bounds per run, so a very long run cannot turn the describer into a cost.
@@ -99,29 +100,40 @@ def _saved_config(files: RunFiles) -> dict[str, Any]:
 
 
 def resolve_settings(project: Path, *, enabled: bool | None = None, model: str | None = None,
-                     effort: str | None = None, runtime_model: str | None = None) -> DescriberSettings | None:
+                     effort: str | None = None, runtime_model: str | None = None,
+                     async_tools: bool | None = None) -> DescriberSettings | None:
     """The describer for this project, or None when it is off.
 
-    The saved ``describer`` section decides, with this run's flags on top: ``enabled``
-    (``--describer/--no-describer``), and the runtime model of this run when the describer
-    follows the runtime model. Never raises: a config it cannot read means the defaults.
+    The saved project config decides, read the way the run reads it, with this run's flags
+    on top: ``enabled`` (``--describer/--no-describer``), the runtime model of this run
+    (``--runtime-mod``) when the describer follows it, and ``--async-tools``. Never raises.
     """
 
+    from supervisor.project_config import DEFAULT_MODEL, describer_from_data, load_project_config
+
     files = RunFiles.for_project(project)
-    saved = _saved_config(files)
-    section = saved.get("describer") if isinstance(saved.get("describer"), dict) else {}
-    on = section.get("enabled", True) if enabled is None else enabled
-    if on is not True:
+    try:
+        config = load_project_config(files.project_root, create=False)
+        describer, runtime, saved_async = config.describer, config.runtime_mod, config.async_tools
+    except Exception:  # noqa: BLE001 - a config the run cannot read either: the defaults, never an error here
+        saved = _saved_config(files)
+        describer = describer_from_data(saved.get("describer", {}))
+        runtime = next((value for value in (saved.get("runtime_mod"), saved.get("runtime_model"), saved.get("super_mod"),
+                                            saved.get("supervisor_model"), saved.get("model"))
+                        if isinstance(value, str) and value.strip()), DEFAULT_MODEL)
+        saved_async = saved.get("async_tools", True) is not False
+    if not (describer.enabled if enabled is None else enabled):
         return None
-    runtime = (runtime_model or saved.get("runtime_mod") or saved.get("runtime_model") or saved.get("super_mod")
-               or saved.get("supervisor_model"))
-    if not isinstance(runtime, str) or not runtime.strip():
-        from supervisor.project_config import DEFAULT_MODEL
-        runtime = DEFAULT_MODEL
-    chosen = model or (section.get("model") if isinstance(section.get("model"), str) else None) or runtime
-    level = effort or (section.get("effort") if isinstance(section.get("effort"), str) else None) or DEFAULT_EFFORT
+    chosen = model or describer.effective_model(runtime_model or runtime)
+    level = effort or describer.effort or DEFAULT_EFFORT
     return DescriberSettings(model=chosen.strip(), effort=level.strip().lower(),
-                             async_tools=saved.get("async_tools", True) is not False)
+                             async_tools=saved_async if async_tools is None else bool(async_tools))
+
+
+def task_hash(text: str | None) -> str:
+    """Which task a task title belongs to: a new TASK.md in the same folder gets a new title."""
+
+    return hashlib.sha256((text or "").encode("utf-8")).hexdigest()[:16]
 
 
 # ----------------------------------------------------------------------------------------------
@@ -171,11 +183,14 @@ class RunView:
                 break
 
     def ended(self) -> bool:
-        run = self.builder.run
-        return run.get("status") in TERMINAL or bool(run.get("ended"))
+        # The current status only: a folder whose earlier run finished holds a new one now.
+        return self.builder.run.get("status") in TERMINAL
 
-    def key_steps(self) -> list[tuple[str, str]]:
-        """``(node id, stable key)`` of every key step except the task, in map order."""
+    def key_steps(self, since: float | None = None) -> list[tuple[str, str]]:
+        """``(node id, stable key)`` of every key step except the task, in map order.
+
+        ``since``: only steps of a run that started then (a folder keeps earlier runs' history).
+        """
 
         builder = self.builder
         out = []
@@ -183,17 +198,21 @@ class RunView:
             node = builder.nodes[node_id]
             if not node.get("key") or node.get("k") == "task" or node.get("h") in {"ph", "gap"}:
                 continue
+            if since is not None and (not isinstance(node.get("t0"), (int, float)) or node["t0"] < since - CLOCK_SLACK):
+                continue
             key = builder.row_key.get(node_id)
             if key:
                 out.append((node_id, key))
         return out
 
     def settled(self, node_id: str, waited: float) -> bool:
+        """Ready to describe: finished (its outcome is known), or a start row with its task."""
+
         node = self.builder.nodes.get(node_id) or {}
         if node.get("k") == "spawned":
             agent = self.builder.agents.get(node.get("a") or "")
             return bool(agent and agent.task) or waited >= TASK_WAIT_SECONDS
-        return node.get("st") != "run" or waited >= SETTLE_SECONDS
+        return node.get("st") != "run"
 
     def agent_label(self, agent_id: str) -> str:
         if agent_id == "task":
@@ -448,7 +467,7 @@ class Model(Protocol):
     effort: str
 
     async def start(self) -> None: ...
-    async def call(self, prompt: str) -> CallResult: ...
+    async def call(self, prompt: str, *, timeout: float | None = None) -> CallResult: ...
     async def stop(self) -> None: ...
 
 
@@ -475,13 +494,45 @@ class RuntimeModel:
         from supervisor.runtime.client import RuntimeClient
 
         self._root = Path(tempfile.mkdtemp(prefix="bello-describer-"))
-        work = self._root / "work"
-        work.mkdir(mode=0o700)
-        self._client = RuntimeClient(cwd=work, state_dir=self._root / "state", notification_handler=self._on_message)
-        self._client.configure_run(runtime_enabled=True, async_tools=self.settings.async_tools)
-        if self.prepare:
-            await self._client.prepare_engines((self.settings.model,))
-        await self._client.start()
+        try:
+            work = self._root / "work"
+            work.mkdir(mode=0o700)
+            self._client = RuntimeClient(cwd=work, state_dir=self._root / "state", notification_handler=self._on_message)
+            self._client.configure_run(runtime_enabled=True, async_tools=self.settings.async_tools)
+            if self.prepare:
+                await self._client.prepare_engines((self.settings.model,))
+            await asyncio.wait_for(self._client.start(), timeout=self.timeout)
+            await self._choose_effort()
+        except BaseException as exc:
+            await self.stop()
+            if isinstance(exc, (asyncio.CancelledError, KeyboardInterrupt, SystemExit)):
+                raise
+            raise DescriberError(f"the model could not start ({type(exc).__name__})") from exc
+
+    async def _choose_effort(self) -> None:
+        """The configured effort when the model offers it, else the cheapest one it offers.
+
+        The model list is read without a prompt (Claude Code: the CLI's server info).
+        When it cannot be read, the configured effort is sent as it is.
+        """
+
+        from supervisor.config_validation import catalog_from_model_list
+        from supervisor.runtime.models import parse_model_selection
+
+        try:
+            engine = parse_model_selection(self.settings.model).engine
+            listed = await asyncio.wait_for(self._client.request(
+                "model/list", {"engines": [engine], "optionalEngines": True}, timeout=60), timeout=60)
+            entry = catalog_from_model_list(listed).get(self.settings.model)
+        except Exception:  # noqa: BLE001
+            return
+        if entry is None or entry.efforts is None or self.effort in entry.efforts:
+            return
+        if not entry.efforts:
+            self.effort = NO_EFFORT  # the model takes no effort setting
+            return
+        order = ("off", "minimal", "low", "medium", "high", "xhigh", "max", "ultra")
+        self.effort = min(entry.efforts, key=lambda value: order.index(value) if value in order else len(order))
 
     def _on_message(self, message: Any) -> None:
         # Codex reports usage in its own notification; Claude and Pi put it on the turn.
@@ -491,7 +542,7 @@ class RuntimeModel:
             if isinstance(params.get("threadId"), str):
                 self._usage[params["threadId"]] = usage.get("total") or usage.get("last") or {}
 
-    async def call(self, prompt: str) -> CallResult:
+    async def call(self, prompt: str, *, timeout: float | None = None) -> CallResult:
         from supervisor.activity import _usage_numbers
         from supervisor.appserver import last_agent_message_text, text_input
 
@@ -500,6 +551,7 @@ class RuntimeModel:
             raise DescriberError("the describer's model is not started")
         work = str(self._root / "work")
         effort = {} if self.effort == NO_EFFORT else {"effort": self.effort}
+        limit = min(self.timeout, timeout) if timeout is not None else self.timeout
         started = time.monotonic()
         thread_id = None
         try:
@@ -508,12 +560,12 @@ class RuntimeModel:
                 "approvalPolicy": "never", "approvalsReviewer": "user", "sandbox": "read-only",
                 "ephemeral": False, "experimentalRawEvents": False, "persistExtendedHistory": False,
                 "model": self.settings.model, **effort, "config": {"agents": {"enabled": False}},
-            }, timeout=self.timeout), timeout=self.timeout)
+            }, timeout=limit), timeout=limit)
             thread = response.get("thread") if isinstance(response.get("thread"), dict) else {}
             thread_id = thread.get("id")
             if not isinstance(thread_id, str):
                 raise DescriberError("the model did not start a thread")
-            remaining = max(5.0, self.timeout - (time.monotonic() - started))
+            remaining = max(1.0, limit - (time.monotonic() - started))
             turn_response = await asyncio.wait_for(client.turn_start({
                 "threadId": thread_id, "input": [text_input(prompt)], "approvalPolicy": "never",
                 "sandboxPolicy": {"type": "readOnly", "networkAccess": False},
@@ -522,7 +574,7 @@ class RuntimeModel:
             turn = turn_response.get("turn") if isinstance(turn_response.get("turn"), dict) else {}
             turn_id = turn.get("id")
             if turn.get("status") != "completed":
-                remaining = max(5.0, self.timeout - (time.monotonic() - started))
+                remaining = max(1.0, limit - (time.monotonic() - started))
                 done = await client.wait_for_notification(
                     lambda m: m.method == "turn/completed" and m.params.get("threadId") == thread_id
                     and isinstance(m.params.get("turn"), dict) and m.params["turn"].get("id") == turn_id,
@@ -532,14 +584,16 @@ class RuntimeModel:
                 raise DescriberError(f"the model's turn ended {turn.get('status') or 'without a status'}")
             text = last_agent_message_text(turn)
             if text is None:
+                wait = max(1.0, min(30.0, limit - (time.monotonic() - started)))
                 listed = await asyncio.wait_for(client.thread_turns_list(thread_id, limit=3, items_view="full",
-                                                                         timeout=30), timeout=30)
+                                                                         timeout=wait), timeout=wait)
                 for entry in listed.get("data") or []:
                     if isinstance(entry, dict) and entry.get("id") == turn_id:
                         text = last_agent_message_text(entry)
             usage = _usage_numbers(turn.get("usage")) or _usage_numbers(self._usage.pop(thread_id, {}))
-            return CallResult(text=text, usage={k: v for k, v in usage.items() if isinstance(v, int)},
-                              ms=int((time.monotonic() - started) * 1000))
+            usage = {key: value for key, value in usage.items() if isinstance(value, int)}
+            usage["input_total"] = _input_total(self.settings.model, usage)
+            return CallResult(text=text, usage=usage, ms=int((time.monotonic() - started) * 1000))
         except asyncio.TimeoutError as exc:
             raise DescriberError("the model did not answer in time") from exc
         except DescriberError:
@@ -550,7 +604,7 @@ class RuntimeModel:
             if thread_id is not None:
                 try:
                     await asyncio.wait_for(client.thread_archive(thread_id, timeout=10), timeout=10)
-                except Exception:  # noqa: BLE001
+                except BaseException:  # noqa: BLE001 - also when the call itself was cancelled
                     pass
 
     async def stop(self) -> None:
@@ -563,6 +617,19 @@ class RuntimeModel:
                 pass
         if root is not None:
             shutil.rmtree(root, ignore_errors=True)
+
+
+def _input_total(model: str, usage: dict[str, int]) -> int:
+    """All input tokens of a call. Codex counts cached input inside its input; Claude and Pi do not."""
+
+    try:
+        from supervisor.runtime.models import parse_model_selection
+        engine = parse_model_selection(model).engine
+    except Exception:  # noqa: BLE001
+        engine = ""
+    if engine == "codex":
+        return usage.get("input", 0)
+    return usage.get("input", 0) + usage.get("cached_input", 0) + usage.get("cache_write", 0)
 
 
 # ----------------------------------------------------------------------------------------------
@@ -584,17 +651,26 @@ class NarrationWriter:
         if not state.is_dir() or state.is_symlink():
             raise DescriberError("the run folder is not there")
         path = self.files.path(N.NARRATION_FILE)  # checks the allowlist and the parents
-        flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
+        flags = (os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
+                 | getattr(os, "O_NONBLOCK", 0))  # a planted FIFO never blocks the describer
         fd = os.open(path, flags, 0o600)
         try:
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                raise DescriberError("narration.jsonl is not a plain file")
             if os.write(fd, data) != len(data):  # pragma: no cover - regular files take short lines whole
                 raise DescriberError("short write to narration.jsonl")
         finally:
             os.close(fd)
 
 
-def described_keys(files: RunFiles) -> tuple[set[str], set[str], bool]:
-    """Keys of steps and agents that already have texts, and whether the task has a title."""
+def described_keys(files: RunFiles, *, run_ids: set[str] | frozenset[str] = frozenset(),
+                   task_of: str | None = None) -> tuple[set[str], set[str], bool]:
+    """Keys of steps and agents that already have texts on this map, and whether this task has a title.
+
+    The same rules as the map: texts of another run (``run_ids``) do not count, nor a task
+    title written for another task text (``task_of``).
+    """
 
     steps: set[str] = set()
     agents: set[str] = set()
@@ -610,9 +686,11 @@ def described_keys(files: RunFiles) -> tuple[set[str], set[str], bool]:
             continue
         if record is None or record["kind"] != "describe":
             continue
+        if record["run"] and record["run"] not in run_ids:
+            continue
         steps.update(step["key"] for step in record["steps"])
         agents.update(agent["key"] for agent in record["agents"])
-        task = task or bool(record["task"])
+        task = task or bool(record["task"] and (not record["taskOf"] or record["taskOf"] == task_of))
     return steps, agents, task
 
 
@@ -632,6 +710,7 @@ class Totals:
     output: int = 0
     cached_input: int = 0
     cache_write: int = 0
+    input_total: int = 0
     ms: int = 0
 
 
@@ -639,15 +718,19 @@ class Describer:
     """Collects key steps, sends them in batches and writes what comes back."""
 
     def __init__(self, view: RunView, model: Model, *, writer: NarrationWriter | None = None,
-                 clock=time.monotonic, log=None, again: bool = False):
+                 clock=time.monotonic, log=None, again: bool = False, since: float | None = None):
         self.view = view
         self.model = model
         self.writer = writer or NarrationWriter(view.files)
         self.clock = clock
         self.log = log or (lambda message: None)
+        # Beside a run: only the steps of the run that started then (earlier runs are bello describe's).
+        self.since = since
         self.pending: dict[str, Step] = {}
         self.order: list[str] = []
-        steps, agents, task = (set(), set(), False) if again else described_keys(view.files)
+        builder = view.builder
+        steps, agents, task = (set(), set(), False) if again else described_keys(
+            view.files, run_ids=set(builder.run_ids), task_of=builder.task_hash)
         self.done: set[str] = set(steps)
         self.named: set[str] = set(agents)
         self.task_done = task
@@ -663,7 +746,7 @@ class Describer:
     def collect(self) -> None:
         now = self.clock()
         self.run_id = str(self.view.builder.run.get("id") or "")
-        current = self.view.key_steps()
+        current = self.view.key_steps(self.since)
         keys = {key for _node, key in current}
         for key in [key for key in self.pending if key not in keys]:
             self.pending.pop(key, None)  # no longer a key step (or a new map): it may come back
@@ -758,13 +841,16 @@ class Describer:
         return {"prompt": build_prompt(task, subagents, steps), "steps": step_ids, "subagents": sub_ids,
                 "want_task": bool(task and task["want"])}
 
-    async def describe_once(self, *, final: bool = False) -> bool:
-        """One call. Returns False when there was nothing to send or the describer stopped."""
+    async def describe_once(self, *, final: bool = False, timeout: float | None = None) -> bool:
+        """One call. Returns False when there was nothing to send or the describer stopped.
+
+        ``timeout`` bounds the call (the final flush passes what is left of its time).
+        """
 
         if self.stopped:
             return False
         self.collect()
-        if self.totals.calls >= MAX_CALLS or len(self.done) >= MAX_STEPS:
+        if self.totals.calls >= MAX_CALLS or self.totals.steps >= MAX_STEPS:
             self._stop(f"stopped at its limit of {MAX_CALLS} calls or {MAX_STEPS} steps for one run", state="done")
             return False
         batch = self.next_batch(final=final)
@@ -777,7 +863,7 @@ class Describer:
         for agent_id in batch["subagents"].values():
             self.name_tries[agent_id] = self.name_tries.get(agent_id, 0) + 1
         try:
-            result = await self.model.call(batch["prompt"])
+            result = await self.model.call(batch["prompt"], timeout=timeout)
             answer = parse_answer(result.text or "", steps=batch["steps"], subagents=batch["subagents"],
                                   want_task=batch["want_task"])
         except (DescriberError, ValueError) as exc:
@@ -797,14 +883,19 @@ class Describer:
             return True
         self.failures = 0
         self._count(result)
+        # The folder may hold a new run by now (a describer outliving its run): read it again first.
+        try:
+            await asyncio.to_thread(self.view.poll)
+        except Exception:  # noqa: BLE001 - unreadable for a moment: the next call reads it again
+            pass
         if str(self.view.builder.run.get("id") or "") != run_id:
             self.log("a new run started in this folder: the answer is dropped")
             return True
+        task = {"title": answer.task, "of": self.view.builder.task_hash} if answer.task else None
         record = {"v": N.FORMAT_VERSION, "kind": "describe", "ts": round(time.time(), 3), "run": run_id,
                   "by": {"model": self.model.label, "effort": self.model.effort, "prompt": PROMPT_VERSION},
                   "usage": result.usage, "ms": result.ms, "call": self.totals.calls,
-                  "steps": answer.steps, "agents": answer.agents,
-                  **({"task": {"title": answer.task}} if answer.task else {})}
+                  "steps": answer.steps, "agents": answer.agents, **({"task": task} if task else {})}
         for key in batch["steps"].values():
             step = self.pending.get(key)
             described = any(entry["key"] == key for entry in answer.steps)
@@ -838,12 +929,13 @@ class Describer:
         totals.output += result.usage.get("output", 0)
         totals.cached_input += result.usage.get("cached_input", 0)
         totals.cache_write += result.usage.get("cache_write", 0)
+        totals.input_total += result.usage.get("input_total", 0)
         totals.ms += result.ms
 
     def status(self, state: str, reason: str | None = None) -> None:
         record = {"v": N.FORMAT_VERSION, "kind": "status", "ts": round(time.time(), 3), "run": self.run_id,
                   "state": state, "by": {"model": self.model.label, "effort": self.model.effort, "prompt": PROMPT_VERSION},
-                  "calls": self.totals.calls, "steps": len(self.done)}
+                  "calls": self.totals.calls, "steps": self.totals.steps}
         if reason:
             record["reason"] = reason[:200]
         try:
@@ -860,13 +952,16 @@ class Describer:
             self.status(state, reason)
 
     async def flush(self, *, deadline: float | None = None) -> None:
-        """Send everything that is left (the run ended), until done or the deadline."""
+        """Send everything that is left (the run ended), until done or the deadline (monotonic)."""
 
-        while not self.stopped and (deadline is None or self.clock() < deadline):
+        while not self.stopped:
+            left = None if deadline is None else deadline - time.monotonic()
+            if left is not None and left < 5:
+                return
             self.collect()
             if not self.due(final=True):
                 return
-            if not await self.describe_once(final=True):
+            if not await self.describe_once(final=True, timeout=left):
                 return
 
 
@@ -891,7 +986,12 @@ def _logger(path: str | None):
 async def follow(project: Path, settings: DescriberSettings, *, parent: int | None = None,
                  model: Model | None = None, poll: float = POLL_SECONDS, log=None,
                  started: float | None = None, stop_event: asyncio.Event | None = None) -> Totals:
-    """Describe a live run until it ends (then a final flush), its parent goes, or a stop."""
+    """Describe a live run until it ends (then a final flush), its parent goes, or a stop.
+
+    Only the run that started after this process does (a folder keeps earlier runs, and
+    their files stay until the new run's controller clears them). Errors are logged and
+    never leave the process: the run never notices the describer.
+    """
 
     log = log or (lambda message: None)
     view = RunView.open(project)
@@ -901,53 +1001,101 @@ async def follow(project: Path, settings: DescriberSettings, *, parent: int | No
     describer: Describer | None = None
     model_started = False
     gone_since: float | None = None
+    poll_errors = 0
+
+    async def start_model() -> bool:
+        nonlocal model_started
+        if model_started:
+            return True
+        try:
+            await model.start()
+        except Exception as exc:  # noqa: BLE001
+            reason = str(exc) if isinstance(exc, DescriberError) else f"the model could not start ({type(exc).__name__})"
+            describer._stop(reason, state="failed")
+            return False
+        model_started = True
+        describer.status("on")
+        return True
+
     try:
         while not stop_event.is_set():
-            await asyncio.to_thread(view.poll)
-            builder = view.builder
-            # Only this run: the files of an earlier run stay until this run's controller clears them.
-            armed = _run_began_after(view, begun)
+            try:
+                await asyncio.to_thread(view.poll)
+                poll_errors = 0
+            except Exception as exc:  # noqa: BLE001 - a run file being rewritten: read it again shortly
+                poll_errors += 1
+                log(f"could not read the run ({type(exc).__name__})")
+                if poll_errors >= 30:
+                    break
             if parent is not None and pid_alive(parent) is False:
                 log("the run's bello process is gone")
                 break
-            if armed:
+            if _run_began_after(view, begun):
                 if describer is None:
-                    describer = Describer(view, model, log=log)
+                    describer = Describer(view, model, log=log, since=view.builder.meta_ts or begun)
                     log(f"describing with {model.label} ({model.effort})")
                 describer.collect()
-                if describer.due():
-                    if not model_started:
-                        await model.start()
-                        model_started = True
-                        describer.status("on")
-                    if await describer.describe_once():
-                        continue
+                if describer.due() and await start_model() and await describer.describe_once():
+                    continue
+                if describer.stopped:
+                    break
                 if view.ended():
                     log("the run ended")
                     break
-                alive = builder.run.get("alive")
+                # With its bello process to watch, a restart by the watchdog is not the end.
+                alive = view.builder.run.get("alive")
                 gone_since = (gone_since or time.monotonic()) if alive is False else None
-                if gone_since is not None and time.monotonic() - gone_since > 30:
+                if parent is None and gone_since is not None and time.monotonic() - gone_since > 30:
                     log("the run's controller is gone")
-                    break
-                if describer.stopped:
                     break
             try:
                 await asyncio.wait_for(stop_event.wait(), timeout=poll)
             except asyncio.TimeoutError:
                 pass
         if describer is not None and not describer.stopped:
-            if describer.due(final=True) and not model_started:
-                await model.start()
-                model_started = True
-                describer.status("on")
-            await describer.flush(deadline=time.monotonic() + FINAL_SECONDS)
+            deadline = time.monotonic() + FINAL_SECONDS
+            describer.collect()
+            if describer.due(final=True) and await start_model():
+                await describer.flush(deadline=deadline)
             if model_started and not describer.stopped:
                 describer.status("done")
         return describer.totals if describer else Totals()
     finally:
         if model_started:
             await model.stop()
+
+
+async def run_sidecar(project: Path, settings: DescriberSettings, *, parent: int | None, log, stop: asyncio.Event,
+                      model: Model | None = None, poll: float = POLL_SECONDS, started: float | None = None) -> Totals | None:
+    """The sidecar's whole life, bounded: after a stop (or its bello process going), the final
+    flush has FINAL_SECONDS and a call under way a little more; then whatever is left is cancelled."""
+
+    async def watch_parent() -> None:
+        # Also while a call is under way: the parent's end is the run's end.
+        while parent is not None and not stop.is_set():
+            if pid_alive(parent) is False:
+                stop.set()
+                return
+            await asyncio.sleep(1.0)
+
+    watcher = asyncio.create_task(watch_parent())
+    task = asyncio.create_task(follow(project, settings, parent=parent, log=log, stop_event=stop, model=model, poll=poll,
+                                      started=started))
+    stopped = asyncio.create_task(stop.wait())
+    try:
+        await asyncio.wait({task, stopped}, return_when=asyncio.FIRST_COMPLETED)
+        if not task.done():
+            done, _ = await asyncio.wait({task}, timeout=FINAL_SECONDS + CALL_TIMEOUT / 5)
+            if not done:
+                log("the final flush took too long: stopping")
+                task.cancel()
+                await asyncio.wait({task}, timeout=30)
+    finally:
+        watcher.cancel()
+        stopped.cancel()
+    if task.done() and not task.cancelled() and task.exception() is None:
+        return task.result()
+    return None
 
 
 def _run_began_after(view: RunView, begun: float) -> bool:
@@ -964,30 +1112,29 @@ def _run_began_after(view: RunView, begun: float) -> bool:
     return not builder.run.get("activity") and isinstance(started, (int, float)) and started >= begun - CLOCK_SLACK
 
 
-def start_with_run(project: Path, *, enabled: bool | None = None, runtime_model: str | None = None) -> subprocess.Popen | None:
+def start_with_run(project: Path, *, enabled: bool | None = None, runtime_model: str | None = None,
+                   async_tools: bool | None = None) -> subprocess.Popen | None:
     """Start the describer next to a run whose map is on; return the process, or None when it is off.
 
     The process never blocks the run: nothing waits for it, its output goes nowhere (or
     to ``BELLO_DESCRIBER_LOG``), and the map link is removed from its environment, so no
-    model process ever sees it.
+    model process ever sees it. It starts outside the project folder and with ``-P``, so
+    nothing in the project (a ``json.py``, a ``click.py``) can be imported in its place.
     """
 
     try:
-        settings = resolve_settings(project, enabled=enabled, runtime_model=runtime_model)
-    except Exception:  # noqa: BLE001 - a broken config turns the describer off, never the run
-        return None
-    if settings is None:
-        return None
-    command = [sys.executable, "-m", "supervisor.describer", "follow", str(project), "--exit-with-parent",
-               str(os.getpid()), "--model", settings.model, "--effort", settings.effort]
-    if settings.async_tools:
-        command.append("--async-tools")
-    environment = dict(os.environ)
-    environment.pop(UI_URL_ENV, None)
-    try:
+        settings = resolve_settings(project, enabled=enabled, runtime_model=runtime_model, async_tools=async_tools)
+        if settings is None:
+            return None
+        command = [sys.executable, "-P", "-m", "supervisor.describer", "follow", str(Path(project).resolve()),
+                   "--exit-with-parent", str(os.getpid()), "--model", settings.model, "--effort", settings.effort]
+        if settings.async_tools:
+            command.append("--async-tools")
+        environment = dict(os.environ)
+        environment.pop(UI_URL_ENV, None)
         return subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                                env=environment, start_new_session=(os.name != "nt"))
-    except OSError:
+                                env=environment, cwd=tempfile.gettempdir(), start_new_session=(os.name != "nt"))
+    except Exception:  # noqa: BLE001 - whatever goes wrong turns the describer off, never the run
         return None
 
 
@@ -1032,7 +1179,12 @@ async def describe_run(path: Path, settings: DescriberSettings, *, model: Model 
         echo("Nothing to describe: every key step, subagent and the task already have descriptions "
              "(use --again to write them anew).")
         return describer.totals
-    await model.start()
+    try:
+        await model.start()
+    except Exception as exc:  # noqa: BLE001
+        reason = str(exc) if isinstance(exc, DescriberError) else f"the model could not start ({type(exc).__name__})"
+        describer._stop(reason, state="failed")
+        raise click.ClickException(f"{reason}. Check the model with `bello runtime models`.") from None
     try:
         describer.status("on")
         await describer.flush()
@@ -1046,7 +1198,7 @@ async def describe_run(path: Path, settings: DescriberSettings, *, model: Model 
 def _summary(totals: Totals, model: str) -> str:
     return (f"Described {totals.steps} steps, named {totals.names} subagents"
             f"{' and titled the task' if totals.task else ''} with {model}: {totals.calls} calls "
-            f"({totals.failed} failed), {totals.input + totals.cached_input + totals.cache_write:,} input tokens "
+            f"({totals.failed} failed), {totals.input_total:,} input tokens "
             f"({totals.cached_input:,} read from cache, {totals.cache_write:,} written to it), "
             f"{totals.output:,} output tokens, {totals.ms / 1000:.1f} s of model time.")
 
@@ -1097,8 +1249,10 @@ def _follow_command(project: Path, parent: int | None, model: str, effort: str, 
                 loop.add_signal_handler(signum, stop.set)
             except (NotImplementedError, RuntimeError):  # pragma: no cover - Windows
                 pass
-        totals = await follow(project, settings, parent=parent, log=log, stop_event=stop)
-        log(_summary(totals, settings.model))
+
+        totals = await run_sidecar(project, settings, parent=parent, log=log, stop=stop)
+        if totals is not None:
+            log(_summary(totals, settings.model))
 
     try:
         asyncio.run(main())

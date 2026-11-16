@@ -218,13 +218,18 @@ class DescriberConfig:
     """The run map's describer: a cheap model that names the map's key steps in plain words.
 
     It runs only next to a run whose map is on (``--ui`` or ``BELLO_UI=1``), or on demand
-    with ``bello describe``. ``model`` None means the run's runtime model; ``effort`` is
-    checked against the model that is actually used.
+    with ``bello describe``. ``model`` None means the run's runtime model. The describer
+    picks the cheapest effort the model offers when ``effort`` is not offered.
+
+    The section never changes or blocks a run: a saved section Bello cannot use is read
+    as far as it is valid (an unusable ``enabled`` means off), and ``problem`` says what
+    was ignored so ``bello config`` can show it. ``problem`` is never saved.
     """
 
     enabled: bool = True
     model: str | None = None
     effort: str = DEFAULT_DESCRIBER_EFFORT
+    problem: str | None = field(default=None, compare=False)
 
     def __post_init__(self) -> None:
         if type(self.enabled) is not bool:
@@ -232,8 +237,7 @@ class DescriberConfig:
         if self.model is not None and (not isinstance(self.model, str) or not self.model.strip()
                                        or self.model != self.model.strip()):
             raise ProjectConfigError("describer.model must be a model id or null (the runtime model)")
-        if not isinstance(self.effort, str) or self.effort not in (
-                "off", "minimal", *INTELLIGENCE_CHOICES, "default"):
+        if not isinstance(self.effort, str) or self.effort not in DESCRIBER_EFFORTS:
             raise ProjectConfigError("describer.effort must be a reasoning effort name")
 
     def effective_model(self, runtime_mod: str) -> str:
@@ -243,19 +247,41 @@ class DescriberConfig:
         return {"enabled": self.enabled, "model": self.model, "effort": self.effort}
 
 
-def _describer_config(value: Any, *, path: Path, runtime_mod: str) -> DescriberConfig:
-    if not isinstance(value, dict) or set(value) - {"enabled", "model", "effort"}:
-        raise ProjectConfigError(f"{path}: describer must contain only enabled, model and effort")
+DESCRIBER_EFFORTS = ("off", "minimal", *INTELLIGENCE_CHOICES, "default")
+
+
+def describer_from_data(value: Any) -> DescriberConfig:
+    """Read a saved describer section without ever failing (see :class:`DescriberConfig`)."""
+
+    problems: list[str] = []
+    if not isinstance(value, dict):
+        problems.append("the describer section is not an object")
+        value = {}
+    extra = sorted(str(key) for key in set(value) - {"enabled", "model", "effort"})
+    if extra:
+        problems.append(f"unknown keys {', '.join(extra)}")
+    enabled = value.get("enabled", True)
+    if type(enabled) is not bool:
+        problems.append("enabled is not true or false, so the describer is off")
+        enabled = False
     model = value.get("model")
     if model is not None:
-        model = _configured_model(model, "describer.model", path=path)
-    try:
-        config = DescriberConfig(enabled=value.get("enabled", True), model=model,
-                                 effort=_choice(value.get("effort", DEFAULT_DESCRIBER_EFFORT), "describer.effort",
-                                                intelligence_choices_for_model(model or runtime_mod), path=path))
-    except ProjectConfigError as exc:
-        raise ProjectConfigError(f"{path}: {exc}") from exc
-    return config
+        try:
+            model = _configured_model(model, "model", path=Path("config.json"))
+        except ProjectConfigError:
+            problems.append(f"model {str(model)[:80]!r} is not a model id, so the runtime model is used")
+            model = None
+    effort = value.get("effort", DEFAULT_DESCRIBER_EFFORT)
+    effort = effort.strip().lower() if isinstance(effort, str) else effort
+    if effort not in DESCRIBER_EFFORTS:
+        problems.append(f"effort {str(effort)[:20]!r} is not an effort, so {DEFAULT_DESCRIBER_EFFORT} is used")
+        effort = DEFAULT_DESCRIBER_EFFORT
+    return DescriberConfig(enabled=enabled, model=model, effort=effort, problem="; ".join(problems) or None)
+
+
+def _describer_config(value: Any, *, path: Path, runtime_mod: str) -> DescriberConfig:
+    # Never raises: the run map's describer must not keep a run (or `bello config`) from starting.
+    return describer_from_data(value)
 
 
 @dataclass(frozen=True)

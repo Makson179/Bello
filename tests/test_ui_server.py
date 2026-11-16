@@ -1273,7 +1273,8 @@ def root_run(monkeypatch, tmp_path) -> SimpleNamespace:
 
     state.describer = object()
 
-    def describe(project: Path, *, enabled: bool | None = None, runtime_model: str | None = None) -> Any:
+    def describe(project: Path, *, enabled: bool | None = None, runtime_model: str | None = None,
+                 async_tools: bool | None = None) -> Any:
         state.events.append(("describe", enabled, runtime_model))
         return None if enabled is False else state.describer
 

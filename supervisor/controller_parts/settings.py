@@ -387,6 +387,9 @@ class Settings:
         describer = self.ports._describer_config()
         describer_summary = (f"on({describer.effective_model(self.ports._runtime_model() or compat.DEFAULT_MODEL)}"
                              f"/{describer.effort})" if describer.enabled else "off")
+        if describer.enabled and not compat.os.environ.get("BELLO_UI_URL"):
+            # It runs only next to the run map (--ui or BELLO_UI=1).
+            describer_summary = "off(no-map)"
         goal_checkpoint_summary = ""
         if self.ports._goal_enabled() and (checkpoint := self.ports._goal_adversary_after_returns()):
             goal_checkpoint_summary = f"goal-adversary-after-returns={checkpoint} "

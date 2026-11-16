@@ -356,7 +356,8 @@ def cli(
             # The describer runs next to the map, in its own process: it never blocks the run.
             from supervisor.describer import start_with_run as start_describer
             describer_process = start_describer(Path.cwd(), enabled=describer_enabled,
-                                                runtime_model=runtime_model or legacy_supervisor_model)
+                                                runtime_model=runtime_model or legacy_supervisor_model,
+                                                async_tools=async_tools)
     try:
         _run_cli_body(ctx, is_watchdog_worker=is_watchdog_worker, recover=recover, auto_recover=auto_recover,
                       watch_cli=watch_cli, PERMIT_ENV=PERMIT_ENV, task_path=task_path, plan_path=plan_path,

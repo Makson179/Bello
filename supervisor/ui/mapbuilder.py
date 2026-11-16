@@ -22,6 +22,7 @@ from the rows, and shows them only while its "Model descriptions" setting is on.
 """
 from __future__ import annotations
 
+import hashlib
 import re
 import secrets
 from dataclasses import dataclass, field
@@ -320,6 +321,7 @@ class MapBuilder:
         self.narr_task: dict[str, Any] | None = None
         self.narr_info: dict[str, Any] = {}
         self._narr_waiting: list[dict[str, Any]] = []
+        self.task_hash = hashlib.sha256((task_text or "").encode("utf-8")).hexdigest()[:16]
         self._ensure_agent("coder")
 
     # ------------------------------------------------------------------ ops
@@ -638,7 +640,9 @@ class MapBuilder:
             source, _, rest = str(event.get("cursor") or "").partition(":")
             offset = rest.partition(":")[0]
             if source and source != "doc" and offset.isdigit():
-                key = f"rec:{source}:{offset}"
+                # The record's time too: a resume starts some files (wakes, trace) over at offset 0.
+                stamp = event.get("ts")
+                key = f"rec:{source}:{offset}" + (f"@{int(round(stamp * 1000))}" if isinstance(stamp, (int, float)) else "")
             elif event.get("kind"):
                 key = f"doc:{event['kind']}"
             else:
@@ -767,7 +771,7 @@ class MapBuilder:
         if data.get("run_id"):
             self.run_ids.add(str(data["run_id"]))
             waiting, self._narr_waiting = self._narr_waiting, []
-            for held in waiting:
+            for held in waiting:  # those of other runs wait again
                 getattr(self, "_on_" + held["kind"].replace(".", "_"))(held)
         self.meta_ts = event.get("ts")
         if "pid" in data:
@@ -816,6 +820,8 @@ class MapBuilder:
             update["project"] = self.project_name
         if status in TERMINAL and self.run.get("ended") is None:
             update["ended"] = self.run.get("lastTs")
+        elif status not in TERMINAL and self.run.get("ended") is not None:
+            update["ended"] = None  # the folder holds a new run now (a resume after the end)
         self.run.update(update)
         self._op(["run", update])
         self._push_savings()  # which savings are off comes from the config
@@ -2339,17 +2345,19 @@ class MapBuilder:
         return len(self.narr_by) - 1
 
     def _narration_for_this_run(self, event: dict[str, Any]) -> bool:
-        """Texts of this run only: a describer that outlived its run must not label the next one.
+        """Texts of this map's runs only: a describer that outlived its run must not label the next one.
 
-        A text that names its run waits until the run's id is known (a replay hands the texts
-        out before the history); texts without a run id (``bello describe`` on an older run) apply.
+        A text that names a run waits until that run's run.meta is read (a replay hands the
+        texts out before the history; a folder can hold several runs). Texts without a run id
+        (``bello describe`` on a run without an activity log) apply at once.
         """
 
         run = event["data"].get("run") or ""
-        if run and not self.run_ids:
-            self._narr_waiting.append(event)
+        if run and run not in self.run_ids:
+            if len(self._narr_waiting) < 10000:
+                self._narr_waiting.append(event)
             return False
-        return not run or run in self.run_ids
+        return True
 
     def _on_narration_describe(self, event: dict[str, Any]) -> None:
         data = event["data"]
@@ -2375,7 +2383,7 @@ class MapBuilder:
             update["rows"] = rows
         if agents:
             update["agents"] = agents
-        if data.get("task"):
+        if data.get("task") and (not data.get("taskOf") or data["taskOf"] == self.task_hash):
             self.narr_task = {"t": data["task"], "b": by}
             update["task"] = self.narr_task
         self.narr_info = {**self.narr_info, "steps": len(self.narr_steps), "agents": len(self.narr_agents), "by": by}

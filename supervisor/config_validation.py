@@ -502,24 +502,31 @@ def _describer_issues(config: ProjectConfig, catalog: ModelCatalog) -> list[Conf
     (nor of speed=fast: it never asks for a service tier).
     """
     describer = config.describer
+    issues: list[ConfigIssue] = []
+    if describer.problem:
+        issues.append(ConfigIssue("warning", "describer", "Describer settings partly ignored",
+                                  f"The saved describer section could not be used as it is: {describer.problem}. "
+                                  "Saving it again writes the values Bello uses.", ("describer_enabled",)))
     if not describer.enabled:
-        return []
+        return issues
     model = describer.effective_model(config.runtime_mod)
     use = ProfileUse("describer", model, describer.effort, "describer_mod", "describer_intelligence")
     try:
         selection = parse_model_selection(model)
     except ModelSelectionError as exc:
-        return [ConfigIssue("warning", "describer", "Describer model id invalid",
-                            f"{model}: {exc}. The run goes on; the map keeps Bello's own titles.", ("describer_mod",))]
+        return [*issues, ConfigIssue("warning", "describer", "Describer model id invalid",
+                                     f"{model}: {exc}. The run goes on; the map keeps Bello's own titles.", ("describer_mod",))]
     entry = catalog.get(model)
     if entry is None and catalog.discovered:
-        return [ConfigIssue("warning", "describer", "Describer model unavailable",
-                            f"{model} is not advertised for the signed-in account, so the describer would make no "
-                            "description. The run goes on; the map keeps Bello's own titles.", ("describer_mod",))]
-    return [ConfigIssue("warning", "describer", issue.title,
-                        issue.message + " The describer would skip its descriptions; the run is not affected.",
-                        issue.settings)
-            for issue in _effort_issues(model, selection.engine, entry, [use])]
+        return [*issues, ConfigIssue("warning", "describer", "Describer model unavailable",
+                                     f"{model} is not advertised for the signed-in account, so the describer would make no "
+                                     "description. The run goes on; the map keeps Bello's own titles.", ("describer_mod",))]
+    # An effort the model does not offer is not fatal: the describer uses the cheapest one it offers.
+    return [*issues, *(ConfigIssue("warning", "describer", issue.title,
+                                   issue.message.replace(" Bello will not substitute an effort.", "")
+                                   + " The describer uses the cheapest effort the model offers instead.",
+                                   issue.settings)
+                       for issue in _effort_issues(model, selection.engine, entry, [use]))]
 
 
 def _effort_issues(model: str, engine: str, entry: CatalogModel | None,

@@ -295,9 +295,15 @@ def validate(
             errors.append("describer.enabled: expected boolean")
         if describer.get("model") is not None:
             try:
-                qualified_model(describer["model"])
+                identity = qualified_model(describer["model"])
             except ValueError as exc:
                 errors.append(f"describer.model: {exc}")
+            else:
+                # Its own model must be connected; any effort works (the describer picks the cheapest offered).
+                entry = entries.get(identity)
+                if describer.get("enabled", True) is True and (
+                        entry is None or entry.get("available") is False or entry.get("configured") is False):
+                    errors.append(f"describer.model: {identity} is not available in the supplied catalog")
         effort = describer.get("effort", "low")
         if not isinstance(effort, str) or effort not in CONFIG_EFFORTS:
             errors.append(f"describer.effort: invalid project effort {effort!r}")
