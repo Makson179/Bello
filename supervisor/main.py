@@ -346,11 +346,17 @@ def cli(
     # The run map server belongs to the outermost process, so its link survives
     # controller restarts; a watchdog worker reuses the link it inherited.
     ui_process = None
+    describer_process = None
     if (start_ui or os.environ.get("BELLO_UI", "").strip() == "1") and not is_watchdog_worker:
         from supervisor.ui.cli import start_with_run
         ui_process = start_with_run(Path.cwd())
         if ui_process is None:
             click.echo("run map: could not start; open it later with `bello ui`", err=True)
+        else:
+            # The describer runs next to the map, in its own process: it never blocks the run.
+            from supervisor.describer import start_with_run as start_describer
+            describer_process = start_describer(Path.cwd(), enabled=describer_enabled,
+                                                runtime_model=runtime_model or legacy_supervisor_model)
     try:
         _run_cli_body(ctx, is_watchdog_worker=is_watchdog_worker, recover=recover, auto_recover=auto_recover,
                       watch_cli=watch_cli, PERMIT_ENV=PERMIT_ENV, task_path=task_path, plan_path=plan_path,
@@ -370,6 +376,9 @@ def cli(
                       describer_enabled=describer_enabled,
                       completion_review=completion_review, adversary=adversary, adversary_runs=adversary_runs)
     finally:
+        if describer_process is not None:
+            from supervisor.describer import stop_with_run as stop_describer
+            stop_describer(describer_process)
         if ui_process is not None:
             from supervisor.ui.cli import stop_with_run
             stop_with_run(ui_process)
@@ -527,9 +536,11 @@ def _format_update_check_report(status: update_check.UpdateStatus) -> str:
 
 
 def _register_ui_command() -> None:
+    from supervisor.describer import describe_command
     from supervisor.ui.cli import ui_command
 
     cli.add_command(ui_command)
+    cli.add_command(describe_command)
 
 
 _register_ui_command()

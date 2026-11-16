@@ -1271,10 +1271,19 @@ def root_run(monkeypatch, tmp_path) -> SimpleNamespace:
         state.events.append(("start", Path(project).resolve()))
         return state.process
 
+    state.describer = object()
+
+    def describe(project: Path, *, enabled: bool | None = None, runtime_model: str | None = None) -> Any:
+        state.events.append(("describe", enabled, runtime_model))
+        return None if enabled is False else state.describer
+
     monkeypatch.setattr("supervisor.process_fence.configure_worker", lambda: None)
     monkeypatch.setattr("supervisor.main._run_cli_body", run_body)
     monkeypatch.setattr(ui_cli, "start_with_run", start)
     monkeypatch.setattr(ui_cli, "stop_with_run", lambda process: state.events.append(("stop", process)))
+    import supervisor.describer as describer_module
+    monkeypatch.setattr(describer_module, "start_with_run", describe)
+    monkeypatch.setattr(describer_module, "stop_with_run", lambda process: state.events.append(("stop-describe", process)))
     monkeypatch.delenv("BELLO_UI", raising=False)
     monkeypatch.delenv(WORKER_ENV, raising=False)
     cwd = tmp_path / "cwd"
@@ -1303,9 +1312,23 @@ def test_the_root_command_starts_the_map_only_when_asked_and_only_outermost(root
     result = root_run.invoke(args, env)
     assert result.exit_code == 0, result.output
     if starts:
-        assert root_run.events == [("start", root_run.cwd), ("run", False), ("stop", root_run.process)]
+        # The describer starts next to the map (it decides from the saved config whether it runs).
+        assert root_run.events == [("start", root_run.cwd), ("describe", None, None), ("run", False),
+                                   ("stop-describe", root_run.describer), ("stop", root_run.process)]
     else:
         assert root_run.events == [("run", worker)]
+
+
+@pytest.mark.parametrize(("args", "expected"), [
+    (["--ui", "--no-describer"], ("describe", False, None)),
+    (["--ui", "--describer", "--runtime-mod", "claude-code/claude-haiku-5-5"], ("describe", True, "claude-code/claude-haiku-5-5")),
+])
+def test_the_describer_follows_its_one_run_flag_and_the_run_s_runtime_model(root_run, args, expected):
+    result = root_run.invoke(args)
+    assert result.exit_code == 0, result.output
+    assert root_run.events[1] == expected
+    if expected[1] is False:
+        assert ("stop-describe", root_run.describer) not in root_run.events
 
 
 def test_the_root_command_reports_a_map_that_could_not_start(root_run):
@@ -1313,6 +1336,7 @@ def test_the_root_command_reports_a_map_that_could_not_start(root_run):
     result = root_run.invoke(["--ui"])
     assert result.exit_code == 0, result.output
     assert "run map: could not start; open it later with `bello ui`" in result.output
+    # No map, no describer: it never runs without the map.
     assert root_run.events == [("start", root_run.cwd), ("run", False)]
 
 
@@ -1320,7 +1344,8 @@ def test_the_root_command_stops_the_map_when_the_run_fails(root_run):
     root_run.fail = True
     result = root_run.invoke(["--ui"])
     assert result.exit_code == 1 and "the run failed" in result.output
-    assert root_run.events == [("start", root_run.cwd), ("run", False), ("stop", root_run.process)]
+    assert root_run.events == [("start", root_run.cwd), ("describe", None, None), ("run", False),
+                               ("stop-describe", root_run.describer), ("stop", root_run.process)]
 
 
 def test_subcommands_never_start_a_second_map(root_run, tmp_path):
