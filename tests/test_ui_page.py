@@ -462,8 +462,8 @@ def test_markdown_from_run_data_renders_as_text_never_as_html(browser: Browser, 
     project, sample = _project("fanout", tmp_path)
     with serving(project, sample=sample) as url, opened(browser, url) as page:
         page.eval("window.__fanoutXss = undefined; 0")
-        row = _row("Get the result from Subagent 7")
-        page.eval(f"window.__belloMap.tree.scrollToNode(window.__belloMap.findNode('Get the result from Subagent 7')); 0")
+        row = _row("Result from Subagent 7")
+        page.eval(f"window.__belloMap.tree.scrollToNode(window.__belloMap.findNode('Result from Subagent 7')); 0")
         page.wait_for(f"!!document.querySelector({_js(row)})", message="the result row")
         page.click(row)
         page.wait_for("!!document.querySelector('#panel .foldBody .mdTable')", message="the rendered message")

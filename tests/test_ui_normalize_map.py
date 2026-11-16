@@ -659,8 +659,8 @@ def test_story_spawns_two_subagents_on_their_own_lanes(story: Built) -> None:
     assert len(results) == 2
     for edge in results:
         assert by_id[edge["f"]]["a"].startswith("sub:")
-        assert by_id[edge["to"]]["a"] == "coder" and by_id[edge["to"]]["t"] in {"Get the result from Subagent 1",
-                                                                                  "Get the result from Subagent 2"}
+        assert by_id[edge["to"]]["a"] == "coder" and by_id[edge["to"]]["t"] in {"Result from Subagent 1",
+                                                                                  "Result from Subagent 2"}
         assert by_id[edge["to"]]["key"] == 1
     details = story.builder.node_details(spawn["id"])
     spawned = block(details, "spawns")["items"]
@@ -688,13 +688,13 @@ def test_story_key_steps(story: Built) -> None:
         (f"sub:{SUB2}", "Subagent 2 starts"),
         ("triage", "Triage: file change, no wake"),
         ("coder", "Run npm test"),
-        ("coder", "Get the result from Subagent 2"),
+        ("coder", "Result from Subagent 2"),
         ("triage", "Triage: tests failed, no wake"),
         ("coder", "Rerun npm test"),
         ("triage", "Triage: repeated failure, wake the runtime"),
         ("runtime", "Runtime steps in (wake #236)"),
         ("coder", "Read the runtime intervention"),
-        ("coder", "Get the result from Subagent 1"),
+        ("coder", "Result from Subagent 1"),
         ("coder", "Run node test/format.test.js"),
         ("coder", "Declare ready"),
         ("completion", "Completion review: accept, attempt 1"),
@@ -1084,7 +1084,7 @@ def test_every_action_is_a_row_and_only_key_steps_carry_the_flag(tmp_path: Path)
         ("Spawn 1 subagent", 1),
         ("Subagent 1 starts", 1),
         ("Send to the coder: Found three samples.", 0),
-        ("Get the result from Subagent 1", 1),
+        ("Result from Subagent 1", 1),
     ]
     assert not any("g" in row for row in rows)
 

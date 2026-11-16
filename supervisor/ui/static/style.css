@@ -105,7 +105,7 @@ button { font: inherit; color: inherit; }
 .pulse { animation: btPulse 1.8s ease-out infinite; }
 .dot { position: absolute; }
 .fresh .dot { animation: btPop .45s ease-out; }
-.rowText { position: absolute; top: 0; bottom: 0; right: 12px; display: flex; align-items: center; gap: 8px; min-width: 0; }
+.rowText { position: absolute; top: 0; bottom: 0; right: 16px; display: flex; align-items: center; gap: 8px; min-width: 0; }
 .fresh .rowText { animation: btSlide .4s ease-out; }
 .tag { flex: none; font-size: 10px; font-weight: 600; letter-spacing: .08em; padding: 2px 7px; border-radius: 5px; }
 .rowIcon { flex: none; display: inline-flex; }
@@ -366,7 +366,7 @@ fieldset.setRow .setSeg { grid-column: 2; grid-row: 1 / span 2; }
   .taskBtn { display: none; }
   .nowBtn { max-width: 60vw; min-width: 0; }
   .top.hasNow .savedBtn { display: none; }
-  .ring, .pulse { width: 18px; height: 18px; margin-left: -9px; }
+  .ring, .pulse { width: 20px; height: 20px; margin-left: -10px; margin-top: 1px; }
   .legend { width: auto; }
   .panel { position: fixed; inset: 0; z-index: 40; width: auto; border-left: 0; padding: 12px 14px 28px; box-shadow: none; }
   .panelHead { top: -12px; margin: -12px -14px 0; padding: 4px 14px; }
@@ -374,7 +374,7 @@ fieldset.setRow .setSeg { grid-column: 2; grid-row: 1 / span 2; }
   .termBody { height: 100px; }
   .tlAgent { width: 54px; }
   .tlPill { display: none; }
-  .rowText { right: 8px; gap: 6px; }
+  .rowText { right: 14px; gap: 6px; }
   .pill { display: none; }
   .pill.keep { display: inline; flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .rowSub { display: none; }

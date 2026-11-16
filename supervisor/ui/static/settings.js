@@ -62,7 +62,7 @@ export class Settings {
 
 const OPTIONS = [
   { key: 'supervision', name: 'Supervision steps on the map',
-    hint: 'The runtime, completion review and adversary checks, in the Watch lane on the left.' },
+    hint: 'Runtime, completion review and adversary checks, in the left lane.' },
   { key: 'subagents', name: 'Subagents on the map',
     hint: 'The subagents\' key steps, each subagent in its own lane right of the coder.' },
   { key: 'triage', name: 'Triage steps on the map', needs: 'supervision',

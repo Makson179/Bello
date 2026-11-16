@@ -220,8 +220,10 @@ export class TerminalView {
     this.inner.style.height = (lines.length * LINE_H) + 'px';
     if (this.follow && (lines.length !== this.wasCount || this.body.scrollTop + this.body.clientHeight < this.body.scrollHeight - 4)) this.toBottom();
     this.wasCount = lines.length;
-    const first = Math.max(0, Math.floor(this.body.scrollTop / LINE_H) - OVERSCAN);
-    const last = Math.min(lines.length - 1, Math.ceil((this.body.scrollTop + this.body.clientHeight) / LINE_H) + OVERSCAN);
+    // A shorter list (a filter) has not moved the scroll position yet: read it as the new list's end.
+    const top = Math.min(this.body.scrollTop, Math.max(0, lines.length * LINE_H - this.body.clientHeight));
+    const first = Math.max(0, Math.floor(top / LINE_H) - OVERSCAN);
+    const last = Math.min(lines.length - 1, Math.ceil((top + this.body.clientHeight) / LINE_H) + OVERSCAN);
     const keep = new Set();
     // Exactly one real line takes Tab: the focused or selected one when drawn, else the newest drawn line.
     const real = (i) => i >= first && i <= last && lines[i] && !lines[i].note && !isThin(lines[i]);

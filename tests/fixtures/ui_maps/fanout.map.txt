@@ -34,55 +34,55 @@ agent adversary role=adversary name='Adversary' short='Adversary' lane=0 state=d
   18 00:50 L4 sub:bf4a90b9 exec    exec    ok K    Run python3 -m unittest <command> [3 of 3 pass|ok]
   19 00:58 L4 sub:bf4a90b9 send    send    ok      Send to the coder: collapse_spaces passes 3 of 3 tests, tabs and newlines included. <template:subagent-send+message>
   20 00:59 L3 sub:4a702b0f write   write   ok      Write textutil/title_case.py <template:write>
-  21 01:00 L1 coder        recv    recv    ok K    Get the result from Subagent 3 <template:subagent-receive>
+  21 01:00 L1 coder        recv    recv    ok K    Result from Subagent 3 <template:subagent-receive>
   22 01:03 L1 coder        spawn   spawn   ok K    Spawn 1 subagent <template:spawn>
   23 01:03 L4 sub:05e9d0d0 spawned spawned ok K    Subagent 6 starts · Implement truncate_words(text, n): n words, then an ellipsis. <template:subagent-start>
   24 01:07 L2 sub:c2d356e5 exec    exec    ok K    Run python3 -m unittest <command> [5 of 5 pass|ok]
   25 01:08 L4 sub:05e9d0d0 read    read    ok      Read tests/test_truncate_words.py <template:read-command>
   26 01:14 L5 sub:777dc419 write   write   ok      Write textutil/wrap_lines.py <template:write>
   27 01:18 L2 sub:c2d356e5 send    send    ok      Send to the coder: slugify passes 5 of 5 tests; accents fold to ASCII and punctuation never doubles a dash. <template:subagent-send+message>
-  28 01:20 L1 coder        recv    recv    ok K    Get the result from Subagent 1 <template:subagent-receive>
+  28 01:20 L1 coder        recv    recv    ok K    Result from Subagent 1 <template:subagent-receive>
   29 01:23 L1 coder        spawn   spawn   ok K    Spawn 1 subagent <template:spawn>
   30 01:23 L2 sub:b4c777ea spawned spawned ok K    Subagent 7 starts · Implement escape_html(text, quote=True): escape &, <, >, quotes. <template:subagent-start>
   31 01:24 L6 sub:7a47cbc3 exec    exec    ok K    Run python3 -m unittest <command> [4 of 4 pass|ok]
   32 01:28 L2 sub:b4c777ea read    read    ok      Read tests/test_escape_html.py <template:read-command>
   33 01:32 L6 sub:7a47cbc3 send    send    ok      Send to the coder: strip_accents passes 4 of 4 tests: NFKD first, then every combining mark goes. <template:subagent-send+message>
-  34 01:34 L1 coder        recv    recv    ok K    Get the result from Subagent 5 <template:subagent-receive>
+  34 01:34 L1 coder        recv    recv    ok K    Result from Subagent 5 <template:subagent-receive>
   35 01:35 L4 sub:05e9d0d0 write   write   ok      Write textutil/truncate_words.py <template:write>
   36 01:37 L1 coder        spawn   spawn   ok K    Spawn 1 subagent <template:spawn>
   37 01:37 L6 sub:0591bd2b spawned spawned ok K    Subagent 8 starts · Implement snake_case(name): turn CamelCase into snake_case. <template:subagent-start>
   38 01:38 L3 sub:4a702b0f exec    exec    ok K    Run python3 -m unittest <command> [4 of 4 pass|ok]
   39 01:42 L6 sub:0591bd2b read    read    ok      Read tests/test_snake_case.py <template:read-command>
   40 01:49 L3 sub:4a702b0f send    send    ok      Send to the coder: title_case passes 4 of 4 tests; small words stay lowercase except at the start. <template:subagent-send+message>
-  41 01:51 L1 coder        recv    recv    ok K    Get the result from Subagent 2 <template:subagent-receive>
+  41 01:51 L1 coder        recv    recv    ok K    Result from Subagent 2 <template:subagent-receive>
   42 01:53 L5 sub:777dc419 exec    exec    ok K    Run python3 -m unittest <command> [5 of 5 pass|ok]
   43 01:54 L1 coder        spawn   spawn   ok K    Spawn 1 subagent <template:spawn>
   44 01:54 L3 sub:d8cba534 spawned spawned ok K    Subagent 9 starts · Implement count_words(text): words separated by whitespace. <template:subagent-start>
   45 01:59 L3 sub:d8cba534 read    read    ok      Read tests/test_count_words.py <template:read-command>
   46 02:02 L2 sub:b4c777ea write   write   ok      Write textutil/escape_html.py <template:write>
   47 02:04 L5 sub:777dc419 send    send    ok      Send to the coder: wrap_lines passes 5 of 5 tests; a word longer than the width gets a line of its own. <template:subagent-send+message>
-  48 02:06 L1 coder        recv    recv    ok K    Get the result from Subagent 4 <template:subagent-receive>
+  48 02:06 L1 coder        recv    recv    ok K    Result from Subagent 4 <template:subagent-receive>
   49 02:08 L4 sub:05e9d0d0 exec    exec    ok K    Run python3 -m unittest <command> [4 of 4 pass|ok]
   50 02:09 L1 coder        spawn   spawn   ok K    Spawn 1 subagent <template:spawn>
   51 02:09 L5 sub:2f3ebd8d spawned spawned ok K    Subagent 10 starts · Implement center_pad(text, width, fill): center within width. <template:subagent-start>
   52 02:11 L6 sub:0591bd2b write   write   ok      Write textutil/snake_case.py <template:write>
   53 02:14 L5 sub:2f3ebd8d read    read    ok      Read tests/test_center_pad.py <template:read-command>
   54 02:19 L4 sub:05e9d0d0 send    send    ok      Send to the coder: truncate_words passes 4 of 4 tests; text that already fits gets no ellipsis. <template:subagent-send+message>
-  55 02:21 L1 coder        recv    recv    ok K    Get the result from Subagent 6 <template:subagent-receive>
+  55 02:21 L1 coder        recv    recv    ok K    Result from Subagent 6 <template:subagent-receive>
   56 02:26 L3 sub:d8cba534 write   write   ok      Write textutil/count_words.py <template:write>
   57 02:32 L6 sub:0591bd2b exec    exec    ok K    Run python3 -m unittest <command> [4 of 4 pass|ok]
   58 02:34 L5 sub:2f3ebd8d write   write   ok      Write textutil/center_pad.py <template:write>
   59 02:40 L2 sub:b4c777ea exec    exec    ok K    Run python3 -m unittest <command> [6 of 6 pass|ok]
   60 02:43 L6 sub:0591bd2b send    send    ok      Send to the coder: snake_case passes 4 of 4 tests, including runs of capitals such as HTTPServer. <template:subagent-send+message>
-  61 02:45 L1 coder        recv    recv    ok K    Get the result from Subagent 8 <template:subagent-receive>
+  61 02:45 L1 coder        recv    recv    ok K    Result from Subagent 8 <template:subagent-receive>
   62 02:50 L5 sub:2f3ebd8d exec    exec    ok K    Run python3 -m unittest <command> [2 of 2 pass|ok]
   63 02:58 L3 sub:d8cba534 exec    exec    ok K    Run python3 -m unittest <command> [3 of 3 pass|ok]
   64 03:01 L2 sub:b4c777ea send    send    ok      Send to the coder: escape_html is done: 6 of 6 tests pass and no other module changed. <template:subagent-send+message>
-  65 03:03 L1 coder        recv    recv    ok K    Get the result from Subagent 7 <template:subagent-receive>
+  65 03:03 L1 coder        recv    recv    ok K    Result from Subagent 7 <template:subagent-receive>
   66 03:07 L5 sub:2f3ebd8d send    send    ok      Send to the coder: center_pad passes 2 of 2 tests; when the padding is odd the extra fill goes right. <template:subagent-send+message>
-  67 03:09 L1 coder        recv    recv    ok K    Get the result from Subagent 10 <template:subagent-receive>
+  67 03:09 L1 coder        recv    recv    ok K    Result from Subagent 10 <template:subagent-receive>
   68 03:16 L3 sub:d8cba534 send    send    ok      Send to the coder: count_words passes 3 of 3 tests; empty and blank strings count as 0. <template:subagent-send+message>
-  69 03:18 L1 coder        recv    recv    ok K    Get the result from Subagent 9 <template:subagent-receive>
+  69 03:18 L1 coder        recv    recv    ok K    Result from Subagent 9 <template:subagent-receive>
   70 03:24 L1 coder        exec    exec    ok K    Run python3 -m unittest <command> [40 of 40 pass|ok]
   71 03:34 L1 coder        ready   ready   ok KW   Declare ready <template:ready>
   72 ---- ph: Completion review

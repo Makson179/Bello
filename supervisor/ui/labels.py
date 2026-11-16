@@ -559,7 +559,7 @@ def send_result_title(parent_name: str = "the coder") -> Label:
 
 
 def receive_result_title(sub_name: str) -> Label:
-    return Label(f"Get the result from {sub_name}", "template:subagent-receive")
+    return Label(f"Result from {sub_name}", "template:subagent-receive")
 
 
 # Subagents are named by the order they started in: "Subagent 1", "Subagent 2", ...
