@@ -24,7 +24,7 @@ export function agentName(model, id) {
   if (id === 'task') return 'Task';
   if (id === 'bello' || id === 'system') return 'Bello';
   const agent = model.agents.get(id);
-  return agent ? agent.name : String(id || '');
+  return agent ? model.agentLabel(agent) : String(id || '');
 }
 
 export function agentTag(model, agentId) {
@@ -338,14 +338,15 @@ export class TreeView {
     let current = model.currentAgents(n.id).map((a) => a + ':' + (markers[a].waiting ? 1 : 0)).join(',');
     if (current && isStopped(model.run)) current += ':stopped';
     if (current && (n.a === 'bello' || model.run.ended)) current += ':' + (model.run.status || '') + (model.run.ended ? ':ended' : '');
-    return [n._v || 0, current, textX, item.h, model.timeMode, model.run.started || 0, isPausedReplay(model.run)].join('|');
+    return [n._v || 0, current, textX, item.h, model.timeMode, model.run.started || 0, isPausedReplay(model.run), model.title(n)].join('|');
   }
 
   renderHeads(view) {
     const model = this.model;
     const groups = laneGroups(model);
     const subsShown = model.show.subagents && view.maxLane >= 2;
-    const key = [view.maxLane, model.watchShown(), subsShown, model.compact, groups.watch.length, groups.coder.length, groups.subagents.length].join('|');
+    const key = [view.maxLane, model.watchShown(), subsShown, model.compact, groups.watch.length, groups.coder.length, groups.subagents.length,
+      groups.subagents.length === 1 ? model.agentLabel(groups.subagents[0]) : ''].join('|');
     if (this.headsKey === key) return;
     this.headsKey = key;
     this.heads.replaceChildren();
@@ -365,7 +366,7 @@ export class TreeView {
     head('coder', 'CODER', model.laneX(1), groups.coder.length > 1 ? 'The coder and the revision coder. Open a card' : 'The coder. Open its card');
     if (subsShown && groups.subagents.length) {
       head('subagents', groups.subagents.length === 1 ? 'SUBAGENT' : 'SUBAGENTS', model.laneX(2) - 8,
-        groups.subagents.length === 1 ? 'Subagent 1. Open its card' : groups.subagents.length + ' subagents, one lane each while they work. Open a card', 'left');
+        groups.subagents.length === 1 ? model.agentLabel(groups.subagents[0]) + '. Open its card' : groups.subagents.length + ' subagents, one lane each while they work. Open a card', 'left');
     }
   }
 
@@ -390,11 +391,11 @@ export class TreeView {
     const time = timeText(model, n.t0);
     if (n.h === 'div') {
       const div = el('button', { type: 'button', class: 'divider btRow' + (this.selected === n.id ? ' selected' : ''), 'data-id': n.id,
-        'aria-pressed': this.selected === n.id ? 'true' : 'false', 'aria-label': n.t + (time ? ', ' + time : '') });
+        'aria-pressed': this.selected === n.id ? 'true' : 'false', 'aria-label': model.title(n) + (time ? ', ' + time : '') });
       div.style.height = h + 'px';
       div.style.paddingLeft = Math.max(12, textX - 25) + 'px';
       div.append(el('span', { class: 'rowIcon', style: { color: '#FFD08A' } }, icon(n.i || 'restart')),
-        el('span', { class: 'rowTitle', text: n.t }), el('span', { class: 'rowClock', text: time }));
+        el('span', { class: 'rowTitle', text: model.title(n) }), el('span', { class: 'rowClock', text: time }));
       div.addEventListener('click', () => this.handlers.onSelect(n.id));
       return div;
     }
@@ -411,9 +412,10 @@ export class TreeView {
     // The fade-in plays once on the row it was built on; its end needs no rebuild (that could eat a click).
     if (model.isFresh(n.id)) classes.push('fresh');
     const who = agentName(model, n.a);
+    const shown = model.title(n);
     const row = el('button', {
       type: 'button', class: classes.join(' '), 'aria-pressed': selected ? 'true' : 'false', 'data-id': n.id,
-      'aria-label': n.t + (n.sub ? ' (' + n.sub + ')' : '') + ', ' + who + (time ? ', ' + time : ''),
+      'aria-label': shown + (n.sub ? ' (' + n.sub + ')' : '') + ', ' + who + (time ? ', ' + time : ''),
     });
     row.style.height = h + 'px';
     row.addEventListener('click', () => this.handlers.onSelect(n.id));
@@ -444,7 +446,8 @@ export class TreeView {
     const muted = n.muted || model.agentRole(n.a) === 'triage';
     const iconColor = muted ? '#8C95A2' : (n.ic ? (PILL[n.ic] || color) : color);
     text.appendChild(el('span', { class: 'rowIcon', style: { color: iconColor } }, icon(n.i || n.k)));
-    const title = el('span', { class: 'rowTitle', text: n.t });
+    // A described key step shows the describer's title; the panel keeps Bello's within reach.
+    const title = el('span', { class: 'rowTitle', text: shown });
     title.style.color = muted ? '#A9B1BC' : (running ? '#F2F4F7' : (n.pr ? '#A9B1BC' : '#C9CED6'));
     title.style.fontWeight = running ? '500' : '400';
     text.appendChild(title);

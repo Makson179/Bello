@@ -26,6 +26,7 @@ from supervisor.ui.engine import Engine
 from supervisor.ui.safe_files import RunFiles
 from supervisor.ui.server import MapServer
 from supervisor.ui.sources import ReplayReader
+from tests.support import narration as NS
 from tests.support.activity_story import write_run
 from tests.support.browser import Browser, BrowserUnavailable, find_browser
 from tests.support.scripted_runs import write
@@ -241,7 +242,8 @@ def test_settings_change_what_the_map_shows_and_persist_in_this_browser(browser:
         page.wait_for("document.getElementById('mapScreen').hidden && !document.getElementById('settingsScreen').hidden"
                       " && document.getElementById('railSettings').getAttribute('aria-current') === 'page'", message="the Settings screen")
         names = page.eval("[...document.querySelectorAll('#settingsScreen .setName')].map((e) => e.textContent)")
-        assert names == ["Supervision steps on the map", "Subagents on the map", "Triage steps on the map", "Terminal", "Row density", "Time"]
+        assert names == ["Model descriptions", "Supervision steps on the map", "Subagents on the map", "Triage steps on the map",
+                         "Terminal", "Row density", "Time"]
         assert all(page.eval("[...document.querySelectorAll('#settingsScreen .setHint')].map((e) => e.textContent.length > 20)"))
         note = page.eval("document.querySelector('#settingsScreen .setNote').textContent")
         port = page.eval("location.port")
@@ -264,7 +266,8 @@ def test_settings_change_what_the_map_shows_and_persist_in_this_browser(browser:
         page.wait_for(f"!{MAP_ROLES}.includes('subagent') && {MAP_ROLES}.includes('triage')"
                       " && document.querySelector('#treeInner .row').getBoundingClientRect().height === 36", message="the settings kept")
         stored = json.loads(page.eval("localStorage.getItem('bello.runMap.settings.v1')"))
-        assert stored == {"supervision": True, "subagents": False, "triage": True, "terminal": True, "density": "comfortable", "time": "clock"}
+        assert stored == {"supervision": True, "subagents": False, "triage": True, "terminal": True, "narration": True,
+                          "density": "comfortable", "time": "clock"}
 
         # Supervision off hides the watch lane, triage with it; the terminal can be hidden.
         page.click("#railSettings")
@@ -276,13 +279,14 @@ def test_settings_change_what_the_map_shows_and_persist_in_this_browser(browser:
                       " && document.getElementById('term').hidden", message="no watch lane and no terminal")
         page.wait_for("!document.querySelector(\"#laneHeads .laneHead[data-group='watch']\")", message="no watch lane head")
         # Bad stored values fall back to the defaults.
-        page.eval("localStorage.setItem('bello.runMap.settings.v1', JSON.stringify({supervision: 'yes', density: 'huge', terminal: false})); 0")
+        page.eval("localStorage.setItem('bello.runMap.settings.v1', JSON.stringify({supervision: 'yes', density: 'huge', terminal: false,"
+                  " narration: 'off'})); 0")
         page.eval("window.__belloStale = true; location.reload(); 0")
         page.wait_for("!window.__belloStale && window.__belloMap && document.querySelectorAll('#treeInner .row').length > 0",
                       timeout=15, message="the reloaded page")
         page.wait_equal("JSON.stringify(window.__belloMap.settings.values)",
                         json.dumps({"supervision": True, "subagents": True, "triage": False, "terminal": False,
-                                    "density": "compact", "time": "elapsed"}, separators=(",", ":")),
+                                    "narration": True, "density": "compact", "time": "elapsed"}, separators=(",", ":")),
                         message="known values kept, unknown ones back to the default")
 
 
@@ -737,3 +741,119 @@ def test_the_panel_takes_the_focus_on_a_phone_and_leaves_the_terminal_free_on_a_
             const s = document.getElementById('termSearch').getBoundingClientRect(); return {panelBottom: p.bottom, termTop: t.top, searchLeft: s.left, panelLeft: p.left}; })()""")
         assert abs(boxes["panelBottom"] - boxes["termTop"]) <= 1, boxes
         assert page.eval("document.elementFromPoint(...(() => { const r = document.getElementById('termSearch').getBoundingClientRect(); return [r.left + 10, r.top + r.height / 2]; })()) === document.getElementById('termSearch')")
+
+
+# --------------------------------------------------------------------------------------------- the describer's texts
+
+def _run_id(project: Path) -> str:
+    first = (project / ".supervisor" / "activity.jsonl").read_text().splitlines()[0]
+    return json.loads(first)["run_id"]
+
+
+def _describe_story(project: Path, *, sample: bool = False) -> dict[str, dict]:
+    keys = NS.keys(project, sample=sample)
+    subs = NS.agents(project, sample=sample)
+    NS.write(project, NS.record(
+        run=_run_id(project), task="Markdown table formatter",
+        agents=[{"key": subs["Subagent 1"], "name": "Renderer survey"}, {"key": subs["Subagent 2"], "name": "Width rules"}],
+        steps=[{"key": keys["Run npm test"]["key"], "title": "First test run fails two checks",
+                "summary": "The coder ran npm test. Two of eight checks failed. "
+                           "<img src=x onerror=\"window.__narrXss = 1\"> was printed in the output."},
+               {"key": keys["Result from Subagent 1"]["key"], "title": "Renderer survey comes back",
+                "summary": "The survey of five renderers arrived. They agree on escaped pipes."},
+               # Markup in a title means the model echoed markup: the step is dropped and keeps Bello's title.
+               {"key": keys["Spawn 2 subagents"]["key"], "title": "<b>Two</b> helpers", "summary": ""},
+               # A small action never shows a model title, even when one was written for it.
+               {"key": keys["Fetch spec.example.org"]["key"], "title": "Spec page fetched", "summary": "A page was fetched."}]))
+    return keys
+
+
+def test_descriptions_name_the_steps_the_subagents_and_the_task_and_a_setting_hides_them(browser: Browser, tmp_path: Path) -> None:
+    project, sample = _project("activity-story", tmp_path)
+    keys = _describe_story(project, sample=sample)
+    with serving(project, sample=sample) as url, opened(browser, url) as page:
+        page.eval("window.__narrXss = undefined; 0")
+        page.wait_equal("document.getElementById('taskTitle').textContent", "Markdown table formatter", message="the short task title")
+        assert page.eval("document.getElementById('taskTitle').title") == (
+            "The task and this run's settings: Build a Markdown table formatter")
+        assert page.eval("document.title") == "Markdown table formatter · Bello run map"
+        # Map rows: the described key step, a title that names a subagent, and a dropped description.
+        page.wait_for(f"!!document.querySelector({_js(_row('First test run fails two checks'))})", message="the described row")
+        for title in ("Width rules starts", "Renderer survey starts", "Result from Width rules", "Renderer survey comes back",
+                      "Spawn 2 subagents"):
+            page.eval(f"window.__belloMap.tree.scrollToNode(window.__belloMap.findNode({_js(title)})); 0")
+            page.wait_for(f"!!document.querySelector({_js(_row(title))})", message=f"the row {title!r}")
+        assert page.eval("[...document.querySelectorAll('#treeInner .rowTitle')].every((e) => !/Subagent \\d/.test(e.textContent))")
+        # The terminal: the key step's line shows the description's title, a small action keeps Bello's.
+        line = _line_for(page, "First test run fails two checks")
+        assert "First test run fails two checks" in page.eval(f"document.querySelector({_js(line)}).textContent")
+        fetch = _line_for(page, "Fetch spec.example.org")
+        text = page.eval(f"document.querySelector({_js(fetch)}).textContent")
+        assert "Fetch spec.example.org" in text and "Spec page fetched" not in text and "Sub 1" in text, text
+        assert page.eval(f"document.querySelector({_js(fetch)}).title").startswith("Renderer survey (Sub 1) (Survey how common")
+        # The panel: the summary first, who wrote it and Bello's title; HTML in it is text.
+        page.eval(MARK_PANEL)
+        page.click(_row("First test run fails two checks"))
+        page.wait_for(f"{PANEL_OPEN} && {PANEL_REDRAWN} && {PANEL_TITLE} === 'First test run fails two checks'", message="the panel")
+        facts = page.eval("""(() => ({summary: document.querySelector('#panel .nsum').textContent,
+            note: document.querySelector('#panel .nnote').textContent,
+            order: [...document.querySelector('#panel .stack').children].map((e) => e.className).slice(0, 4),
+            bad: document.querySelectorAll('#panel img, #panel script, #panel [onerror]').length,
+            command: !!document.querySelector('#panel .jobCmd')}))()""")
+        assert facts["summary"].startswith("The coder ran npm test.") and '<img src=x onerror="window.__narrXss = 1">' in facts["summary"]
+        assert facts["note"] == "Described by claude-haiku-5-5 · Bello's title: Run npm test"
+        assert facts["order"][:3] == ["panelHead", "ptitle", "narr"], facts["order"]
+        assert facts["bad"] == 0 and facts["command"] and page.eval("window.__narrXss === undefined")
+        # The agent card: the new name with Bello's short tag beside it.
+        page.eval(f"window.__belloMap.select('agent', {_js(NS.agents(project, sample=sample)['Subagent 1'])}, {{from: 'panel'}}); 0")
+        page.wait_for(f"{PANEL_TITLE} === 'Renderer surveySub 1'", message="the agent card")
+        assert page.eval("document.querySelector('#panel .nnote').textContent") == "Named by claude-haiku-5-5 · Bello calls it Subagent 1"
+        page.eval("window.__belloMap.closePanel(); 0")
+        # Settings: the line about this run's descriptions, then the setting turns them off everywhere.
+        page.click("#railSettings")
+        page.wait_equal("document.getElementById('setNarr').textContent",
+                        "This run has descriptions from claude-haiku-5-5 (2 steps and 2 subagent names).",
+                        message="the descriptions line")
+        page.click("#settingsScreen [data-key='narration'] input")
+        page.click("#railMap")
+        page.wait_equal("document.getElementById('taskTitle').textContent", "Build a Markdown table formatter", message="Bello's task title")
+        page.eval(f"window.__belloMap.tree.scrollToNode(window.__belloMap.findNode('Run npm test')); 0")
+        page.wait_for(f"!!document.querySelector({_js(_row('Run npm test'))})", message="Bello's own title again")
+        page.eval(f"window.__belloMap.tree.scrollToNode(window.__belloMap.findNode('Subagent 2 starts')); 0")
+        page.wait_for(f"!!document.querySelector({_js(_row('Subagent 2 starts'))})", message="Bello's subagent names again")
+        page.eval(MARK_PANEL)
+        page.click(_row("Run npm test"))
+        page.wait_for(f"{PANEL_OPEN} && {PANEL_REDRAWN} && {PANEL_TITLE} === 'Run npm test'", message="the panel without a description")
+        assert page.eval("document.querySelector('#panel .nsum') === null && document.querySelector('#panel .nnote') === null")
+
+
+def test_a_description_that_arrives_live_changes_only_the_title_text(browser: Browser, tmp_path: Path) -> None:
+    project = tmp_path / "live"
+    write_run(project)
+    keys = NS.keys(project)
+    with serving(project, live=True) as url, opened(browser, url) as page:
+        page.click("#railSettings")
+        page.wait_equal("document.getElementById('setNarr').textContent",
+                        "This run has no descriptions. To add them to a finished run: bello describe <project folder>. "
+                        "A run started with --ui describes itself as it goes.", message="no descriptions yet")
+        page.click("#railMap")
+        page.eval(f"window.__belloMap.tree.scrollToNode(window.__belloMap.findNode('Run npm test')); 0")
+        page.wait_for(f"!!document.querySelector({_js(_row('Run npm test'))})", message="the row")
+        page.eval(MARK_PANEL)
+        page.click(_row("Run npm test"))
+        page.wait_for(f"{PANEL_OPEN} && {PANEL_REDRAWN} && {PANEL_TITLE} === 'Run npm test'", message="the panel")
+        page.eval("document.querySelector('#panel .jobCmd').dataset.kept = '1'; 0")
+        geometry = """(() => [...document.querySelectorAll('#treeInner .row, #termInner .tl')].map((e) => {
+            const r = e.getBoundingClientRect(); return [e.dataset.id, Math.round(r.top), Math.round(r.height), Math.round(r.width)]; })
+            .sort((a, b) => (a[0] < b[0] ? -1 : 1)))()"""
+        before = page.eval(geometry)
+        NS.write(project, NS.record(steps=[{"key": keys["Run npm test"]["key"], "title": "First test run fails two checks",
+                                            "summary": "The coder ran npm test. Two of eight checks failed."}],
+                                    task="Markdown table formatter"))
+        page.wait_for(f"!!document.querySelector({_js(_row('First test run fails two checks'))})", timeout=10, message="the new title")
+        page.wait_for(f"{PANEL_TITLE} === 'First test run fails two checks' && !!document.querySelector('#panel .nsum')",
+                      message="the open panel's title and summary")
+        page.wait_for(NEXT_FRAMES)
+        assert page.eval(geometry) == before, "rows and lines keep their place and size"
+        assert page.eval("document.querySelector('#panel .jobCmd').dataset.kept === '1'"), "the panel was patched, not redrawn"
+        assert page.eval("document.getElementById('taskTitle').textContent") == "Markdown table formatter"

@@ -2,6 +2,10 @@
 // operations and derives what the page shows: the map rows (key steps that the
 // settings let through, plus phase headers, time gaps and restart dividers),
 // their positions and lane segments, and the terminal lines (every row).
+//
+// The describer's texts (``narr`` operations: plain titles and summaries for key steps,
+// names for subagents, a short task title) are kept apart from the rows. They are shown
+// only while the "Model descriptions" setting is on; small actions keep Bello's titles.
 
 import { isStopped } from './fmt.js';
 
@@ -13,6 +17,21 @@ const DENSITY = {
 export const MAX_VISIBLE_LANES = 8;
 
 const isThin = (node) => node.h === 'ph' || node.h === 'gap';
+const SUBAGENT_NAME = /\bSubagent \d+\b/g;
+const HAS_SUBAGENT_NAME = /\bSubagent \d+\b/;
+
+function emptyNarr() { return { rows: new Map(), agents: new Map(), task: null, by: [], info: {}, v: 0 }; }
+
+function narrFrom(snapshot) {
+  const narr = emptyNarr();
+  if (!snapshot) return narr;
+  for (const [id, entry] of Object.entries(snapshot.rows || {})) narr.rows.set(id, entry);
+  for (const [id, entry] of Object.entries(snapshot.agents || {})) narr.agents.set(id, entry);
+  narr.task = snapshot.task || null;
+  narr.by = (snapshot.by || []).slice();
+  narr.info = snapshot.info || {};
+  return narr;
+}
 
 export class MapModel {
   constructor() {
@@ -20,6 +39,7 @@ export class MapModel {
     this.show = { supervision: true, subagents: true, triage: false };
     this.density = 'compact';
     this.timeMode = 'elapsed';
+    this.showNarr = true;
     this.reset({ epoch: '', cursor: -1, run: {}, agents: [], rows: [], edges: [], now: {}, savings: {} });
   }
 
@@ -39,6 +59,7 @@ export class MapModel {
     this.edges = (snapshot.edges || []).slice();
     this.now = snapshot.now || {};
     this.savings = snapshot.savings || {};
+    this.narr = narrFrom(snapshot.narr);
     this.freshUntil = new Map();
     this._dirtyView = true;
     this.version = (this.version || 0) + 1;
@@ -56,6 +77,7 @@ export class MapModel {
   apply(ops) {
     let structural = false;
     let reset = false;
+    let narr = false;
     for (const op of ops) {
       const kind = op[0];
       if (kind === 'reset') { this.reset(op[1]); structural = true; reset = true; continue; }
@@ -90,11 +112,87 @@ export class MapModel {
       if (kind === 'edge') { this.edges.push(op[1]); structural = true; continue; }
       if (kind === 'now') { this.now = op[1]; continue; }
       if (kind === 'savings') { this.savings = op[1]; continue; }
+      if (kind === 'narr') { this._applyNarr(op[1] || {}); narr = true; continue; }
     }
     if (structural) this._dirtyView = true;
     this.version += 1;
-    this.emit({ structural, reset });
+    this.emit({ structural, reset, narr });
   }
+
+  _applyNarr(update) {
+    const narr = this.narr;
+    if (update.by) narr.by = update.by.slice();
+    for (const [id, entry] of Object.entries(update.rows || {})) narr.rows.set(id, entry);
+    for (const [id, entry] of Object.entries(update.agents || {})) narr.agents.set(id, entry);
+    if (update.task) narr.task = update.task;
+    if (update.info) narr.info = update.info;
+    narr.v += 1;
+  }
+
+  // ---- the describer's texts -----------------------------------------------------------------
+  setShowNarr(on) {
+    const value = !!on;
+    if (value === this.showNarr) return false;
+    this.showNarr = value;
+    this.narr.v += 1;
+    this.version += 1;
+    return true;
+  }
+
+  // The description of a key step, when there is one and the setting shows it.
+  narrOf(node) {
+    if (!this.showNarr || !node || !node.key) return null;
+    return this.narr.rows.get(node.id) || null;
+  }
+
+  // The title a row shows: the describer's for a described key step, else Bello's, with
+  // the subagents' new names where Bello's title names one ("Result from Subagent 2").
+  title(node) {
+    if (!node) return '';
+    const narr = this.narrOf(node);
+    if (narr && narr.t) return narr.t;
+    return node.ra || HAS_SUBAGENT_NAME.test(node.t || '') ? this.named(node.t || '') : (node.t || '');
+  }
+
+  // Bello's start-order names ("Subagent 2") replaced by the describer's names, in Bello's own texts.
+  named(text) {
+    if (!text || !this.showNarr || !this.narr.agents.size) return text || '';
+    if (this._namesV !== this.narr.v) {
+      this._names = new Map();
+      for (const [id, entry] of this.narr.agents) {
+        const agent = this.agents.get(id);
+        if (agent && entry && entry.n) this._names.set(agent.name, entry.n);
+      }
+      this._namesV = this.narr.v;
+    }
+    return String(text).replace(SUBAGENT_NAME, (name) => this._names.get(name) || name);
+  }
+
+  // An agent's name as the page shows it: the describer's name for a subagent, else Bello's.
+  agentLabel(agent) {
+    if (!agent) return '';
+    if (this.showNarr) {
+      const entry = this.narr.agents.get(agent.id);
+      if (entry && entry.n) return entry.n;
+    }
+    return agent.name || '';
+  }
+
+  agentNamed(agent) { return !!(agent && this.showNarr && this.narr.agents.get(agent.id)); }
+
+  // The task as the header shows it: the describer's short title, else the task's first line.
+  taskTitle() {
+    const task = this.showNarr && this.narr.task;
+    return (task && task.t) || this.run.task || '';
+  }
+
+  // Who wrote a description: the model, without its engine prefix ("claude-haiku-5-5").
+  describedBy(entry) {
+    const by = entry && entry.b != null ? this.narr.by[entry.b] : null;
+    const model = by && by.model ? String(by.model) : '';
+    return model.includes('/') ? model.slice(model.lastIndexOf('/') + 1) : model;
+  }
+
 
   // ---- settings ---------------------------------------------------------------------------
   setShow(show) {
@@ -376,13 +474,15 @@ export class MapModel {
     return null;
   }
 
-  // Text a search looks at: title, subtitle, pills and the agent's short name.
+  // Text a search looks at: both titles, the description, subtitle, pills and the agent's names.
   searchText(node) {
-    if (node._q && node._qv === node._v) return node._q;
+    const stamp = node._v + ':' + this.narr.v;
+    if (node._q && node._qv === stamp) return node._q;
     const agent = this.agents.get(node.a);
-    node._q = [node.t || '', node.sub || '', ...(node.p || []).map((p) => p[0]), agent ? agent.short || '' : '', agent ? agent.name : '']
-      .join(' ').toLowerCase();
-    node._qv = node._v;
+    const narr = this.narrOf(node);
+    node._q = [node.t || '', narr ? narr.t || '' : '', narr ? narr.s || '' : '', node.sub || '', ...(node.p || []).map((p) => p[0]),
+      agent ? agent.short || '' : '', agent ? agent.name : '', agent ? this.agentLabel(agent) : ''].join(' ').toLowerCase();
+    node._qv = stamp;
     return node._q;
   }
 }

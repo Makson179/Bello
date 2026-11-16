@@ -11,6 +11,7 @@ export const DEFAULTS = Object.freeze({
   subagents: true,
   triage: false,
   terminal: true,
+  narration: true,
   density: 'compact',
   time: 'elapsed',
 });
@@ -21,7 +22,7 @@ const CHOICES = { density: ['compact', 'comfortable'], time: ['elapsed', 'clock'
 export function clean(raw) {
   const out = Object.assign({}, DEFAULTS);
   if (!raw || typeof raw !== 'object') return out;
-  for (const key of ['supervision', 'subagents', 'triage', 'terminal']) if (typeof raw[key] === 'boolean') out[key] = raw[key];
+  for (const key of ['supervision', 'subagents', 'triage', 'terminal', 'narration']) if (typeof raw[key] === 'boolean') out[key] = raw[key];
   for (const key of Object.keys(CHOICES)) if (CHOICES[key].includes(raw[key])) out[key] = raw[key];
   return out;
 }
@@ -61,6 +62,8 @@ export class Settings {
 }
 
 const OPTIONS = [
+  { key: 'narration', name: 'Model descriptions',
+    hint: 'Short plain titles and summaries for the key steps, names for the subagents and a short task title, written by a cheap model beside the run. Off: Bello\'s own titles everywhere.' },
   { key: 'supervision', name: 'Supervision steps on the map',
     hint: 'Runtime, completion review and adversary checks, in the left lane.' },
   { key: 'subagents', name: 'Subagents on the map',
@@ -76,7 +79,8 @@ const OPTIONS = [
 ];
 
 // The Settings screen. It replaces the map; the map icon brings the map back.
-export function renderSettings(root, settings, { onBack }) {
+// ``describer`` gives the line about this run's descriptions.
+export function renderSettings(root, settings, { onBack, describer }) {
   const list = el('div', { class: 'setList' });
   const sync = () => {
     for (const option of OPTIONS) {
@@ -110,10 +114,11 @@ export function renderSettings(root, settings, { onBack }) {
     } else {
       const input = el('input', { type: 'checkbox', class: 'switch', role: 'switch', 'aria-describedby': hintId });
       input.addEventListener('change', () => settings.set(option.key, input.checked));
-      list.appendChild(el('label', { class: 'setRow', 'data-key': option.key },
-        el('span', { class: 'setText' }, el('span', { class: 'setName', text: option.name }),
-          el('span', { class: 'setHint', id: hintId, text: option.hint })),
-        input));
+      const text = el('span', { class: 'setText' }, el('span', { class: 'setName', text: option.name }),
+        el('span', { class: 'setHint', id: hintId, text: option.hint }));
+      // The descriptions' row also says whether this run has any, from which model.
+      if (option.key === 'narration') text.appendChild(el('span', { class: 'setHint setNarr', id: 'setNarr' }));
+      list.appendChild(el('label', { class: 'setRow', 'data-key': option.key }, text, input));
     }
   }
   const note = el('p', { class: 'setNote' });
@@ -122,6 +127,9 @@ export function renderSettings(root, settings, { onBack }) {
     el('h1', { class: 'setTitle', text: 'Settings' }), list, note, back));
   const refresh = () => {
     sync();
+    const line = list.querySelector('#setNarr');
+    const text = describer ? describer() : '';
+    if (line && line.textContent !== text) line.textContent = text;
     // The browser keeps them per address, and `bello ui` picks a new port on each start.
     const port = location.port;
     note.textContent = settings.stored

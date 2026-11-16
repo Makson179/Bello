@@ -148,10 +148,14 @@ function nowSummary() {
 // ---- header --------------------------------------------------------------------------------------
 function renderHeader() {
   const run = model.run;
-  const title = run.task || (run.started ? 'Task' : (state.connected ? 'Waiting for the run to start…' : $('taskTitle').textContent));
-  $('taskTitle').textContent = title;
+  // The describer's short task title when there is one; the task itself is one click away.
+  const short = model.taskTitle();
+  const title = short || (run.started ? 'Task' : (state.connected ? 'Waiting for the run to start…' : $('taskTitle').textContent));
+  if ($('taskTitle').textContent !== title) $('taskTitle').textContent = title;
   $('taskTitle').disabled = !model.rootId();
-  document.title = (run.task ? run.task + ' · ' : '') + 'Bello run map';
+  const tip = 'The task and this run\'s settings' + (run.task && short !== run.task ? ': ' + run.task : '');
+  if ($('taskTitle').title !== tip) $('taskTitle').title = tip;
+  document.title = (short ? short + ' · ' : '') + 'Bello run map';
   const view = statusView();
   $('statusText').textContent = view.text;
   $('statusClock').textContent = view.clock || '';
@@ -232,8 +236,10 @@ function agentList(agents, onPick) {
     const busy = isBusy(model.run, agent);
     const dot = el('span', { class: 'chipDot' });
     if (busy) dot.style.background = color; else dot.style.border = '1.5px solid ' + color;
+    // A named subagent keeps its start-order tag: "Slug function (Sub 1)".
+    const name = model.agentLabel(agent) + (model.agentNamed(agent) ? ' (' + (agent.short || agent.name) + ')' : '');
     list.appendChild(el('button', { type: 'button', class: 'popItem', 'data-agent': agent.id, onclick: () => onPick(agent) }, dot,
-      el('span', { class: 'popText' }, el('span', { class: 'popName', style: { color }, text: agent.name + (agent.subtitle ? ' · ' : '') },
+      el('span', { class: 'popText' }, el('span', { class: 'popName', style: { color }, text: name + (agent.subtitle ? ' · ' : '') },
         agent.subtitle ? el('span', { class: 'popSub', text: agent.subtitle }) : null),
         el('span', { class: 'popDoing', text: doingText(model.run, agent) }))));
   }
@@ -245,7 +251,7 @@ function agentList(agents, onPick) {
 function fillNowPop() {
   const busy = busyAgents();
   const pop = $('pop');
-  const key = busy.map((a) => a.id).join('|');
+  const key = busy.map((a) => a.id + ':' + model.agentLabel(a)).join('|');
   if (pop.dataset.key === key && pop.querySelector('.popList')) {
     pop.querySelectorAll('.popItem').forEach((item, i) => {
       const doing = item.querySelector('.popDoing');
@@ -452,7 +458,7 @@ function showScreen(name) {
   closePop(false);
   toggleLegend(false);
   if (name === 'settings') {
-    if (!refreshSettings) refreshSettings = renderSettings($('settingsScreen'), settings, { onBack: () => showScreen('map') });
+    if (!refreshSettings) refreshSettings = renderSettings($('settingsScreen'), settings, { onBack: () => showScreen('map'), describer: describerLine });
     else refreshSettings();
     const title = $('settingsScreen').querySelector('.setTitle');
     if (title) { title.tabIndex = -1; title.focus({ preventScroll: true }); }
@@ -467,11 +473,33 @@ function showScreen(name) {
   renderJump();
 }
 
+// The Settings screen's line about this run's descriptions.
+function describerLine() {
+  const narr = model.narr;
+  const info = narr.info || {};
+  const by = model.describedBy({ b: info.by != null && narr.by[info.by] ? info.by : narr.by.length - 1 });
+  // Only key steps show descriptions; count those.
+  const steps = [...narr.rows.keys()].filter((id) => (model.byId.get(id) || {}).key).length, names = narr.agents.size;
+  const counts = [steps ? steps + (steps === 1 ? ' step' : ' steps') : '', names ? names + (names === 1 ? ' subagent name' : ' subagent names') : '']
+    .filter(Boolean).join(' and ');
+  if (info.state === 'failed' && !steps) return 'The describer stopped without descriptions: ' + (info.reason || 'an error') + '. The map shows Bello\'s own titles.';
+  if (steps || names || narr.task) {
+    let text = 'This run has descriptions from ' + (by || 'a model') + (counts ? ' (' + counts + ')' : '') + '.';
+    if (info.state === 'on' && runCanMove()) text = 'The describer is writing descriptions with ' + (by || 'a model') + (counts ? ': ' + counts + ' so far' : '') + '.';
+    if (info.state === 'failed') text += ' It stopped early: ' + (info.reason || 'an error') + '.';
+    return text;
+  }
+  if (info.state === 'on') return 'The describer is on for this run (' + (by || 'a model') + '); its first descriptions come after the first key steps.';
+  return 'This run has no descriptions. To add them to a finished run: bello describe <project folder>. '
+    + 'A run started with --ui describes itself as it goes.';
+}
+
 function applySettings() {
   const s = settings.values;
   const shown = model.setShow({ supervision: s.supervision, subagents: s.subagents, triage: s.triage });
   const dense = model.setDensity(s.density);
   const timed = model.timeMode !== s.time;
+  const narrated = model.setShowNarr(s.narration);
   model.timeMode = s.time;
   if (!s.terminal && term.query) { $('termSearch').value = ''; term.setQuery(''); }
   $('term').hidden = !s.terminal;
@@ -483,7 +511,13 @@ function applySettings() {
     syncSelection();
     if (state.sel) panel.render(true);
     if (term.query) term.setQuery(term.query);
+  } else if (narrated) {
+    tree.schedule();
+    term.schedule();
+    if (state.sel) panel.render(state.sel.kind !== 'node');
+    if (term.query) term.setQuery(term.query);
   }
+  if (narrated) renderHeader();
   if (refreshSettings) refreshSettings();
 }
 
@@ -563,6 +597,7 @@ function onModel(change) {
   tree.schedule();
   term.schedule();
   panel.render(false);
+  if (change && change.narr && refreshSettings && state.screen === 'settings') refreshSettings();
   // The overlay panel (narrow screens) stops at the terminal, which keeps its controls.
   const height = $('term').hidden ? 0 : $('term').offsetHeight;
   if (state.termH !== height) { state.termH = height; $('work').style.setProperty('--term-h', height + 'px'); }
@@ -632,7 +667,7 @@ async function boot() {
   // Automation hook (screenshots, tests). Read-only access to the page state.
   window.__belloMap = {
     model, tree, term, panel, settings, select, closePanel, jumpTo, state,
-    findNode: (text) => (model.rows.find((n) => (n.t || '').includes(text)) || {}).id,
+    findNode: (text) => (model.rows.find((n) => (n.t || '').includes(text) || model.title(n).includes(text)) || {}).id,
   };
   onModel();
   tree.render();

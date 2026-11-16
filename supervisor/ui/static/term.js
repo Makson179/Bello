@@ -235,7 +235,7 @@ export class TerminalView {
       keep.add(node.id);
       let entry = this.lineEls.get(node.id);
       const owned = !!(this.owned && !node.note && !isThin(node) && model.view().owner.get(node.id) === this.owned);
-      const stamp = [node._v || 0, model.timeMode, model.run.started || 0, this.query].join('|');
+      const stamp = [node._v || 0, model.timeMode, model.run.started || 0, this.query, model.title(node), model.narr.v].join('|');
       if (!entry || entry.stamp !== stamp) {
         const elNew = this.buildLine(node);
         if (entry) entry.el.replaceWith(elNew); else this.inner.appendChild(elNew);
@@ -265,7 +265,7 @@ export class TerminalView {
     const rows = this.model.rows;
     let node = null;
     for (let i = rows.length - 1; i >= 0; i--) if (!isThin(rows[i])) { node = rows[i]; break; }
-    const key = node ? node.id + ':' + (node._v || 0) + ':' + this.model.timeMode : '';
+    const key = node ? node.id + ':' + (node._v || 0) + ':' + this.model.timeMode + ':' + this.model.title(node) : '';
     if (key === this.newestKey) return;
     this.newestKey = key;
     this.newest.replaceChildren(...(node ? this.lineParts(node) : [el('span', { class: 'tlTitle muted', text: 'No steps yet' })]));
@@ -281,7 +281,7 @@ export class TerminalView {
       el('span', { class: 'tlTime', text: timeText(model, node.t0) }),
       el('span', { class: 'tlAgent', style: { color }, text: agent ? (agent.short || agent.name) : agentName(model, node.a) }),
       el('span', { class: 'tlIcon', style: { color: iconColor } }, icon(node.i || node.k, 13)),
-      el('span', { class: 'tlTitle' + (muted ? ' muted' : ''), text: node.t || '' }),
+      el('span', { class: 'tlTitle' + (muted ? ' muted' : ''), text: model.title(node) }),
     ];
     const pill = model.shownPills(node)[0];
     if (pill) parts.push(el('span', { class: 'tlPill', style: { color: PILL[pill[1]] || COLORS[pill[1]] || '#9AA3B2' }, text: pill[0] }));
@@ -298,12 +298,13 @@ export class TerminalView {
       return line;
     }
     const agent = model.agents.get(node.a);
-    const who = agent ? agent.name : agentName(model, node.a);
+    const who = agent ? model.agentLabel(agent) + (model.agentNamed(agent) ? ' (' + (agent.short || agent.name) + ')' : '') : agentName(model, node.a);
     const time = timeText(model, node.t0);
     const pill = model.shownPills(node)[0];
-    const label = [time, who, node.t, pill ? pill[0] : ''].filter(Boolean).join(', ');
+    const shown = model.title(node);
+    const label = [time, who, shown, pill ? pill[0] : ''].filter(Boolean).join(', ');
     // The tooltip names the agent in full, with the first words of a subagent's task.
-    const tip = who + (agent && agent.subtitle ? ' (' + agent.subtitle + ')' : '') + ': ' + (node.t || '') + (node.sub ? ' · ' + node.sub : '');
+    const tip = who + (agent && agent.subtitle ? ' (' + agent.subtitle + ')' : '') + ': ' + shown + (node.sub ? ' · ' + node.sub : '');
     const line = el('button', { type: 'button', class: 'tl' + (node.key ? ' key' : ''), tabindex: '-1', 'data-id': node.id,
       'data-agent': agent ? agent.id : '', 'aria-label': label, title: tip });
     line.append(...this.lineParts(node));

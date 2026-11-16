@@ -2,6 +2,9 @@
 // agent card, or the tokens-saved breakdown. Messages, tasks and verdicts are rendered as
 // Markdown by markdown.js, which builds DOM nodes; long texts start folded behind
 // "Show more", and the raw text stays one click away. Nothing here uses innerHTML.
+// A described key step opens with the describer's summary and who wrote it; Bello's own
+// title and the recorded text follow. A description that arrives while the panel is open
+// changes the title and the summary in place: nothing else moves.
 
 import { COLORS, PILL, clamp, doingText, dur, el, isBusy, kTok, num, savingsRecorded, timeText } from './fmt.js';
 import { icon } from './icons.js';
@@ -125,8 +128,10 @@ export class Panel {
     const run = this.model.run;
     // The task's details hold the run's facts, which change without the row changing.
     const facts = node.k === 'task' ? [run.status, run.generation, run.restarts, run.rateLimit, run.version, run.activity].join(',') : '';
-    const key = 'node|' + this.model.epoch + '|' + node.id + '|' + (node._v || 0) + '|' + this.model.timeMode + '|' + facts;
-    if (!force && key === this.renderedKey) return;
+    const owner = this.model.agents.get(node.a);
+    const key = 'node|' + this.model.epoch + '|' + node.id + '|' + (node._v || 0) + '|' + this.model.timeMode + '|' + facts
+      + '|' + (owner ? this.model.agentLabel(owner) : '');
+    if (!force && key === this.renderedKey) { this.patchNarr(node); return; }
     this.renderedKey = key;
     const cacheKey = 'node|' + this.model.epoch + '|' + node.id + '|' + (node._v || 0) + '|' + facts;
     let detail = this.cache.get(cacheKey);
@@ -143,17 +148,57 @@ export class Panel {
     this.mount(this.nodeView(node, detail));
   }
 
+  // The describer's part of a node view: its summary and a muted line with who wrote it
+  // and Bello's own title. Empty when the step has no description or the setting hides it.
+  narrParts(node, d) {
+    const model = this.model;
+    const narr = model.narrOf(node);
+    const box = el('div', { class: 'narr' });
+    if (!narr) return box;
+    if (narr.s) box.appendChild(el('p', { class: 'nsum', text: narr.s }));
+    const by = model.describedBy(narr);
+    const bello = model.named((d && d.title) || node.t || '');
+    const note = [by ? 'Described by ' + by : 'Described by a model', narr.t && bello && narr.t !== bello ? 'Bello\'s title: ' + bello : '']
+      .filter(Boolean).join(' · ');
+    box.appendChild(el('p', { class: 'nnote', text: note }));
+    return box;
+  }
+
+  nodeTitle(node, d) {
+    if (node.k === 'task') return 'Task';
+    const narr = this.model.narrOf(node);
+    return narr && narr.t ? narr.t : this.model.named((d && d.title) || node.t || '');
+  }
+
+  // A description arrived (or the setting changed) while this step is open: title and summary only.
+  patchNarr(node) {
+    const narr = this.model.narrOf(node);
+    const stamp = JSON.stringify([this.model.showNarr, narr, this.model.narr.by.length]);
+    if (stamp === this.narrStamp) return;
+    this.narrStamp = stamp;
+    const h2 = this.root.querySelector('.ptitle');
+    const box = this.root.querySelector('.narr');
+    if (!h2 || !box) return;
+    const text = this.nodeTitle(node, this.shownDetail);
+    if (h2.textContent !== text) h2.textContent = text;
+    box.replaceWith(this.narrParts(node, this.shownDetail));
+  }
+
   nodeView(node, d) {
     const model = this.model;
     const color = agentColor(model, node.a);
     const stack = el('div', { class: 'stack node' });
     const agent = model.agents.get(node.a);
-    const label = this.head(d.agentName || agentName(model, node.a), color, agent ? () => this.handlers.onAgent(agent.id) : null);
+    const label = this.head(agent ? model.agentLabel(agent) : (d.agentName || agentName(model, node.a)), color,
+      agent ? () => this.handlers.onAgent(agent.id) : null);
     stack.appendChild(el('div', { class: 'panelHead' }, el('span', { class: 'headLine' }, label, el('span', { class: 'kindLabel', text: d.kindLabel || '' })),
       this.closeButton()));
-    const title = node.k === 'task' ? 'Task' : (d.title || node.t);
+    const title = this.nodeTitle(node, d);
+    this.shownDetail = d;
+    this.narrStamp = JSON.stringify([model.showNarr, model.narrOf(node), model.narr.by.length]);
     // Where the title came from (a template, the agent's words, the command line) is a tooltip, not a line.
     stack.appendChild(el('h2', { class: 'ptitle', text: title, title: d.titleSource ? 'Title: ' + d.titleSource : null }));
+    stack.appendChild(this.narrParts(node, d));
     if (node.sub && node.k !== 'spawned') stack.appendChild(el('p', { class: 'psub', text: node.sub }));
     const meta = el('div', { class: 'pmeta' });
     const t0 = d.t0 != null ? d.t0 : node.t0;
@@ -174,7 +219,7 @@ export class Panel {
     }
     stack.appendChild(meta);
     if (d.error) stack.appendChild(el('p', { class: 'partialNote', text: 'Could not load the details: ' + d.error }));
-    if (d.text) stack.appendChild(this.textBlock('', d.text));
+    if (d.text) stack.appendChild(this.textBlock('', model.named(d.text)));
     for (const block of d.blocks || []) {
       const view = this.block(block, title);
       if (view) stack.appendChild(view);
@@ -200,7 +245,9 @@ export class Panel {
       for (const s of b.items || []) {
         const agent = this.model.agents.get(s.agent);
         const card = el('button', { type: 'button', class: 'cardBtn btBtn', onclick: () => this.handlers.onAgent(s.agent) },
-          el('span', { class: 'cardName' }, el('span', { class: 'chipDot', style: { background: COLORS.subagent } }), s.name || '', el('span', { class: 'cardModel', text: s.model || '' })),
+          el('span', { class: 'cardName' }, el('span', { class: 'chipDot', style: { background: COLORS.subagent } }),
+            (agent ? this.model.agentLabel(agent) : s.name) || '', agent && this.model.agentNamed(agent) ? el('span', { class: 'ptag', text: agent.short }) : null,
+            el('span', { class: 'cardModel', text: s.model || '' })),
           el('span', { class: 'cardText', text: (agent && agent.subtitle) || s.task || 'Task not recorded by this Bello version.' }));
         wrap.appendChild(card);
       }
@@ -263,8 +310,10 @@ export class Panel {
       const wrap = el('div', { class: 'block' }, h('Connected'));
       for (const l of b.items || []) {
         const color = agentColor(this.model, l.agent);
+        const other = this.model.byId.get(l.node);
         wrap.appendChild(el('button', { type: 'button', class: 'linkBtn btBtn', onclick: () => this.handlers.onJump(l.node) },
-          el('span', { class: 'linkDir', text: l.dir }), el('span', { class: 'chipDot', style: { background: color } }), el('span', { class: 'linkTitle', text: l.title })));
+          el('span', { class: 'linkDir', text: l.dir }), el('span', { class: 'chipDot', style: { background: color } }),
+          el('span', { class: 'linkTitle', text: other ? this.model.title(other) : l.title })));
       }
       return wrap;
     }
@@ -317,6 +366,7 @@ export class Panel {
     const run = this.model.run;
     const where = this.model.markers()[agent.id];
     const key = 'agent|' + this.model.epoch + '|' + agent.id + '|' + agent.subtitle + '|' + agent.taskVersion + '|' + (agent.ctx != null)
+      + '|' + this.model.agentLabel(agent)
       + '|' + (run.alive === false) + '|' + !!run.ended + '|' + !!(run.replay && run.replay.finished) + '|' + !!(where && where.node && !where.stopped);
     if (!force && key === this.renderedKey) { this.patchAgent(agent); return; }
     this.renderedKey = key;
@@ -330,8 +380,14 @@ export class Panel {
     const busy = isBusy(run, agent);
     const stack = el('div', { class: 'stack node' });
     stack.appendChild(el('div', { class: 'panelHead' }, this.head('Agent', color), this.closeButton()));
-    stack.appendChild(el('h2', { class: 'ptitle', text: agent.name }));
+    // A subagent named by the describer keeps its start-order tag ("Sub 2") next to the name.
+    const named = this.model.agentNamed(agent);
+    stack.appendChild(el('h2', { class: 'ptitle' }, this.model.agentLabel(agent), named ? el('span', { class: 'ptag', text: agent.short || agent.name }) : null));
     if (agent.subtitle) stack.appendChild(el('p', { class: 'psub', text: agent.subtitle }));
+    if (named) {
+      const by = this.model.describedBy(this.model.narr.agents.get(agent.id));
+      stack.appendChild(el('p', { class: 'nnote', text: (by ? 'Named by ' + by : 'Named by a model') + ' · Bello calls it ' + agent.name }));
+    }
     stack.appendChild(el('p', { class: 'ptext', text: detail.roleText || agent.roleText || '' }));
     stack.appendChild(el('div', { class: 'nowCard' }, el('span', { class: 'nowCardLabel', text: 'Now' }),
       el('span', { class: 'nowCardText' + (busy ? ' busy' : ''), 'data-live': 'doing', text: doingText(run, agent) })));
