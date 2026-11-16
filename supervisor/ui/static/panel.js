@@ -157,7 +157,8 @@ export class Panel {
     if (!narr) return box;
     if (narr.s) box.appendChild(el('p', { class: 'nsum', text: narr.s }));
     const by = model.describedBy(narr);
-    const bello = model.named((d && d.title) || node.t || '');
+    // Bello's own title as it is, start-order names included: the template stays one look away.
+    const bello = (d && d.title) || node.t || '';
     const note = [by ? 'Described by ' + by : 'Described by a model', narr.t && bello && narr.t !== bello ? 'Bello\'s title: ' + bello : '']
       .filter(Boolean).join(' · ');
     box.appendChild(el('p', { class: 'nnote', text: note }));
@@ -173,7 +174,7 @@ export class Panel {
   // The title's tooltip: who wrote the title shown, and Bello's own when it is the describer's.
   titleTip(node, d) {
     const narr = node.k === 'task' ? null : this.model.narrOf(node);
-    if (narr && narr.t) return 'Title by ' + (this.model.describedBy(narr) || 'a model') + '. Bello\'s title: ' + this.model.named((d && d.title) || node.t || '');
+    if (narr && narr.t) return 'Title by ' + (this.model.describedBy(narr) || 'a model') + '. Bello\'s title: ' + ((d && d.title) || node.t || '');
     return d && d.titleSource ? 'Title: ' + d.titleSource : '';
   }
 
