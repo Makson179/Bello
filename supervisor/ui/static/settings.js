@@ -1,10 +1,14 @@
-// Settings: a short list of display options kept in this browser's localStorage.
-// Every read and write is wrapped, so the page works the same where storage is off
-// (the options then last until the page is closed). Nothing is sent to the server.
+// Settings: a short list of display options, kept in this browser. They live in a cookie
+// for 127.0.0.1, which the browser shares across ports, so every map that `bello ui`
+// opens finds them again; the map server never reads it. Where cookies are off they go to
+// localStorage (kept per address), and where that is off too they last until the page
+// closes. Every read and write is wrapped, and stored values are checked against a fixed list.
 
 import { el } from './fmt.js';
 
+const COOKIE = 'bello_map_settings';
 const STORAGE_KEY = 'bello.runMap.settings.v1';
+const YEAR = 365 * 24 * 3600;
 
 export const DEFAULTS = Object.freeze({
   supervision: true,
@@ -16,13 +20,14 @@ export const DEFAULTS = Object.freeze({
   time: 'elapsed',
 });
 
+const FLAGS = ['supervision', 'subagents', 'triage', 'terminal', 'narration'];
 const CHOICES = { density: ['compact', 'comfortable'], time: ['elapsed', 'clock'] };
 
 // Only known keys with known values survive; anything else falls back to the default.
 export function clean(raw) {
   const out = Object.assign({}, DEFAULTS);
   if (!raw || typeof raw !== 'object') return out;
-  for (const key of ['supervision', 'subagents', 'triage', 'terminal', 'narration']) if (typeof raw[key] === 'boolean') out[key] = raw[key];
+  for (const key of FLAGS) if (typeof raw[key] === 'boolean') out[key] = raw[key];
   for (const key of Object.keys(CHOICES)) if (CHOICES[key].includes(raw[key])) out[key] = raw[key];
   return out;
 }
@@ -31,19 +36,65 @@ function storage() {
   try { return window.localStorage || null; } catch (err) { return null; }
 }
 
+// The settings cookie's value, or null. Other cookies are never touched.
+export function readCookie() {
+  try {
+    for (const part of String(document.cookie || '').split(';')) {
+      const text = part.trim();
+      if (!text.startsWith(COOKIE + '=')) continue;
+      const value = text.slice(COOKIE.length + 1);
+      if (value.length > 2000) return null;
+      return JSON.parse(decodeURIComponent(value));
+    }
+  } catch (err) { /* a damaged cookie means the defaults */ }
+  return null;
+}
+
+// Only the settings, as encoded JSON (no characters a cookie cannot carry); true when the browser kept it.
+function writeCookie(values) {
+  try {
+    const text = encodeURIComponent(JSON.stringify(clean(values)));
+    document.cookie = COOKIE + '=' + text + '; Path=/; Max-Age=' + YEAR + '; SameSite=Strict';
+    return JSON.stringify(clean(readCookie())) === JSON.stringify(clean(values)) && readCookie() !== null;
+  } catch (err) { return false; }
+}
+
+// Whether this browser keeps cookies for this page (a short-lived probe, removed at once).
+function cookiesWork() {
+  try {
+    document.cookie = 'bello_map_probe=1; Path=/; Max-Age=10; SameSite=Strict';
+    const works = String(document.cookie || '').split(';').some((part) => part.trim() === 'bello_map_probe=1');
+    document.cookie = 'bello_map_probe=; Path=/; Max-Age=0; SameSite=Strict';
+    return works;
+  } catch (err) { return false; }
+}
+
+function readStorage() {
+  try {
+    const store = storage();
+    const text = store ? store.getItem(STORAGE_KEY) : null;
+    return text ? JSON.parse(text) : null;
+  } catch (err) { return null; }
+}
+
 export class Settings {
   constructor() {
     this.listeners = new Set();
-    this.stored = false;
-    let raw = null;
-    try {
-      const store = storage();
-      const text = store ? store.getItem(STORAGE_KEY) : null;
-      raw = text ? JSON.parse(text) : null;
-      this.stored = !!store;
-    } catch (err) { raw = null; }
+    // Where they are kept: 'cookie', 'local' (this address only) or '' (until the page closes).
+    this.where = '';
+    let raw = readCookie();
+    if (raw) this.where = 'cookie';
+    else {
+      raw = readStorage();
+      this.values = clean(raw);
+      // Settings kept by an older page in localStorage move to the cookie once.
+      if (raw ? writeCookie(this.values) : cookiesWork()) this.where = 'cookie';
+      else this.where = storage() ? 'local' : '';
+    }
     this.values = clean(raw);
   }
+
+  get stored() { return !!this.where; }
 
   get(key) { return this.values[key]; }
 
@@ -51,10 +102,13 @@ export class Settings {
     const next = clean(Object.assign({}, this.values, { [key]: value }));
     if (next[key] === this.values[key]) return;
     this.values = next;
-    try {
-      const store = storage();
-      if (store) { store.setItem(STORAGE_KEY, JSON.stringify(this.values)); this.stored = true; }
-    } catch (err) { this.stored = false; }
+    if (writeCookie(this.values)) this.where = 'cookie';
+    else {
+      try {
+        const store = storage();
+        if (store) { store.setItem(STORAGE_KEY, JSON.stringify(this.values)); this.where = 'local'; } else this.where = '';
+      } catch (err) { this.where = ''; }
+    }
     for (const fn of this.listeners) fn(key, value);
   }
 
@@ -130,11 +184,12 @@ export function renderSettings(root, settings, { onBack, describer }) {
     const line = list.querySelector('#setNarr');
     const text = describer ? describer() : '';
     if (line && line.textContent !== text) line.textContent = text;
-    // The browser keeps them per address, and `bello ui` picks a new port on each start.
     const port = location.port;
-    note.textContent = settings.stored
-      ? 'Kept in this browser for this address.' + (port ? ' bello ui picks a new port on each start: start it with --port ' + port + ' to find them again.' : '')
-      : 'This browser does not keep them: they last until the page is closed.';
+    note.textContent = settings.where === 'cookie'
+      ? 'Kept in this browser for 127.0.0.1, so every map you open with bello ui finds them again, whatever its port. Only this page reads them.'
+      : settings.where === 'local'
+        ? 'Kept in this browser for this address only (cookies are off).' + (port ? ' bello ui picks a new port on each start: start it with --port ' + port + ' to find them again.' : '')
+        : 'This browser does not keep them: they last until the page is closed.';
   };
   refresh();
   return refresh;

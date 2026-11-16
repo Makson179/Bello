@@ -105,9 +105,12 @@ def _goto(browser: Browser, url: str) -> None:
 
 
 @contextlib.contextmanager
-def opened(browser: Browser, url: str, *, width: int = 1440, height: int = 900) -> Iterator[Browser]:
+def opened(browser: Browser, url: str, *, width: int = 1440, height: int = 900, keep_cookies: bool = False) -> Iterator[Browser]:
     browser.errors.clear()
     browser.size(width, height)
+    if not keep_cookies:
+        # The settings cookie is shared by every port on 127.0.0.1: each test starts from the defaults.
+        browser.call("Network.clearBrowserCookies")
     _goto(browser, url)
     yield browser
     browser.pump()
@@ -234,6 +237,12 @@ def test_the_map_draws_key_steps_and_the_terminal_lists_every_action(browser: Br
         page.wait_for(f"!({PANEL_OPEN})", message="Escape to close the card")
 
 
+SETTINGS_COOKIE = ("(() => { const c = document.cookie.split(';').map((s) => s.trim()).find((s) => s.startsWith('bello_map_settings='));"
+                   " return c ? decodeURIComponent(c.slice(19)) : null; })()")
+COOKIE_NOTE = ("Kept in this browser for 127.0.0.1, so every map you open with bello ui finds them again, whatever its port. "
+               "Only this page reads them.")
+
+
 def test_settings_change_what_the_map_shows_and_persist_in_this_browser(browser: Browser, tmp_path: Path) -> None:
     project, sample = _project("activity-story", tmp_path)
     with serving(project, sample=sample) as url, opened(browser, url) as page:
@@ -246,8 +255,7 @@ def test_settings_change_what_the_map_shows_and_persist_in_this_browser(browser:
                          "Terminal", "Row density", "Time"]
         assert all(page.eval("[...document.querySelectorAll('#settingsScreen .setHint')].map((e) => e.textContent.length > 20)"))
         note = page.eval("document.querySelector('#settingsScreen .setNote').textContent")
-        port = page.eval("location.port")
-        assert note == f"Kept in this browser for this address. bello ui picks a new port on each start: start it with --port {port} to find them again.", note
+        assert note == COOKIE_NOTE, note
 
         page.click("#settingsScreen [data-key='subagents'] input")
         page.click("#settingsScreen [data-key='triage'] input")
@@ -265,9 +273,10 @@ def test_settings_change_what_the_map_shows_and_persist_in_this_browser(browser:
                       timeout=15, message="the reloaded page")
         page.wait_for(f"!{MAP_ROLES}.includes('subagent') && {MAP_ROLES}.includes('triage')"
                       " && document.querySelector('#treeInner .row').getBoundingClientRect().height === 36", message="the settings kept")
-        stored = json.loads(page.eval("localStorage.getItem('bello.runMap.settings.v1')"))
+        stored = json.loads(page.eval(SETTINGS_COOKIE))
         assert stored == {"supervision": True, "subagents": False, "triage": True, "terminal": True, "narration": True,
                           "density": "comfortable", "time": "clock"}
+        assert page.eval("localStorage.getItem('bello.runMap.settings.v1')") is None
 
         # Supervision off hides the watch lane, triage with it; the terminal can be hidden.
         page.click("#railSettings")
@@ -279,8 +288,8 @@ def test_settings_change_what_the_map_shows_and_persist_in_this_browser(browser:
                       " && document.getElementById('term').hidden", message="no watch lane and no terminal")
         page.wait_for("!document.querySelector(\"#laneHeads .laneHead[data-group='watch']\")", message="no watch lane head")
         # Bad stored values fall back to the defaults.
-        page.eval("localStorage.setItem('bello.runMap.settings.v1', JSON.stringify({supervision: 'yes', density: 'huge', terminal: false,"
-                  " narration: 'off'})); 0")
+        page.eval("document.cookie = 'bello_map_settings=' + encodeURIComponent(JSON.stringify({supervision: 'yes', density: 'huge',"
+                  " terminal: false, narration: 'off', evil: '<img>'})) + '; Path=/; SameSite=Strict'; 0")
         page.eval("window.__belloStale = true; location.reload(); 0")
         page.wait_for("!window.__belloStale && window.__belloMap && document.querySelectorAll('#treeInner .row').length > 0",
                       timeout=15, message="the reloaded page")
@@ -290,10 +299,55 @@ def test_settings_change_what_the_map_shows_and_persist_in_this_browser(browser:
                         message="known values kept, unknown ones back to the default")
 
 
+def test_settings_are_found_again_by_a_map_on_another_port(browser: Browser, tmp_path: Path) -> None:
+    """`bello ui` picks a new port on each start: the cookie is shared by every port on 127.0.0.1."""
+
+    project, sample = _project("activity-story", tmp_path)
+    with serving(project, sample=sample) as url, opened(browser, url) as page:
+        first_port = page.eval("location.port")
+        page.click("#railSettings")
+        page.click("#settingsScreen [data-key='density'] input[value='comfortable']")
+        page.click("#settingsScreen [data-key='narration'] input")
+        page.click("#railMap")
+        page.wait_for("document.querySelector('#treeInner .row').getBoundingClientRect().height === 36", message="comfortable rows")
+    with serving(project, sample=sample) as url, opened(browser, url, keep_cookies=True) as page:
+        assert page.eval("location.port") != first_port
+        page.wait_for("document.querySelector('#treeInner .row').getBoundingClientRect().height === 36",
+                      message="the other map keeps the setting")
+        assert page.eval("window.__belloMap.settings.values.narration") is False
+        assert page.eval("window.__belloMap.settings.where") == "cookie"
+    # An older page kept them in localStorage: they move to the cookie once.
+    with serving(project, sample=sample) as url, opened(browser, url) as page:
+        page.eval("localStorage.setItem('bello.runMap.settings.v1', JSON.stringify({density: 'comfortable', time: 'clock'})); 0")
+        page.eval("window.__belloStale = true; location.reload(); 0")
+        page.wait_for("!window.__belloStale && window.__belloMap && document.querySelectorAll('#treeInner .row').length > 0",
+                      timeout=15, message="the reloaded page")
+        page.wait_for("document.querySelector('#treeInner .row').getBoundingClientRect().height === 36", message="kept from localStorage")
+        assert json.loads(page.eval(SETTINGS_COOKIE))["time"] == "clock"
+
+
+def test_without_cookies_the_settings_stay_in_local_storage_for_this_address(browser: Browser, tmp_path: Path) -> None:
+    project, sample = _project("activity-story", tmp_path)
+    script = browser.call("Page.addScriptToEvaluateOnNewDocument", source=(
+        "Object.defineProperty(Document.prototype, 'cookie', {configurable: true, get() { return ''; }, set(value) {}});"))
+    try:
+        with serving(project, sample=sample) as url, opened(browser, url) as page:
+            page.click("#railSettings")
+            port = page.eval("location.port")
+            page.click("#settingsScreen [data-key='density'] input[value='comfortable']")
+            page.wait_equal("document.querySelector('#settingsScreen .setNote').textContent",
+                            "Kept in this browser for this address only (cookies are off). bello ui picks a new port on each start: "
+                            f"start it with --port {port} to find them again.", message="the localStorage note")
+            assert json.loads(page.eval("localStorage.getItem('bello.runMap.settings.v1')"))["density"] == "comfortable"
+    finally:
+        browser.call("Page.removeScriptToEvaluateOnNewDocument", identifier=script["identifier"])
+
+
 def test_the_page_works_where_the_browser_keeps_no_storage(browser: Browser, tmp_path: Path) -> None:
     project, sample = _project("activity-story", tmp_path)
     script = browser.call("Page.addScriptToEvaluateOnNewDocument", source=(
-        "Object.defineProperty(window, 'localStorage', {configurable: true, get() { throw new DOMException('denied', 'SecurityError'); }});"))
+        "Object.defineProperty(window, 'localStorage', {configurable: true, get() { throw new DOMException('denied', 'SecurityError'); }});"
+        "Object.defineProperty(Document.prototype, 'cookie', {configurable: true, get() { return ''; }, set(value) {}});"))
     try:
         with serving(project, sample=sample) as url, opened(browser, url) as page:
             page.click("#railSettings")
