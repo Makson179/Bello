@@ -56,7 +56,7 @@ from supervisor.health import (
 from supervisor.immutable_reads import _literal_parts
 from supervisor.filesystem_safety import is_link_or_reparse, is_windows_platform
 from supervisor.executables import ExecutableResolutionError, require_trusted_executable
-from supervisor.project_config import DEFAULT_MODEL, LogDistillerConfig, MultiAgentConfig, NoNeedForContextConfig, ProjectConfig
+from supervisor.project_config import DEFAULT_MODEL, DescriberConfig, LogDistillerConfig, MultiAgentConfig, NoNeedForContextConfig, ProjectConfig
 from supervisor.prompts.supervisor import with_goal_guidance
 from supervisor.policy import (
     _executable_basename,
@@ -715,6 +715,8 @@ class BelloController:
     _goal_runtime = service_method('settings', Settings._goal_runtime)
     _no_need_for_context_config = service_method('settings', Settings._no_need_for_context_config)
     _log_distiller_config = service_method('settings', Settings._log_distiller_config)
+    _describer_config = service_method('settings', Settings._describer_config)
+    _saved_describer_config = service_method('settings', Settings._saved_describer_config)
     _windows_native_root_read_enabled = service_method('settings', Settings._windows_native_root_read_enabled)
     _effective_completion_review = service_method('settings', Settings._effective_completion_review)
     _adversary_enabled_for_config = service_method('settings', Settings._adversary_enabled_for_config)
@@ -955,6 +957,7 @@ class BelloController:
         async_tools: bool | None = None,
         no_need_for_context: NoNeedForContextConfig | None = None,
         log_distiller: LogDistillerConfig | None = None,
+        describer: bool | None = None,
         goal: bool | None = None,
         goal_adversary_after_returns: int | None = None,
         goal_runtime: bool | None = None,
@@ -1014,6 +1017,9 @@ class BelloController:
         self.async_tools = async_tools
         self.no_need_for_context = no_need_for_context
         self.log_distiller = log_distiller
+        # One-run switch for the run map's describer (None = the saved config decides). It is
+        # shown in the settings line only: the describer runs next to the map, outside this process.
+        self.describer = describer
         # Goal override for this run (None = the saved project/run config decides). While
         # Goal is on, completion review is mandatory and goal_runtime decides runtime supervision.
         self.goal = goal
@@ -1402,6 +1408,8 @@ class BelloController:
             no_need_for_context=self._no_need_for_context_config().to_json_data(),
             windows_native_root_read=self._windows_native_root_read_enabled(),
             log_distiller=self._log_distiller_config().to_json_data(),
+            # The saved describer choice; a one-run --no-describer is never written.
+            describer=self._saved_describer_config().to_json_data(),
             multi_agent=project_config.multi_agent.to_json_data(),
             completion_multi_agent=project_config.completion_multi_agent.to_json_data(),
             adversary_multi_agent=project_config.adversary_multi_agent.to_json_data(),
@@ -1536,6 +1544,7 @@ class BelloController:
                     "no_need_for_context": self._no_need_for_context_config().to_json_data(),
                     "windows_native_root_read": self._windows_native_root_read_enabled(),
                     "log_distiller": self._log_distiller_config().to_json_data(),
+                    "describer": self._saved_describer_config().to_json_data(),
                     "multi_agent": project_config.multi_agent.to_json_data(),
                     "completion_multi_agent": project_config.completion_multi_agent.to_json_data(),
                     "adversary_multi_agent": project_config.adversary_multi_agent.to_json_data(),

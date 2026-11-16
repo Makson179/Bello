@@ -113,6 +113,7 @@ def _model_choices_for_config(config: ProjectConfig, model_choices: tuple[str, .
             config.runtime_mod,
             config.completion_mod,
             config.adversary_mod,
+            *((config.describer.model,) if config.describer.model else ()),
             *(settings.default.model for settings in multi_agent_settings),
             *(model for settings in multi_agent_settings for model in settings.allowed),
         ]

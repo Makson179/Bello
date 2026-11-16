@@ -43,6 +43,7 @@ ROLE_PURPOSES = {
     "runtime": "runtime supervisor that evaluates live events and approval requests",
     "completion": "read-only completion reviewer that decides whether the work is done",
     "adversary": "adversarial tester that attacks the candidate in a disposable snapshot",
+    "describer": "run map's describer, which names the map's key steps in plain words (no tools, read only)",
     "subagent-default": "default subagent selected when the coder does not request another allowed profile",
     "completion-subagent-default": (
         "default subagent selected when the completion reviewer does not request another allowed profile"
@@ -510,6 +511,7 @@ def _parameter_defs(
             edit_kind="optional_text",
             help_text="Leave empty to download and cache the published model. Optional local bundle override; relative paths use this project folder.",
         ),) if config.log_distiller.enabled else ()),
+        *_editor._describer_parameters(config, models, catalog),
         _editor.EditorParameter(
             "clean",
             "clean",
@@ -766,6 +768,44 @@ def _model_family_label(model: str) -> str:
     return model
 
 
+def _describer_parameters(
+    config: ProjectConfig, available_models: tuple[str, ...], catalog: ModelCatalog | None = None,
+) -> tuple[EditorParameter, ...]:
+    """The run map's describer: on/off, then its model (the runtime model unless chosen) and effort."""
+    from supervisor import config_editor as _editor
+
+    describer = config.describer
+    toggle = _editor.EditorParameter(
+        "describer_enabled",
+        "describer",
+        _editor._format_bool(describer.enabled),
+        (_editor.EditorOption("true", "describer_enabled", True), _editor.EditorOption("false", "describer_enabled", False)),
+        help_text=("While the run map is on (--ui or BELLO_UI=1), a cheap model gives the map's key steps and "
+                   "subagents short plain names and descriptions, beside the run and never in its way. "
+                   "bello describe adds them to a finished run. --no-describer turns it off for one run."),
+    )
+    if not describer.enabled:
+        return (toggle,)
+    model = describer.effective_model(config.runtime_mod)
+    model_rows = list(_editor._model_parameters("describer", "describer_mod", model, available_models, catalog))
+    runtime_option = _editor.EditorOption("same as runtime", "describer_mod", None)
+    first = model_rows[0]
+    model_rows[0] = _editor.replace(
+        first, value=("same as runtime (" + first.value + ")") if describer.model is None else first.value,
+        options=(runtime_option, *first.options),
+        help_text="'same as runtime' follows the runtime model. " + first.help_text)
+    choices = _editor.intelligence_choices_for_model(model)
+    effort = _editor.EditorParameter(
+        "describer_intelligence",
+        "describer-intelligence",
+        describer.effort,
+        tuple(_editor.EditorOption(value, "describer_intelligence", value) for value in choices),
+        help_text=(f"Reasoning effort sent to the {_editor.ROLE_PURPOSES['describer']}. low keeps it cheap; "
+                   "changing the model keeps a supported effort, otherwise the nearest lower one."),
+    )
+    return (toggle, *model_rows, effort)
+
+
 def _option_matches_current(config: ProjectConfig, parameter: EditorParameter, option: EditorOption) -> bool:
     from supervisor import config_editor as _editor
 
@@ -773,6 +813,12 @@ def _option_matches_current(config: ProjectConfig, parameter: EditorParameter, o
         return False
     if option.field == "log_distiller_enabled":
         return config.log_distiller.enabled == option.value
+    if option.field == "describer_enabled":
+        return config.describer.enabled == option.value
+    if option.field == "describer_mod":
+        return config.describer.model == option.value
+    if option.field == "describer_intelligence":
+        return config.describer.effort == option.value
     if option.field == "no_need_for_context_enabled":
         return config.no_need_for_context.enabled == option.value
     if option.field == "no_need_for_context_retention_mode":

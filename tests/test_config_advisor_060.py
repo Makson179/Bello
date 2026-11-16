@@ -57,6 +57,7 @@ def config():
                   async_tools=False, windows_native_root_read=False,
                   no_need_for_context={"enabled": False, "threshold_tokens": 249000, "retain_percent": 10},
                   log_distiller={"enabled": False, "model_path": None}, start_over=False,
+                  describer={"enabled": True, "model": None, "effort": "low"},
                   completion_review=True, adversary=True, max_adversary_runs=1,
                   max_completion_returns_before_adversary=1,
                   max_completion_returns_after_adversary=1, clean=False, protected_path=[])

@@ -176,6 +176,12 @@ def _normalize(payload: dict[str, Any], *, config_exists: bool) -> dict[str, Any
         {"enabled": raw_distiller.get("enabled", False), "model_path": raw_distiller.get("model_path")}
         if isinstance(raw_distiller, dict) else copy.deepcopy(raw_distiller)
     )
+    raw_describer = payload.get("describer", {})
+    describer = (
+        {"enabled": raw_describer.get("enabled", True), "model": raw_describer.get("model"),
+         "effort": _normalized_choice(raw_describer.get("effort", "low"))}
+        if isinstance(raw_describer, dict) else copy.deepcopy(raw_describer)
+    )
     raw_context = payload.get("no_need_for_context", {})
     if isinstance(raw_context, dict):
         # Preserve both explicit keys if invalid input supplied them, so source
@@ -218,6 +224,7 @@ def _normalize(payload: dict[str, Any], *, config_exists: bool) -> dict[str, Any
         "windows_native_root_read": payload.get("windows_native_root_read", False),
         "cheap_runtime": _first(payload, ("cheap_runtime", "cheap_runtime_enabled"), True),
         "log_distiller": log_distiller,
+        "describer": describer,
         "start_over": payload.get("start_over", False),
         "completion_review": _first(
             payload,
@@ -354,6 +361,16 @@ def _source_config_errors(payload: dict[str, Any], current: dict[str, Any], *, c
             percent = context["retain_percent"]
             if type(percent) not in (int, float) or not 0 < percent <= 50 or not math.isfinite(percent):
                 errors.append("no_need_for_context.retain_percent must be a finite number greater than 0 and at most 50")
+    raw_describer = payload.get("describer", {})
+    if not isinstance(raw_describer, dict) or set(raw_describer) - {"enabled", "model", "effort"}:
+        errors.append("describer must contain only enabled, model and effort")
+    elif not isinstance(current["describer"]["enabled"], bool):
+        errors.append("describer.enabled must be boolean")
+    elif current["describer"]["model"] is not None and (
+            not isinstance(current["describer"]["model"], str) or not current["describer"]["model"].strip()):
+        errors.append("describer.model must be a model id or null")
+    elif not _valid_effort(current["describer"]["model"] or current["runtime_mod"], current["describer"]["effort"]):
+        errors.append("describer.effort is invalid for its model")
     raw_distiller = payload.get("log_distiller", {})
     if not isinstance(raw_distiller, dict) or set(raw_distiller) - {"enabled", "model_path"}:
         errors.append("log_distiller must contain only enabled and model_path")

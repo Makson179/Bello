@@ -54,7 +54,9 @@ REQUIRED_KEYS = {
 OPTIONAL_BOOLEAN_KEYS = {"async_tools", "windows_native_root_read", "goal", "goal_runtime"}
 OPTIONAL_BOOLEAN_DEFAULTS = {"async_tools": True, "windows_native_root_read": False, "goal": False,
                              "goal_runtime": True}
-OPTIONAL_OBJECT_KEYS = {"no_need_for_context"}
+OPTIONAL_OBJECT_KEYS = {"no_need_for_context", "describer"}
+# The run map's describer: on by default, the runtime model unless chosen. It never blocks a run.
+DESCRIBER_DEFAULT = {"enabled": True, "model": None, "effort": "low"}
 OPTIONAL_INTEGER_KEYS = {"goal_adversary_after_returns"}
 
 
@@ -284,6 +286,21 @@ def validate(
             percent = context["retain_percent"]
             if type(percent) not in (int, float) or not 0 < percent <= 50 or not math.isfinite(percent):
                 errors.append("no_need_for_context.retain_percent: expected a finite number greater than 0 and at most 50")
+
+    describer = config.get("describer", DESCRIBER_DEFAULT)
+    if not isinstance(describer, dict) or set(describer) - set(DESCRIBER_DEFAULT):
+        errors.append("describer: expected only enabled, model and effort")
+    else:
+        if type(describer.get("enabled", True)) is not bool:
+            errors.append("describer.enabled: expected boolean")
+        if describer.get("model") is not None:
+            try:
+                qualified_model(describer["model"])
+            except ValueError as exc:
+                errors.append(f"describer.model: {exc}")
+        effort = describer.get("effort", "low")
+        if not isinstance(effort, str) or effort not in CONFIG_EFFORTS:
+            errors.append(f"describer.effort: invalid project effort {effort!r}")
 
     if config.get("review_limit_format") != "explicit":
         errors.append("review_limit_format: must be 'explicit'")

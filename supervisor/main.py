@@ -236,6 +236,14 @@ class BelloClickGroup(click.Group):
     help="Local log-distiller bundle override; otherwise download and cache the published model.",
 )
 @click.option(
+    "--describer/--no-describer",
+    "describer_enabled",
+    default=None,
+    help=("Turn the run map's describer on or off for this run only (default: the saved describer setting, "
+          "on). It runs only with the map (--ui or BELLO_UI=1): a cheap model, the runtime model by default, "
+          "gives the map's key steps short plain titles and descriptions."),
+)
+@click.option(
     "--completion-review",
     "completion_review",
     default=None,
@@ -315,6 +323,7 @@ def cli(
     no_need_for_context_retain_tokens: int | None,
     log_distiller_enabled: bool | None,
     distiller_model_path: Path | None,
+    describer_enabled: bool | None,
     completion_review: bool | None,
     adversary: bool | None,
     adversary_runs: int | None,
@@ -358,6 +367,7 @@ def cli(
                       no_need_for_context_retain_percent=no_need_for_context_retain_percent,
                       no_need_for_context_retain_tokens=no_need_for_context_retain_tokens,
                       log_distiller_enabled=log_distiller_enabled, distiller_model_path=distiller_model_path,
+                      describer_enabled=describer_enabled,
                       completion_review=completion_review, adversary=adversary, adversary_runs=adversary_runs)
     finally:
         if ui_process is not None:
@@ -377,7 +387,7 @@ def _run_cli_body(ctx: click.Context, *, is_watchdog_worker: bool, recover: bool
                   no_need_for_context_threshold_tokens: int | None, no_need_for_context_retain_percent: float | None,
                   no_need_for_context_retain_tokens: int | None, log_distiller_enabled: bool | None,
                   distiller_model_path: Path | None, completion_review: bool | None, adversary: bool | None,
-                  adversary_runs: int | None) -> None:
+                  adversary_runs: int | None, describer_enabled: bool | None = None) -> None:
     if auto_recover and not is_watchdog_worker and isinstance(ctx.obj, dict) and ctx.obj.get("bello_process_launch"):
         try:
             raise SystemExit(watch_cli(ctx.obj["bello_process_args"], explicit_recovery=recover))
@@ -428,6 +438,7 @@ def _run_cli_body(ctx: click.Context, *, is_watchdog_worker: bool, recover: bool
             no_need_for_context_retain_tokens=no_need_for_context_retain_tokens,
             log_distiller_enabled=log_distiller_enabled,
             distiller_model_path=distiller_model_path,
+            describer_enabled=describer_enabled,
             completion_review=completion_review,
             adversary=adversary,
             adversary_runs=adversary_runs,
@@ -846,6 +857,10 @@ def config_command() -> None:
     click.echo(f"log-distiller: {str(config.log_distiller.enabled).lower()}")
     if config.log_distiller.enabled:
         click.echo(f"distiller-model: {config.log_distiller.model_path or 'published model (automatic cache)'}")
+    click.echo(f"describer: {str(config.describer.enabled).lower()} (runs with the run map)")
+    if config.describer.enabled:
+        click.echo(f"describer-mod: {config.describer.model or 'runtime model (' + config.runtime_mod + ')'}")
+        click.echo(f"describer-intelligence: {config.describer.effort}")
 
 
 def _version_callback(ctx: click.Context, value: bool) -> None:
@@ -981,6 +996,7 @@ async def _run_bello(settings: RunSettings) -> int:
         async_tools=settings.async_tools,
         no_need_for_context=settings.no_need_for_context,
         log_distiller=settings.log_distiller,
+        describer=settings.describer,
         adversary_enabled=settings.adversary,
         adversary_runs=settings.adversary_runs,
         completion_review=settings.completion_review,
@@ -1024,6 +1040,8 @@ class RunSettings:
     async_tools: bool = True
     no_need_for_context: NoNeedForContextConfig = field(default_factory=NoNeedForContextConfig)
     log_distiller: LogDistillerConfig = field(default_factory=LogDistillerConfig)
+    # One-run describer switch (None: the saved describer setting decides; never saved).
+    describer: bool | None = None
     recovery_enabled: bool = True
     # Messages for explicit choices that Goal overrides (shown once at startup).
     goal_notices: tuple[str, ...] = ()
@@ -1059,6 +1077,7 @@ def _resolve_run_settings(
     no_need_for_context_retain_tokens: int | None = None,
     log_distiller_enabled: bool | None = None,
     distiller_model_path: Path | None = None,
+    describer_enabled: bool | None = None,
     completion_review: bool | None = None,
     adversary: bool | None = None,
     adversary_runs: int | None = None,
@@ -1186,6 +1205,7 @@ def _resolve_run_settings(
         async_tools=project_config.async_tools if async_tools is None else async_tools,
         no_need_for_context=selected_context,
         log_distiller=selected_distiller,
+        describer=describer_enabled,
         completion_review=selected_completion_review,
         # An explicit --adversary wins; otherwise an explicit --adversary-runs implies on/off (0 = off).
         adversary=selected_adversary,

@@ -96,6 +96,7 @@ def test_newer_announced_profiles_still_require_exact_discovered_capabilities(tm
         'qualifiedId': model, 'provider': 'openai-codex', 'model': 'gpt-6.1-sol',
         'supportedEfforts': ['high', 'xhigh'], 'available': True,
     }]})
-    assert not validate_project_config(config, catalog).issues
+    # The run map's describer follows the (unlisted) runtime model: only its own warning remains.
+    assert not [issue for issue in validate_project_config(config, catalog).issues if issue.category != 'describer']
     save_project_config(tmp_path, config)
     assert json.loads(project_config_path(tmp_path).read_text())['coder_mod'] == model

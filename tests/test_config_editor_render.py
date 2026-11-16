@@ -285,7 +285,8 @@ def test_config_editor_hides_only_adversary_dependencies_when_adversary_is_disab
 
     before_index = [parameter.key for parameter in params].index("completion_returns_before_adversary")
     assert params[before_index].label == "max-reviews"
-    output = _render(config, EditorState(parameter_index=before_index), width=160, height=40)
+    # Tall enough for the rows above it (the describer's rows come after the reviews).
+    output = _render(config, EditorState(parameter_index=before_index), width=160, height=48)
     assert "completion-mod" in output
     assert "max-reviews" in output
     assert "max-reviews-before-adversary" not in output

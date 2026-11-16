@@ -106,6 +106,7 @@ from supervisor.config_editor_parameters import (
     _multi_agent_parameters,
     _role_parameters,
     _model_parameters,
+    _describer_parameters,
     _model_family_label,
     _format_bool,
     _option_matches_current,

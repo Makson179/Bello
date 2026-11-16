@@ -35,6 +35,7 @@ class SettingsPort(CoordinatorPort):
         '_canonical_task_text',
         '_cheap_runtime_enabled',
         '_cleanup_preflight_probe_thread',
+        '_describer_config',
         '_coder_intelligence',
         '_coder_model',
         '_completion_intelligence',
@@ -67,6 +68,7 @@ class SettingsPort(CoordinatorPort):
         '_runtime_intelligence',
         '_runtime_model',
         '_runtime_preflight',
+        '_saved_describer_config',
         '_structured_output_self_test',
         '_windows_native_root_read_enabled',
         'adv_report_controller',
@@ -84,6 +86,7 @@ class SettingsPort(CoordinatorPort):
         'completion_review',
         'completion_supervisor',
         'declared_grading_roots',
+        'describer',
         'fast',
         'finalize',
         'goal',
@@ -273,6 +276,25 @@ class Settings:
         except (AttributeError, FileNotFoundError):
             return compat.LogDistillerConfig()
 
+    def _saved_describer_config(self) -> compat.DescriberConfig:
+        """The project's saved describer settings (a one-run switch never changes them)."""
+        config = getattr(self.ports, "project_config", None)
+        if config is not None:
+            return config.describer
+        try:
+            saved = self.ports.store.read_json(compat.CONFIG, {})
+            return compat.DescriberConfig(**saved.get("describer", {}))
+        except (AttributeError, FileNotFoundError, TypeError, ValueError):
+            return compat.DescriberConfig()
+
+    def _describer_config(self) -> compat.DescriberConfig:
+        """This run's describer: the saved settings with the one-run --describer/--no-describer applied."""
+        saved = self.ports._saved_describer_config()
+        override = getattr(self.ports, "describer", None)
+        if override is None or override == saved.enabled:
+            return saved
+        return compat.DescriberConfig(enabled=bool(override), model=saved.model, effort=saved.effort)
+
     def _windows_native_root_read_enabled(self) -> bool:
         config = getattr(self.ports, "project_config", None)
         value = (getattr(config, "windows_native_root_read", False) if config is not None
@@ -333,6 +355,7 @@ class Settings:
             speed="fast" if self.ports._fast_mode() else "usual",
             runtime_enabled=self.ports._runtime_choice(),
             log_distiller=self.ports._log_distiller_config(),
+            describer=self.ports._saved_describer_config(),
             async_tools=self.ports._async_tools_enabled(),
             no_need_for_context=self.ports._no_need_for_context_config(),
             windows_native_root_read=self.ports._windows_native_root_read_enabled(),
@@ -361,6 +384,9 @@ class Settings:
             revision_coder_summary = (
                 f"on({self.ports._revision_coder_model()}/{self.ports._revision_coder_intelligence()})"
             )
+        describer = self.ports._describer_config()
+        describer_summary = (f"on({describer.effective_model(self.ports._runtime_model() or compat.DEFAULT_MODEL)}"
+                             f"/{describer.effort})" if describer.enabled else "off")
         goal_checkpoint_summary = ""
         if self.ports._goal_enabled() and (checkpoint := self.ports._goal_adversary_after_returns()):
             goal_checkpoint_summary = f"goal-adversary-after-returns={checkpoint} "
@@ -385,6 +411,7 @@ class Settings:
             f"no-need-for-context={compat._format_bool(self.ports._no_need_for_context_config().enabled)} "
             f"windows-native-root-read={compat._format_bool(self.ports._windows_native_root_read_enabled())} "
             f"log-distiller={compat._format_bool(self.ports._log_distiller_config().enabled)} "
+            f"describer={describer_summary} "
             f"cheap-runtime={compat._format_bool(self.ports._cheap_runtime_enabled())} "
             f"multi-agent={multi_agent_summary} "
             f"completion-multi-agent={completion_multi_agent_summary} "

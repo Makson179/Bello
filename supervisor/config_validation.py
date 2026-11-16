@@ -341,7 +341,7 @@ def choose_effort(current: str, supported: tuple[str, ...], *, advertised_defaul
 
 
 IssueLevel = Literal["error", "warning"]
-IssueCategory = Literal["availability", "effort", "fast", "triage", "dependency", "retirement"]
+IssueCategory = Literal["availability", "effort", "fast", "triage", "dependency", "retirement", "describer"]
 
 
 @dataclass(frozen=True)
@@ -489,9 +489,37 @@ def validate_project_config(
                 "cheap-runtime false to make that explicit, or connect the triage route.",
                 ("cheap_runtime",),
             ))
+    issues.extend(_describer_issues(config, catalog))
     failures = tuple(catalog.failures[name] for name in sorted(catalog.failures))
     return ConfigReport(issues=tuple(issues), verified=catalog.discovered, failures=failures,
                         discovery_error=catalog.discovery_error)
+
+
+def _describer_issues(config: ProjectConfig, catalog: ModelCatalog) -> list[ConfigIssue]:
+    """The run map's describer never blocks a run: what would make it fail is a warning.
+
+    It runs only next to a run whose map is on and is not part of the run's preflight
+    (nor of speed=fast: it never asks for a service tier).
+    """
+    describer = config.describer
+    if not describer.enabled:
+        return []
+    model = describer.effective_model(config.runtime_mod)
+    use = ProfileUse("describer", model, describer.effort, "describer_mod", "describer_intelligence")
+    try:
+        selection = parse_model_selection(model)
+    except ModelSelectionError as exc:
+        return [ConfigIssue("warning", "describer", "Describer model id invalid",
+                            f"{model}: {exc}. The run goes on; the map keeps Bello's own titles.", ("describer_mod",))]
+    entry = catalog.get(model)
+    if entry is None and catalog.discovered:
+        return [ConfigIssue("warning", "describer", "Describer model unavailable",
+                            f"{model} is not advertised for the signed-in account, so the describer would make no "
+                            "description. The run goes on; the map keeps Bello's own titles.", ("describer_mod",))]
+    return [ConfigIssue("warning", "describer", issue.title,
+                        issue.message + " The describer would skip its descriptions; the run is not affected.",
+                        issue.settings)
+            for issue in _effort_issues(model, selection.engine, entry, [use])]
 
 
 def _effort_issues(model: str, engine: str, entry: CatalogModel | None,

@@ -223,6 +223,20 @@ class BelloConfig(BaseModel):
     windows_native_root_read: bool = Field(default=False, strict=True)
     cheap_runtime: bool = True
     log_distiller: dict[str, Any] = Field(default_factory=lambda: {"enabled": False, "model_path": None})
+    # The run map's describer (see ProjectConfig.describer); it never changes the run itself.
+    describer: dict[str, Any] = Field(default_factory=lambda: {"enabled": True, "model": None, "effort": "low"})
+
+    @field_validator("describer", mode="before")
+    @classmethod
+    def validate_describer(cls, value: Any) -> dict[str, Any]:
+        from supervisor.project_config import DescriberConfig, ProjectConfigError
+        if not isinstance(value, dict) or set(value) - {"enabled", "model", "effort"}:
+            raise ValueError("describer must contain only enabled, model and effort")
+        try:
+            return DescriberConfig(**value).to_json_data()
+        except (ProjectConfigError, TypeError) as exc:
+            raise ValueError(str(exc)) from exc
+
     # Runtime-state mirror of the strictly validated ProjectConfig structure. Keep this
     # as JSON data because StateStore patches it with model_copy(update=...), which does
     # not revalidate nested model instances.

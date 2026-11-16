@@ -107,6 +107,7 @@ RUNTIME_SYNC_FIELDS = (
     "windows_native_root_read",
     "cheap_runtime",
     "log_distiller",
+    "describer",
     "start_over",
     "completion_review",
     "adversary",
@@ -209,6 +210,54 @@ def _log_distiller_config(value: Any, *, path: Path) -> LogDistillerConfig:
         raise ProjectConfigError(f"{path}: {exc}") from exc
 
 
+DEFAULT_DESCRIBER_EFFORT = "low"
+
+
+@dataclass(frozen=True)
+class DescriberConfig:
+    """The run map's describer: a cheap model that names the map's key steps in plain words.
+
+    It runs only next to a run whose map is on (``--ui`` or ``BELLO_UI=1``), or on demand
+    with ``bello describe``. ``model`` None means the run's runtime model; ``effort`` is
+    checked against the model that is actually used.
+    """
+
+    enabled: bool = True
+    model: str | None = None
+    effort: str = DEFAULT_DESCRIBER_EFFORT
+
+    def __post_init__(self) -> None:
+        if type(self.enabled) is not bool:
+            raise ProjectConfigError("describer.enabled must be a boolean")
+        if self.model is not None and (not isinstance(self.model, str) or not self.model.strip()
+                                       or self.model != self.model.strip()):
+            raise ProjectConfigError("describer.model must be a model id or null (the runtime model)")
+        if not isinstance(self.effort, str) or self.effort not in (
+                "off", "minimal", *INTELLIGENCE_CHOICES, "default"):
+            raise ProjectConfigError("describer.effort must be a reasoning effort name")
+
+    def effective_model(self, runtime_mod: str) -> str:
+        return self.model or runtime_mod
+
+    def to_json_data(self) -> dict[str, Any]:
+        return {"enabled": self.enabled, "model": self.model, "effort": self.effort}
+
+
+def _describer_config(value: Any, *, path: Path, runtime_mod: str) -> DescriberConfig:
+    if not isinstance(value, dict) or set(value) - {"enabled", "model", "effort"}:
+        raise ProjectConfigError(f"{path}: describer must contain only enabled, model and effort")
+    model = value.get("model")
+    if model is not None:
+        model = _configured_model(model, "describer.model", path=path)
+    try:
+        config = DescriberConfig(enabled=value.get("enabled", True), model=model,
+                                 effort=_choice(value.get("effort", DEFAULT_DESCRIBER_EFFORT), "describer.effort",
+                                                intelligence_choices_for_model(model or runtime_mod), path=path))
+    except ProjectConfigError as exc:
+        raise ProjectConfigError(f"{path}: {exc}") from exc
+    return config
+
+
 @dataclass(frozen=True)
 class ProjectConfig:
     task: str | None = None
@@ -245,6 +294,8 @@ class ProjectConfig:
     windows_native_root_read: bool = False
     cheap_runtime: bool = True
     log_distiller: LogDistillerConfig = field(default_factory=LogDistillerConfig)
+    # The run map's describer (on by default; it runs only while the run's map is on).
+    describer: DescriberConfig = field(default_factory=DescriberConfig)
     start_over: bool = False
     completion_review: bool = False
     adversary: bool = False
@@ -305,6 +356,7 @@ class ProjectConfig:
             "windows_native_root_read": self.windows_native_root_read,
             "cheap_runtime": self.cheap_runtime,
             "log_distiller": self.log_distiller.to_json_data(),
+            "describer": self.describer.to_json_data(),
             "start_over": self.start_over,
             "completion_review": self.completion_review,
             "adversary": self.adversary,
@@ -542,6 +594,8 @@ def _config_from_payload(payload: dict[str, Any], *, path: Path) -> ProjectConfi
             path=path,
         ),
         log_distiller=_log_distiller_config(payload.get("log_distiller", default.log_distiller.to_json_data()), path=path),
+        describer=_describer_config(payload.get("describer", default.describer.to_json_data()), path=path,
+                                    runtime_mod=runtime_mod),
         start_over=_bool(payload.get("start_over", default.start_over), "start_over", path=path),
         completion_review=_bool(
             _first_present(
@@ -866,6 +920,8 @@ def _runtime_updates_for_fields(config: ProjectConfig, fields: Iterable[str]) ->
         updates["cheap_runtime"] = config.effective_cheap_runtime
     if "log_distiller" in selected:
         updates["log_distiller"] = config.log_distiller.to_json_data()
+    if "describer" in selected:
+        updates["describer"] = config.describer.to_json_data()
     if "start_over" in selected:
         updates["start_over"] = config.start_over
     if "clean" in selected:
