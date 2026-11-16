@@ -2259,6 +2259,8 @@ class MapBuilder:
                 continue
             if agent.closed or agent.state in {"closed", "done"} or not agent.last_node:
                 continue
+            if agent.role == "subagent" and self._sub_finished(agent):
+                continue  # it delivered its result: nothing of it moves until it gets new work
             if agent_id in {"coder", "revision"} and agent.state == "sleeping":
                 continue
             node = self.nodes.get(agent.last_node, {})
@@ -2457,9 +2459,9 @@ def describe(builder: MapBuilder, node: dict[str, Any], info: dict[str, Any]) ->
         message = info.get("message")
         text = ""
         if message:
-            blocks.append({"type": "quote", "label": "What the agent said", "text": message + (" …" if (info.get("message_chars") or 0) > len(message) else "")})
+            blocks.append(_quote("What the agent said", message, info.get("message_chars")))
     if kind in {"recv", "send"} and info.get("message"):
-        blocks.append({"type": "quote", "label": "Message", "text": info["message"]})
+        blocks.append(_quote("Message", info["message"], info.get("message_chars")))
     if kind == "task" and info.get("task"):
         blocks.append({"type": "quote", "label": "Task", "text": info["task"][:3000]})
     if kind == "task":
@@ -2663,6 +2665,15 @@ def describe(builder: MapBuilder, node: dict[str, Any], info: dict[str, Any]) ->
         "status": "running" if st == "run" else "done", "statusText": status_text, "statusColor": status_color,
         "text": text, "blocks": blocks,
     }
+
+
+def _quote(label: str, text: str, chars: int | None) -> dict[str, Any]:
+    """A quoted message; ``more`` is its full length when the activity log kept only a preview."""
+
+    block: dict[str, Any] = {"type": "quote", "label": label, "text": text}
+    if isinstance(chars, int) and chars > len(text):
+        block["more"] = chars
+    return block
 
 
 def _run_facts(builder: MapBuilder) -> dict[str, Any]:
