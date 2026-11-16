@@ -29,6 +29,10 @@ from supervisor.runtime.transport import WorkerTransport
 
 
 _IS_WINDOWS = os.name == "nt"
+# Roles that never get Smart Execution or context compaction.
+_PLAIN_ROLES = frozenset({"runtime", "describer"})
+# The run map's describer (supervisor/describer.py) gets no tools at all: it only reads its prompt.
+_NO_TOOL_ROLES = frozenset({"describer"})
 
 
 def _goal_map_path(value: Any, cwd: str | Path) -> str | None:
@@ -378,7 +382,7 @@ class RuntimeClient(AppServerClient):
             backend = await self._engine(selection.engine)
             return await backend.request(method, {**params, "provider": selection.provider,
                                                    "model": selection.model,
-                                                   "asyncTools": self.async_tools and params.get("belloRole") != "runtime",
+                                                   "asyncTools": self.async_tools and params.get("belloRole") not in _PLAIN_ROLES,
                                                    # Lets native Codex fail closed on a helper without the
                                                    # compaction capability before any paid probe or model turn.
                                                    "noNeedForContext": self._context_policy_for(params.get("belloRole"))},
@@ -454,7 +458,7 @@ class RuntimeClient(AppServerClient):
                                      "Bello cannot migrate its conversation into native Codex silently.")
             role = record.get("belloRole", record.get("config", {}).get("agents", {}).get("role"))
             expected_distiller = self._distiller is not None and role == "coder"
-            expected_async = self.async_tools and role != "runtime"
+            expected_async = self.async_tools and role not in _PLAIN_ROLES
             expected_context = self._context_policy_for(role)
             if (record.get("networkAccess", False) != (not self.runtime_enabled)
                     or record.get("distillerEnabled", False) != expected_distiller
@@ -604,7 +608,7 @@ class RuntimeClient(AppServerClient):
         role = params.get("belloRole", agents.get("role"))
         coder = role == "coder"
         distill = self._distiller is not None and coder
-        async_mode = self.async_tools and role != "runtime"
+        async_mode = self.async_tools and role not in _PLAIN_ROLES
         params["asyncTools"] = async_mode
         # Override caller/child settings: this policy belongs to the run owner.
         params["noNeedForContext"] = self._context_policy_for(role)
@@ -630,9 +634,10 @@ class RuntimeClient(AppServerClient):
             previous = "\n".join(line for line in previous.splitlines()
                                  if line not in {FOCUS_GUIDANCE, "Add a very short focus to each text tool call."})
             params["developerInstructions"] = (previous + "\n" + focus_instruction).strip()
-        tools = [entry for entry in tool_definitions(distiller=distill, runtime_enabled=self.runtime_enabled,
-                                                   async_tools=async_mode) if enabled or entry["name"] not in
-                 {"spawn_agent", "send_message", "wait_agent", "close_agent"}]
+        tools = [] if role in _NO_TOOL_ROLES else [
+            entry for entry in tool_definitions(distiller=distill, runtime_enabled=self.runtime_enabled,
+                                                async_tools=async_mode) if enabled or entry["name"] not in
+            {"spawn_agent", "send_message", "wait_agent", "close_agent"}]
         record = {**params, "cwd": str(root), "sandbox": mode, "engine": selection.engine,
                   "qualifiedModel": selection.qualified, "provider": selection.provider,
                   "model": selection.model, "tools": tools, "turns": [], "closed": False}
@@ -688,7 +693,7 @@ class RuntimeClient(AppServerClient):
 
     def _context_policy_for(self, role: str | None) -> dict[str, Any]:
         policy = self.no_need_for_context.to_backend_data()
-        if role == "runtime":
+        if role in _PLAIN_ROLES:
             policy["enabled"] = False
         return policy
 
