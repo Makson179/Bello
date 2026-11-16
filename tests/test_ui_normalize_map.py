@@ -1108,6 +1108,32 @@ def test_a_command_becomes_a_key_step_when_its_output_shows_a_test_run(tmp_path:
     assert upds, "the page learns about the new key step through an update"
 
 
+def test_a_supervisor_signal_lands_on_the_coders_next_row_which_becomes_a_key_step(tmp_path: Path) -> None:
+    """Runs without a recorded delivery: the coder's next row after the verdict is where it landed."""
+
+    script = ActivityScript(tmp_path / "proj")
+    script.at(10).command("rg -n parse src")
+    script.at(12)
+    script.log.review("started", "runtime", wake=5, seq=script.seq, summary="Runtime trigger (nonzero_exit)")
+    script.at(15)
+    script.log.review("finished", "runtime", wake=5, decision="intervene", status="decision", message="Stop rereading; fix the parser.")
+    script.at(20).say("Fixing the parser now.")
+    script.at(25).command("cat src/parser.py")
+    snapshot = script.build().snapshot()
+    runtime = one_row(snapshot["rows"], "Runtime steps in (wake #5)")
+    said = one_row(snapshot["rows"], "Fixing the parser now.")
+    assert has_edge(snapshot, runtime, said, "signal")
+    assert said.get("key") == 1, "the row the verdict landed on is drawn on the map"
+    assert not one_row(snapshot["rows"], "Read src/parser.py").get("key")
+
+
+def test_a_generic_heading_is_not_used_as_a_title() -> None:
+    assert L.message_title("## Result\n\n`escape_html` is done: **6 of 6 tests pass**.").title == "escape_html is done: 6 of 6 tests pass."
+    assert L.message_title("## Repository inspection result\n\nNo implementation yet.").title == "Repository inspection result"
+    assert L.message_title("## Summary").title == "Summary"
+    assert L.plain("*no other module* changed in snake_case_name") == "no other module changed in snake_case_name"
+
+
 def test_runtime_self_test_is_not_a_key_step_and_runtime_icons_tell_watch_from_act(tmp_path: Path) -> None:
     script = ActivityScript(tmp_path / "proj")
     script.at(5)
@@ -1447,6 +1473,8 @@ def test_small_templates() -> None:
     pytest.param("## Task\n\nYou are in /tmp/work. Fix **the parser** in /tmp/work/src/parser.py so `make test` passes.",
                  "Fix the parser in parser.py so make test passes.", id="heading-markdown-paths"),
     pytest.param("In the repo at ./app, list every TODO.", "List every TODO.", id="relative-repo"),
+    pytest.param("Fetch https://spec.example.org/0.31/tables and compare /tmp/a/b/notes.md", "Fetch https://spec.example.org/0.31/tables and compare notes.md",
+                 id="urls-stay-whole"),
     pytest.param("", "", id="empty"),
     pytest.param(None, "", id="none"),
 ])
@@ -1470,7 +1498,10 @@ def test_task_excerpt_is_a_short_cleaned_subtitle(task: str | None, excerpt: str
     ("python3 tests/test_parser.py", True),
     ("cd app && npm test", True),
     ("python3 manage.py test", True),
+    ("cat <<EOF > notes.txt\npytest -q\nEOF\npytest -q", True),
     ("pytest --collect-only", False),
+    ("python -m pytest --co", False),
+    ("python3 - <<'EOF'\ntox = 1\nprint(tox)\nEOF", False),
     ("make", False),
     ("node --check game.js", False),
     ("cat tests/test_slug.py", False),

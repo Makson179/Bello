@@ -58,7 +58,7 @@ agent adversary role=adversary name='Adversary' short='Adversary' lane=0 state=d
   49 ---- ph: Adversary
   50 08:51 L0 adversary    attack  attack  ok K    Adversary: 2 findings <template:adversary> [2 findings|adversary]
   51 ---- ph: Fixes
-  52 12:10 L1 coder        read    read    ok      Read src/tally/cli.py <template:read-command>
+  52 12:10 L1 coder        read    read    ok K    Read src/tally/cli.py <template:read-command>
   53 12:11 L1 coder        read    read    ok      Read src/tally/formats.py <template:read-command>
   54 12:12 L1 coder        search  search  ok      Search for read_stdin|format_csv|format_json|format_table|… <template:search-command>
   55 12:13 L1 coder        read    read    ok      Read stopwords.txt <template:read-command>
@@ -92,8 +92,8 @@ edge 32 -> 34 trigger triage
 edge 34 -> 35 signal runtime
 edge 46 -> 48 signal completion
 edge 48 -> 50 signal completion
+edge 50 -> 52 signal adversary
 edge 59 -> 60 trigger triage
-edge 50 -> 62 signal adversary
 edge 63 -> 64 trigger triage
 edge 64 -> 65 signal runtime
 edge 68 -> 70 trigger triage

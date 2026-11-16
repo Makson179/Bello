@@ -33,11 +33,13 @@ class Label:
 
 
 _MARKDOWN = re.compile(r"(\*\*|__|`)")
+# *word* and _word_ emphasis; intraword underscores (snake_case_names) stay.
+_EMPHASIS = re.compile(r"(?<![\w*])[*_](?=\S)([^*_\n]*?\S)[*_](?![\w*])")
 
 
 def plain(text: str) -> str:
-    """Drop inline Markdown markers (backticks, bold) so titles read as plain words."""
-    return _MARKDOWN.sub("", str(text or ""))
+    """Drop inline Markdown markers (backticks, bold, italic) so titles read as plain words."""
+    return _EMPHASIS.sub(r"\1", _MARKDOWN.sub("", str(text or "")))
 
 
 def _clip(text: str, limit: int = TITLE_LIMIT) -> str:
@@ -369,6 +371,28 @@ _TEST_SCRIPT = re.compile(r"(^|[._-])tests?([._-]|$)")
 _SCRIPT_OPERAND = re.compile(r"[\w./ -]+\.(?:py|js|mjs|cjs|ts|rb|sh)", re.IGNORECASE)
 
 
+_HEREDOC = re.compile(r"<<-?\s*['\"]?([A-Za-z_][\w-]*)['\"]?")
+
+
+def _without_heredocs(text: str) -> str:
+    """Drop here-document bodies: their lines are input for a command, not commands."""
+
+    if "<<" not in text:
+        return text
+    out: list[str] = []
+    ending: str | None = None
+    for line in text.split("\n"):
+        if ending is not None:
+            if line.strip() == ending:
+                ending = None
+            continue
+        out.append(line)
+        match = _HEREDOC.search(line)
+        if match:
+            ending = match.group(1)
+    return "\n".join(out)
+
+
 def _segment_runs_tests(tokens: list[str]) -> bool:
     if not tokens:
         return False
@@ -394,7 +418,7 @@ def _segment_runs_tests(tokens: list[str]) -> bool:
                 return False
             if args[index] == "-m":
                 module = args[index + 1] if index + 1 < len(args) else ""
-                return module in _TEST_MODULES and not (module == "pytest" and "--collect-only" in args)
+                return module in _TEST_MODULES and not (module == "pytest" and {"--collect-only", "--co"} & set(args))
             index += 2 if args[index] in {"-W", "-X"} else 1
         script = args[index] if index < len(args) else ""
         if os.path.basename(script) == "manage.py":
@@ -422,7 +446,7 @@ def is_test_command(command: str | None) -> bool:
 
     if not command:
         return False
-    for segment in split_top_level(unwrap_shell(command)):
+    for segment in split_top_level(_without_heredocs(unwrap_shell(command))):
         for part in split_top_level(segment, pipes=True)[:1]:
             if _segment_runs_tests(_tokens(part)):
                 return True
@@ -482,6 +506,8 @@ def plan_title(steps: list[dict[str, str]] | None) -> Label:
 _SENTENCE_END = re.compile(r"(?<=[.!?])\s+(?=[A-Z0-9\"'(`])")
 
 
+_GENERIC_TITLES = {"result", "results", "summary", "done", "findings", "report", "answer", "update", "status",
+                   "notes", "overview", "response", "output"}
 _JSON_START = re.compile(r'^[\[{]\s*(?:"|\{|\[|$)')
 
 
@@ -498,10 +524,12 @@ def message_title(text: str | None, *, limit: int = 90) -> Label:
     # Skip Markdown headings, list markers and fences; take the first meaningful line.
     lines = [line.strip() for line in original.splitlines() if line.strip()]
     first = ""
-    for line in lines:
+    for index, line in enumerate(lines):
         if line.startswith("```"):
             continue
         candidate = re.sub(r"^(#+|[-*]|\d+[.)])\s*", "", plain(line).strip()).strip().strip("*_`").strip()
+        if line.startswith("#") and candidate.lower().rstrip(":") in _GENERIC_TITLES and index + 1 < len(lines):
+            continue  # "## Result" says nothing; the line under it does
         if candidate and not candidate.startswith("{"):
             first = candidate
             break
@@ -553,7 +581,7 @@ _WHERE_PREFIX = re.compile(r"^\s*(?:in|inside|from|within|work(?:ing)? in|you ar
                            r"(?:the\s+)?(?:(?:git\s+)?(?:workspace|repo(?:sitory)?|project|directory|folder|worktree|checkout)\s+)?"
                            r"(?:at\s+)?[`'\"]?[~./\\][^\s`'\"]*[`'\"]?\s*[:,.;-]*\s*", re.I)
 _GENERIC_HEADINGS = {"task", "the task", "your task", "subtask", "goal", "context", "instructions", "assignment"}
-_ABS_PATH = re.compile(r"(?<![\w.])(?:/|~/)(?:[\w.@+-]+/)+([\w.@+-]+)")
+_ABS_PATH = re.compile(r"(?<![\w.:/])(?:/|~/)(?:[\w.@+-]+/)+([\w.@+-]+)")  # not inside a URL
 
 
 def task_excerpt(task: str | None, limit: int = 64) -> str:

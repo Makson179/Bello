@@ -77,7 +77,7 @@ agent adversary role=adversary name='Adversary' short='Adversary' lane=0 state=d
   61 02:45 L1 coder        recv    recv    ok K    Get the result from Subagent 8 <template:subagent-receive>
   62 02:50 L5 sub:2f3ebd8d exec    exec    ok K    Run python3 -m unittest <command> [2 of 2 pass|ok]
   63 02:58 L3 sub:d8cba534 exec    exec    ok K    Run python3 -m unittest <command> [3 of 3 pass|ok]
-  64 03:01 L2 sub:b4c777ea send    send    ok      Send to the coder: Result <template:subagent-send+message>
+  64 03:01 L2 sub:b4c777ea send    send    ok      Send to the coder: escape_html is done: 6 of 6 tests pass and no other module changed. <template:subagent-send+message>
   65 03:03 L1 coder        recv    recv    ok K    Get the result from Subagent 7 <template:subagent-receive>
   66 03:07 L5 sub:2f3ebd8d send    send    ok      Send to the coder: center_pad passes 2 of 2 tests; when the padding is odd the extra fill goes right. <template:subagent-send+message>
   67 03:09 L1 coder        recv    recv    ok K    Get the result from Subagent 10 <template:subagent-receive>

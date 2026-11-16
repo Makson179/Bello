@@ -455,6 +455,8 @@ class MapBuilder:
                 return node_id
             if parent is not None and parent.last_node in self.sub_start.values() and ts - spawned_at < 120:
                 return node_id
+        if parent is not None:
+            self._rehome(parent)
         lane = parent.lane if parent else CODER
         node_id = self._add_node(parent_agent, "spawn", L.spawn_title(1), ts, lane=lane, status="ok", icon="spawn",
                                  details={"text": "Split off work that can run in parallel."})
@@ -636,6 +638,8 @@ class MapBuilder:
             return True
         if kind == "alert":
             return not info.get("self_test")
+        if info.get("signal_in"):
+            return True
         if kind == "recv":
             return bool(info.get("result_from") or info.get("from_user") or info.get("source") in KEY_DELIVERY_SOURCES)
         if kind == "plan":
@@ -1197,6 +1201,7 @@ class MapBuilder:
             self.seq_nodes[event["seq"]] = node_id
         self.ready_node = node_id
         self.ready_seq = event.get("seq")
+        self._deliver_pending_signals(agent_id, node_id)
         self._set_agent(agent_id, doing="Declaring readiness", state="waiting")
         return node_id
 
@@ -1241,13 +1246,20 @@ class MapBuilder:
         self._set_agent(agent_id, state="working", doing=_past(title) if node.get("st") != "fail" else f"{title} failed")
 
     def _deliver_pending_signals(self, agent_id: str, node_id: str) -> None:
-        # A supervisor's signal lands on the coder's next key step: small steps are not on the map.
-        if agent_id not in {"coder", "revision"} or not self.pending_signal or not self.nodes.get(node_id, {}).get("key"):
+        # The coder's next row after a supervisor's verdict is where the verdict landed: it takes the
+        # signal and becomes a key step, so the map draws the arrow to it.
+        if agent_id not in {"coder", "revision"} or not self.pending_signal:
             return
-        remaining = []
+        self._take_signals(node_id)
+
+    def _take_signals(self, node_id: str) -> None:
+        if not self.pending_signal or node_id not in self.nodes:
+            return
         for source, color, kind, _ts in self.pending_signal:
             self._edge(source, node_id, kind, color)
-        self.pending_signal = remaining
+        self.pending_signal = []
+        self.details.setdefault(node_id, {})["signal_in"] = True
+        self._refresh_key(node_id)
 
     def _reviewer_compaction(self, agent_id: str, data: dict[str, Any], *, failed: bool) -> None:
         """A supervision agent's own context compression: shown on its review node."""
@@ -1940,10 +1952,7 @@ class MapBuilder:
                                  details={"message": text, "message_chars": data.get("chars"), "source": source,
                                           "new_turn": data.get("new_turn"),
                                           "text": "Bello delivered this message to the coder."})
-        if self.pending_signal:
-            for src_node, signal_color, kind, _ts in self.pending_signal:
-                self._edge(src_node, node_id, kind, signal_color)
-            self.pending_signal = []
+        self._take_signals(node_id)
         self._set_agent(coder, state="working", doing=_ing(title))
         if source == "runtime" and "runtime" in self.agents:
             self._set_agent("runtime", doing="Watching the coder")
@@ -2373,9 +2382,6 @@ class MapBuilder:
             blocks.append({"type": "partial", "text": "The task its parent gave it is not recorded by this Bello version."})
         if agent.role == "subagent" and agent.closed and not agent.result_delivered and not self.run.get("activity"):
             blocks.append({"type": "partial", "text": "How its result reached the parent is not recorded by this Bello version."})
-        if agent.threads:
-            blocks.append({"type": "kv", "label": "Threads", "items": [["Thread" if len(agent.threads) == 1 else f"Thread {i + 1}", t, True]
-                                                                       for i, t in enumerate(agent.threads[:6])]})
         if agent.ctx_limit:
             blocks.append({"type": "text", "text": f"No Need For Context compresses this agent's context at {agent.ctx_limit:,} tokens."})
         return {"id": agent_id, "roleText": ROLE_TEXT.get(agent.role, ""), "task": (task or "")[:6000] or None,
@@ -2602,7 +2608,8 @@ def describe(builder: MapBuilder, node: dict[str, Any], info: dict[str, Any]) ->
         if steps:
             blocks.append({"type": "members", "label": f"What it ran ({len(steps)})",
                            "items": [{"title": step["title"] + (f" · exit {step['exit']}" if isinstance(step.get("exit"), int) else ""),
-                                      "clock": _clock(step.get("ts"), builder.run.get("started"))} for step in steps[-30:]]})
+                                      "clock": _clock(step.get("ts"), builder.run.get("started")), "ts": step.get("ts")}
+                                     for step in steps[-30:]]})
         if info.get("wake_offset") is not None:
             blocks.append({"type": "packet", "offset": info["wake_offset"], "label": "What the reviewer read"})
         meta = []
