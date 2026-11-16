@@ -51,7 +51,7 @@ export function savingsRecorded(run, savings) {
   return !parts.length || run.activity !== false || parts.some((p) => p.recorded && !p.off && (p.tokens > 0 || p.key !== 'triage'));
 }
 
-// What an agent does, as the chips, "Right now" and the card say it.
+// What an agent does, as the "Now" popover and the agent card say it.
 export function doingText(run, agent) {
   const doing = (agent && agent.doing) || '';
   if (!isStopped(run) || isSettled(agent)) return doing;
@@ -77,6 +77,24 @@ export function dur(sec) {
   if (sec < 3600) { const m = Math.floor(sec / 60), s = sec % 60; return m + 'm ' + String(s).padStart(2, '0') + 's'; }
   const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60);
   return h + 'h ' + String(m).padStart(2, '0') + 'm';
+}
+
+// A run's length in words: "45 s", "1 min 20 s", "12 min", "2 h 5 min".
+export function humanDur(sec) {
+  sec = Math.max(0, Math.round(sec || 0));
+  if (sec < 1) return 'less than a second';
+  if (sec < 60) return sec + ' s';
+  if (sec < 3600) { const m = Math.floor(sec / 60), s = sec % 60; return m + ' min' + (s ? ' ' + s + ' s' : ''); }
+  const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60);
+  return h + ' h' + (m ? ' ' + m + ' min' : '');
+}
+
+// A step's time as the settings ask: time since the run started, or the clock time.
+export function timeText(model, t0) {
+  if (t0 == null) return '';
+  if (model.timeMode === 'clock') return wallTime(t0);
+  const start = model.run.started;
+  return start == null ? '' : clock(t0 - start);
 }
 
 export function kTok(n) {

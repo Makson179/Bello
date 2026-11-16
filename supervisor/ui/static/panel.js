@@ -1,16 +1,19 @@
-// Details panel: "Right now" (default), a selected node, an agent card, or the
-// savings breakdown. Every value is rendered with textContent.
+// Details panel, opened on demand: a selected step (from the map or the terminal), an
+// agent card, or the tokens-saved breakdown. Messages, tasks and verdicts are rendered as
+// Markdown by markdown.js, which builds DOM nodes; long texts start folded behind
+// "Show more", and the raw text stays one click away. Nothing here uses innerHTML.
 
-import { COLORS, PILL, clamp, clock, doingText, dur, el, hexA, isBusy, isStopped, kTok, num, savingsRecorded } from './fmt.js';
+import { COLORS, PILL, clamp, doingText, dur, el, isBusy, kTok, num, savingsRecorded, timeText } from './fmt.js';
 import { icon } from './icons.js';
-import { agentColor } from './tree.js';
+import { hasMarkup, renderMarkdown } from './markdown.js';
+import { agentColor, agentName } from './tree.js';
 
 export class Panel {
   constructor(model, root, handlers) {
     this.model = model;
     this.root = root;
     this.handlers = handlers;
-    this.mode = 'now';
+    this.mode = '';
     this.target = '';
     this.cache = new Map();
     this.renderedKey = '';
@@ -29,104 +32,124 @@ export class Panel {
     if (this.mode === 'node') return this.renderNode(force);
     if (this.mode === 'agent') return this.renderAgent(force);
     if (this.mode === 'savings') return this.renderSavings(force);
-    return this.renderNow(force);
+    return undefined;
+  }
+
+  head(label, color, onLabel) {
+    const dot = el('span', { class: 'chipDot', style: { background: color } });
+    const name = onLabel
+      ? el('button', { type: 'button', class: 'agentLabel linkish', style: { color }, onclick: onLabel, title: 'Open the agent card' }, dot, label)
+      : el('span', { class: 'agentLabel', style: { color } }, dot, label);
+    return name;
   }
 
   closeButton() {
-    return el('button', { type: 'button', class: 'closeBtn btBtn', 'aria-label': 'Close details', onclick: () => this.handlers.onClose() }, icon('close', 16));
+    return el('button', { type: 'button', class: 'closeBtn btBtn', 'aria-label': 'Close the details (Esc)', title: 'Close (Esc)',
+      onclick: () => this.handlers.onClose() }, icon('close', 16));
   }
 
-  // ---- Right now --------------------------------------------------------------
-  renderNow(force) {
-    const model = this.model;
-    const agents = [...model.agents.values()].filter((a) => !a.hidden);
-    const key = 'now|' + agents.map((a) => a.id + a.state + a.doing).join('|') + '|' + (model.run.status || '') + '|' + isStopped(model.run) + '|' + !!model.run.ended;
-    if (!force && key === this.renderedKey) return;
-    this.renderedKey = key;
-    const list = el('div', { class: 'nowList' });
-    const ranked = agents.map((a) => ({ a, rank: isBusy(model.run, a) ? 0 : (a.state === 'closed' ? 2 : 1) }))
-      .sort((x, y) => x.rank - y.rank || (x.a.order || 0) - (y.a.order || 0));
-    for (const { a, rank } of ranked.slice(0, 40)) {
-      const color = COLORS[a.role] || COLORS.system;
-      const busy = rank === 0;
-      const item = el('button', { type: 'button', class: 'nowItem btBtn', onclick: () => this.handlers.onAgent(a.id) });
-      if (busy) item.style.borderColor = hexA(color, 0.45); else item.style.opacity = '0.7';
-      const dot = el('span', { class: 'chipDot' });
-      if (busy) dot.style.background = color; else dot.style.border = '1.5px solid ' + color;
-      item.append(dot, el('span', { class: 'chipText' }, el('span', { class: 'nowName', text: a.name }), el('span', { class: 'nowStatus', text: doingText(model.run, a) })));
-      list.appendChild(item);
-    }
-    const stack = el('div', { class: 'stack' },
-      el('div', { class: 'block', style: { gap: '4px' } }, el('h2', { class: 'h2', text: 'Right now' }),
-        el('p', { class: 'hint', text: 'Click any node in the tree to see what happened there.' })),
-      list);
-    if (isStopped(model.run)) {
-      stack.insertBefore(el('p', { class: 'partialNote', text: model.run.alive === false
-        ? 'The controller of this run is not running, so nothing is happening right now: this is the last recorded state. Resume the run with bello to continue it.'
-        : 'The recording ends here, before the run finished: this is its last recorded state.' }), list);
-    }
-    const notes = model.run.notes || [];
-    for (const note of notes) stack.appendChild(el('p', { class: 'partialNote', text: note }));
-    stack.appendChild(this.legend());
-    this.root.replaceChildren(stack);
+  // After the view is in the page: fold long blocks behind "Show more".
+  mount(view) {
+    this.root.replaceChildren(view);
+    for (const box of this.root.querySelectorAll('.fold.short')) box.classList.remove('short');
+    requestAnimationFrame(() => {
+      for (const box of this.root.querySelectorAll('.fold')) {
+        const body = box.querySelector('.foldBody');
+        const more = box.querySelector('.moreBtn');
+        if (!body || !more) continue;
+        const long = body.scrollHeight > body.clientHeight + 8;
+        more.hidden = !long;
+        if (!long) box.classList.add('short');
+      }
+    });
   }
 
-  legend() {
-    const row = (sample, text) => el('div', { class: 'legendRow' }, el('span', { class: 'legendIcon' }, sample), text);
-    const s = (style) => { const span = el('span'); Object.assign(span.style, style); return span; };
-    return el('div', { class: 'legend' },
-      el('h3', { class: 'h3', text: 'How to read the tree' }),
-      row(s({ width: '10px', height: '10px', borderRadius: '50%', background: '#5EC8FF' }), 'An action of the coder or a subagent'),
-      row(s({ width: '11px', height: '11px', borderRadius: '50%', border: '2px solid #A99BFF', boxSizing: 'border-box' }), 'A message between agents'),
-      row(s({ width: '10px', height: '10px', borderRadius: '2px', background: '#FFB547', transform: 'rotate(45deg)' }), 'Supervision: triage, runtime, completion, adversary'),
-      row(s({ width: '18px', height: '18px', borderRadius: '50%', border: '2px solid #5EC8FF', boxSizing: 'border-box' }), 'Where an agent is right now'),
-      row(s({ width: '5px', height: '18px', borderRadius: '3px', background: '#5EC8FF', opacity: '.6' }), 'Branch thickness is the context size; it thins after NNFC'),
-      row(s({ width: '18px', height: '2px', borderTop: '2px dotted #5EC8FF', opacity: '.8' }), 'Dotted branch: the agent was waiting'),
-    );
+  // A block of text that can be long: Markdown (or plain/monospace), folded when long,
+  // with a "Raw text" toggle when the Markdown view differs from the raw text.
+  textBlock(label, text, { mono = false, note = '' } = {}) {
+    const source = String(text == null ? '' : text);
+    const rich = !mono && hasMarkup(source);
+    const body = el('div', { class: 'foldBody' + (mono ? ' mono' : '') });
+    const fill = (raw) => {
+      if (mono || raw) body.replaceChildren(el('pre', { class: 'rawText' + (mono ? ' out' : ''), text: source }));
+      else body.replaceChildren(rich ? renderMarkdown(source) : plainParagraphs(source));
+    };
+    fill(false);
+    const box = el('div', { class: 'fold' }, body);
+    const tools = el('div', { class: 'foldTools' });
+    const more = el('button', { type: 'button', class: 'moreBtn', 'aria-expanded': 'false' }, 'Show more');
+    more.addEventListener('click', () => {
+      const open = box.classList.toggle('open');
+      more.textContent = open ? 'Show less' : 'Show more';
+      more.setAttribute('aria-expanded', open ? 'true' : 'false');
+    });
+    tools.appendChild(more);
+    if (rich) {
+      const raw = el('button', { type: 'button', class: 'moreBtn', 'aria-pressed': 'false' }, 'Raw text');
+      raw.addEventListener('click', () => {
+        const on = raw.getAttribute('aria-pressed') !== 'true';
+        raw.setAttribute('aria-pressed', on ? 'true' : 'false');
+        raw.textContent = on ? 'Formatted' : 'Raw text';
+        fill(on);
+        box.classList.remove('short');
+        requestAnimationFrame(() => {
+          const long = body.scrollHeight > body.clientHeight + 8 || box.classList.contains('open');
+          more.hidden = !long;
+          if (!long) box.classList.add('short');
+        });
+      });
+      tools.appendChild(raw);
+    }
+    box.appendChild(tools);
+    const wrap = el('div', { class: 'block' });
+    if (label) wrap.appendChild(el('h3', { class: 'h3', text: label }));
+    wrap.appendChild(box);
+    if (note) wrap.appendChild(el('p', { class: 'hint small', text: note }));
+    return wrap;
   }
 
   // ---- Node -------------------------------------------------------------------
   async renderNode(force) {
-    const node = this.model.byId.get(this.target) || this.findMember(this.target);
-    if (!node) { this.renderedKey = ''; this.root.replaceChildren(el('p', { class: 'hint', text: 'This node is not part of the current map.' })); return; }
-    const key = 'node|' + node.id + '|' + (node._v || 0);
+    const node = this.model.byId.get(this.target);
+    if (!node) {
+      this.renderedKey = '';
+      this.mount(el('div', { class: 'stack' }, el('div', { class: 'panelHead' }, el('span'), this.closeButton()),
+        el('p', { class: 'hint', text: 'This step is not part of the current map.' })));
+      return;
+    }
+    const key = 'node|' + node.id + '|' + (node._v || 0) + '|' + this.model.timeMode;
     if (!force && key === this.renderedKey) return;
     this.renderedKey = key;
-    let detail = this.cache.get(key);
+    const cacheKey = 'node|' + node.id + '|' + (node._v || 0);
+    let detail = this.cache.get(cacheKey);
     if (!detail) {
       try {
         detail = await this.handlers.fetchNode(node.id);
       } catch (err) {
         detail = { error: String(err && err.message || err) };
       }
-      this.cache.set(key, detail);
+      this.cache.set(cacheKey, detail);
       if (this.cache.size > 300) this.cache.delete(this.cache.keys().next().value);
       if (this.renderedKey !== key) return;
     }
-    this.root.replaceChildren(this.nodeView(node, detail));
-  }
-
-  findMember(id) {
-    const hash = id.indexOf('#');
-    if (hash < 0) return null;
-    const parent = this.model.byId.get(id.slice(0, hash));
-    if (!parent || !parent.g || !parent.g.m) return null;
-    return parent.g.m.find((m) => m.id === id) || null;
+    this.mount(this.nodeView(node, detail));
   }
 
   nodeView(node, d) {
     const model = this.model;
     const color = agentColor(model, node.a);
     const stack = el('div', { class: 'stack node' });
-    const label = el('span', { class: 'agentLabel', style: { color } }, el('span', { class: 'chipDot', style: { background: color } }), d.agentName || '', el('span', { class: 'kindLabel', text: d.kindLabel || '' }));
-    stack.appendChild(el('div', { class: 'panelHead' }, label, this.closeButton()));
+    const agent = model.agents.get(node.a);
+    const label = this.head(d.agentName || agentName(model, node.a), color, agent ? () => this.handlers.onAgent(agent.id) : null);
+    stack.appendChild(el('div', { class: 'panelHead' }, el('span', { class: 'headLine' }, label, el('span', { class: 'kindLabel', text: d.kindLabel || '' })),
+      this.closeButton()));
     stack.appendChild(el('h2', { class: 'ptitle', text: d.title || node.t }));
+    if (node.sub) stack.appendChild(el('p', { class: 'psub', text: node.sub }));
     const meta = el('div', { class: 'pmeta' });
-    const start = model.run.started;
     const t0 = d.t0 != null ? d.t0 : node.t0;
     const t1 = d.t1 != null ? d.t1 : node.t1;
     const running = t1 == null && (d.status === 'running' || node.st === 'run');
-    if (t0 != null && start != null) meta.appendChild(el('span', { text: clock(t0 - start) + (running ? ' → now' : (t1 != null && t1 > t0 ? ' → ' + clock(t1 - start) : '')) }));
+    if (t0 != null) meta.appendChild(el('span', { text: timeText(model, t0) + (running ? ' → now' : (t1 != null && t1 > t0 ? ' → ' + timeText(model, t1) : '')) }));
     if (t0 != null) {
       const nowT = model.run.clock || (Date.now() / 1000);
       if (running) meta.appendChild(el('span', { text: dur(nowT - t0) + ' so far' }));
@@ -135,20 +158,24 @@ export class Panel {
     const statusText = d.statusText || (running ? 'in progress' : 'done');
     const statusColor = d.statusColor ? (PILL[d.statusColor] || d.statusColor) : (running ? '#FFD08A' : '#7BE3AA');
     meta.appendChild(el('span', { style: { color: statusColor }, text: statusText }));
+    if (!node.key) meta.appendChild(el('span', { class: 'small', text: 'terminal only' }));
     stack.appendChild(meta);
     if (d.error) stack.appendChild(el('p', { class: 'partialNote', text: 'Could not load the details: ' + d.error }));
-    if (d.text) stack.appendChild(el('p', { class: 'ptext', text: d.text }));
+    if (d.text) stack.appendChild(this.textBlock('', d.text));
     for (const block of d.blocks || []) {
       const view = this.block(block);
       if (view) stack.appendChild(view);
     }
-    if (d.titleSource) stack.appendChild(el('p', { class: 'hint', style: { fontSize: '11.5px' }, text: 'Title: ' + d.titleSource }));
+    if (d.titleSource) stack.appendChild(el('p', { class: 'hint small', text: 'Title: ' + d.titleSource }));
     return stack;
   }
 
   block(b) {
     const h = (text) => el('h3', { class: 'h3', text });
-    if (b.type === 'quote') return el('div', { class: 'block' }, h(b.label), el('p', { class: 'quote', text: b.text }));
+    if (b.type === 'quote') {
+      const note = b.more ? 'The first ' + num((b.text || '').length) + ' of ' + num(b.more) + ' characters: Bello keeps a preview.' : '';
+      return this.textBlock(b.label, b.text, { note });
+    }
     if (b.type === 'partial') return el('p', { class: 'partialNote', text: b.text });
     if (b.type === 'files') {
       const files = el('div', { class: 'files' });
@@ -159,9 +186,10 @@ export class Panel {
     if (b.type === 'spawns') {
       const wrap = el('div', { class: 'block' }, h(b.label || 'Spawned subagents'));
       for (const s of b.items || []) {
-        const card = el('button', { type: 'button', class: 'cardBtn btBtn', onclick: () => s.node ? this.handlers.onJump(s.node) : this.handlers.onAgent(s.agent) },
+        const agent = this.model.agents.get(s.agent);
+        const card = el('button', { type: 'button', class: 'cardBtn btBtn', onclick: () => this.handlers.onAgent(s.agent) },
           el('span', { class: 'cardName' }, el('span', { class: 'chipDot', style: { background: COLORS.subagent } }), s.name || '', el('span', { class: 'cardModel', text: s.model || '' })),
-          el('span', { class: 'cardText', text: s.task || 'Task not recorded by this Bello version.' }));
+          el('span', { class: 'cardText', text: (agent && agent.subtitle) || s.task || 'Task not recorded by this Bello version.' }));
         wrap.appendChild(card);
       }
       return wrap;
@@ -169,11 +197,11 @@ export class Panel {
     if (b.type === 'command') {
       const job = el('div', { class: 'job' }, el('code', { class: 'jobCmd', text: '$ ' + (b.cmd || '') }));
       if (b.result) job.appendChild(el('span', { class: 'jobResult', style: { color: PILL[b.resultColor] || '#C9CED6' }, text: b.result }));
-      if (b.cwd) job.appendChild(el('span', { class: 'jobNote mono', style: { fontSize: '11.5px' }, text: 'in ' + b.cwd }));
+      if (b.cwd) job.appendChild(el('span', { class: 'jobNote mono', text: 'in ' + b.cwd }));
       if (b.note) job.appendChild(el('span', { class: 'jobNote', text: b.note }));
       return el('div', { class: 'block' }, h(b.label || 'Command'), job);
     }
-    if (b.type === 'output') return el('div', { class: 'block' }, h(b.label || 'Output, last lines'), el('pre', { class: 'quote mono', style: { fontSize: '12px' }, text: b.text }));
+    if (b.type === 'output') return this.textBlock(b.label || 'Output, last lines', b.text, { mono: true });
     if (b.type === 'bars') {
       const top = b.a || 0, bottom = b.b || 0;
       const pct = top > 0 ? clamp(bottom / top * 100, 0, 100) : 0;
@@ -192,10 +220,10 @@ export class Panel {
       if (b.decision || b.reason) {
         const job = el('div', { class: 'job' });
         if (b.decision) job.appendChild(el('span', { class: 'jobResult', style: { color: PILL[b.color] || '#C9CED6' }, text: b.decision }));
-        if (b.reason) job.appendChild(el('span', { class: 'jobNote', style: { color: '#C9CED6', fontSize: '13px' }, text: b.reason }));
         wrap.append(h(b.label || 'Decision'), job);
+        if (b.reason) wrap.appendChild(this.textBlock('', b.reason));
       }
-      if (b.message) wrap.append(h(b.messageLabel || 'Message to the coder'), el('p', { class: 'quote', text: b.message }));
+      if (b.message) wrap.appendChild(this.textBlock(b.messageLabel || 'Message to the coder', b.message));
       return wrap;
     }
     if (b.type === 'checklist') {
@@ -216,7 +244,7 @@ export class Panel {
         el('span', { class: 'gk', text: 'Context' }), el('span', { class: 'gv mono', text: b.ctx != null ? num(b.ctx) + ' tok' : 'not recorded' }));
       const wrap = el('div', { class: 'block wide' }, h('Agent at this step'), grid);
       if (b.ctx != null) wrap.appendChild(this.gauge(b.ctx, b.ctxLimit, color));
-      if (b.ctx != null && b.ctxLimit) wrap.appendChild(el('span', { class: 'hint', style: { fontSize: '12px' }, text: 'The mark is the ' + kTok(b.ctxLimit) + ' threshold where NNFC compresses the context.' }));
+      if (b.ctx != null && b.ctxLimit) wrap.appendChild(el('span', { class: 'hint small', text: 'The mark is the ' + kTok(b.ctxLimit) + ' threshold where NNFC compresses the context.' }));
       return wrap;
     }
     if (b.type === 'links') {
@@ -229,17 +257,17 @@ export class Panel {
       return wrap;
     }
     if (b.type === 'members') {
-      const wrap = el('div', { class: 'block' }, h(b.label || 'Steps in this group'));
+      const wrap = el('div', { class: 'block' }, h(b.label || 'Steps'));
       const list = el('ul', { class: 'checklist' });
       for (const m of b.items || []) list.appendChild(el('li', null, el('span', { class: 'st', style: { color: '#8C95A2' }, text: m.clock || '' }), el('span', { text: m.title })));
       wrap.appendChild(list);
       return wrap;
     }
-    if (b.type === 'text') return el('div', { class: 'block' }, b.label ? h(b.label) : null, el('p', { class: 'ptext', text: b.text }));
+    if (b.type === 'text') return this.textBlock(b.label || '', b.text);
     if (b.type === 'packet') {
       const wrap = el('div', { class: 'block' }, h(b.label || 'Review packet'));
-      const out = el('pre', { class: 'quote mono', style: { fontSize: '11.5px', display: 'none' } });
-      const button = el('button', { type: 'button', class: 'tbtn btBtn', style: { alignSelf: 'flex-start' } }, 'Show the review packet');
+      const out = el('pre', { class: 'rawText out', style: { display: 'none' } });
+      const button = el('button', { type: 'button', class: 'btn', style: { alignSelf: 'flex-start' } }, 'Show the review packet');
       button.addEventListener('click', async () => {
         if (out.style.display !== 'none') { out.style.display = 'none'; button.textContent = 'Show the review packet'; return; }
         button.textContent = 'Loading…';
@@ -266,9 +294,14 @@ export class Panel {
   // ---- Agent card ---------------------------------------------------------------
   async renderAgent(force) {
     const agent = this.model.agents.get(this.target);
-    if (!agent) { this.root.replaceChildren(el('p', { class: 'hint', text: 'This agent is not part of the current map.' })); return; }
+    if (!agent) {
+      this.mount(el('div', { class: 'stack' }, el('div', { class: 'panelHead' }, el('span'), this.closeButton()),
+        el('p', { class: 'hint', text: 'This agent is not part of the current map.' })));
+      return;
+    }
     const run = this.model.run;
-    const key = 'agent|' + agent.id + '|' + agent.state + '|' + agent.doing + '|' + agent.nodes + '|' + agent.ctx + '|' + isStopped(run) + '|' + !!run.ended;
+    const key = 'agent|' + agent.id + '|' + agent.state + '|' + agent.doing + '|' + agent.nodes + '|' + agent.ctx + '|' + agent.subtitle
+      + '|' + (run.alive === false) + '|' + !!run.ended + '|' + !!(run.replay && run.replay.finished);
     if (!force && key === this.renderedKey) return;
     this.renderedKey = key;
     let detail = this.cache.get('a|' + agent.id + '|' + agent.taskVersion);
@@ -280,28 +313,30 @@ export class Panel {
     const color = COLORS[agent.role] || COLORS.system;
     const busy = isBusy(run, agent);
     const stack = el('div', { class: 'stack node' });
-    stack.appendChild(el('div', { class: 'panelHead' },
-      el('span', { class: 'agentLabel', style: { color } }, el('span', { class: 'chipDot', style: { background: color } }), 'Agent'), this.closeButton()));
+    stack.appendChild(el('div', { class: 'panelHead' }, this.head('Agent', color), this.closeButton()));
     stack.appendChild(el('h2', { class: 'ptitle', text: agent.name }));
+    if (agent.subtitle) stack.appendChild(el('p', { class: 'psub', text: agent.subtitle }));
     stack.appendChild(el('p', { class: 'ptext', text: detail.roleText || agent.roleText || '' }));
-    stack.appendChild(el('div', { class: 'nowCard' }, el('span', { class: 'nowCardLabel', text: 'Now' }), el('span', { style: { fontSize: '13.5px', lineHeight: '1.5', color: busy ? '#F2F4F7' : '#A9B1BC' }, text: doingText(run, agent) })));
+    stack.appendChild(el('div', { class: 'nowCard' }, el('span', { class: 'nowCardLabel', text: 'Now' }),
+      el('span', { class: 'nowCardText' + (busy ? ' busy' : ''), text: doingText(run, agent) })));
     stack.appendChild(el('div', { class: 'grid2' },
       el('span', { class: 'gk', text: 'Model' }), el('span', { class: 'gv mono', text: agent.model || 'not recorded' }),
       el('span', { class: 'gk', text: 'Engine' }), el('span', { class: 'gv', text: agent.engine || 'not recorded' }),
       el('span', { class: 'gk', text: 'Effort' }), el('span', { class: 'gv', text: agent.effort || 'not recorded' }),
       el('span', { class: 'gk', text: 'Context now' }), el('span', { class: 'gv mono', text: agent.ctx != null ? num(agent.ctx) + ' tok' : 'not recorded' }),
-      el('span', { class: 'gk', text: 'Nodes so far' }), el('span', { class: 'gv', text: String(agent.nodes || 0) })));
+      el('span', { class: 'gk', text: 'Steps so far' }), el('span', { class: 'gv', text: String(agent.nodes || 0) })));
     if (agent.ctx != null) stack.appendChild(this.gauge(agent.ctx, agent.ctxLimit, color));
     for (const block of detail.blocks || []) { const v = this.block(block); if (v) stack.appendChild(v); }
-    if (detail.task) stack.appendChild(el('div', { class: 'block' }, el('h3', { class: 'h3', text: detail.taskLabel || 'Task' }), el('p', { class: 'quote', text: detail.task })));
+    if (detail.task) stack.appendChild(this.textBlock(detail.taskLabel || 'Task', detail.task));
     // Where it is now while the run moves; otherwise (finished, stopped, sleeping) its last step.
     const marker = this.model.markers()[agent.id];
     const live = marker && marker.node && !marker.stopped && !run.ended;
     const target = live ? marker.node : this.model.lastNodeOf(agent.id);
     if (target) {
-      stack.appendChild(el('button', { type: 'button', class: 'tbtn btBtn', style: { alignSelf: 'flex-start' }, onclick: () => this.handlers.onJump(target) }, live ? 'Show where it is now' : 'Show its last step'));
+      stack.appendChild(el('button', { type: 'button', class: 'btn', style: { alignSelf: 'flex-start' }, onclick: () => this.handlers.onJump(target) },
+        live ? 'Show where it is now' : 'Show its last step'));
     }
-    this.root.replaceChildren(stack);
+    this.mount(stack);
   }
 
   // ---- Savings ------------------------------------------------------------------
@@ -319,9 +354,22 @@ export class Panel {
         el('span', { class: 'jobResult', style: { color: part.recorded && !part.off ? '#7BE3AA' : '#A9B1BC' },
           text: part.off ? 'off' : part.recorded ? num(part.tokens) + ' tok' + (part.estimate ? ' (estimate)' : '') : 'not recorded' }),
         el('span', { class: 'jobNote', text: part.text || '' }));
-      if (part.formula) lines.appendChild(el('span', { class: 'jobNote mono', style: { fontSize: '11.5px' }, text: part.formula }));
+      if (part.formula) lines.appendChild(el('span', { class: 'jobNote mono', text: part.formula }));
       stack.appendChild(el('div', { class: 'block' }, el('h3', { class: 'h3', text: part.label }), lines));
     }
-    this.root.replaceChildren(stack);
+    this.mount(stack);
   }
 }
+
+// Plain text as paragraphs: blank lines separate them, single newlines stay line breaks.
+function plainParagraphs(text) {
+  const frag = document.createDocumentFragment();
+  for (const chunk of String(text).split(/\n\s*\n/)) {
+    if (!chunk.trim()) continue;
+    const p = el('p', { class: 'mdP' });
+    chunk.split('\n').forEach((line, i) => { if (i) p.appendChild(el('br')); p.appendChild(document.createTextNode(line)); });
+    frag.appendChild(p);
+  }
+  return frag;
+}
+

@@ -1,19 +1,23 @@
 // Bello run map: page bootstrap. Talks only to its own server.
+//
+// Layout: a narrow column on the left (the map, "?" and Settings), a one-line header,
+// the map of key steps, the terminal with every action under it, and a details panel
+// on the right that opens only when something is selected.
 
-import { COLORS, PILL, clock, doingText, el, hexA, isBusy, isSettled, isStopped, kTok, num, savingsRecorded } from './fmt.js';
+import { COLORS, clock, doingText, el, hexA, humanDur, isBusy, isStopped, kTok, num, savingsRecorded } from './fmt.js';
 import { icon } from './icons.js';
 import { MapModel } from './model.js';
-import { TreeView, agentColor } from './tree.js';
 import { Panel } from './panel.js';
+import { Settings, renderSettings } from './settings.js';
+import { TerminalView } from './term.js';
+import { TreeView, laneGroups } from './tree.js';
 
 const $ = (id) => document.getElementById(id);
 const model = new MapModel();
-let tree, panel;
-let source = null;
-let selection = { mode: 'now', target: '' };
-let showAllSubs = false;
-let searchHits = [];
-let searchIndex = -1;
+const settings = new Settings();
+const TERMINAL = new Set(['complete', 'escalated', 'stuck', 'provider_failure', 'exited']);
+const state = { connected: false, sel: null, screen: 'map', pop: null, legend: false };
+let tree, term, panel, source = null, refreshSettings = null;
 
 async function api(path, options) {
   const response = await fetch(path, Object.assign({ credentials: 'same-origin', cache: 'no-store' }, options || {}));
@@ -48,24 +52,7 @@ function connectStream() {
   source.onerror = () => { /* EventSource reconnects with Last-Event-ID by itself */ };
 }
 
-// ---- header ------------------------------------------------------------------
-function statusView(run) {
-  const s = run.status;
-  if (s === 'complete') return ['complete', '#63DB98', false];
-  if (s === 'escalated') return ['escalated', '#FFB547', false];
-  if (s === 'stuck') return ['stuck', '#FF8E9C', false];
-  if (s === 'provider_failure') return ['provider failure', '#FF8E9C', false];
-  if (s === 'exited') return ['exited', '#9AA3B2', false];
-  if (s === 'paused') return ['paused', '#FFB547', false];
-  const prefix = run.replay ? 'replay · ' : 'live · ';
-  if (run.alive === false) return ['controller not running', '#9AA3B2', false];
-  if (run.replay && run.replay.finished) return ['replay · end of the recording', '#9AA3B2', false];
-  if (s === 'restarting') return [prefix + 'restarting', '#FFB547', true];
-  const phase = run.livePhase || 'coding';
-  const color = phase === 'completion review' ? '#63DB98' : phase === 'adversary' ? '#FF7A8C' : phase === 'starting' ? '#9AA3B2' : '#5EC8FF';
-  return [prefix + phase, color, true];
-}
-
+// ---- run state -----------------------------------------------------------------------------
 function nowSeconds() {
   const run = model.run;
   if (run.replay && run.replay.t) return run.replay.t;
@@ -74,247 +61,485 @@ function nowSeconds() {
   return Date.now() / 1000;
 }
 
+// New steps can still come: a live run with its controller, or a replay before its end.
+function runCanMove() {
+  const run = model.run;
+  return state.connected && !run.ended && !TERMINAL.has(run.status) && run.alive !== false && !(run.replay && run.replay.finished);
+}
+
+function statusView() {
+  const run = model.run;
+  const gray = '#9AA3B2';
+  if (!state.connected) return { text: state.failed ? 'not connected' : 'connecting', color: gray };
+  const started = run.started;
+  if (TERMINAL.has(run.status)) {
+    const took = started != null && run.ended != null ? humanDur(run.ended - started) : '';
+    const words = { complete: ['finished', '#63DB98'], escalated: ['escalated', '#FFB547'], stuck: ['stuck', '#FF8E9C'],
+      provider_failure: ['provider failure', '#FF8E9C'], exited: ['exited', gray] }[run.status];
+    if (run.status === 'complete') return { text: took ? 'finished in ' + took : 'finished', color: words[1] };
+    return { text: words[0] + (took ? ' after ' + took : ''), color: words[1] };
+  }
+  if (started == null) return { text: 'waiting for the run to start', color: gray };
+  const at = clock(nowSeconds() - started);
+  if (run.alive === false) {
+    return { text: 'stopped', clock: at, color: gray,
+      title: 'The controller of this run is not running, so nothing moves: this is the last recorded state. Resume the run with bello to continue it.' };
+  }
+  if (run.replay && run.replay.finished) return { text: 'recording ends', clock: at, color: gray, title: 'The recording ends here, before the run finished.' };
+  if (run.status === 'paused') return { text: 'paused', clock: at, color: '#FFB547' };
+  if (run.status === 'restarting') return { text: 'restarting', clock: at, color: '#FFB547', live: true };
+  return { text: 'running', clock: at, color: '#5EC8FF', live: true };
+}
+
+const PRESENT = {
+  Writing: 'writes', Reading: 'reads', Running: 'runs', Rerunning: 'reruns', Searching: 'searches', Spawning: 'spawns',
+  Fetching: 'fetches', Updating: 'updates', Using: 'uses', Compressing: 'compresses', Declaring: 'declares',
+  Getting: 'gets', Sending: 'sends', Starting: 'starts', Listing: 'lists', Opening: 'opens', Deleting: 'deletes',
+  Viewing: 'views', Editing: 'edits', Asking: 'asks', Taking: 'takes', Checking: 'checks', Reviewing: 'reviews',
+  Attacking: 'attacks', Watching: 'watches',
+};
+
+// "Coder runs tests", "Coder waits for completion review", "Coder writes src/a.js".
+function coderPhrase(agent) {
+  const lastId = model.lastNodeOf(agent.id);
+  const last = lastId ? model.byId.get(lastId) : null;
+  if (last && last.k === 'exec' && last.st === 'run') return agent.name + ' runs ' + (last.key ? 'tests' : (last.t || '').replace(/^(Re)?run /i, ''));
+  // Its own words (a message) read as a quote: Coder: "Spawn three subagents".
+  if (last && last.k === 'think' && last.st !== 'run') return agent.name + ': \u201c' + (last.t || '').replace(/[.:;,\s]+$/, '') + '\u201d';
+  const doing = (agent.doing || '').replace(/[.:;,\s]+$/, '');
+  if (/^Waiting: the adversary/.test(doing)) return agent.name + ' waits for the adversary';
+  if (/^Waiting for /.test(doing)) return agent.name + ' waits for ' + doing.slice(12);
+  const m = /^(\w+)\s+(.*)$/.exec(doing);
+  if (m && PRESENT[m[1]]) return agent.name + ' ' + PRESENT[m[1]] + ' ' + m[2];
+  return agent.name + (doing ? ': ' + doing.charAt(0).toLowerCase() + doing.slice(1) : ' works');
+}
+
+function busyAgents() {
+  return [...model.agents.values()].filter((a) => !a.hidden && isBusy(model.run, a)).sort((a, b) => (a.order || 0) - (b.order || 0));
+}
+
+function nowSummary() {
+  if (!runCanMove() || model.run.started == null) return '';
+  const busy = busyAgents();
+  const parts = [];
+  for (const agent of busy) if (agent.role === 'coder' || agent.role === 'revision') parts.push(coderPhrase(agent));
+  const subs = busy.filter((a) => a.role === 'subagent').length;
+  if (subs) parts.push(subs === 1 ? '1 subagent working' : subs + ' subagents working');
+  const words = { completion: 'completion review checking', adversary: 'adversary attacking', runtime: 'runtime checking', triage: 'triage checking' };
+  for (const role of ['completion', 'adversary', 'runtime', 'triage']) if (busy.some((a) => a.role === role)) parts.push(words[role]);
+  return 'Now: ' + (parts.length ? parts.join(', ') : 'waiting');
+}
+
+// ---- header --------------------------------------------------------------------------------------
 function renderHeader() {
   const run = model.run;
-  $('project').textContent = run.project || '';
-  $('taskTitle').textContent = run.task || (run.started ? 'Task' : 'Waiting for the run to start…');
+  const title = run.task || (run.started ? 'Task' : (state.connected ? 'Waiting for the run to start…' : $('taskTitle').textContent));
+  $('taskTitle').textContent = title;
+  $('taskTitle').disabled = !model.rootId();
   document.title = (run.task ? run.task + ' · ' : '') + 'Bello run map';
-  const [text, color, live] = statusView(run);
-  $('statusText').textContent = text;
-  const chip = $('statusChip');
-  chip.style.color = color;
-  chip.style.background = hexA(color, 0.12);
-  const dot = $('statusDot');
-  dot.style.background = color;
-  dot.classList.toggle('blink', live);
-  $('runClock').textContent = run.started ? clock(nowSeconds() - run.started) : '00:00';
-  const badges = $('badges');
-  const items = [];
-  if ((run.generation || 0) > 0 || (run.restarts || 0) > 0) items.push(['gen ' + (run.generation || 0) + ' · ' + (run.restarts || 0) + ' restart' + (run.restarts === 1 ? '' : 's'), 'Generation and restart count']);
-  if (run.goal) items.push(['Goal', 'Goal mode is on']);
-  if (run.nnfc) items.push([run.nnfcThreshold ? 'NNFC at ' + kTok(run.nnfcThreshold) : 'NNFC on', 'No Need For Context compresses context at this many tokens']);
-  if (run.rateLimit != null) items.push(['rate limit ' + Math.round(run.rateLimit) + '% used', 'Subscription rate limit used in the primary window, as last reported by the engine']);
-  if (run.activity === false) items.push(['older Bello: partial data', 'This run has no activity log; some details were not recorded']);
-  const key = JSON.stringify(items);
-  if (badges.dataset.key !== key) {
-    badges.dataset.key = key;
-    badges.replaceChildren(...items.map(([label, title]) => el('span', { class: 'badge', title }, label)));
-  }
+  const view = statusView();
+  $('statusText').textContent = view.text;
+  $('statusClock').textContent = view.clock || '';
+  const status = $('status');
+  status.style.color = view.color;
+  status.style.background = hexA(view.color, 0.12);
+  status.title = view.title || '';
+  $('statusDot').style.background = view.color;
+  $('statusDot').classList.toggle('blink', !!view.live && !isStopped(run));
+  const summary = nowSummary();
+  const nowBtn = $('nowBtn');
+  nowBtn.hidden = !summary;
+  if (nowBtn.textContent !== summary) nowBtn.textContent = summary;
+  nowBtn.title = summary ? summary + '. Show each active agent' : '';
   const savings = model.savings || {};
-  const parts = savings.parts || [];
-  $('savedValue').textContent = savingsRecorded(run, savings) ? num(savings.total || 0) : '—';
-  $('savedBreak').textContent = parts.map((p) => {
-    const name = p.key === 'nnfc' ? 'NNFC' : p.key;
-    if (p.off) return name + ' off';
-    if (!p.recorded) return name + ' not recorded';
-    return name + ' ' + (p.estimate ? '≈' : '') + kTok(p.tokens || 0);
-  }).join(' · ');
+  const saved = $('savedBtn');
+  const show = savingsRecorded(run, savings) && (savings.total || 0) > 0;
+  saved.hidden = !show;
+  if (show) {
+    saved.textContent = kTok(savings.total) + ' tokens saved';
+    saved.title = num(savings.total) + ' tokens saved. Show the breakdown';
+  }
+  if (state.pop && state.pop.kind === 'now') {
+    if (!summary) closePop(false); else fillNowPop();
+  }
 }
 
-// ---- agent chips -----------------------------------------------------------------
-function renderChips() {
-  const nav = $('chips');
-  const agents = [...model.agents.values()].filter((a) => !a.hidden).sort((a, b) => (a.order || 0) - (b.order || 0));
-  const subs = agents.filter((a) => a.role === 'subagent');
-  const others = agents.filter((a) => a.role !== 'subagent');
-  let shownSubs = subs;
-  let hiddenSubs = 0;
-  if (!showAllSubs && subs.length > 8) {
-    const ranked = subs.slice().sort((a, b) => (isBusy(model.run, b) ? 1 : 0) - (isBusy(model.run, a) ? 1 : 0));
-    shownSubs = ranked.slice(0, 8).sort((a, b) => (a.order || 0) - (b.order || 0));
-    hiddenSubs = subs.length - 8;
+// ---- popovers: "Now", lane menus, the legend -----------------------------------------------------
+function placePop(pop, anchor, where) {
+  const rect = anchor.getBoundingClientRect();
+  pop.style.left = ''; pop.style.top = ''; pop.style.right = ''; pop.style.bottom = '';
+  const phone = window.innerWidth <= 640;
+  if (where === 'rail' && !phone) {
+    pop.style.left = (rect.right + 8) + 'px';
+    pop.style.bottom = Math.max(8, window.innerHeight - rect.bottom) + 'px';
+    return;
   }
-  const list = [...others.filter((a) => a.role === 'coder' || a.role === 'revision'), ...shownSubs, ...others.filter((a) => a.role !== 'coder' && a.role !== 'revision')];
-  const key = JSON.stringify(list.map((a) => [a.id, a.name, a.state, a.doing])) + isStopped(model.run) + !!model.run.ended + selection.mode + selection.target + hiddenSubs + showAllSubs;
-  if (nav.dataset.key === key) return;
-  nav.dataset.key = key;
-  const chips = list.map((a) => {
-    const color = COLORS[a.role] || COLORS.system;
-    const busy = isBusy(model.run, a);
-    const off = a.state === 'sleeping' || isSettled(a) || isStopped(model.run);
-    const picked = selection.mode === 'agent' && selection.target === a.id;
-    const button = el('button', { type: 'button', class: 'chip btBtn', 'aria-pressed': picked ? 'true' : 'false', onclick: () => select('agent', a.id) });
-    if (busy) button.style.borderColor = hexA(color, 0.55);
-    if (off) button.style.opacity = '0.6';
-    if (picked) { button.style.backgroundColor = '#1A1F26'; button.style.borderColor = color; }
+  if (where === 'rail') {
+    pop.style.left = '8px'; pop.style.right = '8px';
+    pop.style.bottom = (window.innerHeight - rect.top + 8) + 'px';
+    return;
+  }
+  pop.style.top = (rect.bottom + 6) + 'px';
+  const width = pop.offsetWidth || 320;
+  pop.style.left = Math.max(8, Math.min(rect.left, window.innerWidth - width - 8)) + 'px';
+}
+
+function openPop(kind, anchor, content, label) {
+  closePop(false);
+  const pop = $('pop');
+  pop.replaceChildren(content);
+  pop.setAttribute('aria-label', label);
+  pop.hidden = false;
+  placePop(pop, anchor, 'below');
+  state.pop = { kind, anchor };
+  anchor.setAttribute('aria-expanded', 'true');
+  const first = pop.querySelector('button');
+  if (first) first.focus({ preventScroll: true });
+}
+
+function closePop(restore = true) {
+  if (!state.pop) return false;
+  const { anchor } = state.pop;
+  state.pop = null;
+  $('pop').hidden = true;
+  anchor.setAttribute('aria-expanded', 'false');
+  if (restore && anchor.isConnected) anchor.focus({ preventScroll: true });
+  return true;
+}
+
+function agentList(agents, onPick) {
+  const list = el('div', { class: 'popList' });
+  for (const agent of agents) {
+    const color = COLORS[agent.role] || COLORS.system;
+    const busy = isBusy(model.run, agent);
     const dot = el('span', { class: 'chipDot' });
-    if (busy) { dot.style.background = color; dot.style.boxShadow = '0 0 0 3px ' + hexA(color, 0.2); }
-    else if (off) dot.style.border = '1.5px solid ' + color;
-    else dot.style.background = hexA(color, 0.7);
-    button.append(dot, el('span', { class: 'chipText' }, el('span', { class: 'chipName', text: a.name }), el('span', { class: 'chipStatus', text: doingText(model.run, a) })));
-    return button;
-  });
-  if (hiddenSubs > 0 || showAllSubs && subs.length > 8) {
-    chips.push(el('button', { type: 'button', class: 'chip btBtn', onclick: () => { showAllSubs = !showAllSubs; renderChips(); } },
-      el('span', { class: 'chipText' }, el('span', { class: 'chipName', text: showAllSubs ? 'Fewer subagents' : '+' + hiddenSubs + ' subagents' }),
-        el('span', { class: 'chipStatus', text: showAllSubs ? 'Show the busy ones only' : 'Show all of them' }))));
+    if (busy) dot.style.background = color; else dot.style.border = '1.5px solid ' + color;
+    list.appendChild(el('button', { type: 'button', class: 'popItem', onclick: () => onPick(agent) }, dot,
+      el('span', { class: 'popText' }, el('span', { class: 'popName', style: { color }, text: agent.name + (agent.subtitle ? ' · ' : '') },
+        agent.subtitle ? el('span', { class: 'popSub', text: agent.subtitle }) : null),
+        el('span', { class: 'popDoing', text: doingText(model.run, agent) }))));
   }
-  nav.replaceChildren(...chips);
+  return list;
 }
 
-// ---- toolbar ----------------------------------------------------------------------
-function renderToolbar() {
-  const replay = model.run.replay;
-  const box = $('replayControls');
-  box.hidden = !replay;
-  if (!replay) return;
-  const key = JSON.stringify([replay.playing, replay.speed, replay.finished]);
-  if (box.dataset.key !== key) {
-    box.dataset.key = key;
-    const playing = replay.playing && !replay.finished;
-    const play = el('button', { type: 'button', class: 'tbtn btBtn', onclick: () => replayControl(playing ? 'pause' : 'play') },
-      icon(playing ? 'pause' : 'play', 14), el('span', { text: playing ? 'Pause' : 'Play' }));
-    const restart = el('button', { type: 'button', class: 'tbtn btBtn', onclick: () => replayControl('restart') }, 'Restart');
-    const speeds = el('span', { class: 'seg', role: 'group', 'aria-label': 'Replay speed' }, ...[1, 10, 30, 100].map((s) => el('button', {
-      type: 'button', class: 'tbtn speed btBtn', 'aria-pressed': Math.abs(replay.speed - s) < 0.01 ? 'true' : 'false',
-      onclick: () => replayControl('speed', s), title: s + ' times the recorded pace',
-    }, s + '×')));
-    const position = el('span', { class: 'replayPos', id: 'replayPos' });
-    box.replaceChildren(play, restart, speeds, position, el('span', { class: 'tsep', 'aria-hidden': 'true' }));
-    box.style.display = 'inline-flex';
-    box.style.gap = '6px';
-    box.style.alignItems = 'center';
-    box.style.flexWrap = 'wrap';
-  }
-  const pos = $('replayPos');
-  if (pos && replay.start) pos.textContent = clock((replay.t || replay.start) - replay.start) + ' / ' + clock(replay.end - replay.start);
+function fillNowPop() {
+  const busy = busyAgents();
+  $('pop').replaceChildren(el('div', { class: 'popBox' }, el('div', { class: 'popTitle', text: 'Now' }),
+    agentList(busy, (agent) => { closePop(false); select('agent', agent.id, { from: 'now' }); })));
 }
 
+function toggleNowPop() {
+  if (state.pop && state.pop.kind === 'now') { closePop(); return; }
+  openPop('now', $('nowBtn'), el('div'), 'Active agents');
+  fillNowPop();
+  placePop($('pop'), $('nowBtn'), 'below');
+  const first = $('pop').querySelector('button');
+  if (first) first.focus({ preventScroll: true });
+}
+
+function onLaneHead(group, button) {
+  const agents = laneGroups(model)[group] || [];
+  if (agents.length === 1) { select('agent', agents[0].id, { from: 'lane' }); return; }
+  if (state.pop && state.pop.kind === 'lane:' + group) { closePop(); return; }
+  const titles = { watch: 'Supervision', coder: 'Coder', subagents: 'Subagents' };
+  openPop('lane:' + group, button, el('div', { class: 'popBox' }, el('div', { class: 'popTitle', text: titles[group] }),
+    agentList(agents, (agent) => { closePop(false); select('agent', agent.id, { from: 'lane' }); })), titles[group]);
+}
+
+function legendSample(style) { const span = el('span'); Object.assign(span.style, style); return span; }
+
+function buildLegend() {
+  const row = (sample, text) => el('div', { class: 'legendRow' }, el('span', { class: 'legendIcon' }, sample), el('span', { text }));
+  const s = legendSample;
+  return el('div', { class: 'legendCard' },
+    el('div', { class: 'legendHead' }, el('h2', { class: 'legendTitle', text: 'How to read the map' }),
+      el('button', { type: 'button', class: 'closeBtn small', 'aria-label': 'Close', onclick: () => toggleLegend(false) }, icon('close', 14))),
+    el('p', { class: 'legendText', text: 'Each row is a key step. The run grows down from the task. Lanes, left to right: Watch (supervision), Coder, Subagents.' }),
+    row(s({ width: '14px', height: '14px', borderRadius: '50%', border: '2px solid #E8EBEF', boxSizing: 'border-box' }), 'The task'),
+    row(s({ width: '10px', height: '10px', borderRadius: '50%', background: '#5EC8FF' }), 'A step of the coder or a subagent'),
+    row(s({ width: '11px', height: '11px', borderRadius: '50%', border: '2px solid #A99BFF', boxSizing: 'border-box' }), 'A subagent starting, or a result or message arriving'),
+    row(s({ width: '9px', height: '9px', borderRadius: '2px', background: '#FFB547', transform: 'rotate(45deg)' }), 'A supervision check and its verdict'),
+    row(el('span', { class: 'legendEye' }, icon('watch', 15)), 'The eye: the runtime watching the coder'),
+    row(s({ width: '18px', height: '18px', borderRadius: '50%', border: '2px solid #5EC8FF', boxSizing: 'border-box' }), 'Where an agent is now (dashed: waiting)'),
+    row(s({ width: '5px', height: '18px', borderRadius: '3px', background: '#5EC8FF', opacity: '.6' }), 'A thicker line: more context; it thins after NNFC'),
+    row(s({ width: '18px', height: '0', borderTop: '2px dashed #A99BFF' }), 'Dashed: a result or a verdict going back'),
+    row(s({ width: '18px', height: '0', borderTop: '2px dotted #5EC8FF' }), 'Dotted: the agent was waiting'),
+    el('p', { class: 'legendText', text: 'Reads, edits, searches and other small steps are in the terminal below. Click a step or a line for its details.' }));
+}
+
+function toggleLegend(open = !state.legend) {
+  const legend = $('legend');
+  if (open === state.legend) return false;
+  state.legend = open;
+  $('railHelp').setAttribute('aria-expanded', open ? 'true' : 'false');
+  $('railHelp').classList.toggle('on', open);
+  if (open) {
+    closePop(false);
+    legend.replaceChildren(buildLegend());
+    legend.hidden = false;
+    placePop(legend, $('railHelp'), 'rail');
+  } else {
+    legend.hidden = true;
+  }
+  return true;
+}
+
+// ---- replay bar and "Jump to now" ------------------------------------------------------------
 async function replayControl(action, value) {
   try { await api('/api/replay', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Bello-CSRF': '1' }, body: JSON.stringify({ action, value }) }); }
   catch (err) { /* the next update shows the real state */ }
 }
 
-function setFollowButton(on) { $('followBtn').setAttribute('aria-pressed', on ? 'true' : 'false'); }
-
-function wireToolbar() {
-  $('followBtn').addEventListener('click', () => tree.setFollow(!tree.follow));
-  $('nowBtn').addEventListener('click', () => {
-    tree.setFollow(true);
-    const coder = model.now.coder || model.now.revision || model.now.bello;
-    if (coder && coder.node) tree.scrollToNode(coder.node);
-  });
-  const filters = [['fltSubagents', 'subagents'], ['fltWatch', 'watch'], ['fltTriage', 'triage']];
-  for (const [id, name] of filters) {
-    $(id).addEventListener('click', () => {
-      const on = !model.filters[name];
-      model.setFilter(name, on);
-      $(id).setAttribute('aria-pressed', on ? 'true' : 'false');
-      runSearch(search.value);  // hits hidden by a filter do not count
-    });
+function renderReplay() {
+  const replay = model.run.replay;
+  const bar = $('replayBar');
+  bar.hidden = !replay;
+  if (!replay) return;
+  const key = JSON.stringify([replay.playing, replay.speed, replay.finished]);
+  if (bar.dataset.key !== key) {
+    bar.dataset.key = key;
+    const playing = replay.playing && !replay.finished;
+    const play = el('button', { type: 'button', class: 'rbtn', id: 'replayPlay', 'aria-label': playing ? 'Pause the replay' : 'Play the replay',
+      onclick: () => replayControl(playing ? 'pause' : 'play') }, icon(playing ? 'pause' : 'play', 13), el('span', { text: playing ? 'Pause' : 'Play' }));
+    const speeds = el('span', { class: 'rseg', role: 'group', 'aria-label': 'Replay speed' }, ...[1, 10, 30, 100].map((s) => el('button', {
+      type: 'button', class: 'rbtn speed', 'aria-pressed': Math.abs(replay.speed - s) < 0.01 ? 'true' : 'false',
+      onclick: () => replayControl('speed', s), title: s + ' times the recorded pace',
+    }, s + '×')));
+    const restart = el('button', { type: 'button', class: 'rbtn', 'aria-label': 'Restart the replay', title: 'Restart',
+      onclick: () => replayControl('restart') }, icon('restart', 13));
+    bar.replaceChildren(el('span', { class: 'rtag', text: 'Replay' }), play, speeds, restart, el('span', { class: 'rpos', id: 'replayPos' }));
   }
-  const search = $('search');
-  search.addEventListener('input', () => runSearch(search.value));
-  search.addEventListener('keydown', (event) => {
-    if (event.key === 'Enter') { event.preventDefault(); stepSearch(event.shiftKey ? -1 : 1); }
-    if (event.key === 'Escape') { search.value = ''; runSearch(''); search.blur(); }
-  });
-  document.addEventListener('keydown', (event) => {
-    if (event.target && (event.target.tagName === 'INPUT' || event.target.tagName === 'TEXTAREA')) return;
-    if (event.key === '/') { event.preventDefault(); search.focus(); }
-    if (event.key === 'Escape' && selection.mode !== 'now') select('now', '');
-    // With focus on the page itself (a clicked row left the DOM), the tree still takes its keys.
-    if (event.target === document.body || event.target === document.documentElement) tree.onKey(event, true);
-  });
-  $('savedBtn').addEventListener('click', () => select(selection.mode === 'savings' ? 'now' : 'savings', 'savings'));
+  const pos = $('replayPos');
+  if (pos && replay.start) pos.textContent = clock((replay.t || replay.start) - replay.start) + ' / ' + clock(replay.end - replay.start);
 }
 
-function runSearch(query) {
-  const q = query.trim().toLowerCase();
-  searchHits = [];
-  searchIndex = -1;
-  tree.matches = new Set();
-  if (q) {
-    for (const node of model.rows) {
-      if (!model.visible(node)) continue;
-      const text = ((node.t || '') + ' ' + (node.p || []).map((p) => p[0]).join(' ')).toLowerCase();
-      if (text.includes(q)) { searchHits.push(node.id); tree.matches.add(node.id); }
-      if (node.g && node.g.m) for (const m of node.g.m) if ((m.t || '').toLowerCase().includes(q) && !tree.matches.has(node.id)) { searchHits.push(node.id); tree.matches.add(node.id); }
+function renderJump() { $('jumpBtn').hidden = tree.follow || !runCanMove() || state.screen !== 'map'; }
+
+// ---- selection -------------------------------------------------------------------------------------
+function syncSelection() {
+  const sel = state.sel;
+  const nodeId = sel && sel.kind === 'node' ? sel.id : '';
+  const row = nodeId ? model.mapRowOf(nodeId) : '';
+  tree.selected = row;
+  term.selected = nodeId;
+  term.owned = row;
+  tree.schedule();
+  term.schedule();
+}
+
+function openPanel() {
+  const panelEl = $('panel');
+  if (panelEl.hidden) { panelEl.hidden = false; tree.schedule(); term.schedule(); }
+}
+
+function select(kind, id, opts = {}) {
+  const sel = state.sel;
+  if (sel && sel.kind === kind && sel.id === id && !opts.keep) { closePanel(); return; }
+  state.sel = { kind, id, from: opts.from || 'map' };
+  openPanel();
+  panel.show(kind, id);
+  syncSelection();
+  if (kind !== 'node') return;
+  const row = tree.selected;
+  if (opts.from && opts.from !== 'map' && row) {
+    // A line or a link elsewhere: bring its key step into view and light it up.
+    const view = model.view();
+    const item = view.items[view.indexOf.get(row)];
+    const box = $('treeBox');
+    if (item && (item.y < box.scrollTop + 34 || item.y + item.h > box.scrollTop + box.clientHeight - tree.bottomPad)) {
+      tree.setFollow(false);
+      tree.scrollToNode(row);
     }
+    tree.flash(row);
   }
-  $('searchCount').textContent = q ? (searchHits.length ? searchHits.length + ' found' : 'none') : '';
+  if (opts.from !== 'term') term.reveal(id);
+}
+
+function closePanel({ restore = true } = {}) {
+  const sel = state.sel;
+  if (!sel) return false;
+  state.sel = null;
+  $('panel').hidden = true;
+  panel.mode = '';
+  syncSelection();
   tree.schedule();
-}
-
-function stepSearch(step) {
-  if (!searchHits.length) return;
-  searchIndex = (searchIndex + step + searchHits.length) % searchHits.length;
-  const id = searchHits[searchIndex];
-  $('searchCount').textContent = (searchIndex + 1) + ' of ' + searchHits.length;
-  tree.setFollow(false);
-  if (!tree.scrollToNode(id)) return;
-  select('node', id, { keep: true });
-}
-
-// ---- selection ----------------------------------------------------------------------
-function select(mode, target, opts) {
-  if (mode === 'node' && selection.mode === 'node' && selection.target === target && !(opts && opts.keep)) { mode = 'now'; target = ''; }
-  if (mode === 'agent' && selection.mode === 'agent' && selection.target === target) { mode = 'now'; target = ''; }
-  selection = { mode, target };
-  tree.selected = mode === 'node' ? target : '';
-  tree.schedule();
-  panel.show(mode, target);
-  renderChips();
-  // Stacked layout (narrow screens): bring the details into view, or a click seems to do nothing.
-  // A little later, so the second click of a double click still lands on the row.
-  clearTimeout(revealTimer);
-  if (mode !== 'now' && !(opts && (opts.keyboard || opts.jump))) {
-    revealTimer = setTimeout(() => {
-      if (selection.mode !== mode || selection.target !== target) return;
-      if ($('panel').getBoundingClientRect().top > window.innerHeight - 120) $('panel').scrollIntoView({ block: 'start' });
-    }, 350);
+  if (restore && sel.kind === 'node') {
+    // Back where the selection came from, so the keyboard continues there.
+    const where = sel.from === 'term' ? $('termInner').querySelector('.tl[data-id="' + CSS.escape(sel.id) + '"]')
+      : $('treeInner').querySelector('.row.selected, .row[aria-pressed="true"]');
+    if (where) where.focus({ preventScroll: true });
   }
+  return true;
 }
-let revealTimer = 0;
 
-function jumpTo(id) {
-  tree.setFollow(false);
-  if (!tree.scrollToNode(id)) {
-    // The node may be filtered out or inside a collapsed group.
-    const hash = id.indexOf('#');
-    if (hash > 0) { model.expanded.add(id.slice(0, hash)); model._dirtyView = true; model.version++; tree.render(); tree.scrollToNode(id); }
+function jumpTo(id) { select('node', id, { from: 'panel', keep: true }); }
+
+// ---- screens and settings --------------------------------------------------------------------
+function showScreen(name) {
+  if (state.screen === name) return;
+  state.screen = name;
+  $('mapScreen').hidden = name !== 'map';
+  $('settingsScreen').hidden = name !== 'settings';
+  for (const [id, screen] of [['railMap', 'map'], ['railSettings', 'settings']]) {
+    if (screen === name) $(id).setAttribute('aria-current', 'page'); else $(id).removeAttribute('aria-current');
   }
-  select('node', id, { keep: true, jump: true });
-  // Stacked layout: a jump from the panel shows the tree, where the node now is.
-  if ($('treeBox').getBoundingClientRect().top < 0) $('treeBox').scrollIntoView({ block: 'start' });
+  closePop(false);
+  toggleLegend(false);
+  if (name === 'settings') {
+    if (!refreshSettings) refreshSettings = renderSettings($('settingsScreen'), settings, { onBack: () => showScreen('map') });
+    else refreshSettings();
+    const title = $('settingsScreen').querySelector('.setTitle');
+    if (title) { title.tabIndex = -1; title.focus({ preventScroll: true }); }
+  } else {
+    tree.reset();
+    term.schedule();
+    requestAnimationFrame(() => { if (tree.follow) tree.scrollToNewest(true); });
+  }
+  renderJump();
 }
 
-// ---- boot -------------------------------------------------------------------------------
+function applySettings() {
+  const s = settings.values;
+  const shown = model.setShow({ supervision: s.supervision, subagents: s.subagents, triage: s.triage });
+  const dense = model.setDensity(s.density);
+  const timed = model.timeMode !== s.time;
+  model.timeMode = s.time;
+  $('term').hidden = !s.terminal;
+  document.body.dataset.density = s.density;
+  document.body.dataset.time = s.time;
+  if (shown || dense || timed) {
+    tree.reset();
+    term.invalidate();
+    syncSelection();
+    if (state.sel) panel.render(true);
+    if (term.query) term.setQuery(term.query);
+  }
+  if (refreshSettings) refreshSettings();
+}
+
+// ---- the terminal's notes ----------------------------------------------------------------------
+function notes() {
+  const run = model.run;
+  const start = [], end = [];
+  if (run.activity === false) start.push('Older Bello: partial data. Agent messages, reasoning and most tool details were not recorded, so steps without content are counted on the next one.');
+  if (run.alive === false && !run.ended) end.push('Stopped: the controller of this run is not running. This is the last recorded state.');
+  else if (run.replay && run.replay.finished && !run.ended) end.push('The recording ends here, before the run finished.');
+  return { start, end };
+}
+
+// ---- keyboard ------------------------------------------------------------------------------------
+function closeTopmost() {
+  if (closePop()) return true;
+  if (toggleLegend(false)) { $('railHelp').focus({ preventScroll: true }); return true; }
+  if (closePanel()) return true;
+  return false;
+}
+
+function wireKeys() {
+  document.addEventListener('keydown', (event) => {
+    const target = event.target;
+    const typing = target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable);
+    if (event.key === 'Escape') {
+      if (closeTopmost()) event.preventDefault();
+      return;
+    }
+    if (typing || event.altKey || event.ctrlKey || event.metaKey) return;
+    if (event.key === '?') { event.preventDefault(); toggleLegend(); return; }
+    if (state.screen !== 'map') return;
+    if (event.key === '/' && !$('term').hidden) {
+      event.preventDefault();
+      if (term.state === 'collapsed') term.setState('normal');
+      $('termSearch').focus();
+      return;
+    }
+    // With focus on the page itself (a clicked row left the DOM), the map still takes its keys.
+    if (target === document.body || target === document.documentElement) tree.onKey(event, true);
+  });
+  // A click outside a popover or the legend closes it.
+  document.addEventListener('pointerdown', (event) => {
+    const t = event.target;
+    if (state.pop && !$('pop').contains(t) && !state.pop.anchor.contains(t)) closePop(false);
+    if (state.legend && !$('legend').contains(t) && !$('railHelp').contains(t)) toggleLegend(false);
+  }, true);
+  window.addEventListener('resize', () => {
+    if (state.legend) placePop($('legend'), $('railHelp'), 'rail');
+    if (state.pop) placePop($('pop'), state.pop.anchor, 'below');
+  });
+}
+
+// ---- boot --------------------------------------------------------------------------------------------
 function showFatal(message) {
+  state.failed = true;
   $('taskTitle').textContent = message;
-  $('statusText').textContent = 'not connected';
-  $('panel').replaceChildren(el('div', { class: 'stack' }, el('h2', { class: 'h2', text: 'Not connected' }), el('p', { class: 'hint', text: message })));
+  renderHeader();
+  tree.emptyEl.hidden = false;
+  tree.emptyEl.textContent = message;
+}
+
+function onModel() {
+  // A replay restart (or a new run) can take the selected step or agent away.
+  const sel = state.sel;
+  if ((sel && sel.kind === 'node' && !model.hasNode(sel.id)) || (sel && sel.kind === 'agent' && !model.agents.has(sel.id))) closePanel({ restore: false });
+  renderHeader();
+  renderReplay();
+  renderJump();
+  syncSelection();
+  tree.schedule();
+  term.schedule();
+  panel.render(false);
 }
 
 async function boot() {
-  tree = new TreeView(model, { box: $('treeBox'), inner: $('treeInner'), heads: $('laneHeads'), overview: $('overview') }, {
-    onSelect: (id, opts) => select('node', id, opts),
-    onFollowChange: (on) => setFollowButton(on),
-    emptyText: () => model.run.started ? 'No steps yet.' : 'Waiting for the first step of the run…',
+  $('railMap').appendChild(icon('map', 20));
+  $('railHelp').appendChild(icon('help', 20));
+  $('railSettings').appendChild(icon('gear', 20));
+  $('jumpBtn').append(icon('arrowDown', 14), el('span', { text: 'Jump to now' }));
+  $('latestBtn').prepend(icon('arrowDown', 13));
+  $('termToggle').appendChild(icon('down', 14));
+  tree = new TreeView(model, { box: $('treeBox'), inner: $('treeInner'), heads: $('laneHeads') }, {
+    onSelect: (id, opts) => select('node', id, Object.assign({ from: 'map' }, opts || {})),
+    onFollowChange: () => renderJump(),
+    onLaneHead,
+    emptyText: () => model.run.started ? 'No key steps yet. The terminal below lists every action.' : 'Waiting for the first step of the run…',
   });
+  term = new TerminalView(model, {
+    root: $('term'), body: $('termBody'), inner: $('termInner'), newest: $('termNewest'), search: $('termSearch'),
+    count: $('termCount'), latest: $('latestBtn'), toggle: $('termToggle'), size: $('termSize'),
+  }, {
+    onSelect: (id, opts) => select('node', id, opts),
+    onAgent: (id) => select('agent', id, { from: 'term' }),
+    onQuery: (q) => {
+      tree.matches = new Set(q ? model.view().items.filter((item) => item.n.key && model.searchText(item.n).includes(q)).map((item) => item.n.id) : []);
+      tree.schedule();
+    },
+    onResize: () => tree.schedule(),
+    notes,
+  });
+  term.setState('normal');
   panel = new Panel(model, $('panel'), {
-    onClose: () => select('now', ''),
-    onAgent: (id) => select('agent', id),
+    onClose: () => closePanel(),
+    onAgent: (id) => select('agent', id, { from: 'panel' }),
     onJump: (id) => jumpTo(id),
     fetchNode: (id) => api('/api/node/' + encodeURIComponent(id)),
     fetchAgent: (id) => api('/api/agent/' + encodeURIComponent(id)),
     fetchWake: (offset) => api('/api/wake/' + encodeURIComponent(offset)),
   });
-  wireToolbar();
-  model.on(() => {
-    // A replay restart (or a new run) can take the selected node or agent away.
-    if ((selection.mode === 'node' && !model.hasNode(selection.target)) ||
-        (selection.mode === 'agent' && !model.agents.has(selection.target))) select('now', '');
-    renderHeader();
-    renderChips();
-    renderToolbar();
-    tree.schedule();
-    panel.render(false);
-  });
+  $('railMap').addEventListener('click', () => showScreen('map'));
+  $('railSettings').addEventListener('click', () => showScreen(state.screen === 'settings' ? 'map' : 'settings'));
+  $('railHelp').addEventListener('click', () => toggleLegend());
+  $('nowBtn').addEventListener('click', () => toggleNowPop());
+  $('savedBtn').addEventListener('click', () => select('savings', 'savings', { from: 'header' }));
+  $('taskTitle').addEventListener('click', () => { const root = model.rootId(); if (root) select('node', root, { from: 'header' }); });
+  $('jumpBtn').addEventListener('click', () => { tree.setFollow(true); renderJump(); });
+  settings.on(() => applySettings());
+  wireKeys();
+  applySettings();
+  model.on(onModel);
   try {
     await openSession();
     const snapshot = await api('/api/map');
     model.reset(snapshot);
+    state.connected = true;
   } catch (err) {
     showFatal(err.message === 'unauthorized'
       ? 'Open the map with the link that `bello ui` printed (it carries a one-time key).'
@@ -322,11 +547,16 @@ async function boot() {
     return;
   }
   // Automation hook (screenshots, tests). Read-only access to the page state.
-  window.__belloMap = { model, tree, select, jumpTo, findNode: (text) => (model.rows.find((n) => (n.t || '').includes(text)) || {}).id };
-  renderHeader(); renderChips(); renderToolbar(); panel.show('now', ''); tree.render();
+  window.__belloMap = {
+    model, tree, term, panel, settings, select, closePanel, jumpTo, state,
+    findNode: (text) => (model.rows.find((n) => (n.t || '').includes(text)) || {}).id,
+  };
+  onModel();
+  tree.render();
   tree.scrollToNewest(true);
+  term.render();
   connectStream();
-  setInterval(() => { renderHeader(); renderToolbar(); }, 1000);
+  setInterval(() => { renderHeader(); renderReplay(); }, 1000);
 }
 
 boot();

@@ -1,19 +1,14 @@
-// Virtualized run tree. Only rows and edges near the viewport exist in the DOM,
-// so runs with tens of thousands of nodes scroll smoothly. Geometry, sizes and
-// edge paths follow edgeView() and renderVals() in the prototype.
+// The map: key steps of the run as a tree, virtualized. Only rows and edges near the
+// viewport exist in the DOM, so long runs scroll smoothly. Shapes and edge paths follow
+// edgeView() and renderVals() in the prototype, scaled to the row height.
 
-import { BG, COLORS, PILL, clamp, clock, el, hexA, isStopped } from './fmt.js';
+import { BG, COLORS, PILL, clamp, el, hexA, isStopped, timeText } from './fmt.js';
 import { icon } from './icons.js';
-import { ROW_H } from './model.js';
+import { HEADS_H } from './model.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const OVERSCAN_PX = 600;
 const DEFAULT_CTX_LIMIT = 32000;
-
-const MARK_COLORS = {
-  intervention: '#FFB547', review: '#63DB98', failure: '#FF8E9C', compaction: '#5EC8FF',
-  adversary: '#FF7A8C', restart: '#FFD08A', error: '#FF8E9C', deny: '#FF8E9C', ready: '#63DB98',
-};
 
 // The end of the run is green only when the run completed.
 function endedWell(model) { return !model.run.status || model.run.status === 'complete'; }
@@ -23,6 +18,13 @@ export function agentColor(model, agentId) {
   if (agentId === 'bello') return endedWell(model) ? COLORS.bello : PILL.fail;
   const agent = model.agents.get(agentId);
   return agent ? (COLORS[agent.role] || COLORS.system) : COLORS.system;
+}
+
+export function agentName(model, id) {
+  if (id === 'task') return 'Task';
+  if (id === 'bello' || id === 'system') return 'Bello';
+  const agent = model.agents.get(id);
+  return agent ? agent.name : String(id || '');
 }
 
 export function agentTag(model, agentId) {
@@ -42,21 +44,31 @@ function markerColor(model, agentId) {
   return marker && marker.stopped ? COLORS.system : agentColor(model, agentId);
 }
 
+// Who sits in each group of lanes, for the lane heads.
+export function laneGroups(model) {
+  const agents = [...model.agents.values()].filter((a) => !a.hidden).sort((a, b) => (a.order || 0) - (b.order || 0));
+  return {
+    watch: agents.filter((a) => ['runtime', 'triage', 'completion', 'adversary'].includes(a.role) && (a.role !== 'triage' || model.show.triage)),
+    coder: agents.filter((a) => a.role === 'coder' || a.role === 'revision'),
+    subagents: agents.filter((a) => a.role === 'subagent'),
+  };
+}
+
 export class TreeView {
-  constructor(model, { box, inner, heads, overview }, handlers) {
+  constructor(model, { box, inner, heads }, handlers) {
     this.model = model;
     this.box = box;
     this.inner = inner;
     this.heads = heads;
-    this.overview = overview;
     this.handlers = handlers;
     this.rowEls = new Map();
     this.selected = '';
     this.matches = new Set();
     this.follow = true;
     this.lastCount = 0;
+    this.bottomPad = 0;
     // Follow mode: any scroll up by the person (wheel, touch, scrollbar, keys) turns it off;
-    // only the Follow and "Jump to now" buttons turn it on again.
+    // "Jump to now", or scrolling back down to the newest step, turns it on again.
     this.userIntentAt = -Infinity;
     this.pointerDown = false;
     this.programmaticAt = -Infinity;
@@ -95,8 +107,9 @@ export class TreeView {
     window.addEventListener('pointercancel', () => { this.pointerDown = false; }, { passive: true });
     box.addEventListener('keydown', (event) => this.onKey(event));
     box.addEventListener('scroll', () => this.onScroll(), { passive: true });
+    // The box changes size when the details panel opens or closes, not only with the window.
+    if (typeof ResizeObserver === 'function') new ResizeObserver(() => this.schedule()).observe(box);
     window.addEventListener('resize', () => this.schedule());
-    this.overview.addEventListener('click', (event) => this.onOverviewClick(event));
   }
 
   schedule() {
@@ -104,7 +117,16 @@ export class TreeView {
     this.frame = requestAnimationFrame(() => { this.frame = 0; this.render(); });
   }
 
-  // Keys aimed at the tree: from the tree itself, or from the page when nothing else has focus.
+  // Everything is drawn again (density, lane layout or settings changed).
+  reset() {
+    this.rowEls.forEach((entry) => entry.el.remove());
+    this.rowEls.clear();
+    this.headsKey = '';
+    this.edgeSignature = '';
+    this.schedule();
+  }
+
+  // Keys aimed at the map: from the map itself, or from the page when nothing else has focus.
   onKey(event, fromPage) {
     const key = event.key;
     if (!['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(key)) return;
@@ -116,7 +138,7 @@ export class TreeView {
     }
     const up = key === 'PageUp' || key === 'Home' || key === 'ArrowUp' || (key === ' ' && event.shiftKey);
     if (fromPage) {
-      // Keys aimed at the page scroll the tree, so what they do and what Follow does agree.
+      // Keys aimed at the page scroll the map, so what they do and what Follow does agree.
       event.preventDefault();
       const page = this.box.clientHeight * 0.9;
       const by = { ArrowUp: -40, ArrowDown: 40, PageUp: -page, PageDown: page, ' ': event.shiftKey ? -page : page }[key];
@@ -129,30 +151,35 @@ export class TreeView {
     if (up) this.leaveNewest();
   }
 
-  // The person moves up, away from the newest row: stop following it.
+  // The person moves up, away from the newest step: stop following it.
   leaveNewest() {
     if (this.follow && this.box.scrollTop > 0) this.setFollow(false);
   }
+
+  atBottom() { return this.box.scrollTop + this.box.clientHeight >= this.box.scrollHeight - 4; }
 
   onScroll() {
     const now = performance.now();
     const top = this.box.scrollTop;
     const movedUp = top < this.lastTop - 1;
-    // Shorter content (a filter, a collapsed group) pulls the scroll position up by itself.
+    const movedDown = top > this.lastTop + 1;
+    // Shorter content (a setting, a resize) pulls the scroll position up by itself.
     const shrank = now - this.shrunkAt < 250;
     this.lastTop = top;
     const byUser = this.pointerDown || now - this.userIntentAt < 1000;
     // A person who scrolls during an automatic scroll wins over it.
     const automatic = !this.pointerDown && now < this.programmaticUntil && this.userIntentAt < this.programmaticAt;
     if (this.follow && movedUp && !shrank && byUser && !automatic) this.setFollow(false);
+    // Back down at the newest step by hand: following again, so "Jump to now" goes away.
+    else if (!this.follow && movedDown && byUser && !automatic && this.atBottom()) this.setFollow(true, { scroll: false });
     this.schedule();
   }
 
-  setFollow(value) {
+  setFollow(value, { scroll = true } = {}) {
     const changed = this.follow !== value;
     this.follow = value;
     if (changed) this.handlers.onFollowChange(value);
-    if (value) this.scrollToNewest(true);
+    if (value && scroll) this.scrollToNewest(true);
   }
 
   markProgrammatic(ms) {
@@ -164,45 +191,40 @@ export class TreeView {
     const view = this.model.view();
     const last = view.items[view.items.length - 1];
     if (!last) return;
-    const y = last.y + last.h / 2;
-    const target = Math.max(0, y - this.box.clientHeight + 140);
+    const target = Math.max(0, this.box.scrollHeight - this.box.clientHeight);
     const far = Math.abs(target - this.box.scrollTop) > this.box.clientHeight * 2;
     this.markProgrammatic(far || force ? 120 : 900);
     if (force || far) this.box.scrollTop = target;
-    else if (y > this.box.scrollTop + this.box.clientHeight - 100 || y < this.box.scrollTop) this.box.scrollTo({ top: target, behavior: 'smooth' });
+    else if (Math.abs(target - this.box.scrollTop) > 1) this.box.scrollTo({ top: target, behavior: 'smooth' });
   }
 
-  scrollToNode(id, { center = true } = {}) {
+  // Bring a map row into view: centered, or only as far as needed.
+  scrollToNode(id, { ifNeeded = false } = {}) {
     const view = this.model.view();
     const index = view.indexOf.get(id);
     if (index == null) return false;
     const item = view.items[index];
-    const target = center ? item.y + item.h / 2 - this.box.clientHeight / 2 : item.y - 60;
+    const visible = item.y >= this.box.scrollTop + HEADS_H && item.y + item.h <= this.box.scrollTop + this.box.clientHeight - this.bottomPad;
+    if (ifNeeded && visible) return true;
     this.markProgrammatic(150);
-    this.box.scrollTop = Math.max(0, target);
+    this.box.scrollTop = Math.max(0, item.y + item.h / 2 - this.box.clientHeight / 2);
     this.schedule();
     return true;
+  }
+
+  // A short highlight on the map row a terminal line belongs to.
+  flash(id) {
+    this.flashId = id;
+    this.flashUntil = performance.now() + 1200;
+    const entry = this.rowEls.get(id);
+    if (entry) { entry.el.classList.remove('flash'); void entry.el.offsetWidth; entry.el.classList.add('flash'); }
+    this.schedule();
   }
 
   moveSelection(step) {
     const view = this.model.view();
     let index = view.indexOf.get(this.selected);
-    if (index == null) {
-      // The selected node is hidden: a member of a collapsed group lands on its group,
-      // a filtered node on the nearest visible row in that direction.
-      const hash = this.selected.indexOf('#');
-      const base = hash > 0 ? this.selected.slice(0, hash) : this.selected;
-      let target = hash > 0 ? view.indexOf.get(base) : null;
-      if (target == null) {
-        const rows = this.model.rows;
-        for (let pos = rows.findIndex((r) => r.id === base) + step; pos >= 0 && pos < rows.length; pos += step) {
-          const at = view.indexOf.get(rows[pos].id);
-          if (at != null && !['ph', 'gap'].includes(rows[pos].h)) { target = at; break; }
-        }
-      }
-      if (target != null) this.selectIndex(target);
-      return;
-    }
+    if (index == null) return;
     do { index += step; } while (index >= 0 && index < view.items.length && ['ph', 'gap'].includes(view.items[index].n.h));
     if (index < 0 || index >= view.items.length) return;
     this.selectIndex(index);
@@ -215,8 +237,8 @@ export class TreeView {
     // Focus follows the selection when it was on a row (or nowhere), so Enter and Tab continue from here.
     const active = document.activeElement;
     if (!active || active === document.body || (this.box.contains(active) && active !== this.box)) this.focusNext = item.n.id;
-    if (item.y < this.box.scrollTop + 50 || item.y + item.h > this.box.scrollTop + this.box.clientHeight - 20) {
-      // Moving the selection out of view is navigating: stop following the newest row.
+    if (item.y < this.box.scrollTop + HEADS_H + 8 || item.y + item.h > this.box.scrollTop + this.box.clientHeight - 20 - this.bottomPad) {
+      // Moving the selection out of view is navigating: stop following the newest step.
       this.setFollow(false);
       this.scrollToNode(item.n.id);
     }
@@ -224,15 +246,17 @@ export class TreeView {
 
   render() {
     const model = this.model;
-    if (model.setCompact(this.box.clientWidth < 700)) { this.rowEls.forEach((entry) => entry.el.remove()); this.rowEls.clear(); this.headsKey = ''; }
+    if (!this.box.clientHeight && !this.box.clientWidth) return; // on another screen
+    if (model.setCompact(this.box.clientWidth < 560)) { this.rowEls.forEach((entry) => entry.el.remove()); this.rowEls.clear(); this.headsKey = ''; }
     const view = model.view();
     const textX = model.textX();
-    const width = Math.max(this.box.clientWidth, textX + (model.compact ? 200 : 560));
-    if (view.height < this.lastHeight) this.shrunkAt = performance.now();
-    this.lastHeight = view.height;
-    this.inner.style.height = view.height + 'px';
+    const width = Math.max(this.box.clientWidth, textX + (model.compact ? 200 : 360));
+    const height = view.height + this.bottomPad;
+    if (height < this.lastHeight) this.shrunkAt = performance.now();
+    this.lastHeight = height;
+    this.inner.style.height = height + 'px';
     this.inner.style.width = width + 'px';
-    this.renderHeads();
+    this.renderHeads(view);
     const empty = view.items.length === 0;
     this.emptyEl.hidden = !empty;
     if (empty) this.emptyEl.textContent = this.handlers.emptyText();
@@ -248,7 +272,7 @@ export class TreeView {
       const key = item.n.id;
       keep.add(key);
       let entry = this.rowEls.get(key);
-      const stamp = this.stampFor(item);
+      const stamp = this.stampFor(item, textX);
       if (!entry || entry.stamp !== stamp) {
         const elNew = this.buildRow(item, textX);
         const focused = entry && document.activeElement === entry.el;
@@ -257,9 +281,10 @@ export class TreeView {
         entry = { el: elNew, stamp, selected: elNew.classList.contains('selected') };
         this.rowEls.set(key, entry);
       }
-      // Selection is patched in place: rebuilding would drop keyboard focus and break double clicks.
+      // Selection and search marks are patched in place: rebuilding would drop keyboard focus.
       const selected = this.selected === key;
       if (entry.selected !== selected) { this.markSelected(entry.el, selected); entry.selected = selected; }
+      entry.el.classList.toggle('match', this.matches.has(key));
       if (this.focusNext === key) { this.focusNext = ''; entry.el.focus({ preventScroll: true }); }
       entry.el.style.top = item.y + 'px';
     }
@@ -267,43 +292,52 @@ export class TreeView {
       if (!keep.has(key)) { entry.el.remove(); this.rowEls.delete(key); }
     }
     this.renderEdges(i0, i1, top, bottom, width);
-    this.renderOverview();
-    // Only new rows move a following view; opening a group or a filter changes the view, not the run.
-    if (this.follow && !this.pointerDown && model.rows.length !== this.lastCount) this.scrollToNewest(false);
-    this.lastCount = model.rows.length;
+    // Only new map rows move a following view; a setting changes the view, not the run.
+    const count = view.items.length;
+    if (this.follow && !this.pointerDown && count !== this.lastCount) this.scrollToNewest(false);
+    this.lastCount = count;
   }
 
-  stampFor(item) {
+  stampFor(item, textX) {
     const n = item.n;
-    const markers = this.model.markers();
-    let current = this.model.currentAgents(n.id).map((a) => a + ':' + (markers[a].waiting ? 1 : 0)).join(',');
-    if (current && isStopped(this.model.run)) current += ':stopped';
-    if (current && (n.a === 'bello' || this.model.run.ended)) current += ':' + (this.model.run.status || '') + (this.model.run.ended ? ':ended' : '');
-    const groupOpen = n.g ? (this.model.expanded.has(n.id) ? 'o' : 'c') : '';
-    return [n._v || 0, current, this.matches.has(n.id) ? 'm' : '',
-      groupOpen, this.model.textX(), item.h, item.member ? 'mb' : ''].join('|');
+    const model = this.model;
+    const markers = model.markers();
+    let current = model.currentAgents(n.id).map((a) => a + ':' + (markers[a].waiting ? 1 : 0)).join(',');
+    if (current && isStopped(model.run)) current += ':stopped';
+    if (current && (n.a === 'bello' || model.run.ended)) current += ':' + (model.run.status || '') + (model.run.ended ? ':ended' : '');
+    return [n._v || 0, current, textX, item.h, model.timeMode, model.run.started || 0].join('|');
   }
 
-  renderHeads() {
+  renderHeads(view) {
     const model = this.model;
-    const key = model.maxLane + '|' + model.filters.watch + '|' + model.filters.subagents + '|' + model.compact;
+    const groups = laneGroups(model);
+    const subsShown = model.show.subagents && view.maxLane >= 2;
+    const key = [view.maxLane, model.watchShown(), subsShown, model.compact, groups.watch.length, groups.coder.length, groups.subagents.length].join('|');
     if (this.headsKey === key) return;
     this.headsKey = key;
     this.heads.replaceChildren();
-    if (model.compact) { this.heads.replaceChildren(); return; }
-    if (model.filters.watch) this.heads.appendChild(el('span', { class: 'laneHead', style: { left: model.laneX(0) + 'px' }, text: 'WATCH' }));
-    this.heads.appendChild(el('span', { class: 'laneHead', style: { left: model.laneX(1) + 'px' }, text: 'CODER' }));
-    if (model.maxLane >= 2 && model.filters.subagents) {
-      const last = Math.min(model.maxLane, 9);
-      const center = (model.laneX(2) + model.laneX(Math.max(2, last))) / 2;
-      this.heads.appendChild(el('span', { class: 'laneHead', style: { left: Math.max(center, model.laneX(2) + 20) + 'px' }, text: 'SUBAGENTS' }));
+    if (model.compact) return;
+    const head = (group, label, x, title, align) => {
+      const button = el('button', { type: 'button', class: 'laneHead' + (align === 'left' ? ' left' : ''), 'data-group': group,
+        title, 'aria-label': title, 'aria-haspopup': 'true' }, label);
+      button.style.left = x + 'px';
+      button.addEventListener('click', () => this.handlers.onLaneHead(group, button));
+      this.heads.appendChild(button);
+    };
+    if (model.watchShown() && groups.watch.length) {
+      head('watch', 'WATCH', model.laneX(0), 'Supervision: ' + groups.watch.map((a) => a.name.toLowerCase()).join(', ') + '. Open an agent card');
+    }
+    head('coder', 'CODER', model.laneX(1), groups.coder.length > 1 ? 'The coder and the revision coder. Open a card' : 'The coder. Open its card');
+    if (subsShown && groups.subagents.length) {
+      head('subagents', groups.subagents.length === 1 ? 'SUBAGENT' : 'SUBAGENTS', model.laneX(2) - 10,
+        groups.subagents.length === 1 ? 'Subagent 1. Open its card' : groups.subagents.length + ' subagents, one lane each while they work. Open a card', 'left');
     }
   }
 
   markSelected(row, selected) {
     if (!row.classList.contains('row') && !row.classList.contains('divider')) return;
     row.classList.toggle('selected', selected);
-    if (row.classList.contains('row')) row.setAttribute('aria-pressed', selected ? 'true' : 'false');
+    row.setAttribute('aria-pressed', selected ? 'true' : 'false');
     const dot = row.querySelector('.dot');
     if (dot) dot.style.boxShadow = dotRing(selected);
   }
@@ -311,20 +345,21 @@ export class TreeView {
   buildRow(item, textX) {
     const n = item.n;
     const model = this.model;
+    const h = item.h;
     if (n.h === 'ph' || n.h === 'gap') {
-      const thin = el('div', { class: 'thin', style: { height: item.h + 'px', paddingLeft: textX + 'px' } });
-      if (n.h === 'ph') {
-        thin.append(el('span', { class: 'phaseLabel', text: n.t }), el('span', { class: 'phaseRule' }));
-      } else {
-        thin.append(el('span', { class: 'gapLabel', text: n.t }));
-      }
+      const thin = el('div', { class: 'thin', style: { height: h + 'px', paddingLeft: textX + 'px' } });
+      if (n.h === 'ph') thin.append(el('span', { class: 'phaseLabel', text: n.t }), el('span', { class: 'phaseRule' }));
+      else thin.append(el('span', { class: 'gapLabel', text: n.t }));
       return thin;
     }
+    const time = timeText(model, n.t0);
     if (n.h === 'div') {
-      const div = el('button', { type: 'button', class: 'divider btRow' + (this.selected === n.id ? ' selected' : ''), 'aria-label': n.t });
-      div.style.paddingLeft = (textX - 25) + 'px';
-      const ic = el('span', { class: 'rowIcon', style: { color: '#FFD08A' } }, icon(n.i || 'restart'));
-      div.append(ic, el('span', { class: 'rowTitle', text: n.t }), el('span', { class: 'rowFill' }), el('span', { class: 'rowClock', text: this.clockOf(n.t0) }));
+      const div = el('button', { type: 'button', class: 'divider btRow' + (this.selected === n.id ? ' selected' : ''),
+        'aria-pressed': this.selected === n.id ? 'true' : 'false', 'aria-label': n.t + (time ? ', ' + time : '') });
+      div.style.height = h + 'px';
+      div.style.paddingLeft = Math.max(12, textX - 25) + 'px';
+      div.append(el('span', { class: 'rowIcon', style: { color: '#FFD08A' } }, icon(n.i || 'restart')),
+        el('span', { class: 'rowTitle', text: n.t }), el('span', { class: 'rowClock', text: time }));
       div.addEventListener('click', () => this.handlers.onSelect(n.id));
       return div;
     }
@@ -337,48 +372,39 @@ export class TreeView {
     if (selected) classes.push('selected');
     if (n.dn) classes.push('denied');
     if (this.matches.has(n.id)) classes.push('match');
+    if (this.flashId === n.id && performance.now() < (this.flashUntil || 0)) classes.push('flash');
     // The fade-in plays once on the row it was built on; its end needs no rebuild (that could eat a click).
     if (model.isFresh(n.id)) classes.push('fresh');
+    const who = agentName(model, n.a);
     const row = el('button', {
       type: 'button', class: classes.join(' '), 'aria-pressed': selected ? 'true' : 'false',
-      'aria-label': n.t + ', ' + this.agentName(n.a) + ', ' + this.clockOf(n.t0),
+      'aria-label': n.t + (n.sub ? ' (' + n.sub + ')' : '') + ', ' + who + (time ? ', ' + time : ''),
     });
-    row.style.height = ROW_H + 'px';
-    row.addEventListener('click', (event) => {
-      if (n.g && event.target.closest && event.target.closest('.groupToggle')) { model.toggleGroup(n.id); return; }
-      // The second click of a double click belongs to the double click (it opens or closes a group).
-      if (event.detail > 1) return;
-      this.handlers.onSelect(n.id);
-    });
-    // Its first click may have closed the details of an already selected row: keep the row selected.
-    row.addEventListener('dblclick', () => { if (n.g) model.toggleGroup(n.id); this.handlers.onSelect(n.id, { keep: true }); });
+    row.style.height = h + 'px';
+    row.addEventListener('click', () => this.handlers.onSelect(n.id));
+    const mid = h / 2;
     if (current.length) {
       const agentId = current[0];
       const cc = markerColor(model, agentId);
       const marker = model.markers()[agentId];
       const waiting = !!(marker && marker.waiting);
       const ring = el('span', { class: 'ring', 'aria-hidden': 'true' });
-      Object.assign(ring.style, { left: x + 'px', border: '2px ' + (waiting ? 'dashed' : 'solid') + ' ' + cc });
+      Object.assign(ring.style, { left: x + 'px', top: (mid - 11) + 'px', border: '2px ' + (waiting ? 'dashed' : 'solid') + ' ' + cc });
       // Nothing pulses once the run cannot move (finished, or its controller is gone).
       if (!isStopped(model.run) && !model.run.ended) {
         const pulse = el('span', { class: 'pulse', 'aria-hidden': 'true' });
-        Object.assign(pulse.style, { left: x + 'px', background: hexA(cc, 0.35) });
+        Object.assign(pulse.style, { left: x + 'px', top: (mid - 11) + 'px', background: hexA(cc, 0.35) });
         if (waiting) pulse.style.animationDuration = '3s';
         row.appendChild(pulse);
       }
       row.appendChild(ring);
     }
-    row.appendChild(this.buildDot(n, x, color, selected, item.member));
+    row.appendChild(this.buildDot(n, x, color, selected, mid));
     const text = el('span', { class: 'rowText' });
-    text.style.left = (item.member ? textX + 24 : textX) + 'px';
+    text.style.left = textX + 'px';
     for (const agentId of current.slice(0, 2)) {
       const cc = markerColor(model, agentId);
       text.appendChild(el('span', { class: 'tag', style: { color: cc, background: hexA(cc, 0.14) }, text: agentTag(model, agentId) }));
-    }
-    if (n.g) {
-      const open = model.expanded.has(n.id);
-      const toggle = el('span', { class: 'groupToggle' + (open ? ' open' : ''), title: open ? 'Collapse' : 'Expand' }, icon('chevron', 13));
-      text.appendChild(toggle);
     }
     const muted = n.muted || model.agentRole(n.a) === 'triage';
     const iconColor = muted ? '#8C95A2' : (n.ic ? (PILL[n.ic] || color) : color);
@@ -387,6 +413,7 @@ export class TreeView {
     title.style.color = muted ? '#A9B1BC' : (running ? '#F2F4F7' : (n.pr ? '#A9B1BC' : '#C9CED6'));
     title.style.fontWeight = running ? '500' : '400';
     text.appendChild(title);
+    if (n.sub) text.appendChild(el('span', { class: 'rowSub', text: n.sub }));
     for (const pill of n.p || []) {
       const pc = PILL[pill[1]] || COLORS[pill[1]] || '#9AA3B2';
       const span = el('span', { class: 'pill' + (pill[2] ? ' blink' : '') + (pill[3] ? ' keep' : ''), text: pill[0] });
@@ -394,13 +421,13 @@ export class TreeView {
       span.style.background = hexA(pc, 0.13);
       text.appendChild(span);
     }
-    text.appendChild(el('span', { class: 'rowFill' }));
-    text.appendChild(el('span', { class: 'rowClock', text: this.clockOf(n.t0) }));
+    // The time sits right after the label, not at the far edge of the row.
+    text.appendChild(el('span', { class: 'rowClock', text: time }));
     row.appendChild(text);
     return row;
   }
 
-  buildDot(n, x, color, selected, member) {
+  buildDot(n, x, color, selected, mid) {
     let size = 10, fill = color, border = 'none', radius = '50%', rot = 'none';
     const shape = n.s || 'dot';
     if (shape === 'big' || shape === 'bigring') size = 16;
@@ -408,10 +435,9 @@ export class TreeView {
     if (shape === 'ring') { size = 11; fill = BG; border = '2px solid ' + color; }
     if (shape === 'diamond') { size = 11; radius = '2px'; rot = 'rotate(45deg)'; }
     if (shape === 'diamond-sm') { size = 8; radius = '2px'; rot = 'rotate(45deg)'; }
-    if (member) size = Math.min(size, 7);
     const dot = el('span', { class: 'dot', 'aria-hidden': 'true' });
     Object.assign(dot.style, {
-      left: (x - size / 2) + 'px', top: (22 - size / 2) + 'px', width: size + 'px', height: size + 'px',
+      left: (x - size / 2) + 'px', top: (mid - size / 2) + 'px', width: size + 'px', height: size + 'px',
       background: fill, border, borderRadius: radius, transform: rot, boxShadow: dotRing(selected),
     });
     return dot;
@@ -427,38 +453,43 @@ export class TreeView {
     svg.style.top = top + 'px';
     svg.style.width = width + 'px';
     svg.style.height = height + 'px';
+    // The prototype's curves were drawn for 44 px rows; they scale with the row height.
+    const k = view.rowH / 44;
+    const c32 = 32 * k, c20 = 20 * k, c12 = 12 * k;
     const parts = [];
     const yOf = (i) => view.items[i].y + view.items[i].h / 2 - top;
     const xOf = (i) => model.laneX(view.items[i].n.l);
-    for (const e of model.edgesInRange(Math.max(0, i0 - 1), i1 + 1)) {
-      let a = e.from, b = e.to;
-      if (a > b) { const t = a; a = b; b = t; }
-      const A = view.items[a].n, B = view.items[b].n;
-      const x1 = xOf(a), x2 = xOf(b), y2 = yOf(b);
-      const y1 = e.k === 'trigger' ? Math.max(yOf(a), y2 - 32) : yOf(a);
-      let d;
-      if (x1 === x2) d = 'M ' + x1 + ' ' + y1 + ' L ' + x2 + ' ' + y2;
-      else if (e.k === 'spawn') d = 'M ' + x1 + ' ' + y1 + ' C ' + x1 + ' ' + (y1 + 20) + ' ' + x2 + ' ' + (y1 + 12) + ' ' + x2 + ' ' + (y1 + 32) + ' L ' + x2 + ' ' + y2;
-      else d = 'M ' + x1 + ' ' + y1 + ' L ' + x1 + ' ' + (y2 - 32) + ' C ' + x1 + ' ' + (y2 - 12) + ' ' + x2 + ' ' + (y2 - 20) + ' ' + x2 + ' ' + y2;
-      let color, sw, dash = 'none', op = 0.6;
-      if (e.k === 'lane' || e.k === 'wait') {
-        color = agentColor(model, e.agent);
-        const agent = model.agents.get(e.agent);
-        const limit = (agent && agent.ctxLimit) || DEFAULT_CTX_LIMIT;
-        sw = e.cx != null ? 1.6 + 3.9 * clamp(e.cx / limit, 0, 1) : 1.6;
-        op = 0.55;
-        if (e.k === 'wait') { dash = '2 7'; sw = 2; op = 0.6; }
-      } else if (e.k === 'spawn') {
-        color = COLORS.subagent; sw = 1.8; op = 0.8;
-      } else if (e.k === 'result') {
-        color = agentColor(model, A.a); sw = 1.8; dash = '5 5'; op = 0.8;
-      } else if (e.k === 'trigger') {
-        color = '#9AA3B2'; sw = 1.2; dash = '1 5'; op = 0.7;
-      } else {
-        color = COLORS[e.c] || PILL[e.c] || agentColor(model, A.a); sw = 1.8; dash = '5 5'; op = 0.8;
+    if (view.items.length) {
+      for (const e of model.edgesInRange(Math.max(0, i0 - 1), i1 + 1)) {
+        let a = e.from, b = e.to;
+        if (a > b) { const t = a; a = b; b = t; }
+        const A = view.items[a].n, B = view.items[b].n;
+        const x1 = xOf(a), x2 = xOf(b), y2 = yOf(b);
+        const y1 = e.k === 'trigger' ? Math.max(yOf(a), y2 - c32) : yOf(a);
+        let d;
+        if (x1 === x2) d = 'M ' + x1 + ' ' + y1 + ' L ' + x2 + ' ' + y2;
+        else if (e.k === 'spawn') d = 'M ' + x1 + ' ' + y1 + ' C ' + x1 + ' ' + (y1 + c20) + ' ' + x2 + ' ' + (y1 + c12) + ' ' + x2 + ' ' + (y1 + c32) + ' L ' + x2 + ' ' + y2;
+        else d = 'M ' + x1 + ' ' + y1 + ' L ' + x1 + ' ' + (y2 - c32) + ' C ' + x1 + ' ' + (y2 - c12) + ' ' + x2 + ' ' + (y2 - c20) + ' ' + x2 + ' ' + y2;
+        let color, sw, dash = 'none', op = 0.6;
+        if (e.k === 'lane' || e.k === 'wait') {
+          color = agentColor(model, e.agent);
+          const agent = model.agents.get(e.agent);
+          const limit = (agent && agent.ctxLimit) || DEFAULT_CTX_LIMIT;
+          sw = e.cx != null ? 1.6 + 3.9 * clamp(e.cx / limit, 0, 1) : 1.6;
+          op = 0.55;
+          if (e.k === 'wait') { dash = '2 7'; sw = 2; op = 0.6; }
+        } else if (e.k === 'spawn') {
+          color = COLORS.subagent; sw = 1.8; op = 0.8;
+        } else if (e.k === 'result') {
+          color = agentColor(model, A.a); sw = 1.8; dash = '5 5'; op = 0.8;
+        } else if (e.k === 'trigger') {
+          color = '#9AA3B2'; sw = 1.2; dash = '1 5'; op = 0.7;
+        } else {
+          color = COLORS[e.c] || PILL[e.c] || agentColor(model, A.a); sw = 1.8; dash = '5 5'; op = 0.8;
+        }
+        const fresh = model.isFresh(B.id);
+        parts.push({ d, color, sw, dash, op, fresh, key: (e.id || e.k + a + '-' + b) });
       }
-      const fresh = model.isFresh(B.id);
-      parts.push({ d, color, sw, dash, op, fresh, key: (e.id || e.k + a + '-' + b) });
     }
     const signature = top + '|' + parts.map((p) => p.key + ':' + p.d + ':' + (+p.sw).toFixed(2) + ':' + p.color + ':' + p.fresh).join(';');
     if (signature === this.edgeSignature) return;
@@ -476,68 +507,5 @@ export class TreeView {
       if (p.fresh) path.setAttribute('class', 'edgeFresh');
       svg.appendChild(path);
     }
-  }
-
-  renderOverview() {
-    const model = this.model;
-    const view = model.view();
-    const strip = this.overview;
-    const boxTop = this.box.offsetTop;
-    const h = this.box.clientHeight;
-    strip.style.top = (boxTop + 4) + 'px';
-    strip.style.right = (this.box.offsetWidth - this.box.clientWidth + 2) + 'px';
-    strip.style.height = Math.max(0, h - 8) + 'px';
-    const stripH = Math.max(1, h - 8);
-    const key = view.items.length + '|' + model.marks.length + '|' + stripH + '|' + view.height;
-    if (key !== this.overviewKey) {
-      this.overviewKey = key;
-      strip.replaceChildren();
-      const used = new Set();
-      // Long runs map the whole tree onto the strip; short runs line up with their rows.
-      const scale = view.height > h ? stripH / Math.max(1, view.height) : 1;
-      for (const mark of model.marks) {
-        let index = view.indexOf.get(mark.id);
-        if (index == null) continue;
-        const y = Math.round(view.items[index].y * scale);
-        const slot = mark.type + ':' + y;
-        if (used.has(slot)) continue;
-        used.add(slot);
-        const m = el('span', { class: 'mark', title: mark.label || mark.type });
-        m.style.top = y + 'px';
-        m.style.background = MARK_COLORS[mark.type] || '#9AA3B2';
-        strip.appendChild(m);
-      }
-      this.viewEl = el('span', { class: 'view' });
-      strip.appendChild(this.viewEl);
-    }
-    if (this.viewEl) {
-      const total = Math.max(1, view.height);
-      this.viewEl.hidden = view.height <= h;
-      this.viewEl.style.top = Math.round(this.box.scrollTop / total * stripH) + 'px';
-      this.viewEl.style.height = Math.max(6, Math.round(h / total * stripH)) + 'px';
-    }
-    strip.hidden = view.items.length < 2;
-  }
-
-  onOverviewClick(event) {
-    const rect = this.overview.getBoundingClientRect();
-    const fraction = clamp((event.clientY - rect.top) / Math.max(1, rect.height), 0, 1);
-    const view = this.model.view();
-    this.setFollow(false);
-    this.markProgrammatic(150);
-    this.box.scrollTop = Math.max(0, fraction * view.height - this.box.clientHeight / 2);
-  }
-
-  clockOf(t0) {
-    const start = this.model.run.started;
-    if (t0 == null || start == null) return '';
-    return clock(t0 - start);
-  }
-
-  agentName(id) {
-    if (id === 'task') return 'Task';
-    if (id === 'bello') return 'Bello';
-    const agent = this.model.agents.get(id);
-    return agent ? agent.name : id;
   }
 }

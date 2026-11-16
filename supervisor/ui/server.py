@@ -33,6 +33,8 @@ STATIC_FILES = {
     "fmt.js": "text/javascript; charset=utf-8",
     "icons.js": "text/javascript; charset=utf-8",
     "markdown.js": "text/javascript; charset=utf-8",
+    "term.js": "text/javascript; charset=utf-8",
+    "settings.js": "text/javascript; charset=utf-8",
     "style.css": "text/css; charset=utf-8",
 }
 MAX_BODY = 4096
