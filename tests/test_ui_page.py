@@ -243,7 +243,9 @@ def test_settings_change_what_the_map_shows_and_persist_in_this_browser(browser:
         names = page.eval("[...document.querySelectorAll('#settingsScreen .setName')].map((e) => e.textContent)")
         assert names == ["Supervision steps on the map", "Subagents on the map", "Triage steps on the map", "Terminal", "Row density", "Time"]
         assert all(page.eval("[...document.querySelectorAll('#settingsScreen .setHint')].map((e) => e.textContent.length > 20)"))
-        assert page.eval("document.querySelector('#settingsScreen .setNote').textContent") == "Kept in this browser."
+        note = page.eval("document.querySelector('#settingsScreen .setNote').textContent")
+        port = page.eval("location.port")
+        assert note == f"Kept in this browser for this address. bello ui picks a new port on each start: start it with --port {port} to find them again.", note
 
         page.click("#settingsScreen [data-key='subagents'] input")
         page.click("#settingsScreen [data-key='triage'] input")

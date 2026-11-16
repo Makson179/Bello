@@ -122,7 +122,11 @@ export function renderSettings(root, settings, { onBack }) {
     el('h1', { class: 'setTitle', text: 'Settings' }), list, note, back));
   const refresh = () => {
     sync();
-    note.textContent = settings.stored ? 'Kept in this browser.' : 'This browser does not keep them: they last until the page is closed.';
+    // The browser keeps them per address, and `bello ui` picks a new port on each start.
+    const port = location.port;
+    note.textContent = settings.stored
+      ? 'Kept in this browser for this address.' + (port ? ' bello ui picks a new port on each start: start it with --port ' + port + ' to find them again.' : '')
+      : 'This browser does not keep them: they last until the page is closed.';
   };
   refresh();
   return refresh;
