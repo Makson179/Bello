@@ -37,6 +37,7 @@ _EXACT = frozenset({
     "runtime_trace.jsonl",
     "supervisor_wakes.jsonl",
     "activity.jsonl",
+    "narration.jsonl",
     "engines/runtime.sqlite3",
     "engines/runtime.sqlite3-wal",
     # Exported journal used by recorded samples instead of the SQLite file.

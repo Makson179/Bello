@@ -12,6 +12,13 @@ the watch lane (lane 0). Titles come only from :mod:`supervisor.ui.labels`.
 Every action is its own row. Rows that are key steps carry ``key: 1`` (see
 :meth:`MapBuilder._is_key`): the page draws only those on the map and lists
 every row in its terminal, so both come from the same data.
+
+Every row also has a stable key (:meth:`MapBuilder._register_key`): the task,
+an item's thread and id, a subagent's thread, a review's wake, or else the
+byte position of the record that made the row. Descriptions from the run's
+describer (``narration.jsonl``) are keyed to it, so they find their rows even
+when these rules change; the page gets them in ``narr`` operations, apart
+from the rows, and shows them only while its "Model descriptions" setting is on.
 """
 from __future__ import annotations
 
@@ -55,7 +62,8 @@ KEY_KINDS = {"task", "spawn", "spawned", "ready", "done", "report", "triage", "r
 KEY_DELIVERY_SOURCES = {"runtime", "completion", "adversary", "approval"}
 SHORT_NAMES = {"coder": "Coder", "revision": "Revision", "runtime": "Runtime", "triage": "Triage",
                "completion": "Completion", "adversary": "Adversary"}
-DOC_KINDS = {"run.config", "run.journal", "run.health", "run.metrics", "run.final_report", "run.handoff", "run.phase"}
+DOC_KINDS = {"run.config", "run.journal", "run.health", "run.metrics", "run.final_report", "run.handoff", "run.phase",
+             "narration.describe", "narration.status"}
 WORDS_ING = {
     "Write": "Writing", "Read": "Reading", "Run": "Running", "Rerun": "Rerunning", "Search": "Searching",
     "Spawn": "Spawning", "Fetch": "Fetching", "Update": "Updating", "Use": "Using", "Compress": "Compressing",
@@ -299,6 +307,19 @@ class MapBuilder:
         self.ready_seq: int | None = None
         self.approvals_by_command: list[tuple[str, ItemRef]] = []
         self._fix_phase_pending = False
+        # Stable row keys and the describer's texts keyed to them (see the module docstring).
+        self.row_key: dict[str, str] = {}
+        self.key_row: dict[str, str] = {}
+        self._event: dict[str, Any] | None = None
+        self.results_seen: dict[str, int] = {}
+        self.run_ids: set[str] = set()
+        self.meta_ts: float | None = None  # when the latest run.meta was written (fresh run or resume)
+        self.narr_by: list[dict[str, Any]] = []
+        self.narr_steps: dict[str, dict[str, Any]] = {}
+        self.narr_agents: dict[str, dict[str, Any]] = {}
+        self.narr_task: dict[str, Any] | None = None
+        self.narr_info: dict[str, Any] = {}
+        self._narr_waiting: list[dict[str, Any]] = []
         self._ensure_agent("coder")
 
     # ------------------------------------------------------------------ ops
@@ -433,10 +454,13 @@ class MapBuilder:
         self.lane_owner[lane] = agent_id
         ts = (event or {}).get("ts") or self.run.get("lastTs") or 0.0
         # The parent's spawn node: one per burst of spawns.
-        spawn_node = self._spawn_node(parent_agent, ts)
+        spawn_node = self._spawn_node(parent_agent, ts, child=thread)
         start = self._add_node(agent_id, "spawned", L.subagent_start_title(L.subagent_name(number)), ts, shape="ring",
                                status="ok", icon="spawned", details={"text": "Spawned by its parent, with its own model and an empty context.",
-                                                                     "thread": thread, "parent_thread": parent_thread})
+                                                                     "thread": thread, "parent_thread": parent_thread},
+                               skey=f"spawned:{thread}", names=agent_id)
+        if agent_id in self.narr_agents:
+            self._op(["narr", {"agents": {agent_id: self.narr_agents[agent_id]}}])
         self.sub_start[agent_id] = start
         self._edge(spawn_node, start, "spawn", "subagent")
         node = self.nodes[spawn_node]
@@ -446,7 +470,7 @@ class MapBuilder:
         self._set_agent(agent_id, state="working", doing="Starting")
         return agent_id
 
-    def _spawn_node(self, parent_agent: str, ts: float) -> str:
+    def _spawn_node(self, parent_agent: str, ts: float, *, child: str | None = None) -> str:
         existing = self.spawn_nodes.get(parent_agent)
         parent = self.agents.get(parent_agent)
         if existing is not None:
@@ -459,7 +483,8 @@ class MapBuilder:
             self._rehome(parent)
         lane = parent.lane if parent else CODER
         node_id = self._add_node(parent_agent, "spawn", L.spawn_title(1), ts, lane=lane, status="ok", icon="spawn",
-                                 details={"text": "Split off work that can run in parallel."})
+                                 details={"text": "Split off work that can run in parallel."},
+                                 skey=f"spawn:{child}" if child else None)
         self.spawn_nodes[parent_agent] = (node_id, ts, len(self.rows) - 1)
         return node_id
 
@@ -547,7 +572,8 @@ class MapBuilder:
     def _add_node(self, agent_id: str, kind: str, label: L.Label, ts: float | None, *, lane: int | None = None,
                   shape: str | None = None, status: str = "ok", icon: str | None = None, pills: list[Any] | None = None,
                   details: dict[str, Any] | None = None, t1: float | None = None, muted: bool = False,
-                  denied: bool = False, color: str | None = None, partial: bool = False, wait_after: bool = False) -> str:
+                  denied: bool = False, color: str | None = None, partial: bool = False, wait_after: bool = False,
+                  skey: str | None = None, names: str | None = None) -> str:
         agent = self.agents.get(agent_id) if agent_id not in {"task", "bello", "system"} else None
         if agent is not None and lane is None:
             self._rehome(agent)
@@ -576,6 +602,8 @@ class MapBuilder:
             wire["w"] = 1
         if agent is not None and agent.ctx is not None:
             wire["cx"] = agent.ctx
+        if names:
+            wire["ra"] = names  # the title names this agent ("Subagent 2 starts"): the page may use its new name
         self.nodes[node_id] = wire
         info = dict(details or {})
         info.setdefault("agent_model", agent.model if agent else None)
@@ -586,6 +614,9 @@ class MapBuilder:
             wire["key"] = 1
         self.rows.append(node_id)
         self._op(["row", wire])
+        key = self._register_key(node_id, skey)
+        if key in self.narr_steps:
+            self._op(["narr", {"rows": {node_id: self.narr_steps[key]}}])
         if agent is not None:
             agent.nodes += 1
             self._counted.add(agent.id)
@@ -594,6 +625,31 @@ class MapBuilder:
             if unrecorded:
                 info["unrecorded_before"] = unrecorded
         return node_id
+
+    def _register_key(self, node_id: str, key: str | None) -> str:
+        """Give a row its stable key: the one given, else the position of the record that made it.
+
+        ``rec:<source>:<byte offset>`` stays the same for the same line of an append-only
+        file. Two rows from one record get ``#2``, ``#3`` in the order they are made.
+        """
+
+        if not key:
+            event = self._event or {}
+            source, _, rest = str(event.get("cursor") or "").partition(":")
+            offset = rest.partition(":")[0]
+            if source and source != "doc" and offset.isdigit():
+                key = f"rec:{source}:{offset}"
+            elif event.get("kind"):
+                key = f"doc:{event['kind']}"
+            else:
+                key = f"row:{node_id}"
+        base, number = key, 2
+        while key in self.key_row:
+            key = f"{base}#{number}"
+            number += 1
+        self.key_row[key] = node_id
+        self.row_key[node_id] = key
+        return key
 
     def _update_node(self, node_id: str, **patch: Any) -> None:
         node = self.nodes.get(node_id)
@@ -673,8 +729,8 @@ class MapBuilder:
                     self._op(["run", {"started": ts}])
                 if self.run.get("lastTs") is None or ts > self.run["lastTs"]:
                     self.run["lastTs"] = ts
-            if self.root is None and event["kind"] not in {"run.config", "run.journal", "run.health", "run.metrics",
-                                                           "run.meta", "run.final_report", "run.handoff", "run.phase"}:
+            self._event = event
+            if self.root is None and event["kind"] not in DOC_KINDS | {"run.meta"}:
                 self._ensure_root(ts)
             handler = getattr(self, "_on_" + event["kind"].replace(".", "_"), None)
             if handler is None and event["kind"].startswith("controller."):
@@ -683,6 +739,7 @@ class MapBuilder:
                 handler = self._on_log
             if handler is not None:
                 handler(event)
+        self._event = None
         self._refresh_now()
         for agent_id in sorted(self._counted):
             agent = self.agents.get(agent_id)
@@ -699,7 +756,7 @@ class MapBuilder:
         label = L.task_title(self.task_text, fallback=self.config.get("task_path") or None)
         self.root = self._add_node("task", "task", label, ts, lane=CODER, shape="bigring", status="ok", icon="task",
                                    details={"text": "The run starts from the task. Every action below grows from this node.",
-                                            "task": (self.task_text or "")[:4000]})
+                                            "task": (self.task_text or "")[:4000]}, skey="task")
         self._set_phase("Coding", ts)
 
     # --- run documents
@@ -707,6 +764,12 @@ class MapBuilder:
         data = event["data"]
         self.run.update({"id": data.get("run_id") or self.run["id"], "version": data.get("bello_version"),
                          "activity": True, "mode": data.get("mode")})
+        if data.get("run_id"):
+            self.run_ids.add(str(data["run_id"]))
+            waiting, self._narr_waiting = self._narr_waiting, []
+            for held in waiting:
+                getattr(self, "_on_" + held["kind"].replace(".", "_"))(held)
+        self.meta_ts = event.get("ts")
         if "pid" in data:
             self.run["pid"] = data.get("pid")
         self.run["notes"] = [note for note in self.run["notes"] if not note.startswith("Recorded by an older")]
@@ -771,7 +834,7 @@ class MapBuilder:
             self.final_status_node = self._add_node("bello", kind, label, ts, lane=CODER, shape="big" if kind == "done" else "dot",
                                                     status="ok" if kind == "done" else "fail", icon="done" if kind == "done" else "error",
                                                     color="completion" if kind == "done" else "fail",
-                                                    details={"text": f"Bello finished the run with status {words}."})
+                                                    details={"text": f"Bello finished the run with status {words}."}, skey="end")
         coder = self.agents.get("coder")
         if coder:
             done_text = f"Finished: {L.status_words(status)}"
@@ -821,7 +884,7 @@ class MapBuilder:
         paths = data.get("paths") or []
         label = L.done_title(data.get("applied"), data.get("paths_total"))
         self.done_node = self._add_node("bello", "done", label, event["ts"], lane=CODER, shape="big", status="ok", icon="done",
-                                        color="completion", details={
+                                        color="completion", skey="done", details={
                                             "text": f"Bello applied the accepted patch to the project: {L.plural(data.get('paths_total') or len(paths), 'path')}.",
                                             "files": paths, "files_total": data.get("paths_total"),
                                             "patch_bytes": data.get("patch_bytes")})
@@ -880,7 +943,7 @@ class MapBuilder:
                             effort=data.get("effort") or actor.get("effort") or agent.effort, hidden=False)
         if agent_id == "revision":
             self._add_node("revision", "revision", L.Label(f"Switch to the revision coder ({data.get('model') or agent.model or 'its own model'})",
-                                                           "template:revision"), event["ts"], status="ok", icon="revision",
+                                                           "template:revision"), event["ts"], status="ok", icon="revision", skey=f"revision:{thread}",
                            details={"text": "After the first review sent the work back, Bello moved the revisions to the configured revision coder."})
             self._set_agent("revision", state="working", doing="Taking over the revisions")
             self._set_agent("coder", state="closed", doing="Handed over to the revision coder")
@@ -1000,7 +1063,7 @@ class MapBuilder:
         ts = event["ts"]
         t1 = ts if finished else None
         node_id = self._add_node(agent_id, kind, label, ts, status=status, icon=icon, pills=pills, details=details, t1=t1,
-                                 muted=(data.get("src") in {"events"}))
+                                 muted=(data.get("src") in {"events"}), skey=f"item:{thread}:{item_id}" if item_id and thread else None)
         if item_id:
             self.item_nodes[key] = ItemRef(node_id)
         if isinstance(event.get("seq"), int):
@@ -1176,7 +1239,8 @@ class MapBuilder:
         node_id = self._add_node(agent_id, "think", label, event["ts"], shape="ring", status="ok", icon="think",
                                  details={"message": text, "message_chars": data.get("text_chars"), "src": data.get("src"),
                                           "item": data.get("item"), "seq": event.get("seq"),
-                                          "reasoning": self.last_reasoning.pop(agent_id, None)})
+                                          "reasoning": self.last_reasoning.pop(agent_id, None)},
+                                 skey=f"item:{key[0]}:{key[1]}" if key[0] and key[1] else None)
         if key[1]:
             self.item_nodes[key] = ItemRef(node_id)
         if isinstance(event.get("seq"), int):
@@ -1191,7 +1255,8 @@ class MapBuilder:
                     item_key: tuple[str, str] | None = None) -> str:
         again = self.ready_node is not None
         node_id = self._add_node(agent_id, "ready", L.ready_title(again=again), event["ts"], status="ok", icon="ready",
-                                 wait_after=True, details={
+                                 wait_after=True, skey=f"item:{item_key[0]}:{item_key[1]}" if item_key and item_key[0] and item_key[1] else None,
+                                 details={
                                      "text": "The coder says the task is done. Completion review wakes up, and the coder waits.",
                                      "message": (text or "").replace(READY_MARKER, "").strip()[:600] or None,
                                      "seq": event.get("seq")})
@@ -1208,7 +1273,8 @@ class MapBuilder:
     def _native_compaction(self, agent_id: str, data: dict[str, Any], event: dict[str, Any], key: tuple[str, str],
                            finished: bool) -> None:
         before = data.get("ctx_before") or self.agents[agent_id].ctx
-        node_id = self._add_node(agent_id, "nnfc", L.compaction_title(before, None), event["ts"], status="run" if not finished else "ok",
+        node_id = self._add_node(agent_id, "nnfc", L.compaction_title(before, None), event["ts"], skey=f"item:{key[0]}:{key[1]}" if key[0] and key[1] else None,
+                                 status="run" if not finished else "ok",
                                  icon="nnfc", pills=[["compressing", "nnfc", 1]] if not finished else [],
                                  details={"engine": "codex", "before": before,
                                           "text": "No Need For Context rebuilt the context from what still matters for the task."})
@@ -1434,6 +1500,7 @@ class MapBuilder:
             icon = "watch"
         self_test = use_case == "runtime" and "self-test" in str(data.get("summary") or "").lower()
         node_id = self._add_node(agent_id, kind, label, ts, lane=WATCH, shape=shape, status="run", icon=icon, pills=pills,
+                                 skey=f"review:{use_case}:{wake}" if isinstance(wake, int) else None,
                                  muted=use_case == "triage", details={"use_case": use_case, "wake": wake, "model": data.get("model"),
                                                                       "self_test": self_test,
                                                                       "trigger_was_test": use_case == "triage" and self._trigger_was_test(data),
@@ -2067,10 +2134,13 @@ class MapBuilder:
             parent_name = "the coder" if parent_agent in {"coder", "revision"} else self.agents[parent_agent].name.lower()
             title = self.nodes[last].get("t", "")
             self._update_node(last, k="send", i="send", t=f"Send to {parent_name}: {title}", ts="template:subagent-send+message")
+        child_thread = data.get("child") or child_agent
+        self.results_seen[child_thread] = self.results_seen.get(child_thread, 0) + 1
         recv = self._add_node(parent_agent, "recv", L.receive_result_title(child.name),
                               event["ts"], shape="ring", status="ok", icon="recv",
                               details={"message": data.get("text"), "message_chars": data.get("text_chars"),
-                                       "result_from": child_agent, "text": f"The result of {child.name} arrived."})
+                                       "result_from": child_agent, "text": f"The result of {child.name} arrived."},
+                              skey=f"result:{child_thread}:{self.results_seen[child_thread]}", names=child_agent)
         self._edge(last, recv, "result", "subagent")
         child.result_delivered = True
         self.result_node[child_agent] = child.last_node
@@ -2255,6 +2325,81 @@ class MapBuilder:
         self.run["finalReport"] = True
         self._op(["run", {"finalReport": True}])
 
+    # --- the describer's texts (narration.jsonl), keyed to stable row keys
+    def _narration_by(self, by: dict[str, Any] | None) -> int:
+        """Index of who wrote a text (model, effort, prompt version) in the run's list of describers."""
+
+        if not by:
+            return -1
+        for index, known in enumerate(self.narr_by):
+            if known == by:
+                return index
+        self.narr_by.append(dict(by))
+        self._op(["narr", {"by": [dict(entry) for entry in self.narr_by]}])
+        return len(self.narr_by) - 1
+
+    def _narration_for_this_run(self, event: dict[str, Any]) -> bool:
+        """Texts of this run only: a describer that outlived its run must not label the next one.
+
+        A text that names its run waits until the run's id is known (a replay hands the texts
+        out before the history); texts without a run id (``bello describe`` on an older run) apply.
+        """
+
+        run = event["data"].get("run") or ""
+        if run and not self.run_ids:
+            self._narr_waiting.append(event)
+            return False
+        return not run or run in self.run_ids
+
+    def _on_narration_describe(self, event: dict[str, Any]) -> None:
+        data = event["data"]
+        if not self._narration_for_this_run(event):
+            return
+        by = self._narration_by(data.get("by"))
+        update: dict[str, Any] = {}
+        rows: dict[str, Any] = {}
+        for step in data.get("steps") or []:
+            entry = {key: value for key, value in (("t", step.get("title")), ("s", step.get("summary")), ("b", by))
+                     if value is not None}
+            self.narr_steps[step["key"]] = entry
+            node_id = self.key_row.get(step["key"])
+            if node_id is not None:
+                rows[node_id] = entry
+        agents: dict[str, Any] = {}
+        for agent in data.get("agents") or []:
+            entry = {"n": agent["name"], "b": by}
+            self.narr_agents[agent["key"]] = entry
+            if agent["key"] in self.agents:
+                agents[agent["key"]] = entry
+        if rows:
+            update["rows"] = rows
+        if agents:
+            update["agents"] = agents
+        if data.get("task"):
+            self.narr_task = {"t": data["task"], "b": by}
+            update["task"] = self.narr_task
+        self.narr_info = {**self.narr_info, "steps": len(self.narr_steps), "agents": len(self.narr_agents), "by": by}
+        self.narr_info.setdefault("state", "on")
+        update["info"] = dict(self.narr_info)
+        self._op(["narr", update])
+
+    def _on_narration_status(self, event: dict[str, Any]) -> None:
+        data = event["data"]
+        if not self._narration_for_this_run(event):
+            return
+        by = self._narration_by(data.get("by"))
+        self.narr_info = {**self.narr_info, "state": data.get("state"), "reason": data.get("reason"),
+                          "steps": len(self.narr_steps), "agents": len(self.narr_agents)}
+        if by >= 0:
+            self.narr_info["by"] = by
+        self._op(["narr", {"info": dict(self.narr_info)}])
+
+    def narr_view(self) -> dict[str, Any]:
+        rows = {node_id: self.narr_steps[key] for key, node_id in self.key_row.items() if key in self.narr_steps}
+        agents = {agent_id: entry for agent_id, entry in self.narr_agents.items() if agent_id in self.agents}
+        return {"rows": rows, "agents": agents, "task": self.narr_task, "by": [dict(entry) for entry in self.narr_by],
+                "info": dict(self.narr_info)}
+
     # ------------------------------------------------------------------ now markers
     def _refresh_now(self) -> None:
         now: dict[str, dict[str, Any]] = {}
@@ -2351,7 +2496,7 @@ class MapBuilder:
             "v": 1, "epoch": self.epoch, "cursor": self.cursor,
             "run": dict(self.run), "agents": [agent.wire() for agent in sorted(self.agents.values(), key=lambda a: a.order)],
             "rows": [self.nodes[node_id] for node_id in self.rows], "edges": list(self.edges), "now": dict(self.now),
-            "savings": self.savings_view(),
+            "savings": self.savings_view(), "narr": self.narr_view(),
         }
 
     def agent_name(self, agent_id: str) -> str:

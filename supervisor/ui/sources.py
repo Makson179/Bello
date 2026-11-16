@@ -20,13 +20,16 @@ from .safe_files import RunFiles, UnsafePath
 from .tailers import DocWatcher, JournalReader, JsonlTailer
 
 # Lower rank first when two records share a timestamp.
-SOURCE_RANK = {"events": 0, "activity": 1, "trace": 2, "log": 3, "wakes": 4, "doc": 5}
+SOURCE_RANK = {"events": 0, "activity": 1, "trace": 2, "log": 3, "wakes": 4, "doc": 5, "narration": 6}
 JSONL_SOURCES = (
     ("events", "events.jsonl"),
     ("activity", "activity.jsonl"),
     ("trace", "runtime_trace.jsonl"),
     ("log", "log.jsonl"),
     ("wakes", "supervisor_wakes.jsonl"),
+    # The describer's texts (supervisor/ui/narration.py). They describe the run, they are
+    # not part of it: they never move its clock and a replay hands them out up front.
+    ("narration", "narration.jsonl"),
 )
 DOCS = (
     ("config", "config.json", True, 2 * 1024 * 1024),
@@ -62,7 +65,7 @@ class RawRecord:
 
 
 def record_ts(source: str, data: dict[str, Any]) -> float | None:
-    if source == "activity":
+    if source in {"activity", "narration"}:
         return parse_ts(data.get("ts"))
     return parse_ts(data.get("timestamp"))
 
@@ -144,7 +147,8 @@ class RunReader:
                 ts = record_ts(source, data)
                 if ts is None:
                     ts = self._last_ts
-                self._last_ts = max(self._last_ts, ts)
+                if source != "narration":
+                    self._last_ts = max(self._last_ts, ts)
                 batch.records.append(RawRecord(ts, SOURCE_RANK[source], offset, source, data))
             batch.more = batch.more or result.more
         # Documents carry no time of their own: stamp them with the newest record
@@ -186,15 +190,18 @@ class ReplayReader:
         loader = RunReader(files)
         everything: list[RawRecord] = []
         docs: list[RawRecord] = []
+        narration: list[RawRecord] = []
         for _ in range(10000):
             batch = loader.poll()
             for record in batch.records:
-                (docs if record.source == "doc" else everything).append(record)
+                (docs if record.source == "doc" else narration if record.source == "narration" else everything).append(record)
             if not batch.more:
                 break
         everything.sort()
         self.wake_reader = loader
         self.docs = docs
+        # Descriptions are released with the documents: each waits in the map for its step.
+        self.narration = sorted(narration)
         self.records = everything
         self.start_ts = everything[0].ts if everything else time.time()
         self.end_ts = everything[-1].ts if everything else self.start_ts
@@ -279,6 +286,8 @@ class ReplayReader:
             elif record.name in {"checkpoint", "final_report", "handoff", "health", "metrics"}:
                 continue
             out.append(RawRecord(self.start_ts - 1, SOURCE_RANK["doc"], record.offset, "doc", data, record.name))
+        out.extend(RawRecord(self.start_ts - 1, record.rank, record.offset, record.source, record.data)
+                   for record in self.narration)
         return out
 
     def final_docs(self) -> list[RawRecord]:

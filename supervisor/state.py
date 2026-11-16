@@ -47,6 +47,8 @@ RUN_CHECKPOINT = "run_checkpoint.json"
 # UI-only, append-only activity log (supervisor/activity.py). No model, prompt,
 # packet or recovery path reads it.
 ACTIVITY = "activity.jsonl"
+# Run-map descriptions written next to a run by its describer (supervisor/describer.py).
+NARRATION = "narration.jsonl"
 AGENT_SETTINGS = "agent-settings.json"
 PREVIOUS_RUNS = "previous_runs"
 RECOVERY = "recovery"
@@ -330,10 +332,10 @@ class StateStore:
             # explicit new run. Recovery artifacts are rotated by their owner.
             self._clear_state_dir(preserve={"controller"})
         elif mode == "resume":
-            # The activity log follows events.jsonl: a resume continues the same
-            # history, a fresh run starts a new one.
+            # The activity log and the map's descriptions follow events.jsonl: a resume
+            # continues the same history, a fresh run starts a new one.
             self._clear_state_dir(
-                preserve={EVENTS, LOG, ACTIVITY, PREVIOUS_RUNS, RECOVERY, RUN_CHECKPOINT, "controller"}
+                preserve={EVENTS, LOG, ACTIVITY, NARRATION, PREVIOUS_RUNS, RECOVERY, RUN_CHECKPOINT, "controller"}
             )
         else:
             raise ValueError(f"unknown bello initialization mode: {mode}")

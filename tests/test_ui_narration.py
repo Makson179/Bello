@@ -1,0 +1,145 @@
+"""Descriptions on the run map: stable row keys, narration.jsonl as a source, and the checks on the way."""
+from __future__ import annotations
+
+import warnings
+from pathlib import Path
+
+from supervisor.ui import narration as N
+from supervisor.ui.safe_files import RunFiles
+from tests.support import narration as NS
+from tests.support.activity_story import write_run
+
+
+def _story(tmp_path: Path, name: str = "story") -> Path:
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        return write_run(tmp_path / name)
+
+
+def test_rows_carry_stable_keys_that_do_not_depend_on_node_ids(tmp_path):
+    project = _story(tmp_path)
+    keys = NS.keys(project)
+    assert keys["Task: build a Markdown table formatter"]["key"] == "task"
+    assert keys["Run npm test"]["key"].startswith("item:") and keys["Run npm test"]["key"].endswith(":c-test1")
+    assert keys["Subagent 1 starts"]["key"].startswith("spawned:")
+    assert keys["Result from Subagent 1"]["key"].startswith("result:") and keys["Result from Subagent 1"]["key"].endswith(":1")
+    assert keys["Runtime steps in (wake #236)"]["key"] == "review:runtime:236"
+    assert keys["Read the runtime intervention"]["key"].startswith("rec:activity:")
+    assert keys["Patch applied to the workspace"]["key"] == "done"
+    # The same records give the same keys, whatever rows came before (another gap or phase shifts every id).
+    from supervisor.ui.mapbuilder import MapBuilder
+    from supervisor.ui.normalize import Normalizer
+    engine = NS.build(project)
+    shifted = MapBuilder(task_text=engine.builder.task_text)
+    shifted._insert_thin("gap", "an extra row the new rules add", 0)
+    files = RunFiles.for_project(project)
+    from supervisor.ui.sources import ReplayReader
+    replay = ReplayReader(files, speed=0)
+    events = Normalizer().feed_all(replay._docs_for_replay() + replay.records)
+    shifted.apply(events)
+    by_title = {shifted.nodes[node]["t"]: key for key, node in shifted.key_row.items()}
+    for title, info in keys.items():
+        if info["isKey"]:
+            assert by_title.get(title) == info["key"], title
+    assert {shifted.key_row[key] for key in ("task", "done")} != {engine.builder.key_row[key] for key in ("task", "done")}
+
+
+def test_descriptions_wait_for_their_rows_and_come_out_as_narr_operations(tmp_path):
+    from supervisor.ui.mapbuilder import MapBuilder
+
+    builder = MapBuilder(task_text="# Task\nDo it\n")
+    describe = {"kind": "narration.describe", "ts": 5.0, "cursor": "narration:0:1", "actor": None, "refs": {}, "data": {
+        "run": "", "by": {"model": "m/x", "effort": "low", "prompt": "describer-v1"},
+        "steps": [{"key": "task", "title": None, "summary": "The task."}, {"key": "item:t1:i1", "title": "Ran the tests", "summary": "All passed."}],
+        "agents": [], "task": "Short task"}}
+    builder.apply([describe])
+    builder.flush()
+    narr_ops = [op for _cursor, batch in builder.ops for op in batch if op[0] == "narr"]
+    assert narr_ops and narr_ops[-1][1]["task"] == {"t": "Short task", "b": 0}
+    assert builder.narr_steps["item:t1:i1"] == {"t": "Ran the tests", "s": "All passed.", "b": 0}
+    assert builder.root is None, "a description never starts the map or its clock"
+    assert builder.run["started"] is None
+    # The row comes later: its description goes out right after it.
+    builder.apply([{"kind": "item.finished", "ts": 6.0, "cursor": "activity:10:2", "seq": 3, "role": "coder",
+                    "actor": {"thread": "t1", "parent": None, "engine": None, "model": None, "effort": None, "subagent": False},
+                    "refs": {"item": "i1"}, "data": {"type": "commandExecution", "item": "i1", "command": "npm test", "exit": 0,
+                                                       "output_tail": "Tests: 3 passed, 3 total"}}])
+    builder.thread_agent["t1"] = "coder"
+    builder.flush()
+    snapshot = builder.snapshot()
+    assert snapshot["narr"]["task"] == {"t": "Short task", "b": 0}
+    assert snapshot["narr"]["by"] == [{"model": "m/x", "effort": "low", "prompt": "describer-v1"}]
+
+
+def test_a_description_from_another_run_never_lands_on_this_map(tmp_path):
+    project = _story(tmp_path)
+    keys = NS.keys(project)
+    NS.write(project, NS.record(run="someone-elses-run", steps=[{"key": keys["Run npm test"]["key"], "title": "Wrong run",
+                                                                 "summary": "From another run."}]),
+             NS.record(run="", steps=[{"key": keys["Rerun npm test"]["key"], "title": "Second test run",
+                                       "summary": "It ran again."}]))
+    builder = NS.build(project).builder
+    rows = builder.narr_view()["rows"]
+    assert keys["Run npm test"]["node"] not in rows
+    assert rows[keys["Rerun npm test"]["node"]]["t"] == "Second test run"
+
+
+def test_narration_records_are_checked_again_on_the_way_to_the_page():
+    good = NS.record(task="Short task title here", steps=[{"key": "item:a:b", "title": "A fine title", "summary": "One. Two."}],
+                     agents=[{"key": "sub:x", "name": "Slug helper"}])
+    parsed = N.parse_record(good)
+    assert parsed["steps"] == [{"key": "item:a:b", "title": "A fine title", "summary": "One. Two."}]
+    assert parsed["agents"] == [{"key": "sub:x", "name": "Slug helper"}] and parsed["task"] == "Short task title here"
+    assert N.parse_record({**good, "v": 2}) is None and N.parse_record("text") is None
+    assert N.parse_record({**good, "by": {"model": "<script>"}}) is None
+    bad_steps = [{"key": "item:a:b", "title": "one two three four five six seven eight nine", "summary": "x"},
+                 {"key": "bad key with spaces", "title": "Fine", "summary": "Fine."},
+                 {"key": "item:c:d", "title": "<b>bold</b>", "summary": "One. Two. Three. Four."},
+                 {"key": "item:e:f", "title": "Line\nbreak‮and bidi", "summary": "A" * 500}]
+    parsed = N.parse_record({**good, "steps": bad_steps, "agents": [{"key": "sub:x", "name": "Subagent 1"},
+                                                                    {"key": "sub:y", "name": "a b c d e"}], "task": {"title": "x " * 10}})
+    assert parsed["steps"] == [{"key": "item:a:b", "title": None, "summary": "x"},
+                               {"key": "item:e:f", "title": "Line break and bidi", "summary": None}]
+    assert parsed["agents"] == [] and parsed["task"] is None
+    assert N.clean_title("Implement `top_words` in **counts.py**") == "Implement top_words in counts.py"
+    assert N.sentences("Edited slug.py and wrap.py. Ran 1.5 s. Done") == 3
+    status = N.parse_record({"v": 1, "kind": "status", "state": "failed", "reason": "the model did not answer in time",
+                             "by": {"model": "m/x"}})
+    assert status["state"] == "failed" and status["by"]["model"] == "m/x"
+
+
+def test_the_map_server_tails_narration_like_its_other_sources(tmp_path):
+    from supervisor.ui.engine import Engine
+    from supervisor.ui.safe_files import is_allowed_state_path
+    from supervisor.ui.sources import ReplayReader
+
+    assert is_allowed_state_path("narration.jsonl") and not is_allowed_state_path("narration.jsonl.lock")
+    project = _story(tmp_path)
+    keys = NS.keys(project)
+    files = RunFiles.for_project(project)
+    engine = Engine(files, poll_seconds=0.01)
+    engine.step()
+    cursor = engine.builder.cursor
+    assert engine.snapshot()["narr"]["rows"] == {}
+    NS.write(project, NS.record(steps=[{"key": keys["Run npm test"]["key"], "title": "Tests fail twice", "summary": "Two failed."}],
+                                ts=2_000_000_000.0))
+    engine.step()
+    ops = [op for _c, batch in engine.builder.ops_since(cursor) for op in batch]
+    assert ["narr", {"rows": {keys["Run npm test"]["node"]: {"t": "Tests fail twice", "s": "Two failed.", "b": 0}},
+                     "info": {"steps": 1, "agents": 0, "by": 0, "state": "on"}}] in ops
+    # A description written long after the run never stretches its clock or a replay.
+    assert engine.builder.run["lastTs"] < 2_000_000_000.0
+    replay = ReplayReader(files, speed=0)
+    assert replay.end_ts < 2_000_000_000.0 and replay.narration and all(r.source != "narration" for r in replay.records)
+    replayed = Engine(files, replay=ReplayReader(files, speed=0))
+    for _ in range(4):
+        replayed.step()
+    assert replayed.snapshot()["narr"]["rows"][keys["Run npm test"]["node"]]["t"] == "Tests fail twice"
+
+
+def test_the_run_map_package_never_calls_a_model():
+    root = Path(__file__).resolve().parents[1] / "supervisor" / "ui"
+    for path in root.glob("*.py"):
+        text = path.read_text()
+        for forbidden in ("supervisor.runtime", "supervisor.appserver", "supervisor.describer", "RuntimeClient", "from supervisor import describer"):
+            assert forbidden not in text, (path.name, forbidden)

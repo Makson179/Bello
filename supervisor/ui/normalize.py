@@ -26,6 +26,8 @@ Sources and what they contribute:
   adversary reports, the applied patch.
 * Documents: ``config.json`` (status, roles, models), ``run_checkpoint.json``
   (phase, active review), the runtime thread journal, ``HEALTH.json``.
+* ``narration.jsonl``: the describer's plain titles, summaries and names
+  (see :mod:`supervisor.ui.narration`), re-checked before they go on.
 
 Nothing is invented: a value no source recorded is simply absent.
 """
@@ -34,6 +36,7 @@ from __future__ import annotations
 import re
 from typing import Any, Iterable
 
+from .narration import parse_record as parse_narration
 from .sources import RawRecord, parse_ts
 
 UI_EVENT_VERSION = 1
@@ -165,10 +168,23 @@ class Normalizer:
                 return self._log(raw, data)
             if raw.source == "wakes":
                 return self._wake(raw, data)
+            if raw.source == "narration":
+                return self._narration(raw, data)
         except Exception as exc:  # pragma: no cover - a malformed record must never stop the map
             return [self.event(raw, "raw.error", summary=f"could not read a {raw.source} record: {type(exc).__name__}",
                                severity="debug")]
         return []
+
+    def _narration(self, raw: RawRecord, data: dict[str, Any]) -> list[dict[str, Any]]:
+        """The describer's texts. Checked again here: only clean, bounded plain text goes on."""
+
+        record = parse_narration(data)
+        if record is None:
+            return []
+        kind = "narration.describe" if record["kind"] == "describe" else "narration.status"
+        summary = (f"{len(record['steps'])} descriptions" if record["kind"] == "describe"
+                   else f"describer {record['state']}")
+        return [self.event(raw, kind, summary=summary, role="system", severity="debug", data=record)]
 
     def feed_all(self, records: Iterable[RawRecord]) -> list[dict[str, Any]]:
         out: list[dict[str, Any]] = []

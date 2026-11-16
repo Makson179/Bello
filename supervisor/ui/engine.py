@@ -170,7 +170,9 @@ class Engine:
             combined.records.sort()
             return combined
         docs = [record for record in combined.records if record.source == "doc"]
-        history = sorted(record for record in combined.records if record.source != "doc")
+        # Descriptions come after everything they describe; they never set the run's times.
+        narration = sorted(record for record in combined.records if record.source == "narration")
+        history = sorted(record for record in combined.records if record.source not in {"doc", "narration"})
         now = time.time()
         first = history[0].ts if history else now
         last = history[-1].ts if history else now
@@ -184,7 +186,7 @@ class Engine:
                 early.append(RawRecord(first - 1, record.rank, record.offset, "doc", record.data, record.name))
             else:
                 late.append(RawRecord(last, record.rank, record.offset, "doc", record.data, record.name))
-        combined.records = early + history + late
+        combined.records = early + history + late + narration
         return combined
 
     def step(self) -> bool:
