@@ -39,10 +39,16 @@ export class TerminalView {
     window.addEventListener('pointerup', () => { this.pointerDown = false; }, { passive: true });
     this.inner.addEventListener('click', (event) => this.onClick(event));
     if (typeof ResizeObserver === 'function') new ResizeObserver(() => this.schedule()).observe(this.body);
-    this.latest.addEventListener('click', () => this.toLatest());
+    this.latest.addEventListener('click', () => {
+      this.toLatest();
+      // The button goes away: the keyboard continues on the newest line.
+      this.wantFocus = true;
+      this.focusId = '';
+      this.render();
+    });
     this.toggle.addEventListener('click', () => this.setState(this.state === 'collapsed' ? 'normal' : 'collapsed'));
     this.size.addEventListener('click', () => this.setState(this.state === 'expanded' ? 'normal' : 'expanded'));
-    this.newest.addEventListener('click', () => this.setState('normal'));
+    this.newest.addEventListener('click', () => { this.setState('normal'); this.toggle.focus({ preventScroll: true }); });
     this.search.addEventListener('input', () => this.setQuery(this.search.value));
     this.search.addEventListener('keydown', (event) => {
       if (event.key === 'Enter') { event.preventDefault(); this.step(event.shiftKey ? -1 : 1); }
@@ -78,12 +84,12 @@ export class TerminalView {
   // The lines as shown: every row, or the rows that match the search.
   lines() {
     const model = this.model;
-    const key = model.rowsVersion + '|' + this.query + '|' + model.rows.length;
+    const notes = this.handlers.notes();
+    const key = model.rowsVersion + '|' + this.query + '|' + model.rows.length + '|' + JSON.stringify(notes);
     if (this.cache && this.cache.key === key) return this.cache.list;
     const q = this.query.trim().toLowerCase();
     let list = model.rows;
     if (q) list = list.filter((node) => !isThin(node) && model.searchText(node).includes(q));
-    const notes = this.handlers.notes();
     const head = q ? [] : notes.start.map((text, i) => ({ id: '#note-start-' + i, note: text }));
     const tail = q ? [] : notes.end.map((text, i) => ({ id: '#note-end-' + i, note: text }));
     list = head.concat(list, tail);
@@ -96,25 +102,36 @@ export class TerminalView {
 
   setQuery(query) {
     this.query = query;
-    this.searchIndex = -1;
+    this.searchIndex = null;
     this.cache = null;
     this.follow = true;
-    const q = query.trim().toLowerCase();
-    const hits = q ? this.lines().filter((node) => !node.note).length : 0;
-    this.count.textContent = q ? (hits === 1 ? '1 line' : hits + ' lines') : '';
-    this.handlers.onQuery(q);
+    this.refreshCount();
     this.render();
     this.toBottom();
   }
 
-  // Enter in the search field: the next (or previous) matching line, selected.
+  // The count and the map's highlights, again whenever lines come or go.
+  refreshCount() {
+    const q = this.query.trim().toLowerCase();
+    const hits = q ? this.lines().filter((node) => !node.note).length : 0;
+    const counted = q ? (hits === 1 ? '1 line' : hits + ' lines') : '';
+    if (this.searchIndex == null || !q) this.count.textContent = counted;
+    this.empty.hidden = !q || hits > 0;
+    this.countedKey = this.cache ? this.cache.key : '';
+    this.handlers.onQuery(q);
+  }
+
+  // Enter in the search field: the next (or previous) matching line, selected and shown.
   step(direction) {
+    if (!this.query.trim()) return;
     const lines = this.lines().filter((node) => !node.note && !isThin(node));
     if (!lines.length) return;
-    this.searchIndex = ((this.searchIndex == null ? -1 : this.searchIndex) + direction + lines.length) % lines.length;
+    const from = this.searchIndex == null ? (direction > 0 ? -1 : lines.length) : this.searchIndex;
+    this.searchIndex = (from + direction + lines.length) % lines.length;
     const node = lines[this.searchIndex];
     this.count.textContent = (this.searchIndex + 1) + ' of ' + lines.length;
     this.handlers.onSelect(node.id, { from: 'term', keep: true });
+    this.reveal(node.id);
   }
 
   atBottom() { return this.body.scrollTop + this.body.clientHeight >= this.body.scrollHeight - 4; }
@@ -196,7 +213,8 @@ export class TerminalView {
   render() {
     const model = this.model;
     const lines = this.lines();
-    this.renderNewest(lines);
+    if (this.query && this.cache.key !== this.countedKey) this.refreshCount();
+    this.renderNewest();
     this.renderLatest();
     if (this.state === 'collapsed' || !this.body.clientHeight) { this.wasCount = lines.length; return; }
     this.inner.style.height = (lines.length * LINE_H) + 'px';
@@ -205,8 +223,11 @@ export class TerminalView {
     const first = Math.max(0, Math.floor(this.body.scrollTop / LINE_H) - OVERSCAN);
     const last = Math.min(lines.length - 1, Math.ceil((this.body.scrollTop + this.body.clientHeight) / LINE_H) + OVERSCAN);
     const keep = new Set();
-    // Exactly one line takes Tab: the focused or selected one, else the newest.
-    const tabId = this.focusId || this.selected || (lines.length ? lines[lines.length - 1].id : '');
+    // Exactly one real line takes Tab: the focused or selected one when drawn, else the newest drawn line.
+    const real = (i) => i >= first && i <= last && lines[i] && !lines[i].note && !isThin(lines[i]);
+    let tabId = [this.focusId, this.selected].find((id) => id && real(this.cache.index.get(id)));
+    if (!tabId) for (let i = last; i >= first; i--) if (real(i)) { tabId = lines[i].id; break; }
+    if (this.wantFocus && !this.focusId) this.focusId = tabId;
     for (let i = first; i <= last; i++) {
       const node = lines[i];
       keep.add(node.id);
@@ -229,14 +250,19 @@ export class TerminalView {
       if (this.wantFocus && this.focusId === node.id) { this.wantFocus = false; entry.el.focus({ preventScroll: true }); }
     }
     for (const [id, entry] of this.lineEls) {
-      if (!keep.has(id)) { entry.el.remove(); this.lineEls.delete(id); }
+      if (keep.has(id)) continue;
+      // The focused line stays (off screen) so the keyboard does not fall back to the page.
+      if (document.activeElement === entry.el && this.cache.index.has(id)) { entry.el.style.top = (this.cache.index.get(id) * LINE_H) + 'px'; continue; }
+      entry.el.remove();
+      this.lineEls.delete(id);
     }
   }
 
-  // The folded terminal shows only its newest line.
-  renderNewest(lines) {
+  // The folded terminal shows only its newest line (whatever the search).
+  renderNewest() {
+    const rows = this.model.rows;
     let node = null;
-    for (let i = lines.length - 1; i >= 0; i--) if (!lines[i].note && !isThin(lines[i])) { node = lines[i]; break; }
+    for (let i = rows.length - 1; i >= 0; i--) if (!isThin(rows[i])) { node = rows[i]; break; }
     const key = node ? node.id + ':' + (node._v || 0) + ':' + this.model.timeMode : '';
     if (key === this.newestKey) return;
     this.newestKey = key;
@@ -255,7 +281,7 @@ export class TerminalView {
       el('span', { class: 'tlIcon', style: { color: iconColor } }, icon(node.i || node.k, 13)),
       el('span', { class: 'tlTitle' + (muted ? ' muted' : ''), text: node.t || '' }),
     ];
-    const pill = (node.p || [])[0];
+    const pill = model.shownPills(node)[0];
     if (pill) parts.push(el('span', { class: 'tlPill', style: { color: PILL[pill[1]] || COLORS[pill[1]] || '#9AA3B2' }, text: pill[0] }));
     return parts;
   }
@@ -264,13 +290,15 @@ export class TerminalView {
     const model = this.model;
     if (node.note) return el('div', { class: 'tl info note', text: node.note, title: node.note });
     if (isThin(node)) {
-      return el('div', { class: 'tl info' + (node.h === 'ph' ? ' phase' : ''), 'aria-hidden': 'true' },
-        el('span', { class: 'tlTime', text: timeText(model, node.t0) }), el('span', { class: 'tlTitle', text: node.h === 'ph' ? node.t : node.t }));
+      const line = el('div', { class: 'tl info' + (node.h === 'ph' ? ' phase' : ''), 'aria-hidden': 'true' },
+        el('span', { class: 'tlTime', text: timeText(model, node.t0) }), el('span', { class: 'tlTitle', text: node.t }));
+      if (node.h === 'ph') line.appendChild(el('span', { class: 'tlRule' }));
+      return line;
     }
     const agent = model.agents.get(node.a);
     const who = agent ? agent.name : agentName(model, node.a);
     const time = timeText(model, node.t0);
-    const pill = (node.p || [])[0];
+    const pill = model.shownPills(node)[0];
     const label = [time, who, node.t, pill ? pill[0] : ''].filter(Boolean).join(', ');
     // The tooltip names the agent in full, with the first words of a subagent's task.
     const tip = who + (agent && agent.subtitle ? ' (' + agent.subtitle + ')' : '') + ': ' + (node.t || '') + (node.sub ? ' · ' + node.sub : '');

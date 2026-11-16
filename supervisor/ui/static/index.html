@@ -20,17 +20,18 @@
     <header class="top" id="top">
       <span class="brand">Bello</span>
       <button type="button" class="taskBtn" id="taskTitle" title="The task and this run's settings">Connecting…</button>
-      <span class="status" id="status" role="status"><span class="statusDot" id="statusDot"></span><span id="statusText">connecting</span><span class="statusClock" id="statusClock"></span></span>
+      <span class="status" id="status"><span class="statusDot" id="statusDot"></span><span id="statusText">connecting</span><span class="statusClock" id="statusClock" aria-hidden="true"></span></span>
+      <span class="srOnly" id="statusLive" aria-live="polite"></span>
       <button type="button" class="nowBtn" id="nowBtn" hidden aria-haspopup="dialog" aria-expanded="false" aria-controls="pop"></button>
       <button type="button" class="savedBtn" id="savedBtn" hidden></button>
     </header>
     <div class="work" id="work">
       <div class="mapCol">
         <section class="mapArea" aria-label="Map of the key steps">
+          <div class="replayBar" id="replayBar" role="toolbar" aria-label="Replay" hidden></div>
           <div class="treeBox" id="treeBox" tabindex="-1">
             <div class="treeInner" id="treeInner"><div class="laneHeads" id="laneHeads"></div></div>
           </div>
-          <div class="replayBar" id="replayBar" role="toolbar" aria-label="Replay" hidden></div>
           <button type="button" class="jumpBtn" id="jumpBtn" hidden></button>
         </section>
         <section class="term" id="term" aria-label="Terminal: every action of every agent" data-state="normal">
@@ -39,14 +40,15 @@
             <span class="termName">Terminal</span>
             <button type="button" class="termNewest" id="termNewest" title="Show the terminal"></button>
             <span class="termFill"></span>
+            <button type="button" class="latestBtn" id="latestBtn" hidden>Back to latest</button>
             <input class="termSearch" id="termSearch" type="search" placeholder="Filter" aria-label="Filter the terminal and highlight matching steps on the map" autocomplete="off" spellcheck="false">
             <span class="termCount" id="termCount" aria-live="polite"></span>
             <button type="button" class="termSize" id="termSize"></button>
           </div>
           <div class="termBody" id="termBody" role="group" aria-label="Terminal lines">
             <div class="termInner" id="termInner"></div>
+            <p class="termEmpty" id="termEmpty" hidden>No line matches the filter.</p>
           </div>
-          <button type="button" class="latestBtn" id="latestBtn" hidden>Back to latest</button>
         </section>
       </div>
       <aside class="panel" id="panel" aria-label="Details" hidden></aside>

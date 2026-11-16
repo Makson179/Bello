@@ -55,14 +55,15 @@ export class MapModel {
 
   apply(ops) {
     let structural = false;
+    let reset = false;
     for (const op of ops) {
       const kind = op[0];
-      if (kind === 'reset') { this.reset(op[1]); structural = true; continue; }
+      if (kind === 'reset') { this.reset(op[1]); structural = true; reset = true; continue; }
       if (kind === 'run') { Object.assign(this.run, op[1]); continue; }
       if (kind === 'agent') {
         const prev = this.agents.get(op[1].id);
+        if (!prev || prev.lane !== op[1].lane) structural = true;
         this.agents.set(op[1].id, prev ? Object.assign(prev, op[1]) : op[1]);
-        if (!prev || 'lane' in op[1]) structural = true;
         continue;
       }
       if (kind === 'row') {
@@ -92,7 +93,7 @@ export class MapModel {
     }
     if (structural) this._dirtyView = true;
     this.version += 1;
-    this.emit({ structural });
+    this.emit({ structural, reset });
   }
 
   // ---- settings ---------------------------------------------------------------------------
@@ -131,6 +132,15 @@ export class MapModel {
     return true;
   }
 
+  // Whether the settings show this agent's key steps on the map.
+  agentShown(agentId) {
+    const role = this.agentRole(agentId);
+    if (role === 'subagent') return this.show.subagents;
+    if (role === 'triage') return this.show.triage;
+    if (['runtime', 'completion', 'adversary'].includes(role)) return this.show.supervision;
+    return true;
+  }
+
   // Compact lanes for narrow screens: labels keep most of the row.
   setCompact(compact) {
     if (this.compact === compact) return false;
@@ -144,8 +154,8 @@ export class MapModel {
     const shift = this.watchShown() ? 0 : (this.compact ? 22 : 52);
     if (this.compact) return (!lane ? 14 : 38 + (lane - 1) * 22) - shift;
     if (!lane) return 30;
-    if (lane === 1) return 82 - shift;
-    return 120 + (lane - 2) * 30 - shift;
+    if (lane === 1) return 88 - shift;
+    return 128 + (lane - 2) * 30 - shift;
   }
 
   textX() {
@@ -260,7 +270,7 @@ export class MapModel {
         list.push(e);
       }
     }
-    this._view = { items, indexOf, tops, height, buckets, long, BUCKET, owner, maxLane, rowH };
+    this._view = { items, indexOf, tops, height, buckets, long, BUCKET, owner, maxLane, rowH, triggerOf };
     this._dirtyView = false;
     return this._view;
   }
@@ -300,10 +310,15 @@ export class MapModel {
 
   // The map row that stands for any row: itself when it is drawn, else the latest key step of
   // its agent at or before it; when a setting hides that one too, the nearest map row above.
-  mapRowOf(id) {
+  mapRowOf(id, depth = 0) {
     if (!id) return '';
     const view = this.view();
     if (view.indexOf.has(id) && !isThin(this.byId.get(id))) return id;
+    const node = this.byId.get(id);
+    // A hidden triage check stands where the step that triggered it stands.
+    if (node && node.key && this.agentRole(node.a) === 'triage' && view.triggerOf.has(id) && depth < 3) {
+      return this.mapRowOf(view.triggerOf.get(id), depth + 1);
+    }
     const stand = view.owner.get(id);
     if (stand && view.indexOf.has(stand)) return stand;
     const start = this.rowIndex.get(stand || id);
@@ -332,12 +347,25 @@ export class MapModel {
     const markers = this.markers();
     for (const agentId of Object.keys(markers)) {
       const marker = markers[agentId];
-      if (marker && marker.node && this.mapRowOf(marker.node) === rowId) out.push(agentId);
+      if (!marker || !marker.node || !this.agentShown(agentId)) continue;
+      if (this.mapRowOf(marker.node) === rowId) out.push(agentId);
     }
     return out;
   }
 
   hasNode(id) { return this.byId.has(id); }
+
+  // The pills worth a place on a row: not the ones whose words are already in the title,
+  // and not the reviewers' step counts or compression counts (those are in the panel).
+  shownPills(node) {
+    const title = (node.t || '').toLowerCase();
+    return (node.p || []).filter((pill) => {
+      const text = String(pill[0] || '').toLowerCase();
+      if (!text || title.includes(text)) return false;
+      if (/^\d+ steps?$/.test(text) || text.startsWith('nnfc ×')) return false;
+      return true;
+    });
+  }
 
   // The agent's latest row (key step or not).
   lastNodeOf(agentId) {
@@ -352,7 +380,7 @@ export class MapModel {
   searchText(node) {
     if (node._q && node._qv === node._v) return node._q;
     const agent = this.agents.get(node.a);
-    node._q = [node.t || '', node.sub || '', ...(node.p || []).map((p) => p[0]), agent ? agent.short || agent.name : '']
+    node._q = [node.t || '', node.sub || '', ...(node.p || []).map((p) => p[0]), agent ? agent.short || '' : '', agent ? agent.name : '']
       .join(' ').toLowerCase();
     node._qv = node._v;
     return node._q;

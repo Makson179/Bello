@@ -2,7 +2,7 @@
 // viewport exist in the DOM, so long runs scroll smoothly. Shapes and edge paths follow
 // edgeView() and renderVals() in the prototype, scaled to the row height.
 
-import { BG, COLORS, PILL, clamp, el, hexA, isStopped, timeText } from './fmt.js';
+import { BG, COLORS, PILL, clamp, el, hexA, isPausedReplay, isStopped, timeText } from './fmt.js';
 import { icon } from './icons.js';
 import { HEADS_H } from './model.js';
 
@@ -136,6 +136,13 @@ export class TreeView {
       this.moveSelection(key === 'ArrowDown' ? 1 : -1);
       return;
     }
+    // Rows are one Tab stop: the arrows go from row to row, Enter opens one.
+    const row = event.target && event.target.closest ? event.target.closest('#treeInner .row, #treeInner .divider') : null;
+    if ((key === 'ArrowDown' || key === 'ArrowUp') && row && row.dataset.id) {
+      event.preventDefault();
+      this.moveFocus(row.dataset.id, key === 'ArrowDown' ? 1 : -1);
+      return;
+    }
     const up = key === 'PageUp' || key === 'Home' || key === 'ArrowUp' || (key === ' ' && event.shiftKey);
     if (fromPage) {
       // Keys aimed at the page scroll the map, so what they do and what Follow does agree.
@@ -221,6 +228,23 @@ export class TreeView {
     this.schedule();
   }
 
+  moveFocus(fromId, step) {
+    const view = this.model.view();
+    let index = view.indexOf.get(fromId);
+    if (index == null) return;
+    do { index += step; } while (index >= 0 && index < view.items.length && ['ph', 'gap'].includes(view.items[index].n.h));
+    if (index < 0 || index >= view.items.length) return;
+    const item = view.items[index];
+    this.tabRow = item.n.id;
+    this.focusNext = item.n.id;
+    if (item.y < this.box.scrollTop + HEADS_H + 8 || item.y + item.h > this.box.scrollTop + this.box.clientHeight - 20) {
+      if (step < 0) this.setFollow(false);
+      this.markProgrammatic(150);
+      this.box.scrollTop = step > 0 ? item.y + item.h - this.box.clientHeight + 24 : item.y - HEADS_H - 8;
+    }
+    this.render();
+  }
+
   moveSelection(step) {
     const view = this.model.view();
     let index = view.indexOf.get(this.selected);
@@ -267,6 +291,10 @@ export class TreeView {
     let i1 = model.indexAtY(bottom);
     if (i1 >= view.items.length) i1 = view.items.length - 1;
     const keep = new Set();
+    // One row takes Tab: the selected one, the one the arrows reached, else the newest drawn row.
+    const drawn = (id) => { const at = view.indexOf.get(id); return at != null && at >= i0 && at <= i1; };
+    let tabRow = [this.selected, this.tabRow].find((id) => id && drawn(id));
+    if (!tabRow) for (let i = i1; i >= i0; i--) if (!['ph', 'gap'].includes(view.items[i].n.h)) { tabRow = view.items[i].n.id; break; }
     for (let i = i0; i <= i1; i++) {
       const item = view.items[i];
       const key = item.n.id;
@@ -285,11 +313,16 @@ export class TreeView {
       const selected = this.selected === key;
       if (entry.selected !== selected) { this.markSelected(entry.el, selected); entry.selected = selected; }
       entry.el.classList.toggle('match', this.matches.has(key));
+      if (entry.el.tagName === 'BUTTON') entry.el.tabIndex = key === tabRow ? 0 : -1;
       if (this.focusNext === key) { this.focusNext = ''; entry.el.focus({ preventScroll: true }); }
       entry.el.style.top = item.y + 'px';
     }
     for (const [key, entry] of this.rowEls) {
-      if (!keep.has(key)) { entry.el.remove(); this.rowEls.delete(key); }
+      if (keep.has(key)) continue;
+      // The focused row stays (off screen) so the keyboard does not fall back to the page.
+      if (document.activeElement === entry.el && view.indexOf.has(key)) { entry.el.style.top = view.items[view.indexOf.get(key)].y + 'px'; continue; }
+      entry.el.remove();
+      this.rowEls.delete(key);
     }
     this.renderEdges(i0, i1, top, bottom, width);
     // Only new map rows move a following view; a setting changes the view, not the run.
@@ -305,7 +338,7 @@ export class TreeView {
     let current = model.currentAgents(n.id).map((a) => a + ':' + (markers[a].waiting ? 1 : 0)).join(',');
     if (current && isStopped(model.run)) current += ':stopped';
     if (current && (n.a === 'bello' || model.run.ended)) current += ':' + (model.run.status || '') + (model.run.ended ? ':ended' : '');
-    return [n._v || 0, current, textX, item.h, model.timeMode, model.run.started || 0].join('|');
+    return [n._v || 0, current, textX, item.h, model.timeMode, model.run.started || 0, isPausedReplay(model.run)].join('|');
   }
 
   renderHeads(view) {
@@ -317,9 +350,11 @@ export class TreeView {
     this.headsKey = key;
     this.heads.replaceChildren();
     if (model.compact) return;
+    const DOTS = { watch: COLORS.runtime, coder: COLORS.coder, subagents: COLORS.subagent };
     const head = (group, label, x, title, align) => {
+      const dot = el('span', { class: 'laneDot', style: { background: DOTS[group] } });
       const button = el('button', { type: 'button', class: 'laneHead' + (align === 'left' ? ' left' : ''), 'data-group': group,
-        title, 'aria-label': title, 'aria-haspopup': 'true' }, label);
+        title, 'aria-label': title, 'aria-haspopup': 'true' }, dot, label);
       button.style.left = x + 'px';
       button.addEventListener('click', () => this.handlers.onLaneHead(group, button));
       this.heads.appendChild(button);
@@ -329,7 +364,7 @@ export class TreeView {
     }
     head('coder', 'CODER', model.laneX(1), groups.coder.length > 1 ? 'The coder and the revision coder. Open a card' : 'The coder. Open its card');
     if (subsShown && groups.subagents.length) {
-      head('subagents', groups.subagents.length === 1 ? 'SUBAGENT' : 'SUBAGENTS', model.laneX(2) - 10,
+      head('subagents', groups.subagents.length === 1 ? 'SUBAGENT' : 'SUBAGENTS', model.laneX(2) - 8,
         groups.subagents.length === 1 ? 'Subagent 1. Open its card' : groups.subagents.length + ' subagents, one lane each while they work. Open a card', 'left');
     }
   }
@@ -354,7 +389,7 @@ export class TreeView {
     }
     const time = timeText(model, n.t0);
     if (n.h === 'div') {
-      const div = el('button', { type: 'button', class: 'divider btRow' + (this.selected === n.id ? ' selected' : ''),
+      const div = el('button', { type: 'button', class: 'divider btRow' + (this.selected === n.id ? ' selected' : ''), 'data-id': n.id,
         'aria-pressed': this.selected === n.id ? 'true' : 'false', 'aria-label': n.t + (time ? ', ' + time : '') });
       div.style.height = h + 'px';
       div.style.paddingLeft = Math.max(12, textX - 25) + 'px';
@@ -377,7 +412,7 @@ export class TreeView {
     if (model.isFresh(n.id)) classes.push('fresh');
     const who = agentName(model, n.a);
     const row = el('button', {
-      type: 'button', class: classes.join(' '), 'aria-pressed': selected ? 'true' : 'false',
+      type: 'button', class: classes.join(' '), 'aria-pressed': selected ? 'true' : 'false', 'data-id': n.id,
       'aria-label': n.t + (n.sub ? ' (' + n.sub + ')' : '') + ', ' + who + (time ? ', ' + time : ''),
     });
     row.style.height = h + 'px';
@@ -390,8 +425,8 @@ export class TreeView {
       const waiting = !!(marker && marker.waiting);
       const ring = el('span', { class: 'ring', 'aria-hidden': 'true' });
       Object.assign(ring.style, { left: x + 'px', top: (mid - 11) + 'px', border: '2px ' + (waiting ? 'dashed' : 'solid') + ' ' + cc });
-      // Nothing pulses once the run cannot move (finished, or its controller is gone).
-      if (!isStopped(model.run) && !model.run.ended) {
+      // Nothing pulses once the run cannot move (finished, its controller gone, or the replay paused).
+      if (!isStopped(model.run) && !model.run.ended && !isPausedReplay(model.run)) {
         const pulse = el('span', { class: 'pulse', 'aria-hidden': 'true' });
         Object.assign(pulse.style, { left: x + 'px', top: (mid - 11) + 'px', background: hexA(cc, 0.35) });
         if (waiting) pulse.style.animationDuration = '3s';
@@ -414,7 +449,12 @@ export class TreeView {
     title.style.fontWeight = running ? '500' : '400';
     text.appendChild(title);
     if (n.sub) text.appendChild(el('span', { class: 'rowSub', text: n.sub }));
-    for (const pill of n.p || []) {
+    // Lanes are reused, so a subagent's steps say whose they are (unless its now-tag already does).
+    const agent = model.agents.get(n.a);
+    if (agent && agent.role === 'subagent' && n.k !== 'spawned' && !current.includes(n.a)) {
+      text.appendChild(el('span', { class: 'rowWho', text: agent.short || agent.name }));
+    }
+    for (const pill of model.shownPills(n)) {
       const pc = PILL[pill[1]] || COLORS[pill[1]] || '#9AA3B2';
       const span = el('span', { class: 'pill' + (pill[2] ? ' blink' : '') + (pill[3] ? ' keep' : ''), text: pill[0] });
       span.style.color = pc;
@@ -468,7 +508,7 @@ export class TreeView {
         const y1 = e.k === 'trigger' ? Math.max(yOf(a), y2 - c32) : yOf(a);
         let d;
         if (x1 === x2) d = 'M ' + x1 + ' ' + y1 + ' L ' + x2 + ' ' + y2;
-        else if (e.k === 'spawn') d = 'M ' + x1 + ' ' + y1 + ' C ' + x1 + ' ' + (y1 + c20) + ' ' + x2 + ' ' + (y1 + c12) + ' ' + x2 + ' ' + (y1 + c32) + ' L ' + x2 + ' ' + y2;
+        else if (e.k === 'spawn' || e.k === 'lane' || e.k === 'wait') d = 'M ' + x1 + ' ' + y1 + ' C ' + x1 + ' ' + (y1 + c20) + ' ' + x2 + ' ' + (y1 + c12) + ' ' + x2 + ' ' + (y1 + c32) + ' L ' + x2 + ' ' + y2;
         else d = 'M ' + x1 + ' ' + y1 + ' L ' + x1 + ' ' + (y2 - c32) + ' C ' + x1 + ' ' + (y2 - c12) + ' ' + x2 + ' ' + (y2 - c20) + ' ' + x2 + ' ' + y2;
         let color, sw, dash = 'none', op = 0.6;
         if (e.k === 'lane' || e.k === 'wait') {

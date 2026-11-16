@@ -4,7 +4,7 @@
 // the map of key steps, the terminal with every action under it, and a details panel
 // on the right that opens only when something is selected.
 
-import { COLORS, clock, doingText, el, hexA, humanDur, isBusy, isStopped, kTok, num, savingsRecorded } from './fmt.js';
+import { COLORS, clock, doingText, el, hexA, humanDur, isBusy, isPausedReplay, isStopped, kTok, num, savingsRecorded } from './fmt.js';
 import { icon } from './icons.js';
 import { MapModel } from './model.js';
 import { Panel } from './panel.js';
@@ -86,6 +86,7 @@ function statusView() {
       title: 'The controller of this run is not running, so nothing moves: this is the last recorded state. Resume the run with bello to continue it.' };
   }
   if (run.replay && run.replay.finished) return { text: 'recording ends', clock: at, color: gray, title: 'The recording ends here, before the run finished.' };
+  if (isPausedReplay(run)) return { text: 'paused', clock: at, color: gray, title: 'The replay is paused: press Play to go on.' };
   if (run.status === 'paused') return { text: 'paused', clock: at, color: '#FFB547' };
   if (run.status === 'restarting') return { text: 'restarting', clock: at, color: '#FFB547', live: true };
   return { text: 'running', clock: at, color: '#5EC8FF', live: true };
@@ -99,19 +100,27 @@ const PRESENT = {
   Attacking: 'attacks', Watching: 'watches',
 };
 
-// "Coder runs tests", "Coder waits for completion review", "Coder writes src/a.js".
-function coderPhrase(agent) {
+// What the coder is doing, from its latest step and its state, in a few words:
+// "Coder runs tests", "Coder waits for 3 subagents", "Coder waits for completion review".
+function coderPhrase(agent, subsWorking) {
   const lastId = model.lastNodeOf(agent.id);
   const last = lastId ? model.byId.get(lastId) : null;
-  if (last && last.k === 'exec' && last.st === 'run') return agent.name + ' runs ' + (last.key ? 'tests' : (last.t || '').replace(/^(Re)?run /i, ''));
-  // Its own words (a message) read as a quote: Coder: "Spawn three subagents".
-  if (last && last.k === 'think' && last.st !== 'run') return agent.name + ': \u201c' + (last.t || '').replace(/[.:;,\s]+$/, '') + '\u201d';
-  const doing = (agent.doing || '').replace(/[.:;,\s]+$/, '');
-  if (/^Waiting: the adversary/.test(doing)) return agent.name + ' waits for the adversary';
-  if (/^Waiting for /.test(doing)) return agent.name + ' waits for ' + doing.slice(12);
-  const m = /^(\w+)\s+(.*)$/.exec(doing);
-  if (m && PRESENT[m[1]]) return agent.name + ' ' + PRESENT[m[1]] + ' ' + m[2];
-  return agent.name + (doing ? ': ' + doing.charAt(0).toLowerCase() + doing.slice(1) : ' works');
+  const name = agent.name;
+  if (last && last.st === 'run') {
+    if (last.k === 'exec') return name + ' runs ' + (last.key ? 'tests' : (last.t || '').replace(/^(Re)?run /i, ''));
+    if (last.k === 'nnfc') return name + ' compresses its context';
+    const m = /^(\w+)\s+(.*)$/.exec(last.t || '');
+    const verb = m && { Write: 'writes', Read: 'reads', Search: 'searches', List: 'lists', Fetch: 'fetches', Use: 'uses', Update: 'updates' }[m[1]];
+    if (verb) return name + ' ' + verb + ' ' + m[2];
+  }
+  const doing = agent.doing || '';
+  if (/^Waiting: the adversary/.test(doing)) return name + ' waits for the adversary';
+  if (/^Waiting for (completion review|the runtime check)/.test(doing)) return name + ' waits for ' + doing.slice(12);
+  if (subsWorking) return name + ' waits for ' + (subsWorking === 1 ? '1 subagent' : subsWorking + ' subagents');
+  if (last && last.k === 'nnfc') return name + ' compressed its context';
+  if (agent.state === 'idle') return name + ' is between turns';
+  if (!last || last.k === 'task' || doing === 'Starting') return name + ' is starting';
+  return name + ' is working';
 }
 
 function busyAgents() {
@@ -122,12 +131,18 @@ function nowSummary() {
   if (!runCanMove() || model.run.started == null) return '';
   const busy = busyAgents();
   const parts = [];
-  for (const agent of busy) if (agent.role === 'coder' || agent.role === 'revision') parts.push(coderPhrase(agent));
   const subs = busy.filter((a) => a.role === 'subagent').length;
-  if (subs) parts.push(subs === 1 ? '1 subagent working' : subs + ' subagents working');
+  let waitsForSubs = false;
+  for (const agent of busy) {
+    if (agent.role !== 'coder' && agent.role !== 'revision') continue;
+    const phrase = coderPhrase(agent, subs);
+    waitsForSubs = waitsForSubs || /waits for \d+ subagent/.test(phrase);
+    parts.push(phrase);
+  }
+  if (subs && !waitsForSubs) parts.push(subs === 1 ? '1 subagent working' : subs + ' subagents working');
   const words = { completion: 'completion review checking', adversary: 'adversary attacking', runtime: 'runtime checking', triage: 'triage checking' };
   for (const role of ['completion', 'adversary', 'runtime', 'triage']) if (busy.some((a) => a.role === role)) parts.push(words[role]);
-  return 'Now: ' + (parts.length ? parts.join(', ') : 'waiting');
+  return 'Now: ' + (parts.length ? parts.join(', ') : 'waiting for the next step');
 }
 
 // ---- header --------------------------------------------------------------------------------------
@@ -145,7 +160,8 @@ function renderHeader() {
   status.style.background = hexA(view.color, 0.12);
   status.title = view.title || '';
   $('statusDot').style.background = view.color;
-  $('statusDot').classList.toggle('blink', !!view.live && !isStopped(run));
+  $('statusDot').classList.toggle('blink', !!view.live && !isStopped(run) && !isPausedReplay(run));
+  if ($('statusLive').textContent !== view.text) $('statusLive').textContent = view.text;
   const summary = nowSummary();
   const nowBtn = $('nowBtn');
   nowBtn.hidden = !summary;
@@ -159,6 +175,7 @@ function renderHeader() {
     saved.textContent = kTok(savings.total) + ' tokens saved';
     saved.title = num(savings.total) + ' tokens saved. Show the breakdown';
   }
+  $('top').classList.toggle('hasNow', !!summary);
   if (state.pop && state.pop.kind === 'now') {
     if (!summary) closePop(false); else fillNowPop();
   }
@@ -187,6 +204,7 @@ function placePop(pop, anchor, where) {
 function openPop(kind, anchor, content, label) {
   closePop(false);
   const pop = $('pop');
+  delete pop.dataset.key;
   pop.replaceChildren(content);
   pop.setAttribute('aria-label', label);
   pop.hidden = false;
@@ -214,7 +232,7 @@ function agentList(agents, onPick) {
     const busy = isBusy(model.run, agent);
     const dot = el('span', { class: 'chipDot' });
     if (busy) dot.style.background = color; else dot.style.border = '1.5px solid ' + color;
-    list.appendChild(el('button', { type: 'button', class: 'popItem', onclick: () => onPick(agent) }, dot,
+    list.appendChild(el('button', { type: 'button', class: 'popItem', 'data-agent': agent.id, onclick: () => onPick(agent) }, dot,
       el('span', { class: 'popText' }, el('span', { class: 'popName', style: { color }, text: agent.name + (agent.subtitle ? ' · ' : '') },
         agent.subtitle ? el('span', { class: 'popSub', text: agent.subtitle }) : null),
         el('span', { class: 'popDoing', text: doingText(model.run, agent) }))));
@@ -222,15 +240,32 @@ function agentList(agents, onPick) {
   return list;
 }
 
+// Rebuilt only when who is busy changes; otherwise the texts change in place, so a click
+// or the keyboard focus on an item survives the run moving.
 function fillNowPop() {
   const busy = busyAgents();
-  $('pop').replaceChildren(el('div', { class: 'popBox' }, el('div', { class: 'popTitle', text: 'Now' }),
-    agentList(busy, (agent) => { closePop(false); select('agent', agent.id, { from: 'now' }); })));
+  const pop = $('pop');
+  const key = busy.map((a) => a.id).join('|');
+  if (pop.dataset.key === key && pop.querySelector('.popList')) {
+    pop.querySelectorAll('.popItem').forEach((item, i) => {
+      const doing = item.querySelector('.popDoing');
+      const text = doingText(model.run, busy[i]);
+      if (doing && doing.textContent !== text) doing.textContent = text;
+    });
+    return;
+  }
+  const focused = document.activeElement && pop.contains(document.activeElement) ? document.activeElement.dataset.agent : '';
+  pop.dataset.key = key;
+  pop.replaceChildren(el('div', { class: 'popBox' }, el('div', { class: 'popTitle', text: 'Now' }),
+    agentList(busy, (agent) => { closePop(); select('agent', agent.id, { from: 'now' }); })));
+  const again = focused ? pop.querySelector('.popItem[data-agent="' + CSS.escape(focused) + '"]') : null;
+  if (again) again.focus({ preventScroll: true });
 }
 
 function toggleNowPop() {
   if (state.pop && state.pop.kind === 'now') { closePop(); return; }
   openPop('now', $('nowBtn'), el('div'), 'Active agents');
+  delete $('pop').dataset.key;
   fillNowPop();
   placePop($('pop'), $('nowBtn'), 'below');
   const first = $('pop').querySelector('button');
@@ -243,7 +278,7 @@ function onLaneHead(group, button) {
   if (state.pop && state.pop.kind === 'lane:' + group) { closePop(); return; }
   const titles = { watch: 'Supervision', coder: 'Coder', subagents: 'Subagents' };
   openPop('lane:' + group, button, el('div', { class: 'popBox' }, el('div', { class: 'popTitle', text: titles[group] }),
-    agentList(agents, (agent) => { closePop(false); select('agent', agent.id, { from: 'lane' }); })), titles[group]);
+    agentList(agents, (agent) => { closePop(); select('agent', agent.id, { from: 'lane' }); })), titles[group]);
 }
 
 function legendSample(style) { const span = el('span'); Object.assign(span.style, style); return span; }
@@ -255,6 +290,8 @@ function buildLegend() {
     el('div', { class: 'legendHead' }, el('h2', { class: 'legendTitle', text: 'How to read the map' }),
       el('button', { type: 'button', class: 'closeBtn small', 'aria-label': 'Close', onclick: () => toggleLegend(false) }, icon('close', 14))),
     el('p', { class: 'legendText', text: 'Each row is a key step. The run grows down from the task. Lanes, left to right: Watch (supervision), Coder, Subagents.' }),
+    el('div', { class: 'legendKey' }, ...[['Coder', COLORS.coder], ['Subagents', COLORS.subagent], ['Runtime', COLORS.runtime],
+      ['Completion review', COLORS.completion], ['Adversary', COLORS.adversary]].map(([name, color]) => el('span', { style: { color }, text: name }))),
     row(s({ width: '14px', height: '14px', borderRadius: '50%', border: '2px solid #E8EBEF', boxSizing: 'border-box' }), 'The task'),
     row(s({ width: '10px', height: '10px', borderRadius: '50%', background: '#5EC8FF' }), 'A step of the coder or a subagent'),
     row(s({ width: '11px', height: '11px', borderRadius: '50%', border: '2px solid #A99BFF', boxSizing: 'border-box' }), 'A subagent starting, or a result or message arriving'),
@@ -267,7 +304,7 @@ function buildLegend() {
     el('p', { class: 'legendText', text: 'Reads, edits, searches and other small steps are in the terminal below. Click a step or a line for its details.' }));
 }
 
-function toggleLegend(open = !state.legend) {
+function toggleLegend(open = !state.legend, { focus = false } = {}) {
   const legend = $('legend');
   if (open === state.legend) return false;
   state.legend = open;
@@ -275,11 +312,15 @@ function toggleLegend(open = !state.legend) {
   $('railHelp').classList.toggle('on', open);
   if (open) {
     closePop(false);
+    state.legendFrom = document.activeElement;
     legend.replaceChildren(buildLegend());
     legend.hidden = false;
     placePop(legend, $('railHelp'), 'rail');
+    if (focus) legend.querySelector('.closeBtn').focus({ preventScroll: true });
   } else {
+    const back = legend.contains(document.activeElement) ? (state.legendFrom && state.legendFrom.isConnected ? state.legendFrom : $('railHelp')) : null;
     legend.hidden = true;
+    if (back) back.focus({ preventScroll: true });
   }
   return true;
 }
@@ -298,22 +339,28 @@ function renderReplay() {
   const key = JSON.stringify([replay.playing, replay.speed, replay.finished]);
   if (bar.dataset.key !== key) {
     bar.dataset.key = key;
+    const had = bar.contains(document.activeElement) ? document.activeElement.dataset.action : '';
     const playing = replay.playing && !replay.finished;
-    const play = el('button', { type: 'button', class: 'rbtn', id: 'replayPlay', 'aria-label': playing ? 'Pause the replay' : 'Play the replay',
+    const play = el('button', { type: 'button', class: 'rbtn', id: 'replayPlay', 'data-action': 'play', 'aria-label': playing ? 'Pause the replay' : 'Play the replay',
       onclick: () => replayControl(playing ? 'pause' : 'play') }, icon(playing ? 'pause' : 'play', 13), el('span', { text: playing ? 'Pause' : 'Play' }));
     const speeds = el('span', { class: 'rseg', role: 'group', 'aria-label': 'Replay speed' }, ...[1, 10, 30, 100].map((s) => el('button', {
-      type: 'button', class: 'rbtn speed', 'aria-pressed': Math.abs(replay.speed - s) < 0.01 ? 'true' : 'false',
+      type: 'button', class: 'rbtn speed', 'data-action': 'speed' + s, 'aria-pressed': Math.abs(replay.speed - s) < 0.01 ? 'true' : 'false',
       onclick: () => replayControl('speed', s), title: s + ' times the recorded pace',
     }, s + '×')));
-    const restart = el('button', { type: 'button', class: 'rbtn', 'aria-label': 'Restart the replay', title: 'Restart',
+    const restart = el('button', { type: 'button', class: 'rbtn', 'data-action': 'restart', 'aria-label': 'Restart the replay', title: 'Restart',
       onclick: () => replayControl('restart') }, icon('restart', 13));
     bar.replaceChildren(el('span', { class: 'rtag', text: 'Replay' }), play, speeds, restart, el('span', { class: 'rpos', id: 'replayPos' }));
+    const again = had ? bar.querySelector('[data-action="' + had + '"]') : null;
+    if (again) again.focus({ preventScroll: true });
   }
   const pos = $('replayPos');
   if (pos && replay.start) pos.textContent = clock((replay.t || replay.start) - replay.start) + ' / ' + clock(replay.end - replay.start);
 }
 
-function renderJump() { $('jumpBtn').hidden = tree.follow || !runCanMove() || state.screen !== 'map'; }
+function renderJump() {
+  const box = $('treeBox');
+  $('jumpBtn').hidden = tree.follow || !runCanMove() || state.screen !== 'map' || box.scrollHeight <= box.clientHeight + 2;
+}
 
 // ---- selection -------------------------------------------------------------------------------------
 function syncSelection() {
@@ -327,15 +374,29 @@ function syncSelection() {
   term.schedule();
 }
 
+const phone = () => window.matchMedia('(max-width: 640px)').matches;
+const behindPanel = () => [$('rail'), $('top'), document.querySelector('#work > .mapCol')];
+
 function openPanel() {
   const panelEl = $('panel');
-  if (panelEl.hidden) { panelEl.hidden = false; tree.schedule(); term.schedule(); }
+  if (panelEl.hidden) {
+    panelEl.hidden = false;
+    $('app').classList.add('panelOpen');
+    tree.schedule();
+    term.schedule();
+  }
+  // On a phone the panel covers the screen: what is behind it cannot be reached until it closes.
+  if (phone()) {
+    for (const node of behindPanel()) node.inert = true;
+    requestAnimationFrame(() => { const close = $('panel').querySelector('.closeBtn'); if (close && !$('panel').contains(document.activeElement)) close.focus({ preventScroll: true }); });
+  }
 }
 
 function select(kind, id, opts = {}) {
   const sel = state.sel;
   if (sel && sel.kind === kind && sel.id === id && !opts.keep) { closePanel(); return; }
-  state.sel = { kind, id, from: opts.from || 'map' };
+  const opener = sel ? sel.opener : document.activeElement;
+  state.sel = { kind, id, from: opts.from || 'map', opener: opener && opener !== document.body ? opener : null };
   openPanel();
   panel.show(kind, id);
   syncSelection();
@@ -358,17 +419,22 @@ function select(kind, id, opts = {}) {
 function closePanel({ restore = true } = {}) {
   const sel = state.sel;
   if (!sel) return false;
+  const row = tree.selected;
   state.sel = null;
   $('panel').hidden = true;
+  $('app').classList.remove('panelOpen');
+  for (const node of behindPanel()) node.inert = false;
   panel.mode = '';
   syncSelection();
   tree.schedule();
-  if (restore && sel.kind === 'node') {
-    // Back where the selection came from, so the keyboard continues there.
-    const where = sel.from === 'term' ? $('termInner').querySelector('.tl[data-id="' + CSS.escape(sel.id) + '"]')
-      : $('treeInner').querySelector('.row.selected, .row[aria-pressed="true"]');
-    if (where) where.focus({ preventScroll: true });
+  if (!restore) return true;
+  // Back where the panel was opened from, so the keyboard continues there.
+  let where = sel.opener && sel.opener.isConnected && !sel.opener.closest('#panel') ? sel.opener : null;
+  if (!where && sel.kind === 'node') {
+    where = sel.from === 'term' ? $('termInner').querySelector('.tl[data-id="' + CSS.escape(sel.id) + '"]')
+      : $('treeInner').querySelector('.row[data-id="' + CSS.escape(row) + '"]');
   }
+  if (where) where.focus({ preventScroll: true });
   return true;
 }
 
@@ -393,7 +459,10 @@ function showScreen(name) {
   } else {
     tree.reset();
     term.schedule();
-    requestAnimationFrame(() => { if (tree.follow) tree.scrollToNewest(true); });
+    requestAnimationFrame(() => {
+      if (tree.follow && runCanMove()) tree.scrollToNewest(true);
+      if (document.activeElement === document.body || !document.activeElement || $('settingsScreen').contains(document.activeElement)) $('railMap').focus({ preventScroll: true });
+    });
   }
   renderJump();
 }
@@ -404,6 +473,7 @@ function applySettings() {
   const dense = model.setDensity(s.density);
   const timed = model.timeMode !== s.time;
   model.timeMode = s.time;
+  if (!s.terminal && term.query) { $('termSearch').value = ''; term.setQuery(''); }
   $('term').hidden = !s.terminal;
   document.body.dataset.density = s.density;
   document.body.dataset.time = s.time;
@@ -430,8 +500,8 @@ function notes() {
 // ---- keyboard ------------------------------------------------------------------------------------
 function closeTopmost() {
   if (closePop()) return true;
-  if (toggleLegend(false)) { $('railHelp').focus({ preventScroll: true }); return true; }
-  if (closePanel()) return true;
+  if (toggleLegend(false)) return true;
+  if (state.screen === 'map' && closePanel()) return true;
   return false;
 }
 
@@ -444,7 +514,7 @@ function wireKeys() {
       return;
     }
     if (typing || event.altKey || event.ctrlKey || event.metaKey) return;
-    if (event.key === '?') { event.preventDefault(); toggleLegend(); return; }
+    if (event.key === '?') { event.preventDefault(); toggleLegend(!state.legend, { focus: true }); return; }
     if (state.screen !== 'map') return;
     if (event.key === '/' && !$('term').hidden) {
       event.preventDefault();
@@ -476,8 +546,14 @@ function showFatal(message) {
   tree.emptyEl.textContent = message;
 }
 
-function onModel() {
-  // A replay restart (or a new run) can take the selected step or agent away.
+function onModel(change) {
+  if (change && change.reset) {
+    // A new run or a replay restart: ids start again from n1, so nothing selected or cached still holds.
+    closePanel({ restore: false });
+    panel.cache.clear();
+    term.invalidate();
+    tree.setFollow(true, { scroll: false });
+  }
   const sel = state.sel;
   if ((sel && sel.kind === 'node' && !model.hasNode(sel.id)) || (sel && sel.kind === 'agent' && !model.agents.has(sel.id))) closePanel({ restore: false });
   renderHeader();
@@ -487,6 +563,9 @@ function onModel() {
   tree.schedule();
   term.schedule();
   panel.render(false);
+  // The overlay panel (narrow screens) stops at the terminal, which keeps its controls.
+  const height = $('term').hidden ? 0 : $('term').offsetHeight;
+  if (state.termH !== height) { state.termH = height; $('work').style.setProperty('--term-h', height + 'px'); }
 }
 
 async function boot() {
@@ -504,7 +583,7 @@ async function boot() {
   });
   term = new TerminalView(model, {
     root: $('term'), body: $('termBody'), inner: $('termInner'), newest: $('termNewest'), search: $('termSearch'),
-    count: $('termCount'), latest: $('latestBtn'), toggle: $('termToggle'), size: $('termSize'),
+    count: $('termCount'), latest: $('latestBtn'), toggle: $('termToggle'), size: $('termSize'), empty: $('termEmpty'),
   }, {
     onSelect: (id, opts) => select('node', id, opts),
     onAgent: (id) => select('agent', id, { from: 'term' }),
@@ -512,7 +591,7 @@ async function boot() {
       tree.matches = new Set(q ? model.view().items.filter((item) => item.n.key && model.searchText(item.n).includes(q)).map((item) => item.n.id) : []);
       tree.schedule();
     },
-    onResize: () => tree.schedule(),
+    onResize: () => { tree.schedule(); requestAnimationFrame(() => onModel()); },
     notes,
   });
   term.setState('normal');
@@ -530,7 +609,11 @@ async function boot() {
   $('nowBtn').addEventListener('click', () => toggleNowPop());
   $('savedBtn').addEventListener('click', () => select('savings', 'savings', { from: 'header' }));
   $('taskTitle').addEventListener('click', () => { const root = model.rootId(); if (root) select('node', root, { from: 'header' }); });
-  $('jumpBtn').addEventListener('click', () => { tree.setFollow(true); renderJump(); });
+  $('jumpBtn').addEventListener('click', () => {
+    tree.setFollow(true);
+    renderJump();
+    $('treeBox').focus({ preventScroll: true });  // the button goes away; the keyboard stays on the map
+  });
   settings.on(() => applySettings());
   wireKeys();
   applySettings();
@@ -553,7 +636,8 @@ async function boot() {
   };
   onModel();
   tree.render();
-  tree.scrollToNewest(true);
+  if (runCanMove()) tree.scrollToNewest(true);
+  else { $('treeBox').scrollTop = 0; tree.lastTop = 0; }
   term.render();
   connectStream();
   setInterval(() => { renderHeader(); renderReplay(); }, 1000);

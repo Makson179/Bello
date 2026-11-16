@@ -66,8 +66,13 @@ export class Panel {
 
   // A block of text that can be long: Markdown (or plain/monospace), folded when long,
   // with a "Raw text" toggle when the Markdown view differs from the raw text.
-  textBlock(label, text, { mono = false, note = '' } = {}) {
-    const source = String(text == null ? '' : text);
+  textBlock(label, text, { mono = false, note = '', title = '' } = {}) {
+    let source = String(text == null ? '' : text);
+    // A message that opens with the step's own title as a heading: the heading is already above.
+    if (title && !mono) {
+      const first = /^\s*#{1,6}\s+(.+?)\s*#*\s*\n/.exec(source);
+      if (first && first[1].replace(/[*_`]/g, '').trim().toLowerCase() === title.trim().toLowerCase()) source = source.slice(first[0].length);
+    }
     const rich = !mono && hasMarkup(source);
     const body = el('div', { class: 'foldBody' + (mono ? ' mono' : '') });
     const fill = (raw) => {
@@ -117,10 +122,13 @@ export class Panel {
         el('p', { class: 'hint', text: 'This step is not part of the current map.' })));
       return;
     }
-    const key = 'node|' + node.id + '|' + (node._v || 0) + '|' + this.model.timeMode;
+    const run = this.model.run;
+    // The task's details hold the run's facts, which change without the row changing.
+    const facts = node.k === 'task' ? [run.status, run.generation, run.restarts, run.rateLimit, run.version, run.activity].join(',') : '';
+    const key = 'node|' + this.model.epoch + '|' + node.id + '|' + (node._v || 0) + '|' + this.model.timeMode + '|' + facts;
     if (!force && key === this.renderedKey) return;
     this.renderedKey = key;
-    const cacheKey = 'node|' + node.id + '|' + (node._v || 0);
+    const cacheKey = 'node|' + this.model.epoch + '|' + node.id + '|' + (node._v || 0) + '|' + facts;
     let detail = this.cache.get(cacheKey);
     if (!detail) {
       try {
@@ -143,38 +151,42 @@ export class Panel {
     const label = this.head(d.agentName || agentName(model, node.a), color, agent ? () => this.handlers.onAgent(agent.id) : null);
     stack.appendChild(el('div', { class: 'panelHead' }, el('span', { class: 'headLine' }, label, el('span', { class: 'kindLabel', text: d.kindLabel || '' })),
       this.closeButton()));
-    stack.appendChild(el('h2', { class: 'ptitle', text: d.title || node.t }));
-    if (node.sub) stack.appendChild(el('p', { class: 'psub', text: node.sub }));
+    const title = node.k === 'task' ? 'Task' : (d.title || node.t);
+    // Where the title came from (a template, the agent's words, the command line) is a tooltip, not a line.
+    stack.appendChild(el('h2', { class: 'ptitle', text: title, title: d.titleSource ? 'Title: ' + d.titleSource : null }));
+    if (node.sub && node.k !== 'spawned') stack.appendChild(el('p', { class: 'psub', text: node.sub }));
     const meta = el('div', { class: 'pmeta' });
     const t0 = d.t0 != null ? d.t0 : node.t0;
     const t1 = d.t1 != null ? d.t1 : node.t1;
     const running = t1 == null && (d.status === 'running' || node.st === 'run');
-    if (t0 != null) meta.appendChild(el('span', { text: timeText(model, t0) + (running ? ' → now' : (t1 != null && t1 > t0 ? ' → ' + timeText(model, t1) : '')) }));
+    const lasted = t1 != null && t0 != null && t1 - t0 >= 1;
+    if (t0 != null) meta.appendChild(el('span', { text: timeText(model, t0) + (running ? ' → now' : (lasted ? ' → ' + timeText(model, t1) : '')) }));
     if (t0 != null) {
       const nowT = model.run.clock || (Date.now() / 1000);
       if (running) meta.appendChild(el('span', { text: dur(nowT - t0) + ' so far' }));
-      else if (t1 != null && t1 > t0) meta.appendChild(el('span', { text: dur(t1 - t0) }));
+      else if (lasted) meta.appendChild(el('span', { text: dur(t1 - t0) }));
     }
+    // "done" says nothing about a moment (a start, a message, a result arriving); progress and trouble do.
     const statusText = d.statusText || (running ? 'in progress' : 'done');
-    const statusColor = d.statusColor ? (PILL[d.statusColor] || d.statusColor) : (running ? '#FFD08A' : '#7BE3AA');
-    meta.appendChild(el('span', { style: { color: statusColor }, text: statusText }));
-    if (!node.key) meta.appendChild(el('span', { class: 'small', text: 'terminal only' }));
+    if (running || lasted || (statusText !== 'done' && statusText !== 'noted')) {
+      const statusColor = d.statusColor ? (PILL[d.statusColor] || d.statusColor) : (running ? '#FFD08A' : '#7BE3AA');
+      meta.appendChild(el('span', { style: { color: statusColor }, text: statusText }));
+    }
     stack.appendChild(meta);
     if (d.error) stack.appendChild(el('p', { class: 'partialNote', text: 'Could not load the details: ' + d.error }));
     if (d.text) stack.appendChild(this.textBlock('', d.text));
     for (const block of d.blocks || []) {
-      const view = this.block(block);
+      const view = this.block(block, title);
       if (view) stack.appendChild(view);
     }
-    if (d.titleSource) stack.appendChild(el('p', { class: 'hint small', text: 'Title: ' + d.titleSource }));
     return stack;
   }
 
-  block(b) {
+  block(b, title = '') {
     const h = (text) => el('h3', { class: 'h3', text });
     if (b.type === 'quote') {
       const note = b.more ? 'The first ' + num((b.text || '').length) + ' of ' + num(b.more) + ' characters: Bello keeps a preview.' : '';
-      return this.textBlock(b.label, b.text, { note });
+      return this.textBlock(b.label, b.text, { note, title });
     }
     if (b.type === 'partial') return el('p', { class: 'partialNote', text: b.text });
     if (b.type === 'files') {
@@ -259,7 +271,10 @@ export class Panel {
     if (b.type === 'members') {
       const wrap = el('div', { class: 'block' }, h(b.label || 'Steps'));
       const list = el('ul', { class: 'checklist' });
-      for (const m of b.items || []) list.appendChild(el('li', null, el('span', { class: 'st', style: { color: '#8C95A2' }, text: m.clock || '' }), el('span', { text: m.title })));
+      for (const m of b.items || []) {
+        const when = m.ts != null ? timeText(this.model, m.ts) : (m.clock || '');
+        list.appendChild(el('li', null, el('span', { class: 'st', style: { color: '#8C95A2' }, text: when }), el('span', { text: m.title })));
+      }
       wrap.appendChild(list);
       return wrap;
     }
@@ -300,9 +315,10 @@ export class Panel {
       return;
     }
     const run = this.model.run;
-    const key = 'agent|' + agent.id + '|' + agent.state + '|' + agent.doing + '|' + agent.nodes + '|' + agent.ctx + '|' + agent.subtitle
-      + '|' + (run.alive === false) + '|' + !!run.ended + '|' + !!(run.replay && run.replay.finished);
-    if (!force && key === this.renderedKey) return;
+    const where = this.model.markers()[agent.id];
+    const key = 'agent|' + this.model.epoch + '|' + agent.id + '|' + agent.subtitle + '|' + agent.taskVersion + '|' + (agent.ctx != null)
+      + '|' + (run.alive === false) + '|' + !!run.ended + '|' + !!(run.replay && run.replay.finished) + '|' + !!(where && where.node && !where.stopped);
+    if (!force && key === this.renderedKey) { this.patchAgent(agent); return; }
     this.renderedKey = key;
     let detail = this.cache.get('a|' + agent.id + '|' + agent.taskVersion);
     if (!detail) {
@@ -318,13 +334,13 @@ export class Panel {
     if (agent.subtitle) stack.appendChild(el('p', { class: 'psub', text: agent.subtitle }));
     stack.appendChild(el('p', { class: 'ptext', text: detail.roleText || agent.roleText || '' }));
     stack.appendChild(el('div', { class: 'nowCard' }, el('span', { class: 'nowCardLabel', text: 'Now' }),
-      el('span', { class: 'nowCardText' + (busy ? ' busy' : ''), text: doingText(run, agent) })));
+      el('span', { class: 'nowCardText' + (busy ? ' busy' : ''), 'data-live': 'doing', text: doingText(run, agent) })));
     stack.appendChild(el('div', { class: 'grid2' },
-      el('span', { class: 'gk', text: 'Model' }), el('span', { class: 'gv mono', text: agent.model || 'not recorded' }),
-      el('span', { class: 'gk', text: 'Engine' }), el('span', { class: 'gv', text: agent.engine || 'not recorded' }),
-      el('span', { class: 'gk', text: 'Effort' }), el('span', { class: 'gv', text: agent.effort || 'not recorded' }),
-      el('span', { class: 'gk', text: 'Context now' }), el('span', { class: 'gv mono', text: agent.ctx != null ? num(agent.ctx) + ' tok' : 'not recorded' }),
-      el('span', { class: 'gk', text: 'Steps so far' }), el('span', { class: 'gv', text: String(agent.nodes || 0) })));
+      el('span', { class: 'gk', text: 'Model' }), el('span', { class: 'gv mono', 'data-live': 'model', text: agent.model || 'not recorded' }),
+      el('span', { class: 'gk', text: 'Engine' }), el('span', { class: 'gv', 'data-live': 'engine', text: agent.engine || 'not recorded' }),
+      el('span', { class: 'gk', text: 'Effort' }), el('span', { class: 'gv', 'data-live': 'effort', text: agent.effort || 'not recorded' }),
+      el('span', { class: 'gk', text: 'Context now' }), el('span', { class: 'gv mono', 'data-live': 'ctx', text: agent.ctx != null ? num(agent.ctx) + ' tok' : 'not recorded' }),
+      el('span', { class: 'gk', text: 'Steps so far' }), el('span', { class: 'gv', 'data-live': 'nodes', text: String(agent.nodes || 0) })));
     if (agent.ctx != null) stack.appendChild(this.gauge(agent.ctx, agent.ctxLimit, color));
     for (const block of detail.blocks || []) { const v = this.block(block); if (v) stack.appendChild(v); }
     if (detail.task) stack.appendChild(this.textBlock(detail.taskLabel || 'Task', detail.task));
@@ -337,6 +353,25 @@ export class Panel {
         live ? 'Show where it is now' : 'Show its last step'));
     }
     this.mount(stack);
+  }
+
+  // Live values of an open card change in place, so its folds, focus and scroll stay.
+  patchAgent(agent) {
+    const run = this.model.run;
+    const set = (name, text) => { const node = this.root.querySelector('[data-live="' + name + '"]'); if (node && node.textContent !== text) node.textContent = text; };
+    set('doing', doingText(run, agent));
+    const doing = this.root.querySelector('[data-live="doing"]');
+    if (doing) doing.classList.toggle('busy', isBusy(run, agent));
+    set('model', agent.model || 'not recorded');
+    set('engine', agent.engine || 'not recorded');
+    set('effort', agent.effort || 'not recorded');
+    set('ctx', agent.ctx != null ? num(agent.ctx) + ' tok' : 'not recorded');
+    set('nodes', String(agent.nodes || 0));
+    const fill = this.root.querySelector('.stack > .bar .barFill');
+    if (fill && agent.ctx != null) {
+      const scale = agent.ctxLimit ? agent.ctxLimit * 1.25 : Math.max(agent.ctx, 1) * 1.25;
+      fill.style.width = clamp(agent.ctx / scale * 100, 0, 100).toFixed(1) + '%';
+    }
   }
 
   // ---- Savings ------------------------------------------------------------------

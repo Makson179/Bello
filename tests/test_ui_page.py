@@ -325,7 +325,7 @@ def test_a_terminal_line_selects_its_action_and_lights_up_its_key_step(browser: 
             b = document.getElementById('treeBox').getBoundingClientRect(); return r.top >= b.top && r.bottom <= b.bottom; }})()""",
                       message="the key step in view")
         page.wait_for(f"document.querySelector({_js(line)}).classList.contains('selected')", message="the line selected")
-        assert "terminal only" in page.eval("document.querySelector('#panel .pmeta').textContent")
+        assert page.eval(f"window.__belloMap.term.selected === {_js(fetch)} && {SELECTED} !== {_js(fetch)}")
         # The agent's name on a line opens the agent's card; so does the name in the panel.
         page.click(line + " .tlAgent")
         page.wait_for(f"{PANEL_TITLE} === 'Subagent 1' && document.querySelector('#panel .psub').textContent.startsWith('Survey how')",
@@ -609,3 +609,129 @@ def test_tokens_saved_show_only_when_something_was_recorded(browser: Browser, tm
         page.wait_for(f"{PANEL_TITLE} === '82,780 tokens'", message="the breakdown")
         parts = page.eval("[...document.querySelectorAll('#panel .h3')].map((h) => h.textContent)")
         assert parts == ["Log distiller", "No Need For Context", "Cheap triage"]
+
+
+# --------------------------------------------------------------------------------------------- regressions from the QA pass
+
+def test_the_now_popover_stays_usable_while_the_run_moves(browser: Browser, tmp_path: Path) -> None:
+    project, sample = _project("fanout", tmp_path)
+    with serving(project, sample=sample, until=20, speed=1) as url, opened(browser, url) as page:
+        page.wait_for("document.getElementById('statusText').textContent === 'paused'", message="a paused replay reads as paused")
+        assert page.eval("document.querySelectorAll('#treeInner .pulse').length") == 0, "nothing pulses while paused"
+        page.wait_for("document.getElementById('nowBtn').textContent.startsWith('Now: Coder')", message="the Now summary")
+        assert ":" not in page.eval("document.getElementById('nowBtn').textContent").removeprefix("Now:"), "no quoted message"
+        page.click("#replayPlay")
+        page.wait_for("document.getElementById('statusText').textContent === 'running'", message="playing")
+        page.click("#nowBtn")
+        page.wait_for("!document.getElementById('pop').hidden && document.querySelectorAll('#pop .popItem').length > 0", message="the popover")
+        page.eval("document.querySelector('#pop .popItem').dataset.probe = '1'; 0")
+        page.wait_for("new Promise((done) => setTimeout(() => done(true), 1500))")
+        stable = page.eval("""(() => { const item = document.querySelector('#pop .popItem[data-probe]');
+            return {kept: !!item, focused: !!item && document.activeElement === item}; })()""")
+        # The busy list can change while the run moves; when it did not, the very same buttons are still there.
+        if stable["kept"]:
+            assert stable["focused"], "the keyboard focus stays on the item"
+        name = page.eval("document.querySelector('#pop .popItem .popName').textContent.replace(' · ', '')")
+        page.click("#pop .popItem")
+        page.wait_for(f"document.getElementById('pop').hidden && {PANEL_TITLE} === {_js(name)}", message="the agent's card from the popover")
+
+
+def test_a_replay_restart_drops_the_selection_and_follows_again(browser: Browser, tmp_path: Path) -> None:
+    project, sample = _project("activity-story", tmp_path)
+    with serving(project, sample=sample) as url, opened(browser, url) as page:
+        page.wait_for("document.getElementById('statusText').textContent.startsWith('finished in')", message="the end")
+        page.click(_row("Run npm test"))
+        page.wait_for(PANEL_OPEN, message="a step selected")
+        page.eval("window.__belloStaleRows = window.__belloMap.model.epoch; 0")
+        page.eval("document.querySelector('#replayBar [data-action=\"restart\"]').click(); 0")
+        page.wait_for("window.__belloMap.model.epoch !== window.__belloStaleRows", message="a new epoch after the restart")
+        page.wait_for(f"!({PANEL_OPEN}) && {SELECTED} === '' && window.__belloMap.tree.follow", message="no stale selection, following")
+
+
+def test_hidden_triage_stands_where_its_trigger_stands(browser: Browser, tmp_path: Path) -> None:
+    project, sample = _project("activity-story", tmp_path)
+    with serving(project, sample=sample, until=13 * 60 + 35) as url, opened(browser, url) as page:
+        # Triage is checking (hidden by default): no ring or tag of it lands on another agent's row.
+        page.wait_for("window.__belloMap.model.now.triage !== undefined", message="triage checking")
+        assert "TRIAGE" not in page.eval("[...document.querySelectorAll('#treeInner .tag')].map((t) => t.textContent)")
+    with serving(project, sample=sample) as url, opened(browser, url) as page:
+        line = _line_for(page, "Triage: tests failed, no wake")
+        page.click(line)
+        npm = page.eval("window.__belloMap.findNode('Run npm test')")
+        page.wait_for(f"{SELECTED} === {_js(npm)}", message="the triage line lights up the test run that triggered it")
+
+
+def test_search_results_follow_new_lines(browser: Browser, tmp_path: Path) -> None:
+    project, sample = _project("fanout", tmp_path)
+    with serving(project, sample=sample, until=30, speed=10) as url, opened(browser, url) as page:
+        page.click("#termSearch")
+        page.type("unittest")
+        page.wait_for("/^\\d+ lines?$/.test(document.getElementById('termCount').textContent)", message="a count")
+        before = int(page.eval("parseInt(document.getElementById('termCount').textContent, 10)"))
+        page.click("#replayPlay")
+        page.wait_for(f"parseInt(document.getElementById('termCount').textContent, 10) > {before}", timeout=20, message="the count to grow")
+        page.wait_for("""(() => { const m = window.__belloMap; const hits = m.model.view().items.filter((i) => i.n.key && m.model.searchText(i.n).includes('unittest'));
+            return hits.every((i) => m.tree.matches.has(i.n.id)); })()""", message="new matching key steps lit up")
+
+
+def test_a_controller_that_dies_while_the_page_is_open_reads_as_stopped(browser: Browser, tmp_path: Path) -> None:
+    project = tmp_path / "dies"
+    write_run(project)
+    state = project / ".supervisor"
+    config = json.loads((state / "config.json").read_text())
+    (state / "config.json").write_text(json.dumps({**config, "status": "running"}))
+    alive = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"])
+    try:
+        lines = (state / "activity.jsonl").read_text().splitlines(keepends=True)
+        meta = json.loads(lines[0])
+        (state / "activity.jsonl").write_text(json.dumps({**meta, "pid": alive.pid}) + "\n" + "".join(lines[1:]))
+        with serving(project, live=True) as url, opened(browser, url) as page:
+            page.wait_for("document.getElementById('statusText').textContent === 'running'", message="a live run")
+            alive.kill()
+            alive.wait()
+            page.wait_for("document.getElementById('statusText').textContent === 'stopped'", timeout=15, message="stopped once the controller is gone")
+            page.wait_for("window.__belloMap.term.lines().some((l) => (l.note || '').startsWith('Stopped:'))", message="the terminal's stop note")
+            page.wait_for("document.querySelectorAll('#treeInner .pulse').length === 0", message="no pulsing")
+    finally:
+        if alive.poll() is None:
+            alive.kill()
+
+
+def test_rows_and_lines_are_one_tab_stop_each_and_keep_the_keyboard(browser: Browser, tmp_path: Path) -> None:
+    project, sample = _project("fanout", tmp_path)
+    with serving(project, sample=sample) as url, opened(browser, url, height=700) as page:
+        assert page.eval("document.querySelectorAll('#treeInner .row[tabindex=\"0\"]').length") == 1
+        first = page.eval("document.querySelector('#treeInner .row[tabindex=\"0\"]').dataset.id")
+        page.eval("document.querySelector('#treeInner .row[tabindex=\"0\"]').focus(); 0")
+        page.key("ArrowUp")
+        page.wait_for(f"document.activeElement.classList.contains('row') && document.activeElement.dataset.id !== {_js(first)}", message="ArrowUp moves to the row above")
+        assert not page.eval(PANEL_OPEN), "moving the focus selects nothing"
+        page.key("Enter")
+        page.wait_for(PANEL_OPEN, message="Enter opens the focused row")
+        page.key("Escape")
+        page.wait_for(f"!({PANEL_OPEN}) && document.activeElement.classList.contains('row')", message="the focus back on the row")
+        # A terminal line keeps the keyboard even when it scrolls out of the drawn range.
+        assert page.eval("document.querySelectorAll('#termInner .tl[tabindex=\"0\"]').length") == 1
+        page.eval("document.querySelector('#termInner .tl[tabindex=\"0\"]').focus(); 0")
+        for _ in range(6):
+            page.key("PageUp")
+        page.wait_for(NEXT_FRAMES)
+        page.key("ArrowUp")
+        page.wait_for("document.activeElement.classList.contains('tl')", message="the focus still on a terminal line")
+
+
+def test_the_panel_takes_the_focus_on_a_phone_and_leaves_the_terminal_free_on_a_narrow_screen(browser: Browser, tmp_path: Path) -> None:
+    project, sample = _project("activity-story", tmp_path)
+    with serving(project, sample=sample) as url, opened(browser, url, width=390, height=844) as page:
+        page.eval("window.__belloMap.select('node', window.__belloMap.findNode('Run npm test'), {from: 'term'}); 0")
+        page.wait_for(f"{PANEL_OPEN} && document.getElementById('panel').contains(document.activeElement)", message="the focus in the panel")
+        assert page.eval("document.querySelector('#work > .mapCol').inert && document.getElementById('rail').inert")
+        page.key("Escape")
+        page.wait_for(f"!({PANEL_OPEN}) && !document.querySelector('#work > .mapCol').inert", message="everything usable again")
+    with serving(project, sample=sample) as url, opened(browser, url, width=1024, height=768) as page:
+        page.click(_row("Run npm test"))
+        page.wait_for(PANEL_OPEN, message="the panel over the map")
+        boxes = page.eval("""(() => { const p = document.getElementById('panel').getBoundingClientRect(), t = document.getElementById('term').getBoundingClientRect();
+            const s = document.getElementById('termSearch').getBoundingClientRect(); return {panelBottom: p.bottom, termTop: t.top, searchLeft: s.left, panelLeft: p.left}; })()""")
+        assert abs(boxes["panelBottom"] - boxes["termTop"]) <= 1, boxes
+        assert page.eval("document.elementFromPoint(...(() => { const r = document.getElementById('termSearch').getBoundingClientRect(); return [r.left + 10, r.top + r.height / 2]; })()) === document.getElementById('termSearch')")

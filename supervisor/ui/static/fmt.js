@@ -42,6 +42,9 @@ export function isBusy(run, agent) {
 // reached the end of a recording that stops before the run's outcome.
 export function isStopped(run) { return !run.ended && (run.alive === false || !!(run.replay && run.replay.finished)); }
 
+// A replay paused by the person (Pause, or opened with --until): nothing moves until Play.
+export function isPausedReplay(run) { return !!(run.replay && !run.replay.playing && !run.replay.finished && !run.ended); }
+
 const SETTLED_STATES = new Set(['done', 'closed']);
 export function isSettled(agent) { return !!agent && SETTLED_STATES.has(agent.state); }
 
