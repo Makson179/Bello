@@ -476,6 +476,38 @@ def test_a_late_member_stays_in_its_recorded_batch_and_the_batch_ends_with_it(tm
     assert batches[0]["st"] == "ok" and round(batches[0]["t1"] - T0) == 7
 
 
+def test_a_recorded_batch_whose_command_still_runs_takes_no_new_commands_and_ends_with_it(tmp_path: Path) -> None:
+    """Smart Execution off: a command's call yields (Bello's batch record comes) while the command keeps running."""
+    run = RealRun(tmp_path / "proj")
+    run.at(2)
+    turn(run, "started")
+    run.at(3)
+    a, b, c, d, e = new_items(run, 5)
+    for item in (a, b, c):
+        exec_note(run, "started", item)
+    run.at(3.5)
+    exec_note(run, "completed", b)
+    exec_note(run, "completed", c)
+    run.at(4.4)
+    calls = [{"item": item, "tool": "exec_command", "t0": T0 + 3, "t1": T0 + 4.4, "status": "ok"} for item in (a, b, c)]
+    run.activity.write("batch", {"thread": CODER, "turn": run.turn, "count": 3, "parallel": 3, "queued": 0, "t0": T0 + 3,
+                                 "t1": T0 + 4.4, "calls": calls})
+    run.at(6)
+    exec_note(run, "started", d)
+    exec_note(run, "started", e)
+    run.at(9.3)
+    exec_note(run, "completed", a)
+    run.at(10.5)
+    exec_note(run, "completed", d)
+    exec_note(run, "completed", e)
+    _engine, builder = build(run.project)
+    first, second = the_batches(builder)
+    row = lambda item: builder.item_nodes[(CODER, item)].node  # noqa: E731
+    assert first["bm"] == [row(a), row(b), row(c)] and second["bm"] == [row(d), row(e)]
+    assert first["st"] == "ok" and round(first["t1"] - T0, 1) == 9.3, "it ends with its command that kept running"
+    assert second["st"] == "ok" and round(second["t1"] - T0, 1) == 10.5
+
+
 def test_a_batch_record_before_its_calls_records_still_ends_its_batch_and_keeps_the_next_group_apart(tmp_path: Path) -> None:
     run = RealRun(tmp_path / "proj")
     run.at(2)

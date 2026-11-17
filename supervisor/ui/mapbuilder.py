@@ -2920,6 +2920,8 @@ class MapBuilder:
         if not others:
             return
         batch = self.open_batch.get(agent_id)
+        if batch is not None and self.details.get(batch, {}).get("recorded"):
+            batch = None  # Bello's record closed its group (a member may still run): a new group starts a batch of its own
         if batch is None or batch not in self.nodes:
             self._open_batch(agent_id, others + [node_id])
         else:
@@ -2946,6 +2948,7 @@ class MapBuilder:
                                         "side by side instead of one after the other."})
         self.nodes[batch]["bm"] = list(members)
         self._op(["upd", batch, {"bm": list(members)}])
+        previous = self.open_batch.get(agent_id)
         self.open_batch[agent_id] = batch
         for row in members:
             old = self.nodes[row].get("bt")
@@ -2955,6 +2958,8 @@ class MapBuilder:
             if self.nodes[row].get("k") == "exec":
                 self.timeline.command(agent_id, agent.role, row, self.nodes[row].get("t0"), self.nodes[row].get("t1"), batch)
         self.timeline.batch(agent_id, agent.role, batch, t0, None, len(members))
+        if previous and previous != batch:
+            self._end_batch_if_done(previous)  # the open batch it replaces (Bello recorded its group) ends with its members
         waiting = self.waiting_jobs.get(agent_id)
         if waiting:
             # Commands of this turn already waiting for a slot (their queue record came first) wait in it.
@@ -2983,6 +2988,8 @@ class MapBuilder:
             self.timeline.batch(agent.id, agent.role, batch, self.nodes[batch]["t0"], self.nodes[batch].get("t1"), len(members))
             if self.nodes[row].get("t1") is None:
                 self._reopen_batch(batch, agent.id)
+            elif self.nodes[batch].get("st") != "run":
+                self._close_batch(batch)  # counted again with the new member: its end and its failures
 
     def _reopen_batch(self, batch: str, agent_id: str) -> None:
         """A batch shown as over gets a member that still runs: it runs again until its members ended."""
@@ -3269,7 +3276,8 @@ class MapBuilder:
         batch = self.open_batch.get(agent_id)
         if batch is None or batch not in self.nodes:
             return
-        if self.running_tools.get(agent_id) or self._waits_in(agent_id, batch):
+        running = self.running_tools.get(agent_id) or set()
+        if any(row in running for row in self.details[batch].get("members", [])) or self._waits_in(agent_id, batch):
             return
         self.open_batch.pop(agent_id, None)
         self._close_batch(batch)
