@@ -137,7 +137,10 @@ export function laneOfRow(model, row, laneIds) {
 export function buildScene(model, { now, show, collapseClosed = false }) {
   const run = model.run;
   const start = run.started != null ? run.started : (model.rows.length ? model.rows[0].t0 : now);
-  const end = run.ended != null ? run.ended : null;
+  // A run that stopped without an outcome (its controller gone, or its recording over) ends at "now",
+  // which is then its last record.
+  const stopped = run.ended == null && (run.alive === false || !!(run.replay && run.replay.finished));
+  const end = run.ended != null ? run.ended : (stopped ? now : null);
   const lanes = buildLanes(model, { collapseClosed });
   const laneIds = new Set(lanes.map((lane) => lane.id));
   const laneById = new Map(lanes.map((lane) => [lane.id, lane]));
@@ -149,7 +152,7 @@ export function buildScene(model, { now, show, collapseClosed = false }) {
   const byId = new Map();
   const rows = model.rows;
   const add = (n) => { nodes.push(n); byId.set(n.id, n); return n; };
-  const ended = end != null || (run.replay && run.replay.finished);
+  const ended = end != null;
   const tNow = end != null ? end : now;
 
   for (const row of rows) {
@@ -285,7 +288,7 @@ export function buildScene(model, { now, show, collapseClosed = false }) {
     const strandRoom = levels.has(lane.id) ? 24 + levels.get(lane.id) * 13 + 16 : 0;
     lane.top = Math.max(lane.top, strandRoom);
     if (model.ctx.has(lane.id)) { lane.gauge = true; lane.bottom = Math.max(lane.bottom, 44); lane.top = Math.max(lane.top, 34); }
-    if (lane.role === 'triage') { lane.top = 26; lane.bottom = 30; }
+    if (lane.role === 'triage') { lane.top = lane.gauge ? 30 : 26; lane.bottom = lane.gauge ? 44 : 30; }
     if (lane.role === 'runtime') lane.side = 'below';
   }
 
@@ -346,7 +349,7 @@ export function labelOf(model, row) {
 // A command as a strand's tiny label: the program and its first argument.
 export function shortCommand(row) {
   const title = String(row.t || '');
-  const text = title.replace(/^(Re)?run /, '');
+  const text = title.replace(/^(Rerun|Run) /, '');
   return text.length > 34 ? text.slice(0, 33) + '…' : text;
 }
 

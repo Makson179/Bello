@@ -460,8 +460,8 @@ export class GraphView {
     if (!L || this.scene.ended && !force) return;
     const box = this.scroll;
     const view = box.clientWidth - this.headWidth();
-    const now = this.scene.ended ? this.scene.end : this.handlers.nowSeconds();
-    const target = Math.max(0, L.X(now) - view * 0.62);
+    // "Now" at 62 % of the view while the run moves; after its end, the end and its words at the right edge.
+    const target = this.scene.ended ? Math.max(0, L.xRight + 48 - view) : Math.max(0, L.X(this.handlers.nowSeconds()) - view * 0.62);
     if (Math.abs(box.scrollLeft - target) > 1) this.setScroll(target);
   }
 
@@ -677,7 +677,7 @@ export class GraphView {
     for (const v of this.scene.visits) {
       if (v.a > tNow + 1e-6) continue;
       const xa = L.X(v.a);
-      const xb = v.b == null ? Math.max(L.X(tNow), xa + 120) : L.X(Math.min(v.b, tNow));
+      const xb = v.b == null ? Math.max(L.X(tNow), xa + 120, this.scene.ended ? L.xEnd + 48 : 0) : L.X(Math.min(v.b, tNow));
       if (xb - xa < 2 || !this.inView(xa, xb)) continue;
       const band = el('div', { class: 'gStage ' + (tint[v.stage] || 'coding'), 'aria-hidden': 'true' });
       band.style.left = f1(xa) + 'px';
@@ -815,18 +815,17 @@ export class GraphView {
   }
 
   // NNFC: the glow and its ring while it runs, a check badge after; a batch pulses while its commands run.
+  // The ring and the badge stay within 17 px of the line, where no step's name goes.
   decorate(button, n, col) {
     const row = n.row || {};
     if (row.k === 'nnfc' && !row.muted) {
-      // The ring and the badge sit on the side away from the step's name.
-      const lab = this.L.labs.get(n.id);
-      const side = lab && lab.side === 'below' ? ' up' : '';
+
       if (row.st === 'run' && row.t1 == null && !this.scene.ended) {
         button.classList.add('compressing');
         button.prepend(el('span', { class: 'gGlow', 'aria-hidden': 'true' }));
-        button.appendChild(el('span', { class: 'gRing' + side, 'aria-hidden': 'true', 'data-started': String(row.t0) }, el('span', { class: 'gRingHole' })));
+        button.appendChild(el('span', { class: 'gRing', 'aria-hidden': 'true', 'data-started': String(row.t0) }, el('span', { class: 'gRingHole' })));
       } else if (row.t1 != null || row.st === 'ok') {
-        button.appendChild(el('span', { class: 'gBadge' + side, 'aria-hidden': 'true' }, icon('ok', 9)));
+        button.appendChild(el('span', { class: 'gBadge', 'aria-hidden': 'true' }, icon('ok', 9)));
       }
     }
     if ((row.k === 'batch' && row.st === 'run') || (n.key && row.st === 'run' && row.k !== 'nnfc')) {

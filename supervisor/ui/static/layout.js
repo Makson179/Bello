@@ -337,8 +337,12 @@ export function layout(scene, { zoom = 1, labels = true, measure }) {
     while (hi - lo > 1) { const m = (lo + hi) >> 1; if (T[m] <= t) lo = m; else hi = m; }
     return xs[lo] + (t - T[lo]) / (T[hi] - T[lo]) * (xs[hi] - xs[lo]);
   };
-  return { T, xs, X, pos, labs, laneY, height: lines.height, levels, pps, zoom: z, withLabels,
-    xEnd: X(scene.end != null ? scene.end : T[n]) };
+  // Where the drawing ends: the end vertex can stand right of the end time (clear of the words
+  // next to it), and the last steps' words reach further.
+  const xEnd = Math.max(X(scene.end != null ? scene.end : T[n]), xs[n]);
+  let xRight = xEnd + 24;
+  for (const box of labs.values()) xRight = Math.max(xRight, box.x1);
+  return { T, xs, X, pos, labs, laneY, height: lines.height, levels, pps, zoom: z, withLabels, xEnd, xRight };
 }
 
 // Where the fit zoom puts the whole run in the width available: the largest level that fits.
@@ -348,7 +352,7 @@ export function fitZoom(scene, available, opts) {
   while (z > 0.01) { z = z * 0.75; tried.push(Math.round(z * 1000) / 1000); }
   for (const zoom of tried) {
     const L = layout(scene, Object.assign({}, opts, { zoom }));
-    if (L.xEnd + 90 <= available) return { zoom, layout: L };
+    if (L.xRight + 40 <= available) return { zoom, layout: L };
   }
   const zoom = tried[tried.length - 1];
   return { zoom, layout: layout(scene, Object.assign({}, opts, { zoom })) };

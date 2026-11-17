@@ -559,15 +559,17 @@ function onModel(change) {
   if (!$('gEmpty').hidden) $('gEmpty').textContent = 'Waiting for the first step of the run…';
 }
 
-// A run that ended opens on the whole graph when that is still readable, else at its end.
+// A run that ended (or stopped) opens on the whole graph when that is still readable, else at its end.
 function initialView() {
-  if (!TERMINAL.has(model.run.status) && model.run.alive !== false) { graph.setFollow(true); return; }
+  const run = model.run;
+  const over = run.ended || TERMINAL.has(run.status) || run.alive === false || (run.replay && run.replay.finished);
+  if (!over) { graph.setFollow(true); return; }
   graph.update(true);
   const box = $('gScroll');
   const available = box.clientWidth - graph.headWidth() - 30;
   for (const zoom of [1, 0.8]) {
     const L = graph.layoutAt(zoom);
-    if (L.xEnd + 90 <= available) { graph.setZoom(zoom); graph.setFollow(false); graph.setScroll(0); return; }
+    if (L.xRight + 40 <= available) { graph.setZoom(zoom); graph.setFollow(false); graph.setScroll(0); return; }
   }
   graph.setZoom(1);
   graph.setFollow(true, { scroll: true });

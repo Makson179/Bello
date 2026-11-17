@@ -294,10 +294,10 @@ def test_zoom_steps_through_levels_hides_labels_below_80_and_fit_shows_the_whole
         page.wait_for("window.__belloMap.graph.zoom === 'fit' && document.getElementById('gZoomFit').textContent === 'fit'"
                       " && document.getElementById('gZoomFit').getAttribute('aria-pressed') === 'true'", message="fit")
         fits = page.eval("""(() => { const g = window.__belloMap.graph, box = document.getElementById('gScroll');
-            return {end: g.L.xEnd, available: box.clientWidth - g.headWidth() - 30, zoom: g.fitZ}; })()""")
-        assert fits["end"] + 90 <= fits["available"], fits
-        bigger = page.eval(f"window.__belloMap.graph.layoutAt({fits['zoom']} === 0.3 ? 0.45 : {fits['zoom']} / 0.75).xEnd")
-        assert bigger + 90 > fits["available"] or fits["zoom"] >= 1.7, "fit picks the largest level that fits"
+            return {end: g.L.xRight, available: box.clientWidth - g.headWidth() - 30, zoom: g.fitZ}; })()""")
+        assert fits["end"] + 40 <= fits["available"], fits
+        bigger = page.eval(f"window.__belloMap.graph.layoutAt({fits['zoom']} === 0.3 ? 0.45 : {fits['zoom']} / 0.75).xRight")
+        assert bigger + 40 > fits["available"] or fits["zoom"] >= 1.7, "fit picks the largest level that fits"
         page.click("#gZoomFit")
         page.wait_for(f"{zoom} === 1", message="fit again: back to 100 %")
 
@@ -887,6 +887,29 @@ def test_a_replay_that_ends_before_the_outcome_reads_as_stopped_at_its_end(brows
             assert "The recording ends here" in page.eval("window.__belloMap.term.lines().map((l) => l.note || '').join(' ')")
 
         page.until(drawn_as_ended, message="the graph and the terminal drawn as ended")
+        # It ends at its last record: the ruler runs to there and the view opens on it, like a finished run.
+        page.wait_for("window.__belloMap.graph.scene.ended && window.__belloMap.graph.scene.end === window.__belloMap.model.run.replay.t",
+                      message="the scene ends at the recording's end")
+        page.wait_for("document.querySelectorAll('#gRuler .gTick').length > 0", message="a ruler")
+        _assert_end_in_view(page)
+
+
+def _assert_end_in_view(page: Browser) -> None:
+    """The run's last vertex and its words are in the view, and the last stage band reaches past it."""
+    page.wait_for("""(() => { const g = window.__belloMap.graph, box = document.getElementById('gScroll');
+        const view = box.clientWidth - g.headWidth(), x = g.L.xEnd - box.scrollLeft;
+        return x > 0 && x < view && g.L.xRight - box.scrollLeft <= view; })()""", message="the end in view")
+    page.wait_for("""(() => { const g = window.__belloMap.graph, bands = [...document.querySelectorAll('#gBands .gStage')];
+        return bands.length > 0 && bands.some((b) => parseFloat(b.style.left) + parseFloat(b.style.width) >= g.L.xEnd); })()""",
+                  message="the last stage band reaches the end vertex")
+
+
+def test_a_finished_run_opens_with_its_end_vertex_and_its_words_in_view(browser: Browser, tmp_path: Path) -> None:
+    for kind in ("activity-story", "fanout", "legacy-pi"):
+        project, sample = _project(kind, tmp_path / kind)
+        with serving(project, sample=sample) as url, opened(browser, url) as page:
+            page.wait_for("window.__belloMap.graph.scene.ended && window.__belloMap.graph.scene.nodes.length > 0", message=f"{kind} ended")
+            _assert_end_in_view(page)
 
 
 def test_a_controller_that_dies_while_the_page_is_open_reads_as_stopped(browser: Browser, tmp_path: Path) -> None:
