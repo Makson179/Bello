@@ -707,6 +707,47 @@ def adversary_title(findings: int | None, *, running: bool = False, run: int | N
     return Label(f"Adversary: {plural(findings, 'finding')}", "template:adversary")
 
 
+def adversary_report_title() -> Label:
+    """The adversary wrote its raw report; whether anything in it holds is the checker's decision."""
+
+    return Label("Adversary: report ready", "template:adversary-report")
+
+
+def checker_title(forward: bool | None, counts: dict | None = None) -> Label:
+    """The findings checker (Bello's adversary report controller), from what it sent the coder.
+
+    ``forward`` None: still checking. ``counts`` come from the validated sections of the
+    report it sent (see ``mapbuilder._report_counts``); without them the title says only
+    which sections were sent.
+    """
+
+    if forward is None:
+        return Label("Checking the adversary's report", "template:checker-running")
+    if not forward:
+        return Label("Findings checked: nothing for the coder", "template:checker")
+    counts = counts or {}
+    kept, observations, downgraded = counts.get("kept"), counts.get("observations"), counts.get("downgraded") or 0
+    if kept is None or observations is None:
+        if counts.get("findings_section"):
+            return Label("Findings checked: findings sent to the coder", "template:checker")
+        if counts.get("observations_section"):
+            return Label("Findings checked: observations sent to the coder", "template:checker")
+        return Label("Findings checked: a report sent to the coder", "template:checker")
+    parts = [f"{plural(kept, 'finding')} kept" if kept else "no findings kept"]
+    if observations:
+        parts.append(f"{plural(observations, 'observation')} passed on")
+    title = "Findings checked: " + " · ".join(parts)
+    if downgraded:
+        title += f" ({downgraded} downgraded)"
+    return Label(title, "template:checker")
+
+
+def checker_failed_title(*, final: bool = False) -> Label:
+    """No decision from the checker: Bello never sends the raw report then, and the run ends."""
+
+    return Label("Findings check failed: the run stops" if final else "Findings check failed", "template:checker-failed")
+
+
 def approval_title(command: str | None, *, kind: str = "command", denied: bool = False) -> Label:
     what = command_title(command).title if command else ("a file change" if kind == "file" else "a request")
     if denied:

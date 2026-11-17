@@ -140,8 +140,9 @@ function nowSummary() {
     parts.push(phrase);
   }
   if (subs && !waitsForSubs) parts.push(subs === 1 ? '1 subagent working' : subs + ' subagents working');
-  const words = { completion: 'completion review checking', adversary: 'adversary attacking', runtime: 'runtime checking', triage: 'triage checking' };
-  for (const role of ['completion', 'adversary', 'runtime', 'triage']) if (busy.some((a) => a.role === role)) parts.push(words[role]);
+  const words = { completion: 'completion review checking', adversary: 'adversary attacking', checker: 'checking the adversary\'s report',
+    runtime: 'runtime checking', triage: 'triage checking' };
+  for (const role of ['completion', 'adversary', 'checker', 'runtime', 'triage']) if (busy.some((a) => a.role === role)) parts.push(words[role]);
   return 'Now: ' + (parts.length ? parts.join(', ') : 'waiting for the next step');
 }
 

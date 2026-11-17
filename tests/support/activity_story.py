@@ -162,8 +162,13 @@ ACCEPT_REASON = ("Reading src/format.js confirms padding by display width and es
                  "the tests pass on a fresh run.")
 ACCEPT2_REASON = "Both fixes check out; the changes since the first accept are covered by new tests."
 REPORT = ("## Findings requiring correction\n\n1. Header-only input prints no separator row.\n"
-          "2. --width 0 is accepted and truncates every cell to nothing.")
-REPORT_REASON = "The raw report listed 2 findings and 1 observation; both findings reproduce in the workspace."
+          "2. --width 0 is accepted and truncates every cell to nothing.\n\n"
+          "## Observations requiring investigation\n\n- A CSV file that starts with a byte-order mark keeps it in the first header cell.")
+REPORT_REASON = "2 findings in the raw report; 2 kept, 0 rejected, 0 downgraded; 1 observation carried verbatim."
+# What Bello delivers: fixed definitions, then the checked report (controller_parts/completion_rules.py).
+REPORT_DELIVERED = ("Finding: a confirmed defect that requires correction.\n"
+                    "Observation: a concern that is not yet confirmed; investigate it and fix it only if confirmed.\n\n" + REPORT)
+CHECK_DIR = "/private/var/folders/x7/T/bello-adv-report-tablefmt"
 FAILING = "# tests 9\n# pass 7\n# fail 2\n"
 
 
@@ -327,15 +332,25 @@ def write_run(project: Path) -> Path:  # noqa: PLR0915 - one scripted story
              status="decision", latency_ms=176000)
     w.event("adversary/report_ready", source=AppEventSource.SUPERVISOR, decision="normalize",
             reason="pre-complete adversarial report is ready for normalization")
+    # The findings checker (Bello's adversary report controller): its own thread, which Bello starts with the
+    # completion_review runtime role, and two reads before its decision (completion.py, supervisor_agent.py).
     a.review("started", "adv_report", wake=512, model=REVIEW_MODEL)
     a.bind("adv_report_controller", NORMALIZER)
+    w.at(1672)
+    w.thread(NORMALIZER, model=REVIEW_MODEL, effort="low", role="completion_review", engine="claude-code")
+    w.item(NORMALIZER, "turn-check", "tool-read-task", {"type": "fileRead", "tool": "read_file", "paths": [f"{CHECK_DIR}/TASK.md"]},
+           start=1675, end=1675.2)
+    w.item(NORMALIZER, "turn-check", "tool-read-report", {"type": "fileRead", "tool": "read_file",
+                                                          "paths": [f"{CHECK_DIR}/raw_adversary_report.md"]}, start=1675, end=1675.3)
     w.at(1686)
+    decision = {"forward_to_coder": True, "reason": REPORT_REASON, "report_to_coder": REPORT}
+    w.wake("adv_report_controller", 512, NORMALIZER, decision, {"task_path": f"{CHECK_DIR}/TASK.md", "latest_event_sequence": w.seq})
+    a.review("finished", "adv_report", wake=512, forward=True, reason=REPORT_REASON, message=REPORT, status="decision", latency_ms=15000)
     w.log({"type": "adv_report_controller_decision", "generation": 0, "completion_wake_sequence": 512, "forward_to_coder": True,
            "reason": REPORT_REASON, "report_to_coder": REPORT})
-    a.review("finished", "adv_report", wake=512, forward=True, reason=REPORT_REASON, message=REPORT, status="decision", latency_ms=15000)
     w.event("adversary/report_normalized", source=AppEventSource.SUPERVISOR, decision="return", reason=REPORT_REASON)
     w.at(1687)
-    a.mark("deliver", thread=CODER, text=REPORT, chars=len(REPORT), new_turn=True)
+    a.mark("deliver", thread=CODER, text=REPORT_DELIVERED, chars=len(REPORT_DELIVERED), new_turn=False)
     T2 = "turn-coder-2"
     w.note("turn/started", {"threadId": CODER, "turnId": T2, "turn": {"id": T2}}, thread=CODER, turn=T2)
     w.usage(CODER, T2, 13900, 1699)

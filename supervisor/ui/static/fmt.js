@@ -11,6 +11,7 @@ export const COLORS = {
   triage: '#9AA3B2',
   completion: '#63DB98',
   adversary: '#FF7A8C',
+  checker: '#FF7A8C',
   bello: '#63DB98',
   system: '#9AA3B2',
 };

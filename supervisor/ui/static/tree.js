@@ -48,7 +48,7 @@ function markerColor(model, agentId) {
 export function laneGroups(model) {
   const agents = [...model.agents.values()].filter((a) => !a.hidden).sort((a, b) => (a.order || 0) - (b.order || 0));
   return {
-    watch: agents.filter((a) => ['runtime', 'triage', 'completion', 'adversary'].includes(a.role) && (a.role !== 'triage' || model.show.triage)),
+    watch: agents.filter((a) => ['runtime', 'triage', 'completion', 'adversary', 'checker'].includes(a.role) && (a.role !== 'triage' || model.show.triage)),
     coder: agents.filter((a) => a.role === 'coder' || a.role === 'revision'),
     subagents: agents.filter((a) => a.role === 'subagent'),
   };
@@ -524,6 +524,9 @@ export class TreeView {
           if (e.k === 'wait') { dash = '2 7'; sw = 2; op = 0.6; }
         } else if (e.k === 'spawn') {
           color = COLORS.subagent; sw = 1.8; op = 0.8;
+        } else if (e.k === 'join') {
+          // One check in two steps (the adversary's report and its checker): a short solid line.
+          color = COLORS[e.c] || agentColor(model, A.a); sw = 1.8; op = 0.8;
         } else if (e.k === 'result') {
           color = agentColor(model, A.a); sw = 1.8; dash = '5 5'; op = 0.8;
         } else if (e.k === 'trigger') {

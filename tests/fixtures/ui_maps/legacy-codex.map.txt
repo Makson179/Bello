@@ -6,6 +6,7 @@ agent runtime role=runtime name='Runtime' short='Runtime' lane=0 state=closed mo
 agent triage role=triage name='Triage' short='Triage' lane=0 state=closed model=openai-codex/gpt-5.5-mini effort=None ctxLimit=None nodes=6 doing='Done'
 agent completion role=completion name='Completion' short='Completion' lane=0 state=done model=claude-code/claude-opus-5 effort=high ctxLimit=None nodes=2 doing='Accepted attempt 2'
 agent adversary role=adversary name='Adversary' short='Adversary' lane=0 state=done model=openai-codex/gpt-5.5-codex-max effort=high ctxLimit=None nodes=1 doing='Done, 1 of 1 runs used'
+agent checker role=checker name='Findings checker' short='Checker' lane=0 state=done model=claude-code/claude-opus-5 effort=high ctxLimit=None nodes=1 doing='2 findings kept'
    0 00:00 L1 task         task    task    ok K    Task: tally: count words from the command line <task>
    1 ---- ph: Coding
    2 00:10 L0 runtime      alert   watch   ok M    Runtime self-test: ready <template:runtime-self-test> [no action|muted]
@@ -56,32 +57,33 @@ agent adversary role=adversary name='Adversary' short='Adversary' lane=0 state=d
   47 ---- ph: Completion review
   48 08:51 L0 completion   review  review  ok K    Completion review: accept, attempt 1 <template:completion> [accept|completion]
   49 ---- ph: Adversary
-  50 08:51 L0 adversary    attack  attack  ok K    Adversary: 2 findings <template:adversary> [2 findings|adversary]
-  51 ---- ph: Fixes
-  52 12:10 L1 coder        read    read    ok K    Read src/tally/cli.py <template:read-command>
-  53 12:11 L1 coder        read    read    ok      Read src/tally/formats.py <template:read-command>
-  54 12:12 L1 coder        search  search  ok      Search for read_stdin|format_csv|format_json|format_table|… <template:search-command>
-  55 12:13 L1 coder        read    read    ok      Read stopwords.txt <template:read-command>
-  56 12:16 L1 coder        write   write   ok      Write tests/fixtures/commas.txt <template:write-command>
-  57 13:11 L1 coder        write   write   ok      Edit files <template:write-unknown>
-  58 13:23 L1 coder        write   write   ok      Edit files <template:write-unknown>
-  59 13:36 L1 coder        write   write   ok      Edit files <template:write-unknown> [woke the runtime|runtime]
-  60 13:44 L0 triage       triage  triage  ok KM   Triage: large diff, no wake <template:triage> [no wake|muted]
-  61 13:50 L1 coder        exec    exec    ok      Rerun python3 -m py_compile <command>
-  62 13:53 L1 coder        exec    exec    ok K    Rerun python3 -m pytest <command> [checks pass|ok]
-  63 14:07 L1 coder        exec    exec    fail K    Rerun python3 -m pytest <command> [exit 1|fail] [woke the runtime|runtime]
-  64 14:18 L0 triage       triage  triage  ok KM   Triage: repeated failure, wake the runtime <template:triage> [escalate|runtime]
-  65 14:18 L0 runtime      alert   watch   ok KM   Runtime: no action needed (wake #180) <template:runtime-noop> [no action|muted]
-  66 14:22 L1 coder        search  search  ok      Search for isatty <template:search-command>
-  67 ---- gap: 5 min waiting for the runtime check
-  68 19:19 L1 coder        write   write   ok      Edit files <template:write-unknown> [woke the runtime|runtime]
-  69 19:24 L1 coder        exec    exec    ok K    Rerun python3 -m pytest <command> [checks pass|ok]
-  70 19:26 L0 triage       triage  triage  ok KM   Triage: large diff, no wake <template:triage> [no wake|muted]
-  71 19:32 L1 coder        exec    exec    ok      Rerun git status <command>
-  72 19:40 L1 coder        ready   ready   ok KW   Declare ready again <template:ready>
-  73 ---- ph: Completion review
-  74 21:02 L0 completion   review  review  ok K    Completion review: accept, attempt 2 <template:completion> [accept|completion]
-  75 21:03 L1 bello        done    done    ok K    Patch applied to the workspace <template:patch-applied>
+  50 08:51 L0 adversary    attack  attack  ok K    Adversary: report ready <template:adversary-report> [possible findings|adversary]
+  51 11:40 L0 checker      check   funnel  ok K    Findings checked: 2 findings kept <template:checker> [2 findings|adversary]
+  52 ---- ph: Fixes
+  53 12:10 L1 coder        read    read    ok K    Read src/tally/cli.py <template:read-command>
+  54 12:11 L1 coder        read    read    ok      Read src/tally/formats.py <template:read-command>
+  55 12:12 L1 coder        search  search  ok      Search for read_stdin|format_csv|format_json|format_table|… <template:search-command>
+  56 12:13 L1 coder        read    read    ok      Read stopwords.txt <template:read-command>
+  57 12:16 L1 coder        write   write   ok      Write tests/fixtures/commas.txt <template:write-command>
+  58 13:11 L1 coder        write   write   ok      Edit files <template:write-unknown>
+  59 13:23 L1 coder        write   write   ok      Edit files <template:write-unknown>
+  60 13:36 L1 coder        write   write   ok      Edit files <template:write-unknown> [woke the runtime|runtime]
+  61 13:44 L0 triage       triage  triage  ok KM   Triage: large diff, no wake <template:triage> [no wake|muted]
+  62 13:50 L1 coder        exec    exec    ok      Rerun python3 -m py_compile <command>
+  63 13:53 L1 coder        exec    exec    ok K    Rerun python3 -m pytest <command> [checks pass|ok]
+  64 14:07 L1 coder        exec    exec    fail K    Rerun python3 -m pytest <command> [exit 1|fail] [woke the runtime|runtime]
+  65 14:18 L0 triage       triage  triage  ok KM   Triage: repeated failure, wake the runtime <template:triage> [escalate|runtime]
+  66 14:18 L0 runtime      alert   watch   ok KM   Runtime: no action needed (wake #180) <template:runtime-noop> [no action|muted]
+  67 14:22 L1 coder        search  search  ok      Search for isatty <template:search-command>
+  68 ---- gap: 5 min waiting for the runtime check
+  69 19:19 L1 coder        write   write   ok      Edit files <template:write-unknown> [woke the runtime|runtime]
+  70 19:24 L1 coder        exec    exec    ok K    Rerun python3 -m pytest <command> [checks pass|ok]
+  71 19:26 L0 triage       triage  triage  ok KM   Triage: large diff, no wake <template:triage> [no wake|muted]
+  72 19:32 L1 coder        exec    exec    ok      Rerun git status <command>
+  73 19:40 L1 coder        ready   ready   ok KW   Declare ready again <template:ready>
+  74 ---- ph: Completion review
+  75 21:02 L0 completion   review  review  ok K    Completion review: accept, attempt 2 <template:completion> [accept|completion]
+  76 21:03 L1 bello        done    done    ok K    Patch applied to the workspace <template:patch-applied>
 edge 6 -> 7 spawn subagent
 edge 6 -> 8 spawn subagent
 edge 17 -> 18 trigger triage
@@ -92,14 +94,15 @@ edge 32 -> 34 trigger triage
 edge 34 -> 35 signal runtime
 edge 46 -> 48 signal completion
 edge 48 -> 50 signal completion
-edge 50 -> 52 signal adversary
-edge 59 -> 60 trigger triage
-edge 63 -> 64 trigger triage
-edge 64 -> 65 signal runtime
-edge 68 -> 70 trigger triage
-edge 72 -> 74 signal completion
-edge 74 -> 75 signal completion
-now bello -> 75 waiting=False
+edge 50 -> 51 join adversary
+edge 51 -> 53 signal adversary
+edge 60 -> 61 trigger triage
+edge 64 -> 65 trigger triage
+edge 65 -> 66 signal runtime
+edge 69 -> 71 trigger triage
+edge 73 -> 75 signal completion
+edge 75 -> 76 signal completion
+now bello -> 76 waiting=False
 savings total=0
 savings distiller tokens=0 recorded=False estimate=False formula=None
 savings nnfc tokens=0 recorded=True estimate=False formula=None

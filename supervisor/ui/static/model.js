@@ -238,7 +238,7 @@ export class MapModel {
     const role = this.agentRole(agentId);
     if (role === 'subagent') return this.show.subagents;
     if (role === 'triage') return this.show.triage;
-    if (['runtime', 'completion', 'adversary'].includes(role)) return this.show.supervision;
+    if (['runtime', 'completion', 'adversary', 'checker'].includes(role)) return this.show.supervision;
     return true;
   }
 

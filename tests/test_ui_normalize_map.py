@@ -698,7 +698,8 @@ def test_story_key_steps(story: Built) -> None:
         ("coder", "Run node test/format.test.js"),
         ("coder", "Declare ready"),
         ("completion", "Completion review: accept, attempt 1"),
-        ("adversary", "Adversary: 2 findings"),
+        ("adversary", "Adversary: report ready"),
+        ("checker", "Findings checked: 2 findings kept · 1 observation passed on"),
         ("coder", "Read the adversary's findings"),
         ("triage", "Triage: large diff, no wake"),
         ("coder", "Run node test/run-tests.js"),
@@ -782,28 +783,32 @@ def test_story_native_compaction(story: Built) -> None:
 
 def test_story_milestones_in_order(story: Built) -> None:
     snapshot, rows = story.snapshot, story.rows
-    titles = ["Declare ready", "Completion review: accept, attempt 1", "Adversary: 2 findings", "Declare ready again",
+    titles = ["Declare ready", "Completion review: accept, attempt 1", "Adversary: report ready",
+              "Findings checked: 2 findings kept · 1 observation passed on", "Declare ready again",
               "Completion review: accept, attempt 2", "Patch applied to the workspace"]
     positions = [index_of(rows, one_row(rows, title)) for title in titles]
     assert positions == sorted(positions)
-    ready, review1, adversary, ready2, review2, patch = (one_row(rows, title) for title in titles)
+    ready, review1, adversary, checker, ready2, review2, patch = (one_row(rows, title) for title in titles)
     assert ready["a"] == ready2["a"] == "coder"
     assert review1["a"] == review2["a"] == "completion" and review1["l"] == 0
     assert adversary["a"] == "adversary" and adversary["l"] == 0
+    assert checker["a"] == "checker" and checker["l"] == 0 and positions[3] == positions[2] + 1
     assert rows[-1]["id"] == patch["id"]
     assert has_edge(snapshot, ready, review1, "signal")
     assert has_edge(snapshot, review1, adversary, "signal")
     assert has_edge(snapshot, ready2, review2, "signal")
     assert has_edge(snapshot, review2, patch, "signal")
     findings = one_row(rows, "Read the adversary's findings")
-    assert has_edge(snapshot, adversary, findings, "signal")
+    assert has_edge(snapshot, adversary, checker, "join")
+    assert has_edge(snapshot, checker, findings, "signal") and not has_edge(snapshot, adversary, findings, "signal")
     assert snapshot["now"] == {"bello": {"node": patch["id"], "waiting": False}}
     # The agent chips end in plain words.
     doing = {agent["id"]: (agent["state"], agent["doing"]) for agent in snapshot["agents"]}
     assert doing["coder"] == ("done", "Done: 15 of 15 tests pass")
     assert doing[f"sub:{SUB1}"] == doing[f"sub:{SUB2}"] == ("closed", "Closed after delivering the result")
     assert doing["completion"] == ("done", "Accepted attempt 2")
-    assert doing["adversary"] == ("done", "Done, 1 of 1 runs used")
+    assert doing["adversary"] == ("done", "Wrote its report (run 1 of 1)")
+    assert doing["checker"] == ("done", "2 findings kept · 1 observation passed on")
 
 
 def test_story_phase_rows(story: Built) -> None:
@@ -820,7 +825,7 @@ def test_story_phase_rows(story: Built) -> None:
     position = {row["t"]: index_of(rows, row) for row in reversed(phases)}  # first occurrence wins
     assert position["Coding"] == 1
     assert position["Completion review"] < index_of(rows, one_row(rows, "Completion review: accept, attempt 1"))
-    assert index_of(rows, one_row(rows, "Adversary: 2 findings")) < position["Fixes"] \
+    assert index_of(rows, one_row(rows, "Findings checked: 2 findings kept · 1 observation passed on")) < position["Fixes"] \
         < index_of(rows, one_row(rows, "Read the adversary's findings"))
 
 
@@ -865,7 +870,7 @@ def test_story_agents_name_engines_the_same_way(story: Built) -> None:
     # other agents showed display names; the agent card prints this value verbatim.
     engines = {agent["id"]: agent["engine"] for agent in story.snapshot["agents"]}
     assert engines == {"coder": "Codex", f"sub:{SUB1}": "Claude Code", f"sub:{SUB2}": "Claude Code", "runtime": "Codex",
-                       "triage": "Codex", "completion": "Claude Code", "adversary": "Codex"}
+                       "triage": "Codex", "completion": "Claude Code", "adversary": "Codex", "checker": "Claude Code"}
     for _cursor, ops in story.builder.ops:
         for op in ops:
             if op[0] == "agent":

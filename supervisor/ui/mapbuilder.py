@@ -46,23 +46,28 @@ ROLE_TEXT = {
     "triage": "A cheap check before a runtime wake: it decides whether the full runtime is needed at all.",
     "completion": "Sleeps until the coder declares ready, then checks the work against the task. Read only, can run tests.",
     "adversary": "Sleeps until completion accepts, then tries to break the build in a separate copy.",
+    "checker": ("Reads the adversary's raw report and the task. It keeps findings with a valid reproduction, rejects or "
+                "downgrades the others and passes observations on word for word. Only what it sends reaches the coder."),
 }
-AGENT_ORDER = {"coder": 0, "revision": 1, "runtime": 50, "triage": 51, "completion": 52, "adversary": 53}
+AGENT_ORDER = {"coder": 0, "revision": 1, "runtime": 50, "triage": 51, "completion": 52, "adversary": 53, "checker": 54}
+# Supervision agents: their checks are diamonds on the watch lane and their own steps belong to the check.
+REVIEWERS = {"runtime", "triage", "completion", "adversary", "checker"}
 KIND_LABEL = {
     "task": "task", "read": "read", "search": "search", "list": "files", "web": "web", "write": "write",
     "exec": "command", "tool": "tool", "plan": "plan", "think": "message", "spawn": "spawn", "spawned": "start",
     "send": "message out", "recv": "message in", "nnfc": "context", "ready": "ready", "done": "done",
-    "triage": "triage", "alert": "runtime", "review": "review", "attack": "attack", "approval": "approval",
+    "triage": "triage", "alert": "runtime", "review": "review", "attack": "attack", "check": "findings check",
+    "approval": "approval",
     "deny": "denied", "error": "error", "restart": "restart", "goal": "goal", "report": "report",
     "revision": "revision coder", "partial": "not recorded", "unknown": "event", "phase": "phase", "gap": "time gap",
 }
 # Kinds that are always key steps on the map. Others depend on what the row holds (``MapBuilder._is_key``).
-KEY_KINDS = {"task", "spawn", "spawned", "ready", "done", "report", "triage", "review", "attack", "deny", "error",
+KEY_KINDS = {"task", "spawn", "spawned", "ready", "done", "report", "triage", "review", "attack", "check", "deny", "error",
              "restart", "revision"}
 # Deliveries from these senders are a supervisor's verdict reaching the coder.
 KEY_DELIVERY_SOURCES = {"runtime", "completion", "adversary", "approval"}
 SHORT_NAMES = {"coder": "Coder", "revision": "Revision", "runtime": "Runtime", "triage": "Triage",
-               "completion": "Completion", "adversary": "Adversary"}
+               "completion": "Completion", "adversary": "Adversary", "checker": "Checker"}
 DOC_KINDS = {"run.config", "run.journal", "run.health", "run.metrics", "run.final_report", "run.handoff", "run.phase",
              "narration.describe", "narration.status"}
 WORDS_ING = {
@@ -356,7 +361,7 @@ class MapBuilder:
             role = fields.pop("role", None) or agent_id
             names = {"coder": ("Coder", "CODER"), "revision": ("Revision coder", "REVISION"), "runtime": ("Runtime", "RUNTIME"),
                      "triage": ("Triage", "TRIAGE"), "completion": ("Completion", "COMPLETION"),
-                     "adversary": ("Adversary", "ADVERSARY")}
+                     "adversary": ("Adversary", "ADVERSARY"), "checker": ("Findings checker", "CHECKER")}
             name, tag = names.get(agent_id, (fields.pop("name", agent_id), fields.pop("tag", agent_id.upper())))
             lane = fields.pop("lane", CODER if role in {"coder", "revision"} else WATCH)
             agent = AgentState(id=agent_id, role=role, name=name, tag=tag, lane=lane,
@@ -378,6 +383,7 @@ class MapBuilder:
             "triage": ("idle", "Waiting for a trigger"),
             "completion": ("sleeping", "Sleeping until the coder declares ready"),
             "adversary": ("sleeping", "Sleeping until completion accepts"),
+            "checker": ("sleeping", "Sleeping until the adversary reports"),
             "subagent": ("working", "Starting"),
         }.get(role, ("idle", ""))
 
@@ -411,8 +417,10 @@ class MapBuilder:
             return self._bind_thread(thread, "triage", actor)
         if role in {"completion_review", "completion"}:
             return self._bind_thread(thread, "completion", actor)
-        if role in {"adversary", "adv_report_controller", "adv_report"}:
+        if role == "adversary":
             return self._bind_thread(thread, "adversary", actor)
+        if role in {"adv_report_controller", "adv_report"}:
+            return self._bind_thread(thread, "checker", actor)
         parent = actor.get("parent") if actor else None
         if parent:
             parent_agent = self._agent_for_thread(parent)
@@ -547,6 +555,8 @@ class MapBuilder:
             return f"{span} waiting for completion review"
         if "adversary" in self.active_reviews:
             return f"{span} while the adversary attacks the build"
+        if "checker" in self.active_reviews:
+            return f"{span} while the adversary's report is checked"
         if "runtime" in self.active_reviews:
             return f"{span} waiting for the runtime check"
         coder = self.agents.get("coder")
@@ -798,20 +808,25 @@ class MapBuilder:
             for agent_id in ("coder", "revision"):
                 if agent_id in self.agents:
                     self._set_agent(agent_id, ctx_limit=threshold)
+
+        def reviewer(agent_id: str, role: dict[str, Any]) -> None:
+            # The config names the configured model; a thread record already seen names the one that ran.
+            known = self.agents.get(agent_id)
+            model = (known.model if known else None) or role.get("model")
+            self._ensure_agent(agent_id, model=model, engine=(known.engine if known else None) or L_engine(model),
+                               effort=(known.effort if known else None) or role.get("effort"))
+
         if data.get("runtime_enabled") is not False:
-            self._ensure_agent("runtime", model=(roles.get("runtime") or {}).get("model"),
-                               engine=L_engine((roles.get("runtime") or {}).get("model")),
-                               effort=(roles.get("runtime") or {}).get("effort"))
+            reviewer("runtime", roles.get("runtime") or {})
             if data.get("cheap_runtime"):
                 self._ensure_agent("triage")
         if data.get("completion_review_enabled") is not False:
-            completion = roles.get("completion") or {}
-            self._ensure_agent("completion", model=completion.get("model"), engine=L_engine(completion.get("model")),
-                               effort=completion.get("effort"))
+            reviewer("completion", roles.get("completion") or {})
         if data.get("adversary") or (data.get("max_adversary_runs") or 0) > 0:
             adversary = roles.get("adversary") or {}
-            self._ensure_agent("adversary", model=adversary.get("model"), engine=L_engine(adversary.get("model")),
-                               effort=adversary.get("effort"))
+            reviewer("adversary", adversary)
+            # The checker runs on the completion model, or on the adversary's when completion review is off.
+            reviewer("checker", (roles.get("completion") or {}) if data.get("completion_review_enabled") is not False else adversary)
         status = data.get("status") or self.run["status"]
         update = {"status": status, "generation": data.get("generation") or 0, "restarts": data.get("restart_count") or 0,
                   "goal": bool(data.get("goal")), "nnfc": bool(nnfc.get("enabled")), "nnfcThreshold": threshold,
@@ -856,7 +871,7 @@ class MapBuilder:
                                 done_text = f"Done: {passing[0].replace(' pass', ' tests pass')}"
                         break
             self._set_agent("coder", state="closed" if status != "complete" else "done", doing=done_text)
-        for agent_id in ("runtime", "triage", "completion", "adversary", "revision"):
+        for agent_id in ("runtime", "triage", "completion", "adversary", "checker", "revision"):
             if agent_id in self.agents and self.agents[agent_id].state not in {"done"}:
                 agent = self.agents[agent_id]
                 doing = agent.doing
@@ -866,7 +881,7 @@ class MapBuilder:
                     doing = "Done"
                 elif agent_id == "completion" and agent.state == "sleeping" and "Sleeping" in doing:
                     doing = "Did not run"
-                elif agent_id == "adversary" and "Sleeping" in doing:
+                elif agent_id in {"adversary", "checker"} and "Sleeping" in doing:
                     doing = "Did not run"
                 self._set_agent(agent_id, state="closed", doing=doing)
 
@@ -895,8 +910,12 @@ class MapBuilder:
                                             "files": paths, "files_total": data.get("paths_total"),
                                             "patch_bytes": data.get("patch_bytes")})
         completion = self.last_review.get("completion")
+        checker = self.last_review.get("checker")
         if self.finalize_node is not None:
             self._edge(self.finalize_node, self.done_node, "signal", "completion")
+        elif checker and checker.decision == "none" and (completion is None or self.rows.index(checker.node) > self.rows.index(completion.node)):
+            # The checker found nothing for the coder: the accept stands and the run ends from there.
+            self._edge(checker.node, self.done_node, "signal", "adversary")
         elif completion and completion.decision in {"accept", None}:
             self._edge(completion.node, self.done_node, "signal", "completion")
         elif self.last_review.get("adversary"):
@@ -925,6 +944,30 @@ class MapBuilder:
                 self._set_agent(agent_id, ctx_limit=nnfc)
         elif agent_id in {"coder", "revision"} and data.get("nnfc") and data.get("nnfc_threshold"):
             self._set_agent(agent_id, ctx_limit=data["nnfc_threshold"])
+        elif agent_id in REVIEWERS:
+            self._reviewer_identity(agent_id, actor)
+
+    def _reviewer_identity(self, agent_id: str, actor: dict[str, Any]) -> None:
+        """A reviewer's own thread record: the model and effort it really ran with.
+
+        Bello's ``bind`` records carry no model; the thread record does, also for the
+        findings checker, which runs on the completion model (or the adversary's).
+        The check under way shows them in its panel.
+        """
+
+        model, effort = actor.get("model"), actor.get("effort")
+        if not model and not effort:
+            return
+        agent = self.agents[agent_id]
+        self._set_agent(agent_id, model=model or agent.model, engine=actor.get("engine") or L_engine(model) or agent.engine,
+                        effort=effort or agent.effort)
+        review = self.active_reviews.get(agent_id) or self.last_review.get(agent_id)
+        if review is not None:
+            info = self.details[review.node]
+            if model:
+                info["model"] = model
+            if effort:
+                info["agent_effort"] = effort
 
     def _on_thread_bound(self, event: dict[str, Any]) -> None:
         data = event["data"]
@@ -934,7 +977,7 @@ class MapBuilder:
             return
         self.thread_roles[thread] = role
         mapping = {"coder": "coder", "revision_coder": "revision", "runtime": "runtime", "triage": "triage",
-                   "completion_review": "completion", "adv_report_controller": "adversary", "adversary": "adversary"}
+                   "completion_review": "completion", "adv_report_controller": "checker", "adversary": "adversary"}
         agent_id = mapping.get(role)
         if agent_id is None:
             return
@@ -943,6 +986,8 @@ class MapBuilder:
         if thread not in agent.threads:
             agent.threads.append(thread)
         actor = event.get("actor") or {}
+        if agent_id in REVIEWERS:
+            self._reviewer_identity(agent_id, actor)  # its thread record may have come first
         if agent_id in {"coder", "revision"}:
             model = data.get("model") or actor.get("model")
             self._set_agent(agent_id, model=model or agent.model, engine=L_engine(model) or agent.engine,
@@ -993,6 +1038,8 @@ class MapBuilder:
             return "Waiting for completion review"
         if "adversary" in self.active_reviews:
             return "Waiting: the adversary is attacking the build"
+        if "checker" in self.active_reviews:
+            return "Waiting: the adversary's report is being checked"
         if "runtime" in self.active_reviews:
             return "Waiting for the runtime check"
         return None
@@ -1033,7 +1080,7 @@ class MapBuilder:
         if event.get("refs", {}).get("upgrade") and agent_id in self.unrecorded and self.unrecorded[agent_id] > 0:
             self.unrecorded[agent_id] -= 1
             self.unrecorded_total -= 1
-        if agent_id in {"runtime", "triage", "completion", "adversary"}:
+        if agent_id in REVIEWERS:
             self._reviewer_step(agent_id, data, event, finished)
             return
         if item_type == "reasoning":
@@ -1336,7 +1383,7 @@ class MapBuilder:
     def _reviewer_compaction(self, agent_id: str, data: dict[str, Any], *, failed: bool) -> None:
         """A supervision agent's own context compression: shown on its review node."""
 
-        use_case = {"runtime": "runtime", "triage": "triage", "completion": "completion", "adversary": "adversary"}.get(agent_id)
+        use_case = agent_id if agent_id in REVIEWERS else None
         review = (self.active_reviews.get(use_case) or self.last_review.get(use_case)) if use_case else None
         if review is None:
             return
@@ -1357,7 +1404,7 @@ class MapBuilder:
 
     def _on_item_plan(self, event: dict[str, Any]) -> None:
         agent_id = self._agent_for_thread((event.get("actor") or {}).get("thread"), event)
-        if agent_id is None or agent_id in {"runtime", "triage", "completion", "adversary"}:
+        if agent_id is None or agent_id in REVIEWERS:
             return
         data = event["data"]
         steps = data.get("steps") or []
@@ -1473,7 +1520,7 @@ class MapBuilder:
     def _start_review(self, use_case: str, event: dict[str, Any], *, finished: bool) -> Review:
         data = event["data"]
         wake = data.get("wake")
-        agent_id = {"triage": "triage", "runtime": "runtime", "completion": "completion", "adversary": "adversary"}[use_case]
+        agent_id = use_case  # one supervision agent per kind of check
         self._ensure_agent(agent_id)
         thread = data.get("thread")
         if thread:
@@ -1481,13 +1528,14 @@ class MapBuilder:
         ts = event["ts"]
         if use_case == "completion":
             self._set_phase("Completion review", ts)
-        elif use_case == "adversary":
+        elif use_case in {"adversary", "checker"}:
             self._set_phase("Adversary", ts)
         kind, icon, shape = {
             "triage": ("triage", "triage", "diamond-sm"),
             "runtime": ("alert", "alert", "diamond"),
             "completion": ("review", "review", "diamond"),
             "adversary": ("attack", "attack", "diamond"),
+            "checker": ("check", "funnel", "diamond-sm"),
         }[use_case]
         if use_case == "triage":
             label = L.triage_title(data.get("triggers"), None, tests=self._trigger_was_test(data))
@@ -1499,14 +1547,17 @@ class MapBuilder:
             attempt = data.get("attempt")
             label = L.completion_title(None, attempt)
             pills = [["reviewing", "completion", 1]]
-        else:
+        elif use_case == "adversary":
             label = L.adversary_title(None, running=True, run=data.get("run"))
             pills = [["attacking", "adversary", 1]]
+        else:
+            label = L.checker_title(None)
+            pills = [["checking", "adversary", 1]]
         if use_case == "runtime":
             icon = "watch"
         self_test = use_case == "runtime" and "self-test" in str(data.get("summary") or "").lower()
         node_id = self._add_node(agent_id, kind, label, ts, lane=WATCH, shape=shape, status="run", icon=icon, pills=pills,
-                                 skey=f"review:{use_case}:{wake}" if isinstance(wake, int) else None,
+                                 skey=f"review:{'adv_report' if use_case == 'checker' else use_case}:{wake}" if isinstance(wake, int) else None,
                                  muted=use_case == "triage", details={"use_case": use_case, "wake": wake, "model": data.get("model"),
                                                                       "self_test": self_test,
                                                                       "trigger_was_test": use_case == "triage" and self._trigger_was_test(data),
@@ -1542,9 +1593,14 @@ class MapBuilder:
                 self._edge(completion.node, node_id, "signal", "completion")
             elif self._unreviewed_ready():
                 self._edge(self.ready_node, node_id, "signal", "completion")
-        if agent_id in {"completion", "adversary"} or use_case == "runtime":
+        elif use_case == "checker":
+            # Right under the adversary's diamond, joined to it: the report it checks.
+            adversary = self.last_review.get("adversary")
+            if adversary is not None:
+                self._edge(adversary.node, node_id, "join", "adversary")
+        if use_case in {"completion", "adversary", "checker"}:
             coder = self.agents.get("coder")
-            if coder and use_case in {"completion", "adversary"}:
+            if coder:
                 self._set_agent("coder", state="waiting", doing=self._coder_waiting_reason() or coder.doing)
         return review
 
@@ -1571,6 +1627,8 @@ class MapBuilder:
         if use_case == "completion":
             attempt = data.get("attempt")
             return f"Reviewing{f' attempt {attempt}' if attempt else ''}"
+        if use_case == "checker":
+            return "Checking the adversary's findings"
         run, max_runs = data.get("run"), data.get("max_runs")
         return f"Attacking the build{f' (run {run} of {max_runs})' if run and max_runs else ''}"
 
@@ -1795,11 +1853,19 @@ class MapBuilder:
         self._start_review("adversary", event, finished=False)
 
     def _on_adversary_report(self, event: dict[str, Any]) -> None:
+        """The adversary's raw report is written. What reaches the coder is the checker's to decide."""
+
         data = event["data"]
         review = self.active_reviews.get("adversary") or self._review_node_for("adversary", data.get("wake"), event)
+        if review is None and self.last_review.get("adversary") is not None and self.details[self.last_review["adversary"].node].get("reported"):
+            review = self.last_review["adversary"]  # the second record of the same report (log after activity)
         if review is None:
             review = self._start_review("adversary", event, finished=True)
         self._merge_review_details(review, data)
+        info = self.details[review.node]
+        if info.get("reported"):
+            return
+        info["reported"] = True
         if data.get("status") == "error":
             review.finished = True
             self.active_reviews.pop("adversary", None)
@@ -1807,67 +1873,109 @@ class MapBuilder:
                               p=[["failed", "fail"]], t1=event["ts"])
             self._set_agent("adversary", state="done", doing="Failed")
             return
+        # Bello reads "candidate_finding" from the report itself: the adversary's own claim, checked next.
         findings = data.get("findings")
-        label = L.Label("Adversary: possible findings, checking them" if findings else "Adversary: no findings",
-                        "template:adversary-report")
-        self._update_node(review.node, t=label.title, ts=label.source,
-                          p=([["checking the report", "adversary", 1]] if findings else [["no findings", "muted"]]) + self._kept_pills(review.node),
-                          st="run" if findings else "ok", t1=None if findings else event["ts"])
-        if not findings:
-            review.finished = True
-            self.active_reviews.pop("adversary", None)
-            run, max_runs = data.get("run"), data.get("max_runs")
-            self._set_agent("adversary", state="done", doing=f"Done, {run} of {max_runs} runs used" if run and max_runs else "Done")
+        label = L.adversary_report_title()
+        pill = (["possible findings", "adversary"] if findings else ["no findings claimed", "muted"]) if findings is not None else None
+        review.finished = True
+        review.decision = "report"
+        self.active_reviews.pop("adversary", None)
+        self._update_node(review.node, t=label.title, ts=label.source, st="ok", t1=event["ts"],
+                          p=([pill] if pill else []) + self._kept_pills(review.node))
+        run, max_runs = data.get("run"), data.get("max_runs")
+        self._set_agent("adversary", state="done", doing="Wrote its report" + (f" (run {run} of {max_runs})" if run and max_runs else ""))
 
     def _on_adversary_normalizing(self, event: dict[str, Any]) -> None:
-        review = self.last_review.get("adversary")
-        if review is not None:
-            self._set_agent("adversary", state="working", doing="Checking the report's findings")
+        """The findings checker starts on the adversary's report: a small diamond of its own."""
+
+        data = event["data"]
+        adversary = self.last_review.get("adversary")
+        if adversary is not None and not adversary.finished:
+            # The report record did not come (or not yet); the checker starts only once it exists.
+            self._update_node(adversary.node, t=L.adversary_report_title().title, ts="template:adversary-report", st="ok",
+                              t1=event["ts"], p=self._kept_pills(adversary.node))
+            adversary.finished = True
+            self.active_reviews.pop("adversary", None)
+            self._set_agent("adversary", state="done", doing="Wrote its report")
+        known = self._review_node_for("checker", data.get("wake"), event)
+        if known is not None and not known.finished:
+            return
+        self._start_review("checker", event, finished=False)
 
     def _on_adversary_normalized(self, event: dict[str, Any]) -> None:
+        """The checker's decision: what of the adversary's report reaches the coder, if anything."""
+
         data = event["data"]
-        review = self.last_review.get("adversary")
+        review = self.active_reviews.get("checker") or self._review_node_for("checker", data.get("wake"), event)
+        last = self.last_review.get("checker")
+        if review is None and last is not None and self.details[last.node].get("checked") \
+                and (data.get("wake") is None or last.wake in {None, data.get("wake")}):
+            review = last  # another record of the same decision (log, wake file)
         if review is None:
-            review = self._start_review("adversary", event, finished=True)
-        if self.details[review.node].get("normalized"):
-            self._merge_review_details(review, data)
-            return
-        self.details[review.node]["normalized"] = True
-        self._merge_review_details(review, {**data, "decision": None})
+            review = self._start_review("checker", event, finished=True)
         info = self.details[review.node]
-        info["normalizer_reason"] = data.get("reason")
-        info["report_to_coder"] = data.get("message")
+        self._merge_review_details(review, {**data, "decision": None})
+        if data.get("reason"):
+            info["checker_reason"] = data["reason"]
+        if data.get("message") and (not info.get("report_to_coder") or _cut_preview(info["report_to_coder"])):
+            info["report_to_coder"] = data["message"]  # the log and wake files keep the full text
+        if info.get("checked"):
+            if info.get("outcome") == "forward":
+                self._show_checker_outcome(review)  # a full text can make the counts known
+            return
+        if data.get("status") == "error":
+            self._checker_failed(review, event["ts"], reason=None)
+            return
         forward = data.get("forward")
         if forward is None and data.get("message"):
             forward = True
-        count = _finding_count(data.get("reason"))
-        observations = _observation_count(data.get("reason"))
-        info["finding_count"] = count
-        if forward and count == 0:
-            label = L.Label(f"Adversary: no findings, {L.plural(observations, 'observation')} to check" if observations
-                            else "Adversary: observations sent to the coder", "template:adversary-observations")
-            pill = [L.plural(observations, "observation") if observations else "observations", "warn"]
-            self.pending_signal.append((review.node, "adversary", "signal", event["ts"]))
-            self._fix_phase_label = "Follow-up"
-        elif forward:
-            label = L.adversary_title(count if count is not None else None)
-            if count is None:
-                label = L.Label("Adversary: findings sent to the coder", "template:adversary")
-            pill = [L.plural(count, "finding") if count else "findings", "adversary"]
-            self.pending_signal.append((review.node, "adversary", "signal", event["ts"]))
-            self._fix_phase_label = "Fixes"
-        else:
-            label = L.adversary_title(0)
-            pill = ["no findings", "muted"]
+        info["checked"] = True
+        info["outcome"] = "forward" if forward else "nothing"
         review.finished = True
         review.decision = "findings" if forward else "none"
-        self.active_reviews.pop("adversary", None)
-        self._update_node(review.node, t=label.title, ts=label.source, st="ok", p=[pill] + self._kept_pills(review.node),
-                          t1=event["ts"])
-        run, max_runs = info.get("run"), info.get("max_runs")
-        self._set_agent("adversary", state="done", doing=f"Done, {run} of {max_runs} runs used" if run and max_runs else "Done")
+        self.active_reviews.pop("checker", None)
+        self._update_node(review.node, st="ok", t1=event["ts"])
+        self._show_checker_outcome(review)
         if forward:
+            self.pending_signal.append((review.node, "adversary", "signal", event["ts"]))
+            counts = info.get("counts") or {}
+            self._fix_phase_label = "Fixes" if counts.get("kept") or (counts.get("kept") is None and counts.get("findings_section")) else "Follow-up"
             self._fix_phase_pending = True
+
+    def _show_checker_outcome(self, review: Review) -> None:
+        info = self.details[review.node]
+        forward = info.get("outcome") == "forward"
+        counts = _report_counts(info.get("report_to_coder")) if forward else None
+        info["counts"] = counts
+        info["finding_count"] = counts.get("kept") if counts else None
+        label = L.checker_title(forward, counts)
+        if not forward:
+            pill = ["nothing sent", "muted"]
+        elif counts and counts.get("kept"):
+            pill = [L.plural(counts["kept"], "finding"), "adversary"]
+        elif counts and counts.get("observations"):
+            pill = [L.plural(counts["observations"], "observation"), "warn"]
+        else:
+            pill = ["sent to the coder", "warn"]
+        self._update_node(review.node, t=label.title, ts=label.source, p=[pill] + self._kept_pills(review.node))
+        self._set_agent("checker", state="done", doing=label.title.removeprefix("Findings checked: ").capitalize()
+                        if forward or counts else "Sent nothing to the coder")
+
+    def _checker_failed(self, review: Review, ts: float | None, *, reason: str | None) -> None:
+        """The checker gave no decision. Bello never sends the raw report then: the run ends."""
+
+        info = self.details[review.node]
+        info["checked"] = True
+        info["outcome"] = "failed"
+        if reason:
+            info["failure"] = reason
+        review.finished = True
+        review.decision = "error"
+        self.active_reviews.pop("checker", None)
+        label = L.checker_failed_title(final=reason is not None)
+        self._update_node(review.node, t=label.title, ts=label.source, st="fail", p=[["failed", "fail"]],
+                          t1=ts if self.nodes[review.node].get("t1") is None else self.nodes[review.node]["t1"])
+        self._set_agent("checker", state="done", doing="Failed: the raw report was not sent to the coder")
 
     def _on_adversary_limit(self, event: dict[str, Any]) -> None:
         data = event["data"]
@@ -1876,7 +1984,7 @@ class MapBuilder:
 
     # --- reviewer threads' own steps (commands run by completion review, adversary probes)
     def _reviewer_step(self, agent_id: str, data: dict[str, Any], event: dict[str, Any], finished: bool) -> None:
-        use_case = {"runtime": "runtime", "triage": "triage", "completion": "completion", "adversary": "adversary"}[agent_id]
+        use_case = agent_id
         review = self.active_reviews.get(use_case) or self.last_review.get(use_case)
         if review is None:
             return
@@ -1921,7 +2029,7 @@ class MapBuilder:
         thread = (event.get("actor") or {}).get("thread")
         ref = self._item_ref(thread, data.get("item"))
         agent_id = self._agent_for_thread(thread, event)
-        if agent_id in {"runtime", "triage", "completion", "adversary"}:
+        if agent_id in REVIEWERS:
             return
         if ref is None and agent_id is not None:
             # Older runs: the approval request is the only record of this command.
@@ -2043,9 +2151,11 @@ class MapBuilder:
 
         runtime = self.last_review.get("runtime")
         completion = self.last_review.get("completion")
-        adversary = self.last_review.get("adversary")
-        if adversary and matches(adversary.node, "report_to_coder", "message"):
-            if self.details.get(adversary.node, {}).get("finding_count") == 0:
+        checker = self.last_review.get("checker")
+        if checker and matches(checker.node, "report_to_coder", "message"):
+            counts = self.details.get(checker.node, {}).get("counts") or {}
+            if counts.get("kept") == 0 or (counts.get("kept") is None and not counts.get("findings_section")
+                                           and counts.get("observations_section")):
                 return "adversary", "Read the adversary's observations", "adversary"
             return "adversary", "Read the adversary's findings", "adversary"
         if completion and matches(completion.node, "message"):
@@ -2262,6 +2372,27 @@ class MapBuilder:
         if event_type == "coder/profile_switch":
             return
         if event_type.startswith("adversary/"):
+            if event_type == "adversary/report_controller_failed":
+                # Bello ends the run as a provider failure; the raw report never reaches the coder.
+                review = self.active_reviews.get("checker") or self.last_review.get("checker")
+                if review is None or self.details[review.node].get("outcome") not in {None, "failed"}:
+                    review = self._start_review("checker", {"ts": ts, "data": {"src": "events"}}, finished=True)
+                self._checker_failed(review, ts, reason=reason or "the checker gave no decision")
+                return
+            if event_type == "adversary/report_normalized":
+                review = self.last_review.get("checker")
+                if review is not None:
+                    self.details[review.node]["controller_decision"] = data.get("decision")
+                return
+            if event_type == "adversary/report_ready":
+                # "ready for normalization": the checker starts now. Without an activity log this event
+                # is the only record of its start (with one, its own review record follows).
+                active = self.active_reviews.get("checker")
+                if not self.run.get("activity") and active is None:
+                    adversary = self.last_review.get("adversary")
+                    wake = adversary.wake if adversary is not None else None
+                    self._on_adversary_normalizing({"ts": ts, "data": {"wake": wake, "src": "inferred"}})
+                return
             if event_type == "adversary/required_unavailable":
                 self._add_node("adversary", "error", L.Label("Adversary unavailable", "template:adversary-unavailable"), ts,
                                lane=WATCH, shape="diamond", status="fail", icon="error", details={"reason": reason})
@@ -2414,7 +2545,7 @@ class MapBuilder:
         for agent_id, agent in self.agents.items():
             if agent.hidden:
                 continue
-            if agent_id in {"runtime", "triage", "completion", "adversary"}:
+            if agent_id in REVIEWERS:
                 review = self.active_reviews.get(agent_id)
                 if review is not None and not review.finished:
                     now[agent_id] = {"node": review.node, "waiting": False}
@@ -2435,7 +2566,7 @@ class MapBuilder:
         if now != self.now:
             self.now = now
             self._op(["now", now])
-        if "adversary" in self.active_reviews:
+        if "adversary" in self.active_reviews or "checker" in self.active_reviews:
             phase = "adversary"
         elif "completion" in self.active_reviews:
             phase = "completion review"
@@ -2564,22 +2695,63 @@ def L_engine(model: Any) -> str | None:
     return "Pi"
 
 
-_FINDINGS = re.compile(r"(\d+)\s+(?:valid\s+|confirmed\s+|kept\s+)?findings?", re.I)
-_OBSERVATIONS = re.compile(r"(\d+)\s+(?:raw\s+)?observations?", re.I)
+_REPORT_HEADING = re.compile(r"^#{1,6}\s+(.+?)\s*#*\s*$")
+_NUMBERED_ITEM = re.compile(r"^\d+[.)]\s+\S")
+_BULLET_ITEM = re.compile(r"^[-*+]\s+(.*\S)")
+PREVIEW_CHARS = 600  # activity.jsonl keeps the first 599 characters of a long text and adds "…"
 
 
-def _observation_count(reason: Any) -> int | None:
-    if not isinstance(reason, str):
+def _cut_preview(text: Any) -> bool:
+    """Whether a text is the activity log's cut preview rather than the full text."""
+
+    return isinstance(text, str) and len(text) >= PREVIEW_CHARS and text.endswith("…")
+
+
+def _report_counts(text: Any) -> dict[str, Any] | None:
+    """What the checker sent the coder, counted from the sections Bello validates.
+
+    Bello accepts a report for the coder only with the sections "Findings requiring
+    correction" and "Observations requiring investigation"; each kept finding and each
+    observation is one top-level item (numbered items when the report numbers them,
+    else bullets), and a downgraded finding is an observation that starts with
+    "Downgraded finding:". The checker's free-text ``reason`` is never parsed. A count
+    is None when its section holds text but no list items, and the whole result is None
+    for a cut preview (the full text comes from log.jsonl or the wake file).
+    """
+
+    if not isinstance(text, str) or not text.strip() or _cut_preview(text):
         return None
-    match = _OBSERVATIONS.search(reason)
-    return int(match.group(1)) if match else None
-
-
-def _finding_count(reason: Any) -> int | None:
-    if not isinstance(reason, str):
+    sections: dict[str, list[str]] = {}
+    current: str | None = None
+    for line in text.splitlines():
+        heading = _REPORT_HEADING.match(line.strip())
+        if heading:
+            name = heading.group(1).strip().lower()
+            current = ("findings" if name.startswith("findings requiring correction")
+                       else "observations" if name.startswith("observations requiring investigation") else None)
+            if current is not None:
+                sections.setdefault(current, [])
+            continue
+        if current is not None:
+            sections[current].append(line)
+    if not sections:
         return None
-    match = _FINDINGS.search(reason)
-    return int(match.group(1)) if match else None
+    out: dict[str, Any] = {"findings_section": "findings" in sections, "observations_section": "observations" in sections,
+                           "kept": 0, "observations": 0, "downgraded": 0}
+    for name, lines in sections.items():
+        numbered = [line for line in lines if _NUMBERED_ITEM.match(line)]
+        bullets = [line for line in lines if _BULLET_ITEM.match(line)]
+        items = numbered or bullets
+        if not items and any(line.strip() for line in lines):
+            out["kept" if name == "findings" else "observations"] = None
+            continue
+        if name == "findings":
+            out["kept"] = len(items)
+        else:
+            out["observations"] = len(items)
+            out["downgraded"] = sum(1 for line in items
+                                    if re.sub(r"^(?:[-*+]|\d+[.)])\s+", "", line).lstrip("*_ ").startswith("Downgraded finding:"))
+    return out
 
 
 def describe(builder: MapBuilder, node: dict[str, Any], info: dict[str, Any]) -> dict[str, Any]:
@@ -2707,10 +2879,13 @@ def describe(builder: MapBuilder, node: dict[str, Any], info: dict[str, Any]) ->
         if info.get("category"):
             blocks.append({"type": "kv", "items": [["Why it was skipped", str(info["category"]).replace("_", " ")],
                                                    ["Stage", info.get("stage")]]})
-    if kind in {"triage", "alert", "review", "attack", "deny"}:
-        decision = info.get("decision")
-        reason = info.get("reason") or info.get("normalizer_reason")
-        message = info.get("message") or info.get("report_to_coder")
+    if kind == "check":
+        text, check_blocks = _checker_text(info, st)
+        blocks.extend(check_blocks)
+    if kind in {"triage", "alert", "review", "attack", "check", "deny"}:
+        decision = info.get("decision") if kind != "check" else None
+        reason = info.get("reason")
+        message = info.get("message") if kind != "check" else None  # the checker's own blocks show what it sent
         if kind == "triage":
             triggers = L.trigger_words(info.get("triggers"))
             if decision == "noop":
@@ -2729,15 +2904,14 @@ def describe(builder: MapBuilder, node: dict[str, Any], info: dict[str, Any]) ->
         if kind == "attack":
             run, max_runs = info.get("run"), info.get("max_runs")
             text = (f"Attacked a separate copy of the project" + (f" (run {run} of {max_runs})." if run and max_runs else ".")
-                    + (f" {info['normalizer_reason']}" if info.get("normalizer_reason") else ""))
+                    + (" Its report is written; the findings checker decides what of it reaches the coder."
+                       if info.get("reported") and st != "fail" else ""))
         if decision or message:
             blocks.append({"type": "decision", "label": "Decision", "decision": str(decision).replace("_", " ") if decision else None,
                            "color": {"accept": "ok", "noop": "muted", "intervene": "runtime", "return": "warn", "deny": "fail",
                                      "restart": "runtime", "escalate": "runtime"}.get(str(decision), "muted"),
-                           # The adversary's normalized reason is already in the description above.
-                           "reason": reason if kind not in {"alert", "review", "deny"} and not (
-                               kind == "attack" and reason == info.get("normalizer_reason")) else None,
-                           "message": message, "messageLabel": "Sent to the coder" if kind != "attack" else "Findings sent to the coder"})
+                           "reason": reason if kind not in {"alert", "review", "deny"} else None,
+                           "message": message, "messageLabel": "Sent to the coder"})
         surface = info.get("behavior_surface") or []
         if surface:
             blocks.append({"type": "checklist", "label": "Behavior surface", "items": [
@@ -2825,6 +2999,49 @@ def describe(builder: MapBuilder, node: dict[str, Any], info: dict[str, Any]) ->
         "status": "running" if st == "run" else "done", "statusText": status_text, "statusColor": status_color,
         "text": text, "blocks": blocks,
     }
+
+
+def _checker_text(info: dict[str, Any], st: str | None) -> tuple[str, list[dict[str, Any]]]:
+    """The findings checker's panel: what it did, what it sent the coder, and its own summary."""
+
+    blocks: list[dict[str, Any]] = []
+    outcome = info.get("outcome")
+    sent = info.get("report_to_coder")
+    counts = info.get("counts") or {}
+    if st == "run" and not outcome:
+        return ("The findings checker is reading the adversary's raw report and the task. It decides which findings "
+                "and observations reach the coder; nothing reaches the coder until it answers."), blocks
+    if outcome == "failed":
+        text = ("The findings checker gave no decision. Bello never sends the adversary's raw report in its place, "
+                "so nothing reached the coder" + (" and Bello ended the run as a provider failure." if info.get("failure") else "."))
+        if info.get("failure"):
+            blocks.append({"type": "quote", "label": "What Bello recorded", "text": info["failure"]})
+        return text, blocks
+    if outcome == "nothing":
+        text = "The findings checker read the adversary's raw report and the task, and sent the coder nothing."
+    else:
+        parts = []
+        if counts.get("kept") is not None:
+            parts.append(L.plural(counts["kept"], "kept finding"))
+        if counts.get("observations") is not None and (counts.get("observations") or not parts):
+            parts.append(L.plural(counts["observations"], "observation"))
+        text = ("The findings checker read the adversary's raw report and the task, and sent the coder "
+                + (" and ".join(parts) if parts else "the report below") + ".")
+        if counts.get("downgraded"):
+            text += f" {L.plural(counts['downgraded'], 'observation')} of them {'is a finding' if counts['downgraded'] == 1 else 'are findings'} it downgraded."
+        items = [["Findings kept", counts.get("kept") if counts.get("kept") is not None else "not counted"],
+                 ["Observations passed on", counts.get("observations") if counts.get("observations") is not None else "not counted"]]
+        if counts.get("downgraded"):
+            items.append(["Of them, downgraded findings", counts["downgraded"]])
+        if counts:
+            blocks.append({"type": "kv", "label": "What reached the coder", "items": items})
+        if sent:
+            blocks.append({"type": "quote", "label": "Sent to the coder", "text": sent})
+        if counts:
+            blocks.append({"type": "partial", "text": "Counted from the sections of what it sent; its own summary below is the model's words."})
+    if info.get("checker_reason"):
+        blocks.append({"type": "quote", "label": "The checker's own summary", "text": info["checker_reason"]})
+    return text, blocks
 
 
 def _quote(label: str, text: str, chars: int | None) -> dict[str, Any]:

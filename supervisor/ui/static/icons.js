@@ -18,6 +18,8 @@ const ICONS = {
   think: [['path', { d: 'M21 15a2 2 0 0 1-2 2H8l-5 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z' }]],
   nnfc: [['polyline', { points: '4 14 10 14 10 20' }], ['polyline', { points: '20 10 14 10 14 4' }], ['line', { x1: 14, y1: 10, x2: 21, y2: 3 }], ['line', { x1: 3, y1: 21, x2: 10, y2: 14 }]],
   ready: [['path', { d: 'M5 22V4' }], ['path', { d: 'M5 4h12l-2 4 2 4H5' }]],
+  // The findings checker: a funnel, what passes through it reaches the coder.
+  funnel: [['path', { d: 'M3 4h18l-7 8.5V19l-4 2v-8.5z' }]],
   done: [['circle', { cx: 12, cy: 12, r: 9 }], ['polyline', { points: '8 12.5 11 15.5 16 9.5' }]],
   web: [['circle', { cx: 12, cy: 12, r: 9 }], ['path', { d: 'M3 12h18' }], ['path', { d: 'M12 3a14 14 0 0 1 0 18' }], ['path', { d: 'M12 3a14 14 0 0 0 0 18' }]],
   triage: [['path', { d: 'M3 4h18l-7 8v6l-4 2v-8z' }]],
