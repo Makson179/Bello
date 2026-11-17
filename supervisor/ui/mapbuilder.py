@@ -381,8 +381,11 @@ class MapBuilder:
         self.review_by_node: dict[str, Review] = {}
         self.reviews_dirty: set[str] = set()  # checks whose rows changed since the graph last saw them
         self.open_batch: dict[str, str] = {}  # agent -> its batch row while commands run side by side
-        # agent -> {item: when it was queued}: commands that wait for a Smart Execution slot and have no row yet
-        self.waiting_jobs: dict[str, dict[str, float]] = {}
+        # agent -> {item: {"ts": queued at, "turn", "batch": the open batch it waits in}}: commands that wait for a
+        # Smart Execution slot and have no row yet
+        self.waiting_jobs: dict[str, dict[str, dict[str, Any]]] = {}
+        self.row_turn: dict[str, Any] = {}  # tool row -> its turn (a batch holds one turn's calls)
+        self.late_members: dict[tuple[str, str], str] = {}  # (thread, item) -> Bello's recorded batch, before the item's row
         self.batch_items: dict[tuple[str, str], str] = {}  # (thread, item) -> batch row (from Bello's batch record)
         self.compacting: dict[str, str] = {}  # thread -> the compaction row under way (from its start mark)
         self.running_tools: dict[str, set[str]] = {}  # agent -> its tool rows still running
@@ -1275,14 +1278,11 @@ class MapBuilder:
         agent.turn_active = False
         if agent.role in WORKER_ROLES and isinstance(event.get("ts"), (int, float)):
             self.timeline.turn_finished(agent_id, agent.role, event["ts"])
-        if self.waiting_jobs.pop(agent_id, None):
-            # The turn ended: nothing still waits for a slot of it.
-            batch = self.open_batch.get(agent_id)
-            if batch is not None and batch in self.nodes:
-                self._show_waiting(batch, agent_id)
-                if not self.running_tools.get(agent_id):
-                    self.open_batch.pop(agent_id, None)
-                    self._close_batch(batch)
+        # The turn ended: nothing of it still waits for a slot.
+        dropped = self.waiting_jobs.pop(agent_id, None) or {}
+        for batch in {entry["batch"] for entry in dropped.values() if entry["batch"] in self.nodes}:
+            self._show_waiting(batch, agent_id)
+        self._settle_batch(agent_id)
         if data.get("status") == "failed" and agent_id in {"coder", "revision"} or (data.get("status") == "failed" and agent_id.startswith("sub:")):
             self._add_node(agent_id, "error", L.Label("Turn failed" + (f": {data.get('error')}" if data.get("error") else ""), "template:turn-failed"),
                            event["ts"], status="fail", icon="error", color="fail", details={"text": data.get("error") or "The provider returned a failed turn."})
@@ -1381,15 +1381,15 @@ class MapBuilder:
         ts = event["ts"]
         t1 = ts if finished else None
         job = self.pending_jobs.pop(key, None) if item_id else None
-        was_waiting = False
+        waited_in = None
         if job is not None:
             # It waited for a Smart Execution slot before it started.
             waited = job.get("waited_ms")
             if waited is None and job.get("queued_ts") is not None:
                 waited = int(round(max(0.0, ts - job["queued_ts"]) * 1000))
             details["queued_ms"] = waited
-            waiting = self.waiting_jobs.get(agent_id)
-            was_waiting = bool(waiting) and waiting.pop(str(item_id), None) is not None
+            entry = (self.waiting_jobs.get(agent_id) or {}).pop(str(item_id), None)
+            waited_in = entry["batch"] if entry else None
         node_id = self._add_node(agent_id, kind, label, ts, status=status, icon=icon, pills=pills, details=details, t1=t1,
                                  muted=(data.get("src") in {"events"}), skey=f"item:{thread}:{item_id}" if item_id and thread else None)
         if job is not None and isinstance(details.get("queued_ms"), int):
@@ -1398,8 +1398,13 @@ class MapBuilder:
             self.item_nodes[key] = ItemRef(node_id)
         if isinstance(event.get("seq"), int):
             self.seq_nodes[event["seq"]] = node_id
+        if kind in TOOL_KINDS:
+            self.row_turn[node_id] = data.get("turn")
+        if waited_in in self.nodes:
+            self._show_waiting(waited_in, agent_id)  # it no longer waits
+        joins = waited_in if waited_in in self.nodes else (self.late_members.pop(key, None) if item_id else None)
         if not finished and kind in TOOL_KINDS and self.agents[agent_id].role in WORKER_ROLES:
-            self._tool_started(agent_id, node_id, waited=was_waiting)
+            self._tool_started(agent_id, node_id, joins=joins)
         if data.get("src") == "trace" and isinstance(data.get("trace"), dict):
             self._wake_check(node_id, data["trace"], ts)  # older runs: the trace row is the action itself
         self._agent_doing_from(agent_id, node_id)
@@ -2889,35 +2894,41 @@ class MapBuilder:
                         doing="Closed after delivering the result" if agent.result_delivered else "Closed")
 
     # --- Smart Execution batches: tool steps of one agent that run side by side
-    def _tool_started(self, agent_id: str, node_id: str, *, waited: bool = False) -> None:
+    def _tool_started(self, agent_id: str, node_id: str, *, joins: str | None = None) -> None:
         running = self.running_tools.setdefault(agent_id, set())
         others = sorted((row for row in running if row in self.nodes and row != node_id), key=self._index)
         running.add(node_id)
-        batch = self.open_batch.get(agent_id)
-        if not others:
-            if waited and batch is not None and batch in self.nodes:
-                # It waited in this batch for a slot; the batch stayed open for it.
-                self._batch_member(batch, node_id)
-                self._show_waiting(batch, agent_id)
+        if joins is not None and joins in self.nodes:
+            # Its batch is known: it waited in it for a slot (the batch stayed open for it), or Bello's batch
+            # record already counted it in before its own record came.
+            self._batch_member(joins, node_id)
             return
+        if not others:
+            return
+        batch = self.open_batch.get(agent_id)
         if batch is None or batch not in self.nodes:
             self._open_batch(agent_id, others + [node_id])
         else:
             self._batch_member(batch, node_id)
-            if waited:
-                self._show_waiting(batch, agent_id)
 
     def _tool_finished(self, agent_id: str, node_id: str) -> None:
         running = self.running_tools.get(agent_id)
         if not running or node_id not in running:
             return
         running.discard(node_id)
-        batch = self.open_batch.get(agent_id)
-        # A command still waiting for its slot belongs to this batch: it stays open until that one ran.
-        if running or self.waiting_jobs.get(agent_id) or batch is None or batch not in self.nodes:
-            return
-        self.open_batch.pop(agent_id, None)
-        self._close_batch(batch)
+        # A command that joined a batch after it was over (Bello's record came first): the batch lasts until it ends.
+        member_of = self.nodes[node_id].get("bt")
+        if member_of in self.nodes and self.open_batch.get(agent_id) != member_of:
+            batch_node = self.nodes[member_of]
+            ended = self.nodes[node_id].get("t1")
+            if batch_node.get("t1") is not None and isinstance(ended, (int, float)) and ended > batch_node["t1"]:
+                self._update_node(member_of, t1=ended)
+                agent = self.agents.get(agent_id)
+                if agent is not None:
+                    self.timeline.batch(agent_id, agent.role, member_of, batch_node["t0"], ended,
+                                        len(self.details[member_of].get("members", [])))
+        # A command still waiting for its slot belongs to its batch: the batch stays open until that one ran.
+        self._settle_batch(agent_id)
 
     def _open_batch(self, agent_id: str, members: list[str]) -> str:
         agent = self.agents[agent_id]
@@ -2934,7 +2945,12 @@ class MapBuilder:
             if self.nodes[row].get("k") == "exec":
                 self.timeline.command(agent_id, agent.role, row, self.nodes[row].get("t0"), self.nodes[row].get("t1"), batch)
         self.timeline.batch(agent_id, agent.role, batch, t0, None, len(members))
-        if self.waiting_jobs.get(agent_id):
+        waiting = self.waiting_jobs.get(agent_id)
+        if waiting:
+            # Commands of this turn already waiting for a slot (their queue record came first) wait in it.
+            for entry in waiting.values():
+                if entry["batch"] is None and self._takes_waiting(batch, entry):
+                    entry["batch"] = batch
             self._show_waiting(batch, agent_id)
         return batch
 
@@ -2979,10 +2995,10 @@ class MapBuilder:
         waiting = self.waiting_jobs.get(agent.id)
         if waiting:
             # The record comes after every call of the batch ended: none of them waits any more.
+            touched = {entry["batch"] for entry in waiting.values() if entry["batch"] in self.nodes}
             for call in calls:
                 waiting.pop(str(call.get("item") or ""), None)
-            batch = self.open_batch.get(agent.id)
-            if batch is not None and batch in self.nodes:
+            for batch in touched:
                 self._show_waiting(batch, agent.id)
         if agent.role not in WORKER_ROLES:
             review = self._review_of(agent.id, thread)
@@ -2991,12 +3007,16 @@ class MapBuilder:
             return
         rows: list[str] = []
         call_of: dict[str, dict[str, Any]] = {}
+        unseen: list[tuple[str, str]] = []
         for call in calls:
             ref = self.item_nodes.get((thread or "", str(call.get("item") or "")))
             if ref is not None and ref.node in self.nodes and ref.node not in rows:
                 rows.append(ref.node)
                 call_of[ref.node] = call
+            elif ref is None and call.get("item"):
+                unseen.append((thread or "", str(call["item"])))
         if len(rows) < 2:
+            self._settle_batch(agent.id)
             return
         batch = next((self.nodes[row].get("bt") for row in rows if self.nodes[row].get("bt") in self.nodes), None)
         if batch is None:
@@ -3023,6 +3043,12 @@ class MapBuilder:
         if queued:
             pills.append([f"{queued} waited for a slot", "muted"])
         self._update_node(batch, p=pills)
+        # Calls whose own records have not come yet (the controller's queue lags): they join it when they do.
+        for key in unseen:
+            self.late_members[key] = batch
+        while len(self.late_members) > 2000:
+            self.late_members.pop(next(iter(self.late_members)))
+        self._settle_batch(agent.id)
 
     # --- wake checks: Bello checked a coder action for runtime wake triggers and nothing fired
     def _wake_check(self, node_id: str | None, trace: dict[str, Any], ts: float | None) -> None:
@@ -3150,16 +3176,42 @@ class MapBuilder:
         if agent_id is None or not item or not isinstance(event.get("ts"), (int, float)) \
                 or self.agents[agent_id].role not in WORKER_ROLES:
             return
-        self.waiting_jobs.setdefault(agent_id, {})[str(item)] = round(event["ts"], 3)
+        entry = {"ts": round(event["ts"], 3), "turn": (event.get("data") or {}).get("turn"), "batch": None}
+        self.waiting_jobs.setdefault(agent_id, {})[str(item)] = entry
         batch = self.open_batch.get(agent_id)
-        if batch is not None and batch in self.nodes:
+        if batch is not None and self._takes_waiting(batch, entry):
+            entry["batch"] = batch
             self._show_waiting(batch, agent_id)
+
+    def _takes_waiting(self, batch: str, entry: dict[str, Any]) -> bool:
+        """Whether a command waiting for a slot belongs to this open batch: the same turn, and not a batch Bello
+        already recorded as over (a queue record after that belongs to the turn's next group)."""
+
+        if batch not in self.nodes or self.details.get(batch, {}).get("recorded"):
+            return False
+        turn = next((self.row_turn[row] for row in self.details[batch].get("members", []) if self.row_turn.get(row)), None)
+        return not turn or not entry.get("turn") or turn == entry["turn"]
+
+    def _waits_in(self, agent_id: str, batch: str) -> bool:
+        return any(entry["batch"] == batch for entry in (self.waiting_jobs.get(agent_id) or {}).values())
 
     def _show_waiting(self, batch: str, agent_id: str) -> None:
         """The batch's commands that wait for a slot and have not started: ``bq`` = [[item, queued at], ...]."""
 
         waiting = self.waiting_jobs.get(agent_id) or {}
-        self._update_node(batch, bq=[[item, queued] for item, queued in waiting.items()] or None)
+        mine = [[item, entry["ts"]] for item, entry in waiting.items() if entry["batch"] == batch]
+        self._update_node(batch, bq=mine or None)
+
+    def _settle_batch(self, agent_id: str) -> None:
+        """Close the agent's open batch once none of its commands runs or waits for a slot."""
+
+        batch = self.open_batch.get(agent_id)
+        if batch is None or batch not in self.nodes:
+            return
+        if self.running_tools.get(agent_id) or self._waits_in(agent_id, batch):
+            return
+        self.open_batch.pop(agent_id, None)
+        self._close_batch(batch)
 
     # --- errors and controller events
     def _on_run_patch_failed(self, event: dict[str, Any]) -> None:

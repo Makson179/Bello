@@ -403,7 +403,7 @@ class Normalizer:
                                data={key: value for key, value in record.items() if key not in {"v", "ts", "kind", "thread", "seq"}})]
         if kind == "job":
             return [self.event(raw, "coder.job", thread=thread, summary=f"job {record.get('state')}", refs={"item": record.get("item")},
-                               data={key: record.get(key) for key in ("state", "item", "waited_ms")})]
+                               data={key: record.get(key) for key in ("state", "item", "waited_ms", "turn")})]
         if kind == "error":
             return [self.event(raw, "health.error", thread=thread, seq=seq, severity="error", summary=record.get("message") or "provider error",
                                data={"message": record.get("message"), "will_retry": record.get("will_retry")})]
