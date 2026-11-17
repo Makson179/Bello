@@ -6,7 +6,7 @@ agent runtime role=runtime name='Runtime' short='Runtime' lane=0 state=closed mo
 agent triage role=triage name='Triage' short='Triage' lane=0 state=closed model=openai-codex/gpt-5.6-mini effort=None ctxLimit=None nodes=4 doing='Done: 4 checks'
 agent completion role=completion name='Completion' short='Completion' lane=0 state=done model=claude-code/claude-sonnet-5-5 effort=high ctxLimit=None nodes=2 doing='Accepted attempt 2'
 agent adversary role=adversary name='Adversary' short='Adversary' lane=0 state=done model=openai-codex/gpt-5.6 effort=high ctxLimit=None nodes=1 doing='Wrote its report (run 1 of 1)'
-agent checker role=checker name='Findings checker' short='Checker' lane=0 state=done model=claude-code/claude-sonnet-5-5 effort=low ctxLimit=None nodes=1 doing='2 findings kept · 1 observation passed on'
+agent checker role=checker name='Findings checker' short='Checker' lane=0 state=done model=claude-code/claude-sonnet-5-5 effort=high ctxLimit=None nodes=1 doing='2 findings kept · 1 observation passed on'
    0 00:01 L1 task         task    task    ok K    Task: build a Markdown table formatter <task>
    1 ---- ph: Coding
    2 00:03 L1 coder        think   think   ok      I'll read TASK.md and look around, then hand the renderer survey and the edge-case… <message>

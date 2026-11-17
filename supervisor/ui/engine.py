@@ -21,6 +21,9 @@ from .wire import json_bytes
 
 POLL_SECONDS = 0.3
 LIVENESS_SECONDS = 2.0
+# How long the controller must be gone before the map says the run stopped: Bello's watchdog restarts a
+# crashed controller after 1, 2 or 4 s (watchdog.py), and the new one writes run.meta before anything else.
+STOPPED_AFTER_SECONDS = 15.0
 FILE_LIMIT = 512 * 1024
 RUN_FILES = {
     "task": None, "goal_map": None, "progress": "PROGRESS.md", "decisions": "DECISIONS.md",
@@ -95,6 +98,7 @@ class Engine:
         self._loaded = False
         self._final_docs_sent = False
         self._last_liveness = 0.0
+        self._gone_since: float | None = None
         self.builder: MapBuilder
         self.normalizer: Normalizer
         self._new_model()
@@ -230,7 +234,11 @@ class Engine:
             run["alive"] = alive
             self.builder._op(["run", {"alive": alive}])
         if alive is False:
-            self.builder.note_stopped()
+            self._gone_since = self._gone_since if self._gone_since is not None else now
+            if now - self._gone_since >= STOPPED_AFTER_SECONDS:
+                self.builder.note_stopped()
+        else:
+            self._gone_since = None
 
     # -- server interface ---------------------------------------------------------
     def snapshot(self) -> dict[str, Any]:
@@ -273,14 +281,13 @@ class Engine:
         with self.cond:
             detail = self.builder.node_details(node_id)
             node = self.builder.nodes.get(node_id.partition("#")[0])
-            restarts = [row for row in self.builder.rows if self.builder.nodes[row].get("k") == "restart"
-                        and self.builder.nodes[row].get("ts") == "template:restart"]
-            latest_restart = restarts[-1] if restarts else None
+            latest_restart = self.builder.latest_restart
+            latest_end = self.builder.end_node
         if detail is None or node is None:
             return detail
-        if node.get("k") == "end":
-            # The end vertex: Bello's own report of the run, rendered.
-            block = self._document_block("final_report", "Final report (FINAL_REPORT.md)")
+        if node.get("k") == "end" and node_id == latest_end:
+            # The end vertex: Bello's own report of this run (an earlier end in the folder had its own).
+            block = self._document_block("final_report", "Final report (FINAL_REPORT.md)", keep="start")
             if block:
                 detail["blocks"].append(block)
         elif node.get("k") == "task":
@@ -291,7 +298,7 @@ class Engine:
                 detail["blocks"].append(block or {"type": "partial", "text": f"{label.split(' (')[1].rstrip(')')}: {empty}"})
         elif node.get("k") == "restart" and node_id == latest_restart:
             # Bello keeps only the latest handoff: it belongs to the latest restart.
-            block = self._document_block("handoff", "Handoff to the new coder (HANDOFF.md)", mono=True)
+            block = self._document_block("handoff", "Handoff to the new coder (HANDOFF.md)", mono=True, keep="start")
             if block:
                 detail["blocks"].append(block)
         return detail
@@ -299,16 +306,26 @@ class Engine:
     _TEMPLATES = {"progress": "# Progress\n\n- Current step: not started\n- Completed steps: none\n- Known issues: none",
                   "decisions": "# Decisions"}
 
-    def _document_block(self, name: str, label: str, *, mono: bool = False, limit: int = 20000) -> dict[str, Any] | None:
-        """A run document for a panel: None when it is missing or still Bello's empty template."""
+    def _document_block(self, name: str, label: str, *, mono: bool = False, limit: int = 20000,
+                        keep: str = "end") -> dict[str, Any] | None:
+        """A run document for a panel: None when it is missing or still Bello's empty template.
+
+        ``keep``: the part a long document keeps; a report starts with its result, notes grow at the end.
+        """
 
         document = self.run_file(name) or {}
         text = (document.get("text") or "").strip()
         if not text or text == self._TEMPLATES.get(name):
             return None
-        block: dict[str, Any] = {"type": "output" if mono else "quote", "label": label, "text": text[-limit:]}
-        if len(text) > limit:
-            block["note"] = f"The last {limit:,} of {len(text):,} characters."
+        if document.get("truncated"):
+            keep = "start"  # the map read only the start of a file larger than it reads
+        part = text[:limit] if keep == "start" else text[-limit:]
+        block: dict[str, Any] = {"type": "output" if mono else "quote", "label": label, "text": part}
+        if document.get("truncated"):
+            block["note"] = f"The first {len(part):,} characters: the file is larger than the map reads ({FILE_LIMIT // 1024:,} KiB)."
+        elif len(text) > limit:
+            block["note"] = (f"The first {limit:,} of {len(text):,} characters." if keep == "start"
+                             else f"The last {limit:,} of {len(text):,} characters.")
         return block
 
     def agent_details(self, agent_id: str) -> dict[str, Any] | None:

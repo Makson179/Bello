@@ -685,6 +685,10 @@ class Normalizer:
             return [self.event(raw, "run.patch_failed", role="system", severity="error", summary="patch could not be applied",
                                data={"preserved": row.get("snapshot_root"), "error_type": row.get("error_type"),
                                      "error": _short(row.get("error"), 300)})]
+        if kind == "stale_adversary_result_discarded":
+            return [self.event(raw, "adversary.discarded", role="adversary", summary="adversary result discarded",
+                               data={"reason": _short(row.get("reason"), 300), "packet_generation": row.get("packet_generation"),
+                                     "current_generation": row.get("current_generation")})]
         if kind in {"completion_accept_gate_pass", "completion_accept_gate_rejection", "controller_idle_guard",
                     "coder_workspace_preserved", "fresh_generation_continuation_started", "adversary_limit_reached"}:
             return [self.event(raw, "log." + kind, role="system", summary=kind.replace("_", " "),

@@ -2,7 +2,8 @@
 
 Every line goes through Bello's own writers (``StateStore`` for config.json, events.jsonl,
 log.jsonl, supervisor_wakes.jsonl, the checkpoint, PROGRESS.md and FINAL_REPORT.md;
-``ActivityLog`` for activity.jsonl) with a fixed clock. The helpers below copy the
+``ActivityLog`` for activity.jsonl) with a clock that moves 1 ms per record, so records keep
+the order they were written in across files (the map orders equal times by file). The helpers below copy the
 controller's records: which file, which fields and in which order. Where the order or the
 shape matters, the docstring names the code it follows, so a change there is easy to check
 against these runs. Content (task, models, commands) is invented.
@@ -33,10 +34,13 @@ DEFINITIONS = ("Finding: a confirmed defect that requires correction.\n"
 
 
 class _Clock:
+    """Every reading is 1 ms later than the one before: one record per reading."""
+
     def __init__(self) -> None:
         self.now = T0
 
     def __call__(self) -> float:
+        self.now += 0.001
         return self.now
 
 
@@ -74,7 +78,11 @@ class RealRun:
         self.generation = 0
         self.coder = CODER
         self.turn = "turn-coder-1"
+        self.coder_started = start_coder
         self.at(1)
+        # The coder's copy of the project, made before preflight (controller.py:1228-1229, coder_lifecycle.py:314-323).
+        self.log({"type": "coder_workspace_snapshot_created", "snapshot_root": WORK, "original_root": str(project),
+                  "rewritten_symlinks": [], "excluded_external_symlinks": []})
         if not start_coder:
             return  # a preflight failure: the coder never starts (controller.py:1231-1320)
         self.thread(CODER, model=coder_model, effort="high", role="coder", engine=_engine(coder_model), nnfc=nnfc)
@@ -83,17 +91,17 @@ class RealRun:
 
     # --- writers ------------------------------------------------------------------------------
     def at(self, seconds: float) -> "RealRun":
-        self.clock.now = T0 + seconds
+        self.clock.now = max(self.clock.now, T0 + seconds)
         return self
 
     def iso(self) -> str:
-        return datetime.fromtimestamp(self.clock.now, timezone.utc).isoformat()
+        return datetime.fromtimestamp(self.clock(), timezone.utc).isoformat()
 
     def event(self, event_type: str, *, source: AppEventSource = AppEventSource.SUPERVISOR, thread: str | None = None,
               turn: str | None = None, item: str | None = None, decision: Any = None, reason: str | None = None,
               payload: dict[str, Any] | None = None) -> int:
         self.seq += 1
-        self.store.append_event(AppEvent(sequence=self.seq, timestamp=datetime.fromtimestamp(self.clock.now, timezone.utc),
+        self.store.append_event(AppEvent(sequence=self.seq, timestamp=datetime.fromtimestamp(self.clock(), timezone.utc),
                                          generation=self.generation, source=source, event_type=event_type, thread_id=thread,
                                          turn_id=turn, item_id=item, decision=decision, reason=reason, payload=payload or {}))
         return self.seq
@@ -204,7 +212,7 @@ class RealRun:
             "trigger_reasons": [], "deterministic_action": False})
 
     def escalated_command(self, command: str, *, denied: bool, by: str, reason: str, thread: str | None = None,
-                          deliver: bool = True) -> str:
+                          deliver: bool = True, judged_wake: int | None = None) -> str:
         """A command that asks to leave the sandbox (``require_escalated``): item started, then the approval
         request and its resolution (controller.py:1661-1787), then the item completes (declined when denied)."""
 
@@ -220,9 +228,18 @@ class RealRun:
         self.activity.approval(phase="requested", request=request, thread=thread, turn=self.turn, item=item_id, method=method,
                                command=command, seq=seq)
         self.clock.now += 0.5
+        runtime_on = self.store.get_bello_config().runtime_enabled
+        if by == "runtime" and judged_wake is not None:
+            # The runtime model judged it (approvals.py): a runtime_monitor wake line with the approval's
+            # context, which names no thread (schemas/models.py), before the resolution.
+            self.wake("runtime_monitor", "7e7e0000-0000-4000-8000-0000000000aa",
+                      {"decision": "deny" if denied else "approve", "reason": reason},
+                      {"current_summary": f"Approval request: {command}", "triggering_server_request_id": request,
+                       "approval_context": {"item_id": item_id, "command": command, "server_request_id": request}},
+                      wake=judged_wake)
         self.activity.approval(phase="resolved", request=request, thread=thread, item=item_id,
                                decision="decline" if denied else "accept", denied=denied, reason=reason, by=by, latency_ms=500)
-        if denied and deliver and thread == self.coder:
+        if denied and deliver and thread == self.coder and runtime_on:
             self.deliver(reason)
         self.clock.now += 0.2
         done = {**item, "id": item_id, "status": "declined" if denied else "completed"}
@@ -272,8 +289,8 @@ class RealRun:
         self.activity.bind("completion_review", thread)
         self.thread(thread, model=REVIEW_MODEL, effort="low", role="completion_review")
         self.clock.now += 30
-        self.activity.review("finished", "completion", wake=wake, seq=self.seq, model=REVIEW_MODEL, attempt=attempt,
-                             summary=summary, status="error", error=error, latency_ms=30000)
+        self.activity.review("finished", "completion", wake=wake, seq=self.seq, model=REVIEW_MODEL, summary=summary,
+                             status="error", error=error, latency_ms=30000)
         self.log({"type": "provider_failure_recovery", "kind": error, "scope": "completion_review", "attempts_before": 0,
                   "completion_review": True, "message": message})
         self.event("provider/no_message_retry", decision="retry", reason=f"supervisor check failed ({error}): {message}")
@@ -377,7 +394,7 @@ class RealRun:
         self.activity.bind("adv_report_controller", thread)
         self.thread(thread, model=REVIEW_MODEL, effort="low", role="completion_review")
         for name in ("TASK.md", "raw_adversary_report.md"):
-            self.item({"type": "fileRead", "tool": "read_file", "paths": [f"/private/var/folders/T/bello-adv-report/{name}"]},
+            self.item({"type": "fileRead", "tool": "read_file", "paths": [f"/private/var/folders/T/bello-adv-report-controller-k2j8/{name}"]},
                       thread=thread, turn="turn-check", took=0.2)
         return thread
 
@@ -397,6 +414,41 @@ class RealRun:
                           "observations require coder follow-up.")
             if deliver:
                 self.deliver(f"{DEFINITIONS}\n\n{report.strip()}")
+
+    def checker_refused(self, *, wake: int, forward: bool, reason: str, report: str | None,
+                        summary: str = "adversary normalization became stale because the workspace changed") -> None:
+        """A decision Bello records and then refuses as stale (completion.py:887-924, 1023-1039): the wake line and
+        the activity record of the decision, no log row, then the failure event and the end."""
+
+        thread = "cecc0000-0000-4000-8000-000000000004"
+        decision = {"forward_to_coder": forward, "reason": reason, "report_to_coder": report if forward else None}
+        self.wake("adv_report_controller", thread, decision, {"task_path": "TASK.md", "latest_event_sequence": self.seq}, wake=wake)
+        self.activity.review("finished", "adv_report", status="decision", wake=wake, forward=forward, reason=reason,
+                             message=report if forward else None, latency_ms=8000)
+        self.progress(f"- adv_report_controller failed ({summary}); the raw adversary report was not sent to the coder.")
+        self.event("adversary/report_controller_failed", reason=summary)
+        self.finish("provider_failure", f"adv_report_controller failed: {summary}")
+
+    def checker_discarded(self, *, wake: int, reason: str = "adversary report controller completed after lifecycle changed") -> None:
+        """The run changed during the check (a restart): Bello discards the decision (completion.py:907-916)."""
+
+        thread = "cecc0000-0000-4000-8000-000000000004"
+        decision = {"forward_to_coder": True, "reason": "0 findings; 1 observation carried verbatim.",
+                    "report_to_coder": "## Observations requiring investigation\n\n- One."}
+        self.wake("adv_report_controller", thread, decision, {"task_path": "TASK.md", "latest_event_sequence": self.seq}, wake=wake)
+        self.activity.review("finished", "adv_report", status="decision", wake=wake, forward=True, reason=decision["reason"],
+                             message=decision["report_to_coder"], latency_ms=8000)
+        cfg = self.store.get_bello_config()
+        self.log({"type": "stale_adversary_result_discarded", "packet_generation": 0, "current_generation": cfg.generation,
+                  "packet_thread_id": CODER, "current_thread_id": cfg.coder_thread_id, "reason": reason})
+
+    def adversary_cannot_start(self, *, wake: int, error: str = "snapshot setup failed: OSError: no space left on device") -> None:
+        """The adversary's copy cannot be made (completion.py:720-735): a started record and no more, then the
+        optional adversary's 'unavailable' and the accept (1268-1291)."""
+
+        self.config(adversary_run_count=1)
+        self.activity.review("started", "adversary", run=1, max_runs=1, wake=wake, model=ADVERSARY_MODEL)
+        self.event("adversary/unavailable", reason=error)
 
     def checker_fails(self, *, wake: int, summary: str = "agent or structured-output failure") -> None:
         """No decision (completion.py:893-897, 1067-1084): the wake error, activity error, PROGRESS, the event,
@@ -441,11 +493,18 @@ class RealRun:
         self.log({"type": "coder_workspace_preserved", "reason": "patch_failed", "workspace": preserved})
         self.progress(f"- escalated: accepted snapshot could not be applied to the real workspace; snapshot preserved at {preserved}: {error}")
         self.log({"type": "coder_snapshot_patch_failed", "snapshot_root": preserved, "original_root": str(self.project),
-                  "error_type": "CalledProcessError", "error": error})
+                  "error_type": "SnapshotPatchError", "error": error})
         return preserved
 
     def finish(self, status: str, result: str, *, accepted: bool | None = None, files: list[str] | None = None) -> None:
-        """``finalize`` (shutdown.py:91-174): FINAL_REPORT, the config status, then the terminal checkpoint."""
+        """``finalize`` (shutdown.py:91-174): for an end that is not complete, the coder's copy is preserved first
+        (shutdown.py:125-131, 193-199, 282-306); then FINAL_REPORT, the config status, the terminal checkpoint."""
+
+        if status != "complete" and self.coder_started and "preserved at" not in result:
+            preserved = str(self.project / ".supervisor" / "recovery" / "run1" / "workspace")
+            self.progress(f"- Preserved coder workspace for recovery at {preserved} ({status}).")
+            self.log({"type": "coder_workspace_preserved", "reason": status, "workspace": preserved})
+            result = f"{result}; unaccepted coder workspace preserved at {preserved}"
 
         self.store.write_final_report(FinalReport(task_path=str(self.project / "TASK.md"), status=status, result=result,
                                                   files_changed=files or [], validations=[], denied_actions=[],

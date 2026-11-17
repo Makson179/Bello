@@ -217,8 +217,9 @@ def write_run(project: Path) -> Path:  # noqa: PLR0915 - one scripted story
     w.item(CODER, T, "c-w3", _files("test/format.test.js"), start=531, end=538)
     w.usage(CODER, T, 19800, 552)
     # 10:00 Subagent 2 (Claude Code, Bello's tool host) checks its matrix; Smart Execution makes the command wait for
-    # a free slot. Bello writes both job records at once, before the command's own item records, which go through
-    # the controller's queue (runtime/tools.py). Native Codex runs its own tools and writes no job records.
+    # a free slot (the run's 16 commands are busy). The tool host writes "job queued" when it waits and "job slot"
+    # when it gets one, both before the command's item records, which go through the controller's queue
+    # (runtime/tools.py:187-200). Native Codex runs its own tools and writes no job records.
     w.at(600)
     a.client_event("job", {"state": "queued", "thread": SUB2, "turn": S2, "item": EDGE_CHECK})
     w.at(601.1)
@@ -344,7 +345,7 @@ def write_run(project: Path) -> Path:  # noqa: PLR0915 - one scripted story
     a.review("started", "adv_report", wake=512, model=REVIEW_MODEL)
     a.bind("adv_report_controller", NORMALIZER)
     w.at(1672)
-    w.thread(NORMALIZER, model=REVIEW_MODEL, effort="low", role="completion_review", engine="claude-code")
+    w.thread(NORMALIZER, model=REVIEW_MODEL, effort="high", role="completion_review", engine="claude-code")  # the completion effort
     w.item(NORMALIZER, "turn-check", "tool-read-task", {"type": "fileRead", "tool": "read_file", "paths": [f"{CHECK_DIR}/TASK.md"]},
            start=1675, end=1675.2)
     w.item(NORMALIZER, "turn-check", "tool-read-report", {"type": "fileRead", "tool": "read_file",

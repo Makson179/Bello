@@ -737,8 +737,8 @@ def preserved_title(reason: str | None) -> Label:
     """``coder_workspace_preserved``: Bello kept the coder's copy so its work is not lost (shutdown.py)."""
 
     why = {"patch_failed": "Patch could not be applied: the coder's copy is kept for recovery",
-           "runtime_integrity": "The accepted work failed the runtime-controls check: its copy is kept",
-           "task_integrity": "The accepted work failed the task check: its copy is kept",
+           "runtime_integrity": "The coder's copy failed the runtime-controls check: it is kept for recovery",
+           "task_integrity": "The coder's copy failed the task check: it is kept for recovery",
            "escalated": "Coder's copy kept for recovery (the run was escalated)",
            "stuck": "Coder's copy kept for recovery (the run is stuck)",
            "provider_failure": "Coder's copy kept for recovery (provider failure)",
@@ -901,15 +901,16 @@ def end_title(status: str | None, detail: str | None, *, finalize: str | None = 
         if not text and accepted:
             # Older runs keep no result text; the accept itself is recorded.
             return Label("Done: accepted by completion review" + tail, "template:end")
-        return Label(("Done: " + _clip(text, 80)) if text else "Done" + tail, "template:end")
+        return Label(("Done: " + _clip(text, 80) if text else "Done") + tail, "template:end")
     if status == "escalated":
         body = text.removeprefix("escalated:").strip()
+        # Bello calls the copy it was about to apply "accepted" also after a finish without a review.
         if body.startswith("accepted snapshot could not be applied"):
-            return Label("Escalated: the accepted patch could not be applied", "template:end")
+            return Label("Escalated: the coder's changes could not be applied to the project", "template:end")
         if body.startswith("accepted snapshot failed runtime integrity"):
-            return Label("Escalated: the accepted work failed the runtime-controls check", "template:end")
+            return Label("Escalated: the coder's copy failed the runtime-controls check", "template:end")
         if "failed task integrity" in body:
-            return Label("Escalated: the accepted work failed the task check", "template:end")
+            return Label("Escalated: the coder's copy failed the task check", "template:end")
         if body.startswith("coder workspace runtime integrity failure"):
             return Label("Escalated: the coder changed Bello's runtime controls", "template:end")
         if "grading/hidden path" in body:
