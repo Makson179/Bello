@@ -389,6 +389,93 @@ def test_a_queued_command_whose_record_comes_after_the_batch_record_joins_that_b
     assert ["1 failed", "fail"] in batch["p"], batch["p"]
 
 
+def exec_note(run: RealRun, phase: str, item: str, command: str = "pytest x", exit_code: int = 0) -> None:
+    body = {"type": "commandExecution", "command": command, "cwd": "/w", "id": item,
+            "status": "inProgress" if phase == "started" else ("completed" if exit_code == 0 else "failed")}
+    if phase == "completed":
+        body.update({"exitCode": exit_code, "aggregatedOutput": "ok\n" if exit_code == 0 else "boom\n", "durationMs": 1000})
+    run.note(f"item/{phase}", {"threadId": CODER, "turnId": run.turn, "item": body}, thread=CODER, turn=run.turn, item=item)
+
+
+def new_items(run: RealRun, count: int) -> list[str]:
+    out = []
+    for _ in range(count):
+        run.items += 1
+        out.append(f"tool-{run.items:064x}")
+    return out
+
+
+def test_a_late_members_failure_adds_to_the_batchs_count(tmp_path: Path) -> None:
+    run, items = queued_run(tmp_path / "proj")
+    run.at(8)
+    for index in range(4):
+        exec_note(run, "completed", items[index], f"python3 tools/check.py part{index}", exit_code=1 if index == 1 else 0)
+    batch_record(run, items, 5, 8.5)
+    run.at(8.2)
+    exec_note(run, "started", items[4], "python3 tools/check.py part4")
+    run.at(8.5)
+    exec_note(run, "completed", items[4], "python3 tools/check.py part4", exit_code=1)
+    _engine, builder = build(run.project)
+    [batch] = the_batches(builder)
+    failed = [pill for pill in batch["p"] if pill[0].endswith(" failed")]
+    assert failed == [["2 failed", "fail"]], batch["p"]
+
+
+def test_bellos_record_adds_a_running_command_to_a_batch_shown_as_over(tmp_path: Path) -> None:
+    """The command's own start comes right after the others ended; Bello's record (before its end) counts it in."""
+    run = RealRun(tmp_path / "proj")
+    run.at(2)
+    turn(run, "started")
+    run.at(5)
+    a, b, c = new_items(run, 3)
+    exec_note(run, "started", a)
+    exec_note(run, "started", b)
+    run.at(6)
+    exec_note(run, "completed", a)
+    exec_note(run, "completed", b)
+    run.at(6.5)
+    exec_note(run, "started", c)
+    run.at(9)
+    calls = [{"item": item, "tool": "exec_command", "t0": T0 + 5, "t1": T0 + 9, "status": "ok"} for item in (a, b, c)]
+    run.activity.write("batch", {"thread": CODER, "turn": run.turn, "count": 3, "parallel": 2, "queued": 0, "t0": T0 + 5,
+                                 "t1": T0 + 9, "calls": calls})
+    _engine, mid = build(run.project)
+    [batch] = the_batches(mid)
+    assert len(batch["bm"]) == 3 and batch["st"] == "run" and batch.get("t1") is None, "it runs while its last member runs"
+    run.at(9.1)
+    exec_note(run, "completed", c, exit_code=1)
+    _engine, builder = build(run.project)
+    [batch] = the_batches(builder)
+    assert batch["st"] == "ok" and round(batch["t1"] - T0, 1) == 9.1 and ["1 failed", "fail"] in batch["p"]
+
+
+def test_a_late_member_stays_in_its_recorded_batch_and_the_batch_ends_with_it(tmp_path: Path) -> None:
+    run = RealRun(tmp_path / "proj")
+    run.at(2)
+    turn(run, "started")
+    run.at(5)
+    a, b, late, n1 = new_items(run, 4)
+    exec_note(run, "started", a)
+    exec_note(run, "started", b)
+    run.at(6)
+    exec_note(run, "completed", a)
+    exec_note(run, "completed", b)
+    calls = [{"item": item, "tool": "exec_command", "t0": T0 + 5, "t1": T0 + 6, "status": "ok"} for item in (a, b, late)]
+    run.activity.write("batch", {"thread": CODER, "turn": run.turn, "count": 3, "parallel": 2, "queued": 0, "t0": T0 + 5,
+                                 "t1": T0 + 6, "calls": calls})
+    run.at(6.2)
+    exec_note(run, "started", late)
+    run.at(6.3)
+    exec_note(run, "started", n1)
+    run.at(7)
+    exec_note(run, "completed", late)
+    exec_note(run, "completed", n1)
+    _engine, builder = build(run.project)
+    batches = the_batches(builder)
+    assert len(batches) == 1 and len(batches[0]["bm"]) == 3 and builder.nodes[builder.item_nodes[(CODER, late)].node]["bt"] == batches[0]["id"]
+    assert batches[0]["st"] == "ok" and round(batches[0]["t1"] - T0) == 7
+
+
 def test_a_batch_record_before_its_calls_records_still_ends_its_batch_and_keeps_the_next_group_apart(tmp_path: Path) -> None:
     run = RealRun(tmp_path / "proj")
     run.at(2)

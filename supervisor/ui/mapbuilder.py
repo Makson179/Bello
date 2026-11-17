@@ -2908,21 +2908,14 @@ class MapBuilder:
     # --- Smart Execution batches: tool steps of one agent that run side by side
     def _tool_started(self, agent_id: str, node_id: str, *, joins: str | None = None) -> None:
         running = self.running_tools.setdefault(agent_id, set())
-        others = sorted((row for row in running if row in self.nodes and row != node_id), key=self._index)
+        # A command Bello's record already put in a batch stays there; it does not start another one.
+        others = sorted((row for row in running if row in self.nodes and row != node_id
+                         and not self.details.get(self.nodes[row].get("bt") or "", {}).get("recorded")), key=self._index)
         running.add(node_id)
         if joins is not None and joins in self.nodes:
             # Its batch is known: it waited in it for a slot (the batch stayed open for it), or Bello's batch
             # record already counted it in before its own record came.
-            self._batch_member(joins, node_id)
-            batch_node = self.nodes[joins]
-            if batch_node.get("st") != "run":
-                # It runs only now: its batch runs again until it ends.
-                pills = [pill for pill in batch_node.get("p", []) if pill[0] != "running"] + [["running", "muted", 1]]
-                self._update_node(joins, st="run", t1=None, p=pills)
-                agent = self.agents.get(agent_id)
-                if agent is not None:
-                    self.timeline.batch(agent_id, agent.role, joins, batch_node["t0"], None,
-                                        len(self.details[joins].get("members", [])))
+            self._batch_member(joins, node_id)  # it runs only now: a batch shown as over runs again until it ends
             return
         if not others:
             return
@@ -2939,10 +2932,8 @@ class MapBuilder:
         running.discard(node_id)
         # A command that joined its batch after Bello's record (which came first): the batch ends with it.
         member_of = self.nodes[node_id].get("bt")
-        if member_of in self.nodes and self.open_batch.get(agent_id) != member_of and self.nodes[member_of].get("st") == "run" \
-                and all(self.nodes[row].get("t1") is not None for row in self.details[member_of].get("members", [])
-                        if row in self.nodes):
-            self._close_batch(member_of)
+        if member_of in self.nodes:
+            self._end_batch_if_done(member_of)
         # A command still waiting for its slot belongs to its batch: the batch stays open until that one ran.
         self._settle_batch(agent_id)
 
@@ -2957,6 +2948,9 @@ class MapBuilder:
         self._op(["upd", batch, {"bm": list(members)}])
         self.open_batch[agent_id] = batch
         for row in members:
+            old = self.nodes[row].get("bt")
+            if old and old != batch:
+                self._leave_batch(old, row)
             self._update_node(row, bt=batch)
             if self.nodes[row].get("k") == "exec":
                 self.timeline.command(agent_id, agent.role, row, self.nodes[row].get("t0"), self.nodes[row].get("t1"), batch)
@@ -2974,6 +2968,9 @@ class MapBuilder:
         members = self.details[batch].setdefault("members", [])
         if row in members:
             return
+        old = self.nodes[row].get("bt")
+        if old and old != batch:
+            self._leave_batch(old, row)
         members.append(row)
         agent = self.agents.get(str(self.nodes[batch].get("a")))
         label = L.batch_title([self.nodes[member]["k"] for member in members])
@@ -2984,14 +2981,54 @@ class MapBuilder:
             if node.get("k") == "exec":
                 self.timeline.command(agent.id, agent.role, row, node.get("t0"), node.get("t1"), batch)
             self.timeline.batch(agent.id, agent.role, batch, self.nodes[batch]["t0"], self.nodes[batch].get("t1"), len(members))
+            if self.nodes[row].get("t1") is None:
+                self._reopen_batch(batch, agent.id)
+
+    def _reopen_batch(self, batch: str, agent_id: str) -> None:
+        """A batch shown as over gets a member that still runs: it runs again until its members ended."""
+
+        node = self.nodes[batch]
+        if node.get("st") == "run":
+            return
+        pills = [pill for pill in node.get("p", []) if pill[0] != "running"] + [["running", "muted", 1]]
+        self._update_node(batch, st="run", t1=None, p=pills)
+        agent = self.agents.get(agent_id)
+        if agent is not None:
+            self.timeline.batch(agent_id, agent.role, batch, node["t0"], None, len(self.details[batch].get("members", [])))
+
+    def _leave_batch(self, batch: str, row: str) -> None:
+        """A row moves to another batch: the old one no longer counts it, and ends if nothing of it runs."""
+
+        info = self.details.get(batch)
+        if info is None or batch not in self.nodes or row not in info.get("members", []):
+            return
+        members = [member for member in info["members"] if member != row]
+        info["members"] = members
+        patch: dict[str, Any] = {"bm": list(members)}
+        if members:
+            label = L.batch_title([self.nodes[member]["k"] for member in members if member in self.nodes])
+            patch.update(t=label.title, ts=label.source)
+        self._update_node(batch, **patch)
+        self._end_batch_if_done(batch)
+
+    def _end_batch_if_done(self, batch: str) -> None:
+        """A batch that is not its agent's open one (it ran again for a late member) ends with its last member."""
+
+        node = self.nodes.get(batch)
+        if node is None or node.get("st") != "run" or self.open_batch.get(str(node.get("a"))) == batch:
+            return
+        if all(self.nodes[row].get("t1") is not None for row in self.details[batch].get("members", []) if row in self.nodes):
+            self._close_batch(batch)
 
     def _close_batch(self, batch: str) -> None:
         members = [row for row in self.details[batch].get("members", []) if row in self.nodes]
         ends = [self.nodes[row].get("t1") for row in members if self.nodes[row].get("t1") is not None]
         t1 = max(ends) if ends else self.nodes[batch]["t0"]
         failed = sum(1 for row in members if self.nodes[row].get("st") == "fail")
-        pills = [pill for pill in self.nodes[batch].get("p", []) if pill[0] != "running"]
-        if failed and not any(pill[0].endswith("failed") for pill in pills):
+        # Counted again at every close: a batch can close again after a late member ended.
+        pills = [pill for pill in self.nodes[batch].get("p", []) if pill[0] != "running"
+                 and not (pill[1] == "fail" and pill[0].endswith(" failed"))]
+        if failed:
             pills.append([f"{failed} failed", "fail"])
         self._update_node(batch, st="ok", t1=t1, p=pills)
         agent = self.agents.get(str(self.nodes[batch].get("a")))
@@ -3047,9 +3084,6 @@ class MapBuilder:
                 self._close_batch(batch)
         for row in rows:
             if self.nodes[row].get("bt") != batch:
-                old = self.nodes[row].get("bt")
-                if old in self.details:
-                    self.details[old]["members"] = [m for m in self.details[old].get("members", []) if m != row]
                 self._batch_member(batch, row)
         for row in rows:
             call = call_of.get(row)
