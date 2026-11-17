@@ -560,19 +560,19 @@ function onModel(change) {
 }
 
 // A run that ended (or stopped) opens on the whole graph when that is still readable, else at its end.
-// A run that ended (or stopped) opens on the whole graph when that is still readable, else at its end.
+// A run opens at the largest zoom (up to 100 %) at which the whole of it fits in about two screen widths.
+// A run that ended (or stopped) then shows all of it when that fits the view, else its end; a run that
+// still moves follows now.
 function initialView() {
   const run = model.run;
   const over = run.ended || TERMINAL.has(run.status) || run.alive === false || (run.replay && run.replay.finished);
-  if (!over) { graph.setFollow(true); return; }
   graph.update(true);
   const box = $('gScroll');
+  const zoom = graph.zoomFitting(2 * box.clientWidth);
+  graph.setZoom(zoom);
+  if (!over) { graph.setFollow(true); return; }
   const available = box.clientWidth - graph.headWidth() - 30;
-  for (const zoom of [1, 0.8]) {
-    const L = graph.layoutAt(zoom);
-    if (L.xRight + 40 <= available) { graph.setZoom(zoom); graph.setFollow(false); graph.setScroll(0); return; }
-  }
-  graph.setZoom(1);
+  if (graph.layoutAt(zoom).xRight + 40 <= available) { graph.setFollow(false); graph.setScroll(0); return; }
   graph.setFollow(true, { scroll: true });
 }
 

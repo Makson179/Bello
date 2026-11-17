@@ -428,6 +428,15 @@ export class GraphView {
     return L;
   }
 
+  // The largest zoom up to 100 % at which the whole run fits in ``width`` (the zoom levels first, then finer).
+  zoomFitting(width) {
+    for (const zoom of ZOOMS.filter((z) => z <= 1).reverse()) {
+      if (this.layoutAt(zoom).xRight + 40 <= width) return zoom;
+    }
+    const room = this.room();
+    return fitZoom(this.sceneForLayout(), width, { labels: this.show().labels, measure: this.measure, room }).zoom;
+  }
+
   // The graph's area for its lanes: the scroll box's height, less the floating controls at its bottom.
   room() {
     const box = this.scroll;

@@ -277,11 +277,18 @@ def test_hover_keeps_a_node_and_what_it_connects_bright_and_dims_the_rest(browse
 LABEL_TIERS = "[...document.querySelectorAll('#gLayer .gLabel')].map((e) => window.__belloMap.graph.scene.byId.get(e.dataset.nid).tier)"
 
 
-def test_zoom_steps_through_levels_names_by_tier_and_fit_shows_the_whole_run(browser: Browser, tmp_path: Path) -> None:
+def test_zoom_opens_at_two_screens_names_by_tier_and_fit_shows_the_whole_run(browser: Browser, tmp_path: Path) -> None:
     project, sample = _project("activity-story", tmp_path)
     with serving(project, sample=sample) as url, opened(browser, url) as page:
         zoom = "window.__belloMap.graph.zoomValue()"
-        page.wait_for(f"{zoom} === 1 && document.getElementById('gZoomFit').textContent === '100%'", message="100 % on open")
+        page.wait_for("window.__belloMap.graph.scene.ended", message="the run")
+        # It opens at the largest level at which the whole run fits in about two screen widths.
+        fits = page.eval("""(() => { const g = window.__belloMap.graph, box = document.getElementById('gScroll'), z = g.zoomValue();
+            const up = [0.3, 0.45, 0.6, 0.8, 1].find((v) => v > z + 1e-6);
+            return {zoom: z, width: g.layoutAt(z).xRight + 40, up: up ? g.layoutAt(up).xRight + 40 : null, two: 2 * box.clientWidth}; })()""")
+        assert fits["width"] <= fits["two"] and (fits["zoom"] == 1 or fits["up"] > fits["two"]), fits
+        page.eval("window.__belloMap.graph.setZoom(1); 0")
+        page.wait_for(f"{zoom} === 1 && document.getElementById('gZoomFit').textContent === '100%'", message="100 %")
         page.click("#gZoomIn")
         page.wait_for(f"{zoom} === 1.3 && document.getElementById('gZoomFit').textContent === '130%'", message="130 %")
         page.click("#gZoomOut")
