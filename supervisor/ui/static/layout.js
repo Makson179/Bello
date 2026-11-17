@@ -23,7 +23,7 @@ const TOP = 64;             // the first lane's line (the ruler and stage names 
 const LINEAR = 10;          // seconds drawn as they are
 const LOG_SCALE = 2;        // beyond them, LINEAR + LOG_SCALE · ln(1 + (gap − LINEAR) / LOG_SCALE) seconds
 const KEY_GAP = 30, SMALL_GAP = 15, TICK_GAP = 10, EDGE_GAP = 18;
-const QUEUED_MIN = 30;      // a queued command's rise (16 px) and at least 12 px of its dotted wait
+const QUEUED_RISE = 16, QUEUED_DOTS = 14;   // a queued command's rise, then at least this much of its dotted wait
 const STRAND_RISE = 24, STRAND_STEP = 13;
 export const GAP_STRETCH = 1.4;    // how much the gaps between lanes may grow to fill the graph's area
 const PAD_X = 6, PAD_Y = 2;
@@ -201,7 +201,8 @@ export function layout(scene, { zoom = 1, labels = true, measure, room = 0 }) {
     }
     lastMajor = i;
   }
-  for (let j = lastMajor + 1; j < T.length; j++) base[j] = base[j - 1] + compress(T[j] - T[j - 1]) * pps;
+  // Minor steps after the last major one (a live run): measured from it, as they will be once another comes.
+  for (let j = lastMajor + 1; j < T.length; j++) base[j] = base[lastMajor] + compress(T[j] - T[lastMajor]) * pps;
 
   const groups = new Map();
   for (const n of scene.nodes) {
@@ -302,7 +303,7 @@ export function layout(scene, { zoom = 1, labels = true, measure, room = 0 }) {
     }
     let need = i === 0 ? base[0] : Math.max(xs[i - 1], xs[i - 1] + (base[i] - base[i - 1]));
     // A command that waited for a slot starts after its rise and a visible stretch of dotted wait.
-    for (const q of queuedRun.get(i) || []) need = Math.max(need, xs[q] + QUEUED_MIN * spacing);
+    for (const q of queuedRun.get(i) || []) need = Math.max(need, xs[q] + QUEUED_RISE + Math.max(8, QUEUED_DOTS * spacing));
     prune(need);
     const ns = groups.get(i) || [];
     for (const n of ns) {

@@ -175,15 +175,18 @@ export function buildScene(model, { now, show, collapseClosed = false }) {
     }
     if (CHECK_KINDS.has(row.k) && laneInfo && !laneInfo.off) {
       const selfTest = row.k === 'alert' && row.muted && !key;
-      if (!selfTest) {
+      // A verdict that ran no check (Bello's accept gate): only its diamond.
+      const instant = row.t1 == null && !!row.st && row.st !== 'run';
+      if (!selfTest && !instant) {
         const wake = add({ id: 'w:' + row.id, row, lane, t: row.t0, key: false, r: 6, shape: 'wake', wakeOf: row.id, label: '', k: 'wake' });
         wakeOf.set(row.id, wake.id);
         nodeOf.set(row.id, wake.id);
       }
-      if (row.t1 != null || selfTest) {
-        const shape = row.k === 'alert' ? 'circle' : (row.k === 'check' ? 'diamond-sm' : 'diamond');
+      if (row.t1 != null || selfTest || instant) {
+        const shape = row.k === 'alert' ? 'circle' : (row.k === 'check' || instant ? 'diamond-sm' : 'diamond');
         const n = add(Object.assign(base, { id: row.id, t: row.t1 != null ? row.t1 : row.t0, r: selfTest ? 5 : (shape === 'circle' ? 13 : 14),
-          shape: selfTest ? 'dot' : shape, muted: selfTest, key: key && !selfTest, after: selfTest ? null : 'w:' + row.id, afterGap: 30 }));
+          shape: selfTest ? 'dot' : shape, muted: selfTest, key: key && !selfTest, after: selfTest || instant ? null : 'w:' + row.id,
+          afterGap: 30 }));
         nodeOf.set(row.id, n.id);
       }
       continue;
@@ -220,7 +223,7 @@ export function buildScene(model, { now, show, collapseClosed = false }) {
         to: null, taper: row.ds ? row.ds.slice(0, 2) : null, label: shortCommand(row), st: row.st, ...resultTime(row) };
       strands.push(strand);
       if (row.t1 != null) {
-        const n = add(Object.assign(base, { id: row.id, t: strand.back, r: key ? 13 : 5, shape: key ? 'circle' : 'dot', result: key, afterT: row.t1,
+        const n = add(Object.assign(base, { id: row.id, t: strand.back, r: key ? 13 : 5, shape: key ? 'circle' : 'dot', result: true, afterT: row.t1,
           afterGap: row.ds ? 56 : 30 }));
         strand.to = n.id;
         nodeOf.set(row.id, n.id);
@@ -288,6 +291,7 @@ export function buildScene(model, { now, show, collapseClosed = false }) {
   // Which steps carry words on the graph.
   assignTiers(nodes, edges, lanes, run.visits || []);
   for (const n of nodes) {
+    if (n.tier && !n.label && n.row) n.label = labelOf(model, n.row);
     // A compression of the coder or a subagent says only what it did.
     if (n.tier === 'i' && n.k === 'nnfc') n.words = compressionWords(n.row);
     // Minor steps take no time of their own on the axis: a supervision agent's compactions, the checks' ticks.
@@ -358,8 +362,8 @@ export function separate(nodes, order) {
 // Only important steps carry words (M, 2026-11-17); every other step keeps its icon or dot, its
 // tooltip, its panel and its terminal line. Two tiers:
 //   'm' milestones, at every zoom: the task; the coder starting subagents (or the revision coder);
-//       each subagent's outcome (its last result on its lane, else where its result reaches the
-//       coder); the coder's ready signals; every verdict of the
+//       each subagent's outcome (its last test or check on its lane, else where its result reaches
+//       the coder); the coder's ready signals; every verdict of the
 //       review, the adversary and the checker; the runtime stepping in (and policy denials); a triage
 //       escalation; Bello finishing without a review; errors; the end of the run.
 //   'i' important, at 80 % and above: a command result of the coder that changes the picture (a
@@ -370,8 +374,7 @@ export function separate(nodes, order) {
 // Not too few: a lane that did something, and every stage, keeps at least one word.
 const SUPERVISION = new Set(['runtime', 'triage', 'completion', 'adversary', 'checker']);
 const STEPPING_IN = new Set(['sent to the coder', 'restart', 'paused the run']);
-const MILESTONE_KINDS = new Set(['task', 'spawn', 'revision', 'ready', 'review', 'attack', 'check', 'finish', 'deny', 'restart',
-  'pause', 'end']);
+const MILESTONE_KINDS = new Set(['task', 'spawn', 'revision', 'ready', 'review', 'attack', 'check', 'finish', 'deny', 'end']);
 export const failedRow = (row) => row.st === 'fail' || (row.p || []).some((p) => p[1] === 'fail');
 
 export function assignTiers(nodes, edges, lanes, visits) {
@@ -397,53 +400,59 @@ export function assignTiers(nodes, edges, lanes, visits) {
     if (!step(n)) continue;
     if (MILESTONE_KINDS.has(row.k)) n.tier = 'm';
     else if (row.k === 'alert') { if ((row.p || []).some((p) => STEPPING_IN.has(p[0]))) n.tier = 'm'; }
-    else if ((row.k === 'error' || row.k === 'transport' || row.k === 'report') && row.st === 'fail') n.tier = 'm';
+    else if ((row.k === 'error' || row.k === 'report') && row.st === 'fail') n.tier = 'm';
     else if (row.k === 'batch') { if (coderLane(n.lane)) n.tier = 'i'; }
     else if (row.k === 'nnfc') { if ((coderLane(n.lane) || (laneById.get(n.lane) || {}).sub) && !row.muted) n.tier = 'i'; }
     else if (row.k === 'recv') { if (coderLane(n.lane) && fromSupervision.has(n.id)) n.tier = 'i'; }
     else if (row.k === 'user') n.tier = 'i';
   }
-  // Each subagent's outcome: its last result on its lane; a subagent without a step of its own there has
-  // it where its result reaches the coder.
+  // A command whose result the graph shows: a test or check (a key step), or one long enough for a strand.
+  const command = (n) => (n.row || {}).k === 'exec' && !n.free && !n.tick && (n.key || n.result);
+  // Each subagent's outcome: its last test or check on its lane; a subagent without one has it where its
+  // result reaches the coder.
   for (const lane of lanes) {
     if (!lane.sub) continue;
-    const done = (byLane.get(lane.id) || []).filter((n) => step(n) && (n.row || {}).k !== 'spawned');
+    const done = (byLane.get(lane.id) || []).filter((n) => command(n) && n.key);
     if (done.length) { done[done.length - 1].tier = 'm'; continue; }
     const delivered = edges.map((e) => [byId.get(e.from), byId.get(e.to)])
       .filter(([from, to]) => from && to && from.lane === lane.id && (to.row || {}).k === 'recv' && step(to))
       .map(([, to]) => to).sort((a, b) => a.t - b.t);
     if (delivered.length) delivered[delivered.length - 1].tier = 'm';
   }
-  // The coder's commands: a command's first failure, its first pass after failures, the last one before ready.
-  for (const id of ['coder', 'revision']) {
-    const last = new Map();
-    let previous = null;
-    for (const n of byLane.get(id) || []) {
-      const row = n.row || {};
-      if (row.k === 'ready') {
-        if (previous && !previous.tier) previous.tier = 'i';
-        previous = null;
-        continue;
-      }
-      if (row.k !== 'exec' || !step(n)) continue;
-      const command = shortCommand(row);
-      const outcome = failedRow(row) ? 'fail' : 'pass';
-      const before = last.get(command);
-      if ((outcome === 'fail' && before !== 'fail') || (outcome === 'pass' && before === 'fail')) n.tier = n.tier || 'i';
-      last.set(command, outcome);
-      previous = n;
+  // The coder's commands (the revision coder goes on with the same history): a command's first failure, its
+  // first pass after failures, the last one before a ready signal. A run that did not end (stopped, denied)
+  // changes nothing.
+  const last = new Map();
+  let previous = null;
+  const coderSteps = [...(byLane.get('coder') || []), ...(byLane.get('revision') || [])].sort((a, b) => a.t - b.t);
+  for (const n of coderSteps) {
+    const row = n.row || {};
+    if (row.k === 'ready' && step(n)) {
+      if (previous && !previous.tier) previous.tier = 'i';
+      previous = null;
+      continue;
     }
+    if (!command(n)) continue;
+    previous = n;
+    const outcome = failedRow(row) ? 'fail' : (row.st === 'ok' ? 'pass' : null);
+    if (!outcome) continue;
+    const name = shortCommand(row);
+    const before = last.get(name);
+    if ((outcome === 'fail' && before !== 'fail') || (outcome === 'pass' && before === 'fail')) n.tier = n.tier || 'i';
+    last.set(name, outcome);
   }
-  // Not too few: a lane that did something keeps a word (a subagent that only started has done nothing yet) ...
+  // Not too few: a lane that did something keeps a word, and so does every stage. A subagent that only
+  // started has done nothing yet; a supervision agent's compactions stay without words.
+  const candidate = (n) => step(n) && (n.row || {}).k !== 'spawned' && !(n.k === 'nnfc' && SUPERVISION.has(n.lane));
+  const latest = (list) => list.reduce((best, n) => (!best || n.t >= best.t ? n : best), null);
   for (const list of byLane.values()) {
-    const steps = list.filter((n) => step(n) && (n.row || {}).k !== 'spawned');
-    if (steps.length && !steps.some((n) => n.tier)) steps[steps.length - 1].tier = 'i';
+    const steps = list.filter(candidate);
+    if (steps.length && !steps.some((n) => n.tier)) latest(steps).tier = 'i';
   }
-  // ... and so does every stage.
   for (const visit of visits) {
     const [a, b] = [visit[1], visit[2]];
-    const inside = nodes.filter((n) => step(n) && n.t >= a - 1e-6 && (b == null || n.t <= b + 1e-6) && (n.row || {}).k !== 'spawned');
-    if (inside.length && !inside.some((n) => n.tier)) inside[inside.length - 1].tier = 'i';
+    const inside = nodes.filter((n) => candidate(n) && n.t >= a - 1e-6 && (b == null || n.t <= b + 1e-6));
+    if (inside.length && !inside.some((n) => n.tier)) latest(inside).tier = 'i';
   }
 }
 

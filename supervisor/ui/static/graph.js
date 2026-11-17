@@ -428,13 +428,12 @@ export class GraphView {
     return L;
   }
 
-  // The largest zoom up to 100 % at which the whole run fits in ``width`` (the zoom levels first, then finer).
+  // The largest zoom level up to 100 % at which the whole run fits in ``width``.
   zoomFitting(width) {
     for (const zoom of ZOOMS.filter((z) => z <= 1).reverse()) {
       if (this.layoutAt(zoom).xRight + 40 <= width) return zoom;
     }
-    const room = this.room();
-    return fitZoom(this.sceneForLayout(), width, { labels: this.show().labels, measure: this.measure, room }).zoom;
+    return ZOOMS[0];  // a very long run: the smallest level (Fit goes further on request)
   }
 
   // The graph's area for its lanes: the scroll box's height, less the floating controls at its bottom.
@@ -488,7 +487,8 @@ export class GraphView {
     const view = Math.max(200, box.clientWidth - headW);
     const left = Math.max(0, Math.min(box.scrollLeft, width + headW - box.clientWidth));
     const w = this.window;
-    if (!force && w && left > w.x0 + view * 0.4 && left + view < w.x1 - view * 0.4 && w.L === L) {
+    // The drawn window still covers the view (its ends at the canvas's ends count as covered).
+    if (!force && w && w.L === L && (w.x0 <= 0 || left > w.x0 + view * 0.4) && (w.x1 >= width || left + view < w.x1 - view * 0.4)) {
       this.live();
       return;
     }
@@ -791,7 +791,7 @@ export class GraphView {
         const words = n.words || n.label;
         const full = n.row ? model.title(n.row) : n.label;
         const label = el('button', { type: 'button', class: 'gLabel', 'data-nid': n.id, tabindex: '-1', text: words,
-          title: words !== full ? full : '' });
+          title: words !== full || box.lines >= 3 ? full : '' });  // the whole title when the name is short or cut
         label.style.left = f1(box.x0) + 'px';
         label.style.top = f1(box.y0) + 'px';
         label.style.width = box.w + 'px';

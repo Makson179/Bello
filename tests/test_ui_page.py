@@ -29,7 +29,7 @@ from supervisor.ui.sources import ReplayReader
 from tests.support import narration as NS
 from tests.support.activity_story import write_run
 from tests.support.browser import Browser, BrowserUnavailable, find_browser
-from tests.support.real_run import CODER, RealRun
+from tests.support.real_run import CODER, REVIEW_MODEL, WORK, RealRun
 from tests.support.scripted_runs import write
 from tests.test_ui_graph_builder import finish_queued_run, queued_run
 
@@ -287,6 +287,7 @@ def test_zoom_opens_at_two_screens_names_by_tier_and_fit_shows_the_whole_run(bro
             const up = [0.3, 0.45, 0.6, 0.8, 1].find((v) => v > z + 1e-6);
             return {zoom: z, width: g.layoutAt(z).xRight + 40, up: up ? g.layoutAt(up).xRight + 40 : null, two: 2 * box.clientWidth}; })()""")
         assert fits["width"] <= fits["two"] and (fits["zoom"] == 1 or fits["up"] > fits["two"]), fits
+        assert page.eval("window.__belloMap.graph.zoomFitting(50)") == 0.3, "never below the smallest level on open"
         page.eval("window.__belloMap.graph.setZoom(1); 0")
         page.wait_for(f"{zoom} === 1 && document.getElementById('gZoomFit').textContent === '100%'", message="100 %")
         page.click("#gZoomIn")
@@ -429,6 +430,37 @@ def test_only_important_steps_carry_names_and_below_80_only_the_milestones(brows
                       message="the tooltip of a step without a name")
 
 
+def test_names_follow_results_returns_and_leave_a_reviewers_compactions_quiet(browser: Browser, tmp_path: Path) -> None:
+    run = RealRun(tmp_path / "names", nnfc=True)
+    run.at(2).note("turn/started", {"threadId": CODER, "turn": {"id": run.turn, "status": "inProgress"}}, thread=CODER, turn=run.turn)
+    run.at(4).command("pytest", output="1 failed, 3 passed in 0.2s", exit_code=1)
+    run.at(6).item({"type": "commandExecution", "command": "pytest", "cwd": WORK, "status": "interrupted", "aggregatedOutput": ""})
+    run.at(8).command("pytest", output="4 passed in 0.2s", took=0.3)
+    run.at(9).command("pytest", output="4 passed in 0.2s", took=0.3)
+    run.at(10).ready()
+    run.at(11).log({"type": "completion_accept_gate_rejection", "reason": "One more check is missing"})
+    run.at(13)
+    run.wakes += 10
+    thread = f"c0c0{run.seq + run.wakes:04d}-0000-4000-8000-000000000002"
+    run.activity.review("started", "completion", wake=run.seq + run.wakes, seq=run.seq, model=REVIEW_MODEL, attempt=1, summary="review")
+    run.activity.bind("completion_review", thread)
+    run.thread(thread, model=REVIEW_MODEL, effort="low", role="completion_review")
+    run.at(14).activity.client_event("compaction.start", {"engine": "claude-code", "thread": thread, "turn": "review-turn",
+                                                          "before": 26_500, "threshold": 14_000, "trigger": "threshold"})
+    run.at(16).note("thread/contextCompacted", {"threadId": thread, "previousTokens": 26_500, "freshTokens": 13_400,
+                                                "effectiveThresholdTokens": 14_000, "trigger": "threshold"}, thread=thread)
+    run.at(17)
+    with serving(run.project, until=17) as url, opened(browser, url) as page:
+        page.wait_for("window.__belloMap.graph.scene.nodes.some((n) => n.k === 'nnfc')", message="the review's compaction")
+        named = page.eval("""(() => { const g = window.__belloMap.graph, L = g.layoutAt(1), t0 = g.scene.start;
+            return g.scene.nodes.filter((n) => L.labs.has(n.id)).map((n) => [Math.round(n.row.t0 - t0), n.row.k, n.lane, n.words || n.label]); })()""")
+        # The first failure (4 s), the first pass after it (8 s) and the last check before ready (9 s); never the
+        # interrupted run (6 s), which is neither a pass nor a failure.
+        assert sorted(e[0] for e in named if e[1] == "exec") == [4, 8, 9], named
+        assert ["Accept gate: the coder must address one more check"] == [e[3] for e in named if e[1] == "review"], named
+        assert not [e for e in named if e[1] == "nnfc"], "a reviewer's compaction has no words, even as its lane's only step"
+
+
 def test_a_wait_of_minutes_takes_the_room_of_seconds_and_the_ruler_keeps_true_times(browser: Browser, tmp_path: Path) -> None:
     run = RealRun(tmp_path / "pause")
     run.at(2).note("turn/started", {"threadId": CODER, "turn": {"id": run.turn, "status": "inProgress"}}, thread=CODER, turn=run.turn)
@@ -452,6 +484,42 @@ def test_a_wait_of_minutes_takes_the_room_of_seconds_and_the_ruler_keeps_true_ti
         assert len(ticks) >= 3, ticks
         assert all(abs(left - x) < 1 for _t, left, x in ticks), ticks
         assert [t for t, _l, _x in ticks] == sorted(t for t, _l, _x in ticks) and all(b[1] - a[1] >= 69 for a, b in zip(ticks, ticks[1:])), ticks
+
+
+LAYOUT_OF = """((scene, opts) => window.__belloMap.layout.layout(Object.assign({lanes: [{id: 'a', top: 30, bottom: 34},
+    {id: 'b', top: 30, bottom: 34}], edges: [], strands: [], times: [0], start: 0, end: null}, scene),
+    Object.assign({zoom: 1, labels: true, measure: (text) => text.length * 6 + 8}, opts || {})))"""
+
+
+def test_minor_steps_after_the_last_step_keep_their_place_and_a_queued_wait_stays_visible(browser: Browser, tmp_path: Path) -> None:
+    """The layout on made-up scenes: minor steps (ticks) after the last major one are measured from it, so
+    nothing jumps when the next one comes; a queued command keeps a visible dotted wait at every zoom."""
+    project, sample = _project("legacy-pi", tmp_path)
+    with serving(project, sample=sample) as url, opened(browser, url) as page:
+        page.wait_for("!!(window.__belloMap && window.__belloMap.layout)", message="the page")
+        ticks = page.eval(f"""(() => {{ const L = {LAYOUT_OF}({{nodes: [{{id: 'm', lane: 'a', t: 0, key: true, r: 13, label: 'start', tier: 'm'}},
+            {{id: 't1', lane: 'b', t: 20, minor: true, tick: 'wcheck', r: 5}}, {{id: 't2', lane: 'b', t: 40, minor: true, tick: 'wcheck', r: 5}}]}});
+            const c = window.__belloMap.layout.compress;
+            return {{t1: L.pos.get('t1').x - L.pos.get('m').x, t2: L.pos.get('t2').x - L.pos.get('m').x, want1: c(20) * 6, want2: c(40) * 6}}; }})()""")
+        assert abs(ticks["t1"] - ticks["want1"]) < 0.5 and abs(ticks["t2"] - ticks["want2"]) < 0.5, ticks
+        for zoom in (1, 0.6, 0.3):
+            gap = page.eval(f"""(() => {{ const L = {LAYOUT_OF}({{nodes: [{{id: 'b0', lane: 'a', t: 0, key: true, r: 13}}],
+                strands: [{{id: 's', lane: 'a', level: 0, s: 0, q: 0, t0: 0.5, t1: 3, batch: 'b0', to: null, label: 'pytest', row: {{p: []}}}}]}},
+                {{zoom: {zoom}}}); return L.X(0.5) - L.X(0); }})()""")
+            assert gap >= 16 + 8, (zoom, gap)  # the strand's rise and some dotted wait
+
+
+def test_scrolling_near_the_end_of_a_run_keeps_what_is_drawn(browser: Browser, tmp_path: Path) -> None:
+    """The drawn window reaches the canvas's end: a small scroll there redraws nothing."""
+    project, sample = _project("activity-story", tmp_path)
+    with serving(project, sample=sample) as url, opened(browser, url) as page:
+        page.wait_for("window.__belloMap.graph.scene.ended", message="the run")
+        page.eval("(() => { const g = window.__belloMap.graph; g.setZoom(1); g.setFollow(true, {scroll: true}); g.render(true); })(); 0")
+        page.wait_for(NEXT_FRAMES)
+        kept = page.eval("""(() => { const g = window.__belloMap.graph, root = document.getElementById('gSvg');
+            root.firstChild.dataset.kept = '1'; g.setScroll(g.scroll.scrollLeft - 20); g.render(false);
+            return root.firstChild && root.firstChild.dataset.kept === '1'; })()""")
+        assert kept, "a small scroll at the end redrew the whole graph"
 
 
 def test_follow_keeps_now_in_view_until_a_manual_pan_and_the_button_brings_it_back(browser: Browser, tmp_path: Path) -> None:

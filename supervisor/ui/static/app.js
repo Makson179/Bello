@@ -8,6 +8,7 @@
 import { COLORS, clock, doingText, el, hexA, humanDur, isBusy, isPausedReplay, isStopped, kTok, num, savingsRecorded } from './fmt.js';
 import { GraphView } from './graph.js';
 import { icon } from './icons.js';
+import { compress, layout } from './layout.js';
 import { MapModel } from './model.js';
 import { Panel } from './panel.js';
 import { C, EDGE, laneColor } from './scene.js';
@@ -640,6 +641,7 @@ async function boot() {
     model, graph, term, panel, settings, select, closePanel, jumpTo, state,
     findNode: (text) => (model.rows.find((n) => (n.t || '').includes(text) || model.title(n).includes(text)) || {}).id,
     geometry: (zoom, opts) => graph.geometry(zoom, opts),
+    layout: { compress, layout },  // for the layout's tests: the same code on made-up scenes
   };
   onModel();
   graph.update(true);
