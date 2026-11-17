@@ -3369,6 +3369,12 @@ class MapBuilder:
                     self._update_node(node, sk=1)  # the graph draws a review that did not happen
                 if self._unreviewed_ready():
                     self._edge(self.ready_node, node, "signal", "muted", "skipped" if kind == "budget" else "finish")
+                elif kind == "budget":
+                    # Nothing new from the coder since the last review: that review's verdict leaves nothing to review.
+                    done = [review for review in self.last_review.values() if review.finished and review.node in self.nodes]
+                    if done:
+                        last = max(done, key=lambda review: self._index(review.node))
+                        self._edge(last.node, node, "signal", "muted", "skipped")
                 self.finalize_node = node
                 return
             if decision == "no_marker_idle_review":

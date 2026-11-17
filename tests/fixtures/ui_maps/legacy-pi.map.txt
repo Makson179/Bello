@@ -39,6 +39,7 @@ edge 15 -> 17 signal completion
 edge 17 -> 19 signal completion
 edge 20 -> 24 trigger runtime
 edge 26 -> 27 join adversary
+edge 27 -> 28 signal muted
 edge 28 -> 30 signal muted
 now bello -> 30 waiting=False
 savings total=0

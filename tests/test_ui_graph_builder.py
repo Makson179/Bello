@@ -10,6 +10,10 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from supervisor.ui.engine import Engine
+from supervisor.ui.sources import ReplayReader
+from supervisor.ui.safe_files import RunFiles
+from tests.support import scripted_runs
 from tests.support.real_run import CODER, T0, RealRun
 from tests.test_ui_truthfix import build, one
 
@@ -298,6 +302,21 @@ def test_the_review_that_did_not_happen_is_on_the_completion_lane(tmp_path: Path
     assert graph_edges[(finish["id"], end["id"])] == "skipped"
     kinds = sorted(set(graph_edges.values()))
     assert kinds == ["deliver", "finish", "ready", "report", "result", "skipped", "spawn"] or "accept" in kinds
+
+
+def test_a_finish_after_a_review_that_sent_nothing_follows_from_its_verdict(tmp_path: Path) -> None:
+    """No new "ready" from the coder: the last review's verdict is what leaves Bello nothing to review."""
+    project, sample_layout = scripted_runs.write("legacy-pi", tmp_path)
+    files = RunFiles.for_project(project)
+    engine = Engine(files, replay=ReplayReader(files, speed=0), sample_layout=sample_layout)
+    for _ in range(5):
+        engine.step()
+    builder = engine.builder
+    check = one(builder, "^Findings checked: nothing for the coder")
+    finish = one(builder, "^Nothing for the coder and no review left")
+    assert finish["sk"] == 1
+    graph_edges = {(edge["f"], edge["to"]): edge["g"] for edge in builder.edges}
+    assert graph_edges[(check["id"], finish["id"])] == "skipped"
 
 
 def test_stage_visits_and_the_roles_that_are_off(tmp_path: Path) -> None:
