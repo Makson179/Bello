@@ -79,8 +79,10 @@ export class MapModel {
       const kind = op[0];
       if (kind === 'reset') { this.reset(op[1]); structural = true; reset = true; continue; }
       if (kind === 'run') {
+        const stopped = isStopped(this.run);
         Object.assign(this.run, op[1]);
-        if ('visits' in op[1] || 'roles' in op[1] || 'ended' in op[1] || 'started' in op[1]) structural = true;
+        // A run that stops (its controller gone, its recording over) ends the graph: nothing comes next.
+        if ('visits' in op[1] || 'roles' in op[1] || 'ended' in op[1] || 'started' in op[1] || isStopped(this.run) !== stopped) structural = true;
         continue;
       }
       if (kind === 'agent') {

@@ -373,9 +373,22 @@ export class GraphView {
     const now = this.handlers.nowSeconds();
     const box = this.scroll;
     const key = [model.graphVersion, model.narr.v, model.showNarr, show.labels, show.small, show.ticks, show.ghosts,
-      this.expanded.size, [...this.expanded].join(','), this.room(), model.timeMode].join('|');
-    if (!force && key === this.version && this.scene) return;
+      this.expanded.size, [...this.expanded].join(','), box.clientHeight > 0, model.timeMode].join('|');
+    const area = this.room();
+    if (!force && key === this.version && this.scene) {
+      if (area !== this.roomUsed) {
+        // A new height: the same scene laid out again for it (a fit search only when fitting).
+        this.roomUsed = area;
+        this.layouts.clear();
+        if (this.zoom === 'fit') this.refit();
+        else this.L = this.layoutAt(this.zoom);
+        this.window = null;
+        this.handlers.onLayout && this.handlers.onLayout();
+      }
+      return;
+    }
     this.version = key;
+    this.roomUsed = area;
     // Many agents: a closed subagent's lane is a thin line until it is opened.
     let scene = buildScene(model, { now, show, collapseClosed: false });
     // Measured against the graph's height with the terminal folded, so opening the terminal folds nothing.

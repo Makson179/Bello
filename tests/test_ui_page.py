@@ -350,6 +350,13 @@ def test_a_short_graph_sits_in_the_middle_of_its_area_and_a_tall_one_scrolls(bro
         assert all(offset in (-25, -29, -8) for offset in lanes["heads"]), lanes["heads"]
         assert not lanes["scrolls"]
         assert _layout_problems(page.eval("window.__belloMap.geometry(1)")) == []
+        # A lower window: the same scene, laid out again for the new height.
+        page.eval("window.__sceneBefore = window.__belloMap.graph.scene; 0")
+        page.size(1440, 760)
+        page.wait_for(f"window.__belloMap.graph.L.lanesFit.room < {fit['room']} - 100", message="a layout for the new height")
+        assert page.eval("window.__belloMap.graph.scene === window.__sceneBefore"), "a resize does not rebuild the scene"
+        lower = page.eval(LANE_LINES)
+        assert lower["ys"][-1] < lanes["ys"][-1] and all(offset in (-25, -29, -8) for offset in lower["heads"])
     # The same graph in a low window needs more than its area: as before, and it scrolls.
     with serving(project, sample=sample) as url, opened(browser, url, width=1440, height=430) as page:
         page.wait_for("window.__belloMap.graph.scene.ended", message="the run")
@@ -1061,9 +1068,11 @@ def test_a_controller_that_dies_while_the_page_is_open_reads_as_stopped(browser:
         _stopped(project, alive.pid)
         with serving(project, live=True) as url, opened(browser, url) as page:
             page.wait_for("document.getElementById('statusText').textContent === 'Running'", message="a live run")
+            page.wait_for("document.querySelectorAll('#gCanvas .gGhost').length > 0", message="what comes next while it runs")
             alive.kill()
             alive.wait()
             page.wait_for("document.getElementById('statusText').textContent === 'Stopped'", timeout=15, message="stopped once the controller is gone")
+            page.wait_for("document.querySelectorAll('#gCanvas .gGhost').length === 0", message="nothing comes next once it stopped")
             page.wait_for("window.__belloMap.term.lines().some((l) => (l.note || '').startsWith('Stopped:'))", message="the terminal's stop note")
             page.wait_for("document.querySelectorAll('#gCanvas .gCursor, #gLayer .gPulse').length === 0", message="nothing moves")
     finally:
