@@ -449,6 +449,31 @@ def test_bellos_record_adds_a_running_command_to_a_batch_shown_as_over(tmp_path:
     assert batch["st"] == "ok" and round(batch["t1"] - T0, 1) == 9.1 and ["1 failed", "fail"] in batch["p"]
 
 
+def test_a_command_that_ended_before_bellos_record_counted_it_in_adds_to_the_batch(tmp_path: Path) -> None:
+    """It started after the others ended (no batch then); the record counts it in: the batch's end and failures follow."""
+    run = RealRun(tmp_path / "proj")
+    run.at(2)
+    turn(run, "started")
+    run.at(5)
+    a, b, c = new_items(run, 3)
+    exec_note(run, "started", a)
+    exec_note(run, "started", b)
+    run.at(6)
+    exec_note(run, "completed", a)
+    exec_note(run, "completed", b)
+    run.at(6.1)
+    exec_note(run, "started", c)
+    run.at(6.5)
+    exec_note(run, "completed", c, exit_code=1)
+    calls = [{"item": item, "tool": "exec_command", "t0": T0 + 5, "t1": T0 + 6.5, "status": "ok"} for item in (a, b, c)]
+    run.activity.write("batch", {"thread": CODER, "turn": run.turn, "count": 3, "parallel": 2, "queued": 0, "t0": T0 + 5,
+                                 "t1": T0 + 6.5, "calls": calls})
+    _engine, builder = build(run.project)
+    [batch] = the_batches(builder)
+    assert len(batch["bm"]) == 3 and batch["st"] == "ok"
+    assert round(batch["t1"] - T0, 1) == 6.5 and ["1 failed", "fail"] in batch["p"], (batch["t1"] - T0, batch["p"])
+
+
 def test_a_late_member_stays_in_its_recorded_batch_and_the_batch_ends_with_it(tmp_path: Path) -> None:
     run = RealRun(tmp_path / "proj")
     run.at(2)
