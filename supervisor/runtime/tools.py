@@ -116,8 +116,13 @@ def tool_result(text: str, *, details: dict[str, Any] | None = None, error: bool
     return {"content": [{"type": "text", "text": text}], "details": details or {}, "isError": error}
 
 
-def _observe_distill(host: Any, ids: tuple[str, str, str] | None, outcome: str, source: str, selected: str) -> None:
-    """UI-only distiller numbers (supervisor/activity.py); nothing is computed without an observer."""
+def _observe_distill(host: Any, ids: tuple[str, str, str] | None, outcome: str, source: str, selected: str,
+                     command_item: str | None = None) -> None:
+    """UI-only distiller numbers (supervisor/activity.py); nothing is computed without an observer.
+
+    ``item`` is this call's own item; a poll or stop of a running command also names the
+    command's item (``command_item``), whose output this is.
+    """
 
     observer = getattr(host, "observer", None)
     if ids is None or observer is None:
@@ -125,6 +130,7 @@ def _observe_distill(host: Any, ids: tuple[str, str, str] | None, outcome: str, 
     thread_id, turn_id, call_id = ids
     try:
         observer("distill", {"engine": "host", "thread": thread_id, "turn": turn_id, "item": call_id, "outcome": outcome,
+                             "command_item": command_item,
                              "in_bytes": len(source.encode("utf-8")), "out_bytes": len(selected.encode("utf-8"))})
     except Exception:
         pass
@@ -174,6 +180,12 @@ class ToolHost:
         assert task is not None
         self._active[(thread_id, call_id)] = task
         self._active_turns[(thread_id, call_id)] = turn_id
+        # UI-only: when each call ran, so the activity log can record calls that ran side by side
+        # (Smart Execution batches). Delegation tools (a wait for subagents) are not tool work.
+        timed = name not in _CHILD_TOOLS
+        ended = False
+        if timed:
+            self._observe("call", {"phase": "start", "thread": thread_id, "turn": turn_id, "item": call_id, "tool": name})
         try:
             execution_arguments = {k: v for k, v in arguments.items() if k != "focus"}
             if name in _CHILD_TOOLS:
@@ -200,10 +212,14 @@ class ToolHost:
                     result = await self._execute(name, execution_arguments, scope, thread_id, turn_id, call_id)
             else:
                 result = await self._execute(name, execution_arguments, scope, thread_id, turn_id, call_id)
+            if timed:
+                ended = True
+                self._observe("call", {"phase": "end", "thread": thread_id, "turn": turn_id, "item": call_id,
+                                       "status": "error" if result.get("isError") else "ok"})
             session_id = result.get("details", {}).get("sessionId")
             if name == "exec_command" and session_id:
                 self._session_commands[(thread_id, turn_id, session_id)] = {
-                    "command": arguments["command"], "cwd": arguments.get("cwd", str(scope.root)),
+                    "command": arguments["command"], "cwd": arguments.get("cwd", str(scope.root)), "item": call_id,
                 }
             if scope.distiller_enabled and self.distill and name in _TEXT_TOOLS:
                 original = self._session_commands.get((thread_id, turn_id, session_id), {})
@@ -212,18 +228,26 @@ class ToolHost:
                 distiller_args = {**arguments, "cwd": original["cwd"]} if original else arguments
                 result = await self._distill_result(result, name, distiller_args,
                                                    command=original.get("command"), scope=scope,
-                                                   ids=(thread_id, turn_id, call_id))
+                                                   ids=(thread_id, turn_id, call_id),
+                                                   command_item=original.get("item") if name != "exec_command" else None)
             self.journal.complete_tool(thread_id, call_id, result)
             return result
         except asyncio.CancelledError:
             # Leave the durable claim uncertain. An already started command may
             # have made changes before cancellation and must never be replayed.
+            if timed and not ended:
+                ended = True
+                self._observe("call", {"phase": "end", "thread": thread_id, "turn": turn_id, "item": call_id,
+                                       "status": "cancelled"})
             raise
         except Exception as exc:
             result = tool_result(str(exc), error=True)
             self.journal.complete_tool(thread_id, call_id, result)
             return result
         finally:
+            if timed and not ended:
+                self._observe("call", {"phase": "end", "thread": thread_id, "turn": turn_id, "item": call_id,
+                                       "status": "error"})
             self._active.pop((thread_id, call_id), None)
             self._active_turns.pop((thread_id, call_id), None)
 
@@ -265,7 +289,7 @@ class ToolHost:
             pass
 
     async def _distill_result(self, result: dict[str, Any], name: str, args: dict[str, Any], *, command: str | None = None, scope: ToolScope | None = None,
-                              ids: tuple[str, str, str] | None = None) -> dict[str, Any]:
+                              ids: tuple[str, str, str] | None = None, command_item: str | None = None) -> dict[str, Any]:
         if preserve_tool_output(name, args, command=command,
                                 task_path=scope.task_path if scope else None,
                                 goal_map_path=scope.goal_map_path if scope else None,
@@ -291,12 +315,12 @@ class ToolHost:
         except asyncio.CancelledError:
             raise
         except Exception:
-            _observe_distill(self, ids, "error", source, source)
+            _observe_distill(self, ids, "error", source, source, command_item)
             return result
         if not isinstance(selected, str) or len(selected.encode("utf-8")) >= len(source.encode("utf-8")):
-            _observe_distill(self, ids, "unchanged", source, source)
+            _observe_distill(self, ids, "unchanged", source, source, command_item)
             return result
-        _observe_distill(self, ids, "changed", source, selected)
+        _observe_distill(self, ids, "changed", source, selected, command_item)
         if command_packet:
             # Replace only text; existing session/status/exit metadata survives.
             packet = {**packet, "output": selected}

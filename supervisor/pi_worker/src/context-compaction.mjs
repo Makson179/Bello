@@ -365,6 +365,8 @@ export function contextCompactionExtension({ policy, modelRuntime, requestOption
       const model = ctx.model;
       const options = { ...requestOptions.current };
       const usages = [];
+      // When the checkpoint started: a record for the run map only (no history edit reads it).
+      const startedAt = Date.now();
       let summary;
       let attempts = 0;
       // A request that was started but never answered (cancelled or timed out)
@@ -418,7 +420,7 @@ export function contextCompactionExtension({ policy, modelRuntime, requestOption
         // itself must never wait on a telemetry sink.
         if (usages.length > 0 || unresolved) {
           try {
-            void Promise.resolve(onInterruptedSummary?.({ ...budget, status: "interrupted", durable: false, attempts,
+            void Promise.resolve(onInterruptedSummary?.({ ...budget, status: "interrupted", durable: false, attempts, startedAt,
               tokensBefore: before, tokensAfter: before, retainedTokens: plan.retainedTokens,
               model: model.id, provider: model.provider, usage: usages, usageIncomplete: unresolved })).catch(() => {});
           } catch {
@@ -430,7 +432,7 @@ export function contextCompactionExtension({ policy, modelRuntime, requestOption
       const after = summary ? estimated - plan.middleTokens + tokens([{ role: "user", content: summary }]) : before;
       const data = {
         ...budget,
-        status: summary ? "completed" : "failed", attempts,
+        status: summary ? "completed" : "failed", attempts, startedAt,
         tokensBefore: before, tokensAfter: after, retainedTokens: plan.retainedTokens,
         nextCheckTokens: Math.max(policy.thresholdTokens, after + Math.max(1, Math.ceil(policy.thresholdTokens / 10))),
         model: model.id, provider: model.provider, usage: usages,

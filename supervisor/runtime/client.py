@@ -253,6 +253,7 @@ class RuntimeClient(AppServerClient):
             from supervisor.runtime.claude import ClaudeBackend
             backend = ClaudeBackend(state_dir=self.state_dir / "claude",
                                     emit=lambda raw: self._emit(raw, engine="claude-code"), tool_handler=self._call_tool)
+            backend.activity_observer = self._observe
             await backend.request("initialize", {})
         else:
             raise AppServerError(f"unsupported execution engine: {name}")

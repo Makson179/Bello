@@ -45,6 +45,7 @@ LIST_LIMIT = 10
 PLAN_STEPS = 20
 LINE_LIMIT = 16 * 1024
 MAX_FAILURES = 3
+BATCH_CALLS = 32  # calls listed in one batch record (the count says how many there were)
 
 _LABEL = re.compile(r"[A-Za-z][A-Za-z0-9_.:/-]{0,63}")
 _ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:@-]{0,127}")
@@ -373,6 +374,8 @@ def compaction_record(method: str, params: dict[str, Any]) -> dict[str, Any]:
             "attempts": integer(params.get("attempts"), low=0) if not isinstance(params.get("attempts"), list) else len(params["attempts"]),
             "failure": label(params.get("failureReason")),
             "rolled_back": flag(params.get("checkpointRolledBack")),
+            "started": number(params.get("startedAt") / 1000.0) if isinstance(params.get("startedAt"), (int, float))
+            and not isinstance(params.get("startedAt"), bool) else None,
         })
     failed = method == "thread/contextCompactionFailed"
     attempts = params.get("attempts")
@@ -414,6 +417,9 @@ class ActivityLog:
         self._last_usage: dict[str, Any] = {}
         self._last_limits: Any = None
         self._context: dict[str, int] = {}
+        # Tool calls under way per (thread, turn): the calls that ran side by side become one batch record.
+        self._calls: dict[tuple[str, str], dict[str, Any]] = {}
+        self._calls_lock = threading.Lock()
         self.records_written = 0
 
     @property
@@ -671,6 +677,7 @@ class ActivityLog:
                 "engine": label(payload.get("engine")),
                 "thread": ident(payload.get("thread")), "turn": ident(payload.get("turn")),
                 "item": ident(payload.get("item")),
+                "command_item": ident(payload.get("command_item")),
                 "outcome": label(payload.get("outcome")),
                 "in_bytes": integer(payload.get("in_bytes"), low=0),
                 "out_bytes": integer(payload.get("out_bytes"), low=0),
@@ -684,6 +691,111 @@ class ActivityLog:
                 "waited_ms": integer(payload.get("waited_ms"), low=0),
                 "active": integer(payload.get("active"), low=0),
             })
+            if payload.get("state") in {"queued", "slot"}:
+                self._call_job(payload)
+        elif kind == "call":
+            self._call(payload)
+        elif kind == "context":
+            self.write("context", {
+                "engine": label(payload.get("engine")),
+                "thread": ident(payload.get("thread")), "turn": ident(payload.get("turn")),
+                "prompt": integer(payload.get("prompt"), low=0),
+                "input": integer(payload.get("input"), low=0),
+                "cache_read": integer(payload.get("cache_read"), low=0),
+                "cache_write": integer(payload.get("cache_write"), low=0),
+            })
+        elif kind == "compaction.start":
+            self.write("compaction.start", {
+                "engine": label(payload.get("engine")),
+                "thread": ident(payload.get("thread")), "turn": ident(payload.get("turn")),
+                "own": flag(payload.get("own")),
+                "before": integer(payload.get("before"), low=0),
+                "projected": integer(payload.get("projected"), low=0),
+                "threshold": integer(payload.get("threshold"), low=0),
+                "trigger": label(payload.get("trigger")),
+                "summarized_rounds": integer(payload.get("summarized_rounds"), low=0),
+                "retained_rounds": integer(payload.get("retained_rounds"), low=0),
+                "generation": integer(payload.get("generation"), low=0),
+            })
+        elif kind == "compaction.own":
+            # The engine's own compaction (Claude Code's, with No Need For Context off): its end.
+            self.write("compaction", {
+                "engine": label(payload.get("engine")),
+                "thread": ident(payload.get("thread")), "turn": ident(payload.get("turn")),
+                "own": True, "status": "completed",
+                "before": integer(payload.get("before"), low=0),
+                "trigger": label(payload.get("trigger")),
+            })
+
+    # --- Smart Execution batches: tool calls of one turn that ran side by side ------------
+    def _call(self, payload: dict[str, Any]) -> None:
+        """One tool call started or ended (ToolHost). Calls whose runs overlap form a batch.
+
+        A batch closes when its last call ends; it is written only when at least two of its
+        calls ran at the same time (``parallel``: most running at once, not counting a wait
+        for a free command slot). Times are this log's clock; ``queued_ms`` is the wait for
+        the slot (from the ``job`` slot record).
+        """
+
+        thread, turn, item = ident(payload.get("thread")), ident(payload.get("turn")), ident(payload.get("item"))
+        if not thread or not item:
+            return
+        key = (thread, turn or "")
+        now = round(self._clock(), 3)
+        with self._calls_lock:
+            group = self._calls.get(key)
+            if payload.get("phase") == "start":
+                if group is None:
+                    if len(self._calls) >= 256:
+                        self._calls.pop(next(iter(self._calls)))
+                    group = self._calls[key] = {"running": {}, "done": [], "parallel": 0}
+                _settle(group)
+                group["running"][item] = {"item": item, "tool": label(payload.get("tool")), "t0": now}
+                return
+            if group is None or item not in group["running"]:
+                return
+            _settle(group)
+            call = group["running"].pop(item)
+            call.pop("waiting", None)
+            call["t1"] = now
+            call["status"] = label(payload.get("status"))
+            group["done"].append(call)
+            if group["running"]:
+                return
+            del self._calls[key]
+        if group["parallel"] < 2:
+            return
+        calls = group["done"]
+        self.write("batch", {
+            "thread": thread, "turn": turn,
+            "count": len(calls), "parallel": group["parallel"],
+            "queued": sum(1 for call in calls if call.get("queued_ms") is not None),
+            "t0": min(call["t0"] for call in calls), "t1": max(call["t1"] for call in calls),
+            "calls": [_compact(call) for call in calls[:BATCH_CALLS]],
+        })
+
+    def _call_job(self, payload: dict[str, Any]) -> None:
+        """A command of a running call waits for a free slot (queued), or got one (slot)."""
+
+        thread, turn, item = ident(payload.get("thread")), ident(payload.get("turn")), ident(payload.get("item"))
+        with self._calls_lock:
+            group = self._calls.get((thread or "", turn or ""))
+            call = group["running"].get(item or "") if group else None
+            if call is None:
+                return
+            if payload.get("state") == "queued":
+                call["waiting"] = True  # it never ran: no settling before it
+            elif payload.get("state") == "slot":
+                _settle(group)
+                call["waiting"] = False
+                call["queued_ms"] = integer(payload.get("waited_ms"), low=0)
+
+
+def _settle(group: dict[str, Any]) -> None:
+    """Count the calls running right now (a call waiting for a slot is not running yet)."""
+
+    running = sum(1 for call in group["running"].values() if not call.get("waiting"))
+    group["parallel"] = max(group["parallel"], running)
 
 
 def iter_records(lines: Iterable[str]) -> Iterable[dict[str, Any]]:

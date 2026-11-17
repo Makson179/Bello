@@ -229,6 +229,10 @@ class ClaudeBackend:
         self._cli_stderr: dict[str, list[str]] = {}
         self._state_persistence_uncertain = False
         self._closing = False
+        # UI-only observer set by RuntimeClient (supervisor/activity.py): context sizes and
+        # compaction starts for the run map. Never part of any model input or state.
+        self.activity_observer: Callable[[str, dict[str, Any]], None] | None = None
+        self._context_seen: dict[tuple[str, str], Any] = {}
         self._state_file = self.state_dir / "threads.json"
         if environment is not None and client_factory is None:
             raise AppServerError(
@@ -997,6 +1001,13 @@ class ClaudeBackend:
                 return client, None
             trigger = "inputLimit" if required else "threshold"
             prior_failures = claude_context.failed_checkpoints(state)
+            # UI-only: the checkpoint starts now; its receipt (contextCompacted/...Failed) ends it.
+            self._observe_activity("compaction.start", {
+                "engine": "claude-code", "thread": record["id"], "turn": record.get("activeTurnId"),
+                "before": total, "projected": projected, "threshold": threshold, "trigger": trigger,
+                "summarized_rounds": len(older), "retained_rounds": len(retained),
+                "generation": state.get("generation"),
+            })
             fresh = None
             original_disconnected = False
             stage = "summary"
@@ -1560,6 +1571,7 @@ class ClaudeBackend:
         from claude_agent_sdk import AssistantMessage, ResultMessage, SystemMessage, TextBlock
 
         if isinstance(message, SystemMessage):
+            self._observe_system(record, turn_id, message)
             session_id = message.data.get("session_id")
             if isinstance(session_id, str) and self._valid_uuid(session_id):
                 record["claudeSessionId"] = session_id
@@ -1567,6 +1579,7 @@ class ClaudeBackend:
                 self._persist()
             return False
         if isinstance(message, AssistantMessage):
+            self._observe_context(record, turn_id, message)
             text = "".join(block.text for block in message.content if isinstance(block, TextBlock))
             if text:
                 await self._append_agent_item(record, turn_id, text)
@@ -1614,6 +1627,61 @@ class ClaudeBackend:
             output_schema_failure=output_schema_failure,
         )
         return True
+
+    def _observe_activity(self, kind: str, payload: dict[str, Any]) -> None:
+        observer = self.activity_observer
+        if observer is None:
+            return
+        try:
+            observer(kind, payload)
+        except Exception:
+            pass
+
+    def _observe_context(self, record: dict[str, Any], turn_id: str, message: Any) -> None:
+        """UI-only: the size of the prompt of this model request (the agent's context), once per request.
+
+        The usage of an assistant message is that of its model request: input plus the cached
+        prompt read and written. Streamed content blocks of one request repeat it; a
+        subagent's own messages (with a parent tool use) are not this thread's context.
+        """
+
+        if self.activity_observer is None or getattr(message, "parent_tool_use_id", None) is not None:
+            return
+        usage = getattr(message, "usage", None)
+        if not isinstance(usage, dict):
+            return
+
+        def count(key: str) -> int:
+            value = usage.get(key)
+            return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else 0
+
+        parts = {"input": count("input_tokens"), "cache_read": count("cache_read_input_tokens"),
+                 "cache_write": count("cache_creation_input_tokens")}
+        prompt = sum(parts.values())
+        key = (record["id"], turn_id)
+        request = getattr(message, "message_id", None) or prompt
+        if not prompt or self._context_seen.get(key) == request:
+            return
+        if len(self._context_seen) > 512:
+            self._context_seen.clear()
+        self._context_seen[key] = request
+        self._observe_activity("context", {"engine": "claude-code", "thread": record["id"], "turn": turn_id,
+                                           "prompt": prompt, **parts})
+
+    def _observe_system(self, record: dict[str, Any], turn_id: str, message: Any) -> None:
+        """UI-only: Claude Code's own context compaction (No Need For Context off), its start and its end."""
+
+        if self.activity_observer is None:
+            return
+        data = message.data if isinstance(getattr(message, "data", None), dict) else {}
+        subtype = getattr(message, "subtype", None)
+        if subtype == "status" and data.get("status") == "compacting":
+            self._observe_activity("compaction.start", {"engine": "claude-code", "own": True, "thread": record["id"],
+                                                        "turn": turn_id})
+        elif subtype == "compact_boundary":
+            meta = data.get("compact_metadata") if isinstance(data.get("compact_metadata"), dict) else {}
+            self._observe_activity("compaction.own", {"engine": "claude-code", "thread": record["id"], "turn": turn_id,
+                                                      "before": meta.get("pre_tokens"), "trigger": meta.get("trigger")})
 
     @staticmethod
     async def _wait_async_delivery(batches: ClaudeAsyncBatches) -> _AsyncDelivery:

@@ -383,7 +383,21 @@ class Normalizer:
                                refs={"child": child})]
         if kind == "distill":
             return [self.event(raw, "coder.distill", thread=thread, summary="log distiller", refs={"item": record.get("item")},
-                               data={key: record.get(key) for key in ("engine", "item", "turn", "outcome", "in_bytes", "out_bytes")})]
+                               data={key: record.get(key) for key in ("engine", "item", "command_item", "turn", "outcome",
+                                                                      "in_bytes", "out_bytes")})]
+        if kind == "batch":
+            calls = [call for call in record.get("calls") or [] if isinstance(call, dict)]
+            return [self.event(raw, "coder.batch", thread=thread, summary=f"{record.get('count')} tool calls side by side",
+                               data={"turn": record.get("turn"), "count": record.get("count"), "parallel": record.get("parallel"),
+                                     "queued": record.get("queued"), "t0": record.get("t0"), "t1": record.get("t1"),
+                                     "calls": calls})]
+        if kind == "context":
+            return [self.event(raw, "usage.context", thread=thread, severity="debug", summary="context size",
+                               data={key: record.get(key) for key in ("engine", "turn", "prompt", "input", "cache_read",
+                                                                      "cache_write")})]
+        if kind == "compaction.start":
+            return [self.event(raw, "context.compaction_started", thread=thread, summary="context compaction started",
+                               data={key: value for key, value in record.items() if key not in {"v", "ts", "kind", "thread", "seq"}})]
         if kind == "job":
             return [self.event(raw, "coder.job", thread=thread, summary=f"job {record.get('state')}", refs={"item": record.get("item")},
                                data={key: record.get(key) for key in ("state", "item", "waited_ms")})]
