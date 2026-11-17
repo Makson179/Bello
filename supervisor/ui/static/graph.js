@@ -805,12 +805,12 @@ export class GraphView {
       ic.classList.add('gIcon');
       ic.style.color = n.shape === 'skip' ? C.warn : col;
       button.append(shape, ic);
-      if (model.isFresh(this.rowOf(n))) button.classList.add('pop');
+      if (model.isFresh(this.rowOf(n))) button.classList.add('fresh');
       this.decorate(button, n, col);
       return button;
     }
     button.appendChild(shape);
-    if (model.isFresh(this.rowOf(n))) button.classList.add('pop');
+    if (model.isFresh(this.rowOf(n))) button.classList.add('fresh');
     return button;
   }
 

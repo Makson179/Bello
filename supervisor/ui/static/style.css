@@ -153,7 +153,7 @@ div.gHead { cursor: default; }
 .gLayer > * { pointer-events: auto; }
 .gNode { position: absolute; margin: 0; padding: 0; border: 0; background: transparent; cursor: pointer; z-index: 4; transition: opacity .2s; }
 .gNode.dim, .gLabel.dim, .gChip.dim, .gTiny.dim { opacity: .2; }
-.gNode.pop .gShape, .gNode.pop .gIcon { animation: gPop .45s ease-out; }
+.gNode.fresh .gShape, .gNode.fresh .gIcon { animation: gPop .45s ease-out; }
 .gShape { position: absolute; box-sizing: border-box; border-radius: 50%; }
 .gNode.dot .gShape { left: 5px; top: 5px; width: 8px; height: 8px; }
 .gNode.dot.muted .gShape { left: 5.5px; top: 5.5px; width: 7px; height: 7px; }

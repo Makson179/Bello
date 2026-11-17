@@ -302,6 +302,27 @@ def test_zoom_steps_through_levels_hides_labels_below_80_and_fit_shows_the_whole
         page.wait_for(f"{zoom} === 1", message="fit again: back to 100 %")
 
 
+def test_a_new_step_pops_in_at_its_own_place_on_the_graph(browser: Browser, tmp_path: Path) -> None:
+    """Its entry animation must not take it out of the graph (a class shared with the popovers once did)."""
+    project, sample = _project("fanout", tmp_path)
+    with serving(project, sample=sample, until=5, speed=10) as url, opened(browser, url) as page:
+        page.wait_for(FOLLOW, message="the graph")
+        # Every frame, every step on the graph: positioned in the graph's layer, not against the window.
+        page.eval("""(() => { window.__offGraph = []; window.__newSteps = 0;
+            const seen = new Set([...document.querySelectorAll('#gLayer .gNode')].map((b) => b.dataset.nid));
+            const tick = () => {
+              for (const b of document.querySelectorAll('#gLayer .gNode')) {
+                if (!seen.has(b.dataset.nid)) { seen.add(b.dataset.nid); window.__newSteps += 1; }
+                if (getComputedStyle(b).position !== 'absolute') window.__offGraph.push(b.dataset.nid);
+              }
+              requestAnimationFrame(tick);
+            };
+            requestAnimationFrame(tick); })(); 0""")
+        page.click("#replayPlay")
+        page.wait_for("window.__newSteps >= 3", timeout=30, message="new steps")
+        assert page.eval("window.__offGraph.slice(0, 5)") == []
+
+
 def test_follow_keeps_now_in_view_until_a_manual_pan_and_the_button_brings_it_back(browser: Browser, tmp_path: Path) -> None:
     project, sample = _project("fanout", tmp_path)
     with serving(project, sample=sample, until=60, speed=1) as url, opened(browser, url) as page:
