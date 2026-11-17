@@ -232,7 +232,8 @@ export function buildScene(model, { now, show, collapseClosed = false }) {
     else if (row.k === 'deny') { shape = 'diamond-sm'; r = 11; }
     else if (row.k === 'spawned' || row.k === 'recv' || row.k === 'think' || row.k === 'send') { if (!key) { shape = 'dot'; r = 5; } }
     const n = add(Object.assign(base, { id: row.id, t: row.t0, r, shape, gap: row.k === 'end' ? 24 : 17,
-      side: row.k === 'finish' && row.sk ? 'above' : null }));
+      // The skipped review's words above its lane; a batch's below, clear of its strands.
+      side: row.k === 'finish' && row.sk ? 'above' : (row.k === 'batch' ? 'below' : null) }));
     nodeOf.set(row.id, n.id);
   }
 
@@ -327,7 +328,11 @@ export function separate(nodes, order) {
 // The words on a key step: the describer's title, else Bello's; a compression says what it did.
 export function labelOf(model, row) {
   const narr = model.narrOf(row);
-  if (narr && narr.t) return narr.t;
+  if (narr && narr.t) {
+    // A compression says what it did, also in the describer's words.
+    if (row.k === 'nnfc' && row.nb != null && row.na != null && !/→/.test(narr.t)) return narr.t + ', ' + kTok(row.nb) + ' → ' + kTok(row.na);
+    return narr.t;
+  }
   if (row.k === 'nnfc' && !row.muted) {
     if (row.st === 'run') return 'Compressing the context' + (row.nb ? ', ' + kTok(row.nb) : '');
     if (row.nb != null && row.na != null) {

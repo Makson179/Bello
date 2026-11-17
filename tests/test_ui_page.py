@@ -481,6 +481,9 @@ def _layout_problems(geo: dict) -> list:
         for k in geo["strands"]:
             if _overlap(a, {"x0": k["x0"], "x1": k["x1"], "y0": k["y"] - 1, "y1": k["y"] + 1}):
                 problems.append(("label over strand", a["id"], k["id"]))
+            # The strand's small words and the log distiller's chip.
+            problems.extend(("label over a strand's words" if box.get("words") else "label over a distiller chip", a["id"], k["id"])
+                            for box in k["boxes"] if _overlap(a, box))
     # Steps of different agents at the same moment share one x.
     by_time: dict[float, set] = {}
     for n in geo["nodes"]:

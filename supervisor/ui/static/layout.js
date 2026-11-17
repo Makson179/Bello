@@ -21,6 +21,9 @@ const SQUEEZE = 0.3;        // what is left of a longer gap
 const KEY_GAP = 30, SMALL_GAP = 15, TICK_GAP = 10, EDGE_GAP = 26;
 const STRAND_RISE = 24, STRAND_STEP = 13;
 const PAD_X = 6, PAD_Y = 2;
+const MONO = 0.61;          // the advance of the page's monospace font, per pixel of its size
+const WORDS_FONT = 9.5, CHIP_FONT = 10.5, CHIP_EXTRA = 36;   // .gTiny, .gChipText; the chip's ring, gap and padding
+const CHIP_AT = 0.42;       // where on the taper the chip sits
 
 export function compress(gap) { return gap <= LINEAR ? gap : LINEAR + (gap - LINEAR) * SQUEEZE; }
 
@@ -30,6 +33,42 @@ export function labelSize(text, measure) {
   const width = Math.ceil(measure(text || '')) + 10;
   if (width <= LABEL_W) return { w: Math.max(24, width), h: LABEL_LINE + 2, lines: 1 };
   return { w: LABEL_W, h: LABEL_LINE * 2 + 2, lines: 2 };
+}
+
+export function kb(bytes) {
+  if (bytes == null) return '?';
+  if (bytes >= 1024 * 1024) return (bytes / 1024 / 1024).toFixed(1) + ' MB';
+  return (bytes / 1024).toFixed(1) + ' KB';
+}
+
+// The small words above a strand: its command, its wait for a slot, its result.
+export function strandWords(k, tNow = Infinity) {
+  let text = k.label || '';
+  if (k.q != null) text += tNow < k.t0 ? '  queued' : '  waited ' + (k.t0 - k.q).toFixed(1) + ' s';
+  if (k.t1 != null) {
+    const pill = ((k.row || {}).p || []).find((p) => p[1] === 'ok' || p[1] === 'fail');
+    if (pill) text += ' · ' + pill[0];
+  }
+  return text;
+}
+
+// The log distiller's chip on a taper: what it read and what it kept.
+export function chipText(k) {
+  return ((k.row || {}).k === 'exec' ? 'log ' : 'output ') + kb(k.taper[0]) + ' → ' + kb(k.taper[1]);
+}
+
+// Where a strand's words and its chip are drawn (the page draws them from the same numbers).
+export function strandBoxes(k, geo, withLabels) {
+  const boxes = [];
+  if (withLabels && k.label) {
+    const x = geo.xs0 + 4;
+    boxes.push({ x0: x, x1: x + strandWords(k).length * WORDS_FONT * MONO, y0: geo.yk - 12, y1: geo.yk - 1, words: true });
+  }
+  if (geo.chip) {
+    const x = geo.chip[0] - 10;
+    boxes.push({ x0: x, x1: x + CHIP_EXTRA + chipText(k).length * CHIP_FONT * MONO, y0: geo.chip[1] - 10, y1: geo.chip[1] + 10, chip: true });
+  }
+  return boxes;
 }
 
 export function overlaps(a, b) {
@@ -161,12 +200,25 @@ export function layout(scene, { zoom = 1, labels = true, measure }) {
     active = active.filter((o) => o.x1 + 40 >= need - LABEL_W);
   };
 
+  // A strand's box ends after its run, its words and its chip (on the taper down to its result).
+  const close = (o, xEnd) => {
+    const xe = Math.max(o.xs0, xEnd);
+    let x1 = Math.max(o.minX1, xe + 14);
+    if (o.chip) {
+      const to = o.to ? pos.get(o.to) : null;
+      const xn = to ? to.x - 13 : xe + 40;
+      // The taper is a Bezier from (xe, run) to (xn, lane) with both handles at the middle.
+      const at = xe + (xn - xe) * (1.5 * CHIP_AT * (1 - CHIP_AT) + CHIP_AT ** 3);
+      x1 = Math.max(x1, at - 10 + o.chip + 4);
+    }
+    o.x1 = x1;
+  };
   for (let i = 0; i < T.length; i++) {
     for (let j = open.length - 1; j >= 0; j--) {
       const o = open[j];
       if (T[i] > o.until + 1e-6) {
         const k = o.end != null ? index.get(r3(o.end)) : null;
-        o.x1 = (k != null && k < i ? xs[k] : xs[i - 1]) + 14;
+        close(o, k != null && k < i ? xs[k] : xs[i - 1]);
         open.splice(j, 1);
       }
     }
@@ -259,15 +311,21 @@ export function layout(scene, { zoom = 1, labels = true, measure }) {
     for (const k of strandAt.get(i) || []) {
       const yL = laneY[k.lane];
       const level = levels.get(k.id) || 0;
-      const o = { x0: need - 4, x1: Infinity, y0: yL - STRAND_RISE - level * STRAND_STEP - 13, y1: yL - 12,
-        until: (k.t1 == null ? Infinity : k.t1 + (k.to ? 0.5 : 0.25)), end: k.t1, strand: k.id };
+      // Its small words run from just after the rise; the distiller's chip sits on its way back down.
+      const from = k.batch ? pos.get(k.batch) : null;
+      const xf = from ? from.x : need;
+      const words = withLabels && k.label ? strandWords(k).length * WORDS_FONT * MONO : 0;
+      const o = { x0: Math.min(xf, need) - 4, x1: Infinity, y0: yL - STRAND_RISE - level * STRAND_STEP - 13,
+        y1: k.taper ? yL - 2 : yL - 12, until: (k.t1 == null ? Infinity : k.t1 + (k.to ? 0.5 : 0.25)), end: k.t1,
+        strand: k.id, xs0: xf + 16, minX1: xf + 20 + words, chip: k.taper ? CHIP_EXTRA + chipText(k).length * CHIP_FONT * MONO : 0,
+        to: k.to };
       active.push(o);
       open.push(o);
     }
   }
   for (const o of open) {
     const k = o.end != null ? index.get(r3(o.end)) : null;
-    o.x1 = (k != null ? xs[k] : xs[xs.length - 1]) + 14;
+    close(o, k != null ? xs[k] : xs[xs.length - 1]);
   }
 
   const n = T.length - 1;

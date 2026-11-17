@@ -8,14 +8,15 @@
 
 import { BG, PILL, clock, el, hexA, kTok, num, timeText, wallTime } from './fmt.js';
 import { icon } from './icons.js';
-import { LABEL_MIN_ZOOM, ZOOMS, arrowHead, bezierD, bezierPoint, edgePath, fitZoom, layout, strandGeometry } from './layout.js';
+import { LABEL_MIN_ZOOM, ZOOMS, arrowHead, bezierD, bezierPoint, chipText, edgePath, fitZoom, layout, strandBoxes, strandGeometry,
+  strandWords } from './layout.js';
 import { C, EDGE, buildScene, laneColor, relations, segmentAt } from './scene.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const HEAD_W = 196;
 const HEAD_W_PHONE = 64;
 const LIVE_MS = 110;
-const NNFC_USUAL = 30;  // seconds after which the compaction ring is full (neither engine reports progress)
+const NNFC_USUAL = 12;  // seconds after which the compaction ring is full (neither engine reports progress)
 
 function svg(tag, attrs) {
   const node = document.createElementNS(SVG_NS, tag);
@@ -486,17 +487,26 @@ export class GraphView {
       const y = L.laneY[lane.id];
       gSegs.appendChild(svg('line', { x1: x0, x2: x1, y1: y, y2: y, class: 'gGuide' }));
     }
-    // Context bands: how full each agent's context is.
+    // Context bands: how full each agent's context is, while it holds one (a worker until its last step,
+    // a supervision agent during its checks).
     for (const lane of scene.lanes) {
       const pts = scene.ctx.get(lane.id);
       if (!pts || pts.length < 1 || lane.collapsed) continue;
       const agent = lane.agent;
       const limit = (agent && agent.ctxLimit) || 42000;
       const segs = scene.segs.get(lane.id) || [];
-      const lastSeg = segs.length ? segs[segs.length - 1] : null;
-      const until = Math.min(tNow, lastSeg && lastSeg[1] != null ? lastSeg[1] : tNow);
-      const band = this.band(pts, until, L, L.laneY[lane.id], limit, x0, x1);
-      if (band) gBands.appendChild(svg('path', { d: band, fill: hexA(lane.color, 0.17), class: 'gBand', 'data-lane': lane.id }));
+      const spans = [];
+      if (['coder', 'revision', 'subagent'].includes(lane.role)) {
+        const busy = segs.filter((seg) => seg[2] !== 'idle');
+        const last = busy.length ? busy[busy.length - 1] : null;
+        spans.push([pts[0][0], last ? (last[1] != null ? last[1] : tNow) : tNow]);
+      } else {
+        for (const seg of segs) if (seg[2] === 'work') spans.push([seg[0], seg[1] != null ? seg[1] : tNow]);
+      }
+      for (const [from, to] of spans) {
+        const band = this.band(pts, Math.min(tNow, to), L, L.laneY[lane.id], limit, x0, x1, from);
+        if (band) gBands.appendChild(svg('path', { d: band, fill: hexA(lane.color, 0.17), class: 'gBand', 'data-lane': lane.id }));
+      }
     }
     // Tracks.
     for (const lane of scene.lanes) {
@@ -576,15 +586,19 @@ export class GraphView {
     this.applyDim();
   }
 
-  band(pts, until, L, y, limit, x0, x1) {
+  band(pts, until, L, y, limit, x0, x1, from = -Infinity) {
     if (!pts.length) return '';
     const top = [], bottom = [];
     const thick = (v) => 1.6 + 9 * Math.min(1, v / limit);
-    const first = pts[0][0];
+    const first = Math.max(pts[0][0], from);
     if (until <= first) return '';
     const push = (t, v) => { const x = L.X(t); const hw = thick(v); top.push([x, y - hw]); bottom.push([x, y + hw]); };
     let prev = null;
+    // The value when the span starts: the last measurement before it.
+    for (const [t, v] of pts) if (t <= first) prev = [first, v];
+    if (prev) push(prev[0], prev[1]);
     for (const [t, v] of pts) {
+      if (t <= first) continue;
       if (t > until) break;
       if (prev && L.X(t) - L.X(prev[0]) > 8) {
         // Between two measurements the context changes linearly; sample it so the band is smooth.
@@ -640,23 +654,16 @@ export class GraphView {
   }
 
   chip(point, k) {
-    const [raw, read] = k.taper;
     const chip = el('span', { class: 'gChip', 'aria-hidden': 'true', 'data-strand': k.id, 'data-row': k.row.id });
     chip.style.left = f1(point[0] - 10) + 'px';
     chip.style.top = f1(point[1] - 10) + 'px';
     const ring = el('span', { class: 'gChipRing' }, icon('funnel', 11));
-    const label = k.row.k === 'exec' ? 'log ' : 'output ';
-    chip.append(ring, el('span', { class: 'gChipText', text: label + kb(raw) + ' → ' + kb(read) }));
+    chip.append(ring, el('span', { class: 'gChipText', text: chipText(k) }));
     return chip;
   }
 
   tiny(k, geo, tNow) {
-    let text = k.label;
-    if (k.q != null) text += tNow < k.t0 ? '  queued' : '  waited ' + (k.t0 - k.q).toFixed(1) + ' s';
-    if (k.t1 != null) {
-      const pill = (k.row.p || []).find((p) => p[1] === 'ok' || p[1] === 'fail');
-      if (pill) text += ' · ' + pill[0];
-    }
+    const text = strandWords(k, tNow);
     const span = el('span', { class: 'gTiny' + (k.q != null && tNow < k.t0 ? ' queued' : ''), 'aria-hidden': 'true', 'data-strand': k.id, 'data-row': k.row.id, text });
     span.style.left = f1(geo.xs0 + 4) + 'px';
     span.style.top = f1(geo.yk - 12) + 'px';
@@ -811,12 +818,15 @@ export class GraphView {
   decorate(button, n, col) {
     const row = n.row || {};
     if (row.k === 'nnfc' && !row.muted) {
+      // The ring and the badge sit on the side away from the step's name.
+      const lab = this.L.labs.get(n.id);
+      const side = lab && lab.side === 'below' ? ' up' : '';
       if (row.st === 'run' && row.t1 == null && !this.scene.ended) {
         button.classList.add('compressing');
         button.prepend(el('span', { class: 'gGlow', 'aria-hidden': 'true' }));
-        button.appendChild(el('span', { class: 'gRing', 'aria-hidden': 'true', 'data-started': String(row.t0) }, el('span', { class: 'gRingHole' })));
+        button.appendChild(el('span', { class: 'gRing' + side, 'aria-hidden': 'true', 'data-started': String(row.t0) }, el('span', { class: 'gRingHole' })));
       } else if (row.t1 != null || row.st === 'ok') {
-        button.appendChild(el('span', { class: 'gBadge', 'aria-hidden': 'true' }, icon('ok', 9)));
+        button.appendChild(el('span', { class: 'gBadge' + side, 'aria-hidden': 'true' }, icon('ok', 9)));
       }
     }
     if ((row.k === 'batch' && row.st === 'run') || (n.key && row.st === 'run' && row.k !== 'nnfc')) {
@@ -1111,15 +1121,11 @@ export class GraphView {
       const level = L.levels.get(k.id) || 0;
       const from = k.batch ? L.pos.get(k.batch) : null;
       const geo = strandGeometry(k, L, level, from, k.to ? L.pos.get(k.to) : null, !!k.taper);
-      strands.push({ id: k.id, y: geo.yk, x0: geo.xs0, x1: geo.xe != null ? geo.xe : L.X(this.handlers.nowSeconds()) });
+      strands.push({ id: k.id, y: geo.yk, x0: geo.xs0, x1: geo.xe != null ? geo.xe : L.X(this.handlers.nowSeconds()),
+        boxes: strandBoxes(k, geo, L.withLabels && this.show().labels) });
     }
     return { zoom: L.zoom, withLabels: L.withLabels, T: Array.from(L.T), xs: Array.from(L.xs), nodes, labels, strands,
       laneY: L.laneY, lanes: scene.lanes.map((lane) => ({ id: lane.id, name: lane.name, off: !!lane.off, collapsed: !!lane.collapsed })) };
   }
 }
 
-function kb(bytes) {
-  if (bytes == null) return '?';
-  if (bytes >= 1024 * 1024) return (bytes / 1024 / 1024).toFixed(1) + ' MB';
-  return (bytes / 1024).toFixed(1) + ' KB';
-}
