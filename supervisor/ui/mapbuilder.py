@@ -341,6 +341,7 @@ class MapBuilder:
         self.last_failed_review: Review | None = None
         self.preserved_node: str | None = None
         self.denials_drawn: set[tuple[str, str | None]] = set()
+        self.denial_reasons: list[str] = []
         self._fix_phase_pending = False
         # Stable row keys and the describer's texts keyed to them (see the module docstring).
         self.row_key: dict[str, str] = {}
@@ -2405,6 +2406,8 @@ class MapBuilder:
             return  # the wake record and the activity record of the same denial
         self.denials_drawn.add(once)
         details = {"decision": "deny", "reason": data.get("reason"), "command": command, "by": by or "policy", "wake": data.get("wake")}
+        if data.get("reason"):
+            self.denial_reasons.append(_plain_text(data["reason"]))  # Bello hands this reason to the coder as it is
         if by == "runtime":
             # The runtime model judged the request.
             node_id = self._add_node("runtime", "deny", L.runtime_title("deny", command=command), event["ts"], lane=WATCH,
@@ -2548,7 +2551,7 @@ class MapBuilder:
             # Runtime supervision is off: Bello hands what you typed straight to the coder (controller.py).
             return "user", "Read your message", "coder"
         lowered = text.lower()
-        if "denied" in lowered and "approval" in lowered:
+        if ("denied" in lowered and "approval" in lowered) or (delivered and delivered in self.denial_reasons[-20:]):
             return "approval", "Read why an action was denied", "runtime"
         if text.startswith(("Continue toward the original Goal", "Goal mode: maintain a concise GOAL_MAP.md")) \
                 or ("goal" in lowered and ("continue" in lowered or "next" in lowered)):
