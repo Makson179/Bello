@@ -25,7 +25,10 @@ def test_rows_carry_stable_keys_that_do_not_depend_on_node_ids(tmp_path):
     assert keys["Result from Subagent 1"]["key"].startswith("result:") and keys["Result from Subagent 1"]["key"].endswith(":1")
     assert keys["Runtime steps in (wake #236)"]["key"] == "review:runtime:236"
     assert keys["Read the runtime intervention"]["key"].startswith("rec:activity:")
-    assert keys["Patch applied to the workspace"]["key"] == "done"
+    # The patch row's key changed from "done" when the run got its own end vertex ("run-end"): older
+    # descriptions of it called every patch an accepted one, also after a review budget finish.
+    assert keys["Patch applied to the workspace"]["key"] == "patch"
+    assert keys["Done: accepted by completion review"]["key"] == "run-end"
     # The same records give the same keys, whatever rows came before (another gap or phase shifts every id).
     from supervisor.ui.mapbuilder import MapBuilder
     from supervisor.ui.normalize import Normalizer
@@ -35,13 +38,13 @@ def test_rows_carry_stable_keys_that_do_not_depend_on_node_ids(tmp_path):
     files = RunFiles.for_project(project)
     from supervisor.ui.sources import ReplayReader
     replay = ReplayReader(files, speed=0)
-    events = Normalizer().feed_all(replay._docs_for_replay() + replay.records)
+    events = Normalizer().feed_all(replay._docs_for_replay() + replay.records + replay.final_docs())  # as the replay engine does
     shifted.apply(events)
     by_title = {shifted.nodes[node]["t"]: key for key, node in shifted.key_row.items()}
     for title, info in keys.items():
         if info["isKey"]:
             assert by_title.get(title) == info["key"], title
-    assert {shifted.key_row[key] for key in ("task", "done")} != {engine.builder.key_row[key] for key in ("task", "done")}
+    assert {shifted.key_row[key] for key in ("task", "patch")} != {engine.builder.key_row[key] for key in ("task", "patch")}
 
 
 def test_descriptions_wait_for_their_rows_and_come_out_as_narr_operations(tmp_path):

@@ -1,7 +1,7 @@
 run status=complete generation=0 restarts=0 activity=False notes=1
 agent coder role=coder name='Coder' short='Coder' lane=1 state=done model=openrouter/mistralai/devstral-small-2507 effort=off ctxLimit=None nodes=18 doing='Done: checks pass'
-agent runtime role=runtime name='Runtime' short='Runtime' lane=0 state=closed model=openrouter/mistralai/devstral-small-2507 effort=off ctxLimit=None nodes=2 doing='Watched the whole run'
-agent completion role=completion name='Completion' short='Completion' lane=0 state=closed model=openrouter/mistralai/devstral-small-2507 effort=off ctxLimit=None nodes=2 doing='Sent the work back (attempt 1)'
+agent runtime role=runtime name='Runtime' short='Runtime' lane=0 state=closed model=openrouter/mistralai/devstral-small-2507 effort=off ctxLimit=None nodes=2 doing='Watched until the end; woke 1 time'
+agent completion role=completion name='Completion' short='Completion' lane=0 state=closed model=openrouter/mistralai/devstral-small-2507 effort=off ctxLimit=None nodes=1 doing='Sent the work back (attempt 1)'
 agent adversary role=adversary name='Adversary' short='Adversary' lane=0 state=done model=openrouter/mistralai/devstral-small-2507 effort=off ctxLimit=None nodes=1 doing='Wrote its report (run 1 of 1)'
 agent checker role=checker name='Findings checker' short='Checker' lane=0 state=done model=openrouter/mistralai/devstral-small-2507 effort=off ctxLimit=None nodes=1 doing='Sent nothing to the coder'
    0 00:00 L1 task         task    task    ok K    Task: TASK.md <template:task-file>
@@ -32,14 +32,14 @@ agent checker role=checker name='Findings checker' short='Checker' lane=0 state=
   25 ---- ph: Adversary
   26 22:45 L0 adversary    attack  attack  ok K    Adversary: report ready <template:adversary-report> [possible findings|adversary]
   27 22:45 L0 checker      check   funnel  ok K    Findings checked: nothing for the coder <template:checker> [nothing sent|muted]
-  28 23:01 L0 completion   review  review  ok K    Review budget reached: finishing the run <template:budget-finalize>
-  29 23:01 L1 bello        done    done    ok K    Patch applied to the workspace <template:patch-applied>
+  28 23:01 L1 bello        finish  done    ok K    Nothing for the coder and no review left: Bello finishes <template:finalize-budget>
+  29 23:01 L1 bello        patch   done    ok K    Patch applied to the workspace <template:patch-applied>
+  30 23:01 L1 bello        end     done    ok K    Done: review budget used up <template:end-budget>
 edge 15 -> 17 signal completion
 edge 17 -> 19 signal completion
 edge 20 -> 24 trigger runtime
 edge 26 -> 27 join adversary
-edge 28 -> 29 signal completion
-now bello -> 29 waiting=False
+now bello -> 30 waiting=False
 savings total=0
 savings distiller tokens=0 recorded=False estimate=False formula=None
 savings nnfc tokens=0 recorded=True estimate=False formula=None

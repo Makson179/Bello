@@ -793,7 +793,131 @@ def restart_title(generation: int | None, reason: str | None) -> Label:
 def done_title(applied: bool | None, paths: int | None) -> Label:
     if applied:
         return Label("Patch applied to the workspace", "template:patch-applied")
-    return Label("Run finished", "template:run-finished")
+    return Label("No patch to apply: the coder's copy has no changes", "template:patch-empty")
+
+
+def finish_title(kind: str, reason: str | None = None) -> Label:
+    """Bello finishes the run without a review (``completion/*_finalize``): its decision, not a reviewer's."""
+
+    if kind == "review-off":
+        return Label("Review is off: Bello finishes without a review", "template:finalize-review-off")
+    if "nothing for the coder" in str(reason or ""):
+        return Label("Nothing for the coder and no review left: Bello finishes", "template:finalize-budget")
+    return Label("Review budget used up: Bello finishes without another review", "template:finalize-budget")
+
+
+_PRESERVED_SUFFIX = re.compile(r";\s*(?:unaccepted coder )?workspace preserved at .*$", re.I | re.S)
+_MISSING_MODELS = re.compile(r"execution engine:\s*(.+?)\.\s*Available", re.S)
+_REVIEW_FAILURE_WORDS = {"no_message": "no answer", "tool_timeout": "it timed out", "terminal_turn": "its turn failed",
+                         "rate": "rate limited", "auth": "not signed in", "unknown": "an error"}
+
+
+def _cause(text: str, limit: int = 60) -> str:
+    """An error text as a short cause: no Python object brackets, no source positions."""
+
+    text = re.sub(r"<urlopen error (.*)>", r"\1", text)
+    text = re.sub(r"\s*\(_ssl\.c:\d+\)", "", text)
+    text = text.replace("[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed", "SSL certificate verify failed")
+    text = " ".join(text.split())
+    if len(text) > limit:
+        # "URLError: SSL certificate verify failed: unable to get ..." keeps its first clauses whole.
+        cut = text.rfind(": ", 0, limit)
+        if cut > limit * 0.4:
+            return text[:cut]
+    return _clip(text, limit)
+
+
+def end_title(status: str | None, detail: str | None, *, finalize: str | None = None, unreviewed: bool = False,
+              restarts: int | None = None, accepted: bool = False) -> Label:
+    """The end vertex: how the run ended and why, from Bello's own result text.
+
+    ``detail`` is the result Bello wrote (``run_checkpoint.json`` ``detail`` and the
+    ``Result`` line of FINAL_REPORT.md). ``finalize`` is ``budget`` or ``review-off``
+    when Bello finished without a review; ``unreviewed`` says the coder changed files
+    after the last review.
+    """
+
+    words = status_words(status)
+    text = _PRESERVED_SUFFIX.sub("", str(detail or "")).strip()
+    tail = "; the last changes were not reviewed" if unreviewed else ""
+    if status == "complete":
+        if text.startswith("accepted by completion_review after adversary report normalization"):
+            return Label("Done: accepted; the adversary's checked report had nothing for the coder" + tail, "template:end")
+        if text.startswith("accepted by completion_review; adversary tester could not run"):
+            return Label("Done: accepted by completion review; the adversary could not run" + tail, "template:end")
+        if text.startswith("accepted by completion_review"):
+            return Label("Done: accepted by completion review" + tail, "template:end")
+        if text.startswith("coder declared readiness; completion review disabled") or finalize == "review-off":
+            return Label("Done without review: completion review and the adversary are off", "template:end-review-off")
+        if text.startswith("coder completed with adversary-only review"):
+            found = "; the adversary found nothing to send back" if "contained no findings" in text else ""
+            return Label("Done: adversary-only review" + found + tail, "template:end")
+        if finalize == "budget" or text == "completed normally":
+            return Label("Done: review budget used up" + tail, "template:end-budget")
+        if not text and accepted:
+            # Older runs keep no result text; the accept itself is recorded.
+            return Label("Done: accepted by completion review" + tail, "template:end")
+        return Label(("Done: " + _clip(text, 80)) if text else "Done" + tail, "template:end")
+    if status == "escalated":
+        body = text.removeprefix("escalated:").strip()
+        if body.startswith("accepted snapshot could not be applied"):
+            return Label("Escalated: the accepted patch could not be applied", "template:end")
+        if body.startswith("accepted snapshot failed runtime integrity"):
+            return Label("Escalated: the accepted work failed the runtime-controls check", "template:end")
+        if "failed task integrity" in body:
+            return Label("Escalated: the accepted work failed the task check", "template:end")
+        if body.startswith("coder workspace runtime integrity failure"):
+            return Label("Escalated: the coder changed Bello's runtime controls", "template:end")
+        if "grading/hidden path" in body:
+            return Label("Escalated: the coder accessed a protected path", "template:end")
+        return Label("Escalated: " + _cause(body, 80) if body else "Escalated", "template:end")
+    if status == "stuck":
+        if text.startswith("restart cap reached"):
+            return Label("Stuck: the restart limit was reached" + (f" ({plural(restarts, 'restart')})" if restarts else ""),
+                         "template:end")
+        return Label("Stuck: " + _cause(text, 80) if text else "Stuck", "template:end")
+    if status == "exited":
+        if text.startswith("exited by user"):
+            return Label("Stopped by you (/quit)", "template:end")
+        return Label("Exited: " + _cause(text, 80) if text else "Exited", "template:end")
+    if status == "provider_failure":
+        rules = (
+            ("model availability preflight failed", None),
+            ("run infrastructure failed: ", "run infrastructure failed: {rest}"),
+            ("app-server RPC failed", "the engine call failed: {rest}"),
+            ("coder execution failed: ", "the coder's model call failed: {rest}"),
+            ("Coder provider retry budget exceeded", "the coder made no progress after a provider error"),
+            ("adv_report_controller failed: ", "the findings check failed ({rest})"),
+            ("required adversary failed", "the required adversary could not run"),
+            ("infra-invalid: supervisor no_message", "the completion reviewer gave no answer"),
+            ("runtime decision application failed", "the runtime's decision could not be applied"),
+            ("runtime supervisor returned a stale or mismatched decision", "the runtime's decision could not be applied"),
+            ("app-server transport error", "the connection to the engine was lost"),
+            ("controller idle guard", "nothing was left to wait for (idle guard)"),
+            ("revision coder profile switch failed", "switching to the revision coder failed"),
+            ("late coder turn", "a late coder turn could not be stopped"),
+        )
+        for prefix, template in rules:
+            if not text.startswith(prefix):
+                continue
+            if template is None:
+                missing = _MISSING_MODELS.search(text)
+                return Label("Provider failure: a selected model is not available"
+                             + (f" ({_clip(missing.group(1), 40)})" if missing else ""), "template:end")
+            rest = text[len(prefix):].lstrip(": ").strip()
+            return Label("Provider failure: " + template.format(rest=_cause(rest, 60)), "template:end")
+        review = re.match(r"supervisor check failed \((\w+)\)", text)
+        if review:
+            return Label(f"Provider failure: a review call failed ({_REVIEW_FAILURE_WORDS.get(review.group(1), review.group(1))})",
+                         "template:end")
+        return Label("Provider failure: " + _cause(text, 76) if text else "Provider failure", "template:end")
+    return Label(f"Run finished: {words}" + (f": {_cause(text, 70)}" if text else ""), "template:end")
+
+
+def stopped_title() -> Label:
+    """The controller is gone and the run never reached an end Bello recorded."""
+
+    return Label("Bello stopped: the run did not finish", "template:end-stopped")
 
 
 def status_words(status: str | None) -> str:

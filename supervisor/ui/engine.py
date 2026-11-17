@@ -13,7 +13,7 @@ import threading
 import time
 from typing import Any
 
-from .mapbuilder import MapBuilder
+from .mapbuilder import TERMINAL, MapBuilder
 from .normalize import Normalizer
 from .safe_files import RunFiles, UnsafePath
 from .sources import RawRecord, ReadBatch, ReplayReader, RunReader
@@ -204,6 +204,9 @@ class Engine:
                 if self.replay.finished() and not self._final_docs_sent:
                     self._final_docs_sent = True
                     self.builder.apply(self.normalizer.feed_all(self.replay.final_docs()))
+                    if pid_alive(self.builder.run.get("pid")) is False:
+                        # The recording ends where the run stopped: its controller is gone, no end was recorded.
+                        self.builder.note_stopped()
                 state = self._replay_state()
                 if state != self.builder.run.get("replay"):
                     self.builder.run["replay"] = state
@@ -226,6 +229,8 @@ class Engine:
         if alive != run.get("alive"):
             run["alive"] = alive
             self.builder._op(["run", {"alive": alive}])
+        if alive is False:
+            self.builder.note_stopped()
 
     # -- server interface ---------------------------------------------------------
     def snapshot(self) -> dict[str, Any]:
@@ -268,10 +273,11 @@ class Engine:
         with self.cond:
             detail = self.builder.node_details(node_id)
             node = self.builder.nodes.get(node_id.partition("#")[0])
-        if detail is not None and node is not None and node.get("a") == "bello":
+        if detail is not None and node is not None and node.get("k") == "end":
+            # The end vertex: Bello's own report of the run, rendered.
             report = self.run_file("final_report") or {}
             if report.get("text"):
-                detail["blocks"].insert(0, {"type": "quote", "label": "Final report", "text": report["text"][:20000]})
+                detail["blocks"].append({"type": "quote", "label": "Final report (FINAL_REPORT.md)", "text": report["text"][:20000]})
         return detail
 
     def agent_details(self, agent_id: str) -> dict[str, Any] | None:
@@ -296,7 +302,8 @@ class Engine:
             elif name == "goal_map":
                 with self.cond:
                     snapshot_root = self.builder.snapshot_root
-                    finished = self.builder.done_node is not None
+                    # Once the run ended, the copy is gone (or preserved for recovery): the project's file counts.
+                    finished = self.builder.done_node is not None or self.builder.run.get("status") in TERMINAL
                 data = None if finished else self.files.read_snapshot_goal_map(snapshot_root)
                 if data is None:
                     data = self._project_file("GOAL_MAP.md")

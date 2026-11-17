@@ -2,8 +2,8 @@ run status=complete generation=0 restarts=0 activity=False notes=1
 agent coder role=coder name='Coder' short='Coder' lane=1 state=done model=openai-codex/gpt-5.5-codex effort=high ctxLimit=None nodes=41 doing='Done'
 agent sub:d254c5de-6a3 role=subagent name='Subagent 1' short='Sub 1' lane=2 state=closed model=claude-code/claude-haiku-5 effort=low ctxLimit=None nodes=12 doing='Closed'
 agent sub:5c8a48eb-35c role=subagent name='Subagent 2' short='Sub 2' lane=3 state=closed model=claude-code/claude-haiku-5 effort=low ctxLimit=None nodes=2 doing='Closed'
-agent runtime role=runtime name='Runtime' short='Runtime' lane=0 state=closed model=openai-codex/gpt-5.5-mini effort=medium ctxLimit=None nodes=4 doing='Watched the whole run'
-agent triage role=triage name='Triage' short='Triage' lane=0 state=closed model=openai-codex/gpt-5.5-mini effort=None ctxLimit=None nodes=6 doing='Done'
+agent runtime role=runtime name='Runtime' short='Runtime' lane=0 state=closed model=openai-codex/gpt-5.5-mini effort=medium ctxLimit=None nodes=4 doing='Watched until the end; woke 3 times'
+agent triage role=triage name='Triage' short='Triage' lane=0 state=closed model=openai-codex/gpt-5.5-mini effort=None ctxLimit=None nodes=6 doing='Done: 6 checks'
 agent completion role=completion name='Completion' short='Completion' lane=0 state=done model=claude-code/claude-opus-5 effort=high ctxLimit=None nodes=2 doing='Accepted attempt 2'
 agent adversary role=adversary name='Adversary' short='Adversary' lane=0 state=done model=openai-codex/gpt-5.5-codex-max effort=high ctxLimit=None nodes=1 doing='Done, 1 of 1 runs used'
 agent checker role=checker name='Findings checker' short='Checker' lane=0 state=done model=claude-code/claude-opus-5 effort=high ctxLimit=None nodes=1 doing='2 findings kept'
@@ -83,7 +83,8 @@ agent checker role=checker name='Findings checker' short='Checker' lane=0 state=
   73 19:40 L1 coder        ready   ready   ok KW   Declare ready again <template:ready>
   74 ---- ph: Completion review
   75 21:02 L0 completion   review  review  ok K    Completion review: accept, attempt 2 <template:completion> [accept|completion]
-  76 21:03 L1 bello        done    done    ok K    Patch applied to the workspace <template:patch-applied>
+  76 21:03 L1 bello        patch   done    ok K    Patch applied to the workspace <template:patch-applied>
+  77 21:03 L1 bello        end     done    ok K    Done: completion accepted <template:end>
 edge 6 -> 7 spawn subagent
 edge 6 -> 8 spawn subagent
 edge 17 -> 18 trigger triage
@@ -102,7 +103,7 @@ edge 65 -> 66 signal runtime
 edge 69 -> 71 trigger triage
 edge 73 -> 75 signal completion
 edge 75 -> 76 signal completion
-now bello -> 76 waiting=False
+now bello -> 77 waiting=False
 savings total=0
 savings distiller tokens=0 recorded=False estimate=False formula=None
 savings nnfc tokens=0 recorded=True estimate=False formula=None

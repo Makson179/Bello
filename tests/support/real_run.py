@@ -44,7 +44,8 @@ class RealRun:
     """One run folder. Times passed to :meth:`at` are seconds after ``T0``."""
 
     def __init__(self, project: Path, *, completion_review: bool = True, adversary: bool = True, runtime: bool = True,
-                 nnfc: bool = False, goal: bool = False, coder_model: str = CODER_MODEL, task: str = TASK) -> None:
+                 nnfc: bool = False, goal: bool = False, coder_model: str = CODER_MODEL, task: str = TASK,
+                 start_coder: bool = True, pid: int | None = None) -> None:
         self.project = project
         project.mkdir(parents=True, exist_ok=True)
         (project / "TASK.md").write_text(task, encoding="utf-8")
@@ -61,7 +62,12 @@ class RealRun:
         self.store.initialize_bello(config, mode="fresh")
         self.clock = _Clock()
         self.activity = ActivityLog(self.store.path(ACTIVITY), enabled=True, clock=self.clock)
-        self.activity.arm(run_id=RUN_ID, mode="fresh", generation=0, first_seq=0, pid=None)
+        self.activity.arm(run_id=RUN_ID, mode="fresh", generation=0, first_seq=0)
+        if pid is not None:
+            # run.meta names the controller's process (os.getpid()); a test names one that has ended.
+            path = self.store.path(ACTIVITY)
+            meta = json.loads(path.read_text(encoding="utf-8"))
+            path.write_text(json.dumps({**meta, "pid": pid}) + "\n", encoding="utf-8")
         self.seq = 0
         self.items = 0
         self.wakes = 0
@@ -69,6 +75,8 @@ class RealRun:
         self.coder = CODER
         self.turn = "turn-coder-1"
         self.at(1)
+        if not start_coder:
+            return  # a preflight failure: the coder never starts (controller.py:1231-1320)
         self.thread(CODER, model=coder_model, effort="high", role="coder", engine=_engine(coder_model), nnfc=nnfc)
         self.activity.bind("coder", CODER, generation=0)
         self.config(coder_thread_id=CODER)

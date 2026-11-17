@@ -29,9 +29,9 @@ export function agentName(model, id) {
 
 export function agentTag(model, agentId) {
   const agent = model.agents.get(agentId);
-  if (agentId === 'bello') return endedWell(model) ? 'DONE' : 'ENDED';
   const marker = model.markers()[agentId];
   if (marker && marker.stopped) return 'STOPPED';
+  if (agentId === 'bello') return endedWell(model) ? 'DONE' : 'ENDED';
   return agent ? agent.tag : String(agentId || '').toUpperCase();
 }
 

@@ -84,7 +84,9 @@ def test_g1_a_failed_findings_check_is_a_failure_not_no_findings(tmp_path: Path)
     assert edge(builder, adversary, check, "join")
     text = builder.node_details(check["id"])["text"]
     assert "never sends the adversary's raw report" in text and "provider failure" in text
-    assert not any(e["k"] == "signal" and e["f"] == check["id"] for e in builder.edges), "nothing reached the coder"
+    end = one(builder, r"^Provider failure")
+    assert end["t"] == "Provider failure: the findings check failed (agent or structured-output failure)"
+    assert [e["to"] for e in builder.edges if e["f"] == check["id"]] == [end["id"]], "nothing reached the coder"
 
 
 def test_g11_the_checkers_steps_model_and_effort_are_its_own(tmp_path: Path) -> None:
@@ -175,3 +177,125 @@ def test_g2_policy_denials_are_bellos_and_the_adversarys_requests_stay_with_it(t
     [requests] = [b for b in blocks(builder, attack, "checklist") if b["label"] == "Requests to leave its sandbox"]
     assert requests["items"] == [{"text": "Run git push", "status": "denied by policy", "color": "fail"}]
     assert len(titled(builder, r"denies")) == 1, "the adversary's denial is not a diamond of its own"
+
+
+# --- G3, G8: how and why the run ended -------------------------------------------------------------------
+
+def test_g3_a_finish_with_review_off_says_so_and_invents_no_completion_agent(tmp_path: Path) -> None:
+    run = RealRun(tmp_path / "p", completion_review=False, adversary=False)  # Bello's default config
+    run.at(5).write("textkit/slug.py")
+    ready_seq = run.at(9).ready()
+    run.at(10).review_disabled_finalize()
+    run.at(11).patch_applied("textkit/slug.py")
+    run.finish("complete", "coder declared readiness; completion review disabled by config (no review or adversary certification)",
+               accepted=False, files=["textkit/slug.py"])
+    _engine, builder = build(tmp_path / "p")
+    assert not titled(builder, r"budget"), [row["t"] for row in rows(builder)]
+    assert "completion" not in builder.agents and "adversary" not in builder.agents
+    finish = one(builder, r"^Review is off")
+    assert finish["t"] == "Review is off: Bello finishes without a review"
+    assert (finish["a"], finish["l"]) == ("bello", 1) and ["not reviewed", "warn"] in finish["p"]
+    assert edge(builder, one(builder, r"^Declare ready$"), finish, "signal")
+    patch = one(builder, r"^Patch applied")
+    assert "accepted" not in builder.node_details(patch["id"])["text"]
+    assert "No review checked them: review is off" in builder.node_details(patch["id"])["text"]
+    end = one(builder, r"^Done")
+    assert end["t"] == "Done without review: completion review and the adversary are off"
+    assert ready_seq
+
+
+SSL = ("run infrastructure failed: URLError: <urlopen error [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: "
+       "unable to get local issuer certificate (_ssl.c:1018)>")
+
+
+def _dead_pid() -> int:
+    import subprocess
+    import sys
+    process = subprocess.Popen([sys.executable, "-c", "pass"])
+    process.wait()
+    return process.pid
+
+
+def test_g8_the_end_vertex_says_why_a_run_ended_before_the_coder_started(tmp_path: Path) -> None:
+    run = RealRun(tmp_path / "p", start_coder=False)
+    run.at(3).finish("provider_failure", SSL, accepted=False)
+    engine, builder = build(tmp_path / "p")
+    end = one(builder, r"^Provider failure")
+    assert end["t"] == "Provider failure: run infrastructure failed: URLError: SSL certificate verify failed"
+    assert end["k"] == "end" and end["a"] == "bello" and end.get("key") == 1
+    assert builder.now == {"bello": {"node": end["id"], "waiting": False}}
+    details = engine.node_details(end["id"])
+    quotes = {b["label"]: b["text"] for b in details["blocks"] if b["type"] == "quote"}
+    assert quotes["What Bello recorded"] == SSL
+    assert "- Result: " + SSL in quotes["Final report (FINAL_REPORT.md)"]
+    for agent_id in ("runtime", "completion", "adversary"):
+        assert builder.agents[agent_id].doing == "Did not run: the run ended before the coder started", agent_id
+
+
+def test_g8_a_budget_finish_says_the_last_changes_were_not_reviewed(tmp_path: Path) -> None:
+    run, wake = reviewed_run(tmp_path / "p")
+    seq = run.at(13).seq
+    run.trace(seq, command="python3 -m unittest", files=["textkit/slug.py"], lines=36, additions=33, deletions=3)
+    run.at(42)
+    run.checker_starts(wake=wake)
+    run.at(50)
+    run.checker_decides(wake=wake, forward=True, reason="0 findings; 3 observations carried verbatim.", report=OBSERVATIONS)
+    # The coder answers the observations with a heredoc script that edits slug.py: a command, not a file-change item.
+    run.at(60)
+    edit = run.command("python3 - <<'E'\np='textkit/slug.py'\ns=open(p).read()\nopen(p,'w').write(s)\nE")
+    run.trace(run.seq, command="python3 - <<'E'", files=["textkit/slug.py"], lines=41, additions=38, deletions=3)
+    run.at(70).ready("Both observations handled. BELLO_READY_FOR_REVIEW")
+    run.at(71).budget_finalize()
+    run.at(72).patch_applied("textkit/slug.py")
+    run.finish("complete", "completed normally", accepted=None, files=["textkit/slug.py"])
+    _engine, builder = build(tmp_path / "p")
+    assert not titled(builder, r"^Review budget reached"), [row["t"] for row in rows(builder)]
+    finish = one(builder, r"^Review budget used up")
+    assert finish["a"] == "bello" and ["last changes not reviewed", "warn"] in finish["p"]
+    end = one(builder, r"^Done")
+    assert end["t"] == "Done: review budget used up; the last changes were not reviewed"
+    text = builder.node_details(end["id"])["text"]
+    assert "changed files after the last review (the adversary's attack), at 01:" in text
+    assert edit
+
+
+@pytest.mark.parametrize(("status", "result", "title"), [
+    ("stuck", "restart cap reached; unaccepted coder workspace preserved at /p/.supervisor/recovery/run1/workspace",
+     "Stuck: the restart limit was reached"),
+    ("exited", "exited by user", "Stopped by you (/quit)"),
+    ("escalated", "escalated: accepted snapshot could not be applied to the real workspace; snapshot preserved at /x: "
+                  "error: patch failed: textkit/slug.py:3", "Escalated: the accepted patch could not be applied"),
+    ("provider_failure", "model availability preflight failed before coder start: selected model(s) are not available from "
+                         "the execution engine: coder=gpt-5.6-sol. Available models: claude-code/claude-haiku-5-5.",
+     "Provider failure: a selected model is not available (coder=gpt-5.6-sol)"),
+])
+def test_g8_the_end_vertex_titles_bellos_result(tmp_path: Path, status: str, result: str, title: str) -> None:
+    run = RealRun(tmp_path / "p")
+    run.at(5).write("textkit/slug.py")
+    run.at(9).finish(status, result, accepted=False)
+    _engine, builder = build(tmp_path / "p")
+    [end] = [row for row in rows(builder) if row["k"] == "end"]
+    assert end["t"] == title
+
+
+def test_g8_a_run_whose_controller_is_gone_ends_in_a_stopped_vertex(tmp_path: Path) -> None:
+    run = RealRun(tmp_path / "p", pid=_dead_pid())
+    run.at(5).write("textkit/slug.py")
+    run.at(9).command("python3 -m unittest", output="Ran 4 tests in 0.1s\n\nOK")  # then Ctrl+C: nothing more is written
+    _engine, builder = build(tmp_path / "p")
+    [end] = [row for row in rows(builder) if row["k"] == "end"]
+    assert end["t"] == "Bello stopped: the run did not finish"
+    assert "recorded no outcome" in builder.node_details(end["id"])["text"]
+
+
+def test_g8_a_resumed_run_gets_its_own_end(tmp_path: Path) -> None:
+    project = tmp_path / "p"
+    run = RealRun(project, pid=_dead_pid())
+    run.at(5).write("textkit/slug.py")  # the first controller stops here without an end
+    run.at(30)
+    run.activity.arm(run_id="5b2e0d1c-0000-4000-8000-00000000abcd", mode="resume", generation=0, first_seq=run.seq)
+    run.at(31).command("python3 -m unittest", output="Ran 4 tests in 0.1s\n\nOK")
+    run.at(40).finish("exited", "exited by user", accepted=False)
+    _engine, builder = build(project)
+    ends = [row["t"] for row in rows(builder) if row["k"] == "end"]
+    assert ends == ["Stopped by you (/quit)"], ends

@@ -1,6 +1,6 @@
 run status=complete generation=0 restarts=0 activity=False notes=1
 agent coder role=coder name='Coder' short='Coder' lane=1 state=done model=claude-code/claude-opus-5-1 effort=medium ctxLimit=20000 nodes=26 doing='Done: checks pass'
-agent runtime role=runtime name='Runtime' short='Runtime' lane=0 state=closed model=claude-code/claude-haiku-5-1 effort=medium ctxLimit=None nodes=1 doing='Watched the whole run'
+agent runtime role=runtime name='Runtime' short='Runtime' lane=0 state=closed model=claude-code/claude-haiku-5-1 effort=medium ctxLimit=None nodes=1 doing='Watched until the end; it never needed to wake'
 agent completion role=completion name='Completion' short='Completion' lane=0 state=done model=claude-code/claude-opus-5-1 effort=medium ctxLimit=None nodes=1 doing='Accepted attempt 1'
    0 00:00 L1 task         task    task    ok K    Task: retire compat.old_round <task>
    1 ---- ph: Coding
@@ -33,10 +33,11 @@ agent completion role=completion name='Completion' short='Completion' lane=0 sta
   28 02:16 L1 coder        ready   ready   ok KW   Declare ready <template:ready>
   29 ---- ph: Completion review
   30 02:32 L0 completion   review  review  ok K    Completion review: accept, attempt 1 <template:completion> [accept|completion]
-  31 02:33 L1 bello        done    done    ok K    Patch applied to the workspace <template:patch-applied>
+  31 02:33 L1 bello        patch   done    ok K    Patch applied to the workspace <template:patch-applied>
+  32 02:33 L1 bello        end     done    ok K    Done: accepted by completion review <template:end>
 edge 28 -> 30 signal completion
 edge 30 -> 31 signal completion
-now bello -> 31 waiting=False
+now bello -> 32 waiting=False
 savings total=111280
 savings distiller tokens=0 recorded=True estimate=False formula=None
 savings nnfc tokens=111280 recorded=True estimate=False formula='sum of (tokens before − tokens after)'

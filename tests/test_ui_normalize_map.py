@@ -706,6 +706,7 @@ def test_story_key_steps(story: Built) -> None:
         ("coder", "Declare ready again"),
         ("completion", "Completion review: accept, attempt 2"),
         ("bello", "Patch applied to the workspace"),
+        ("bello", "Done: accepted by completion review"),
     ]
     small = {row["k"] for row in story.rows if not row.get("key") and not row.get("h")}
     assert small == {"read", "list", "web", "think", "write", "send", "nnfc"}
@@ -793,7 +794,8 @@ def test_story_milestones_in_order(story: Built) -> None:
     assert review1["a"] == review2["a"] == "completion" and review1["l"] == 0
     assert adversary["a"] == "adversary" and adversary["l"] == 0
     assert checker["a"] == "checker" and checker["l"] == 0 and positions[3] == positions[2] + 1
-    assert rows[-1]["id"] == patch["id"]
+    end = one_row(rows, "Done: accepted by completion review")
+    assert rows[-2]["id"] == patch["id"] and rows[-1]["id"] == end["id"] and end["k"] == "end"
     assert has_edge(snapshot, ready, review1, "signal")
     assert has_edge(snapshot, review1, adversary, "signal")
     assert has_edge(snapshot, ready2, review2, "signal")
@@ -801,7 +803,7 @@ def test_story_milestones_in_order(story: Built) -> None:
     findings = one_row(rows, "Read the adversary's findings")
     assert has_edge(snapshot, adversary, checker, "join")
     assert has_edge(snapshot, checker, findings, "signal") and not has_edge(snapshot, adversary, findings, "signal")
-    assert snapshot["now"] == {"bello": {"node": patch["id"], "waiting": False}}
+    assert snapshot["now"] == {"bello": {"node": end["id"], "waiting": False}}
     # The agent chips end in plain words.
     doing = {agent["id"]: (agent["state"], agent["doing"]) for agent in snapshot["agents"]}
     assert doing["coder"] == ("done", "Done: 15 of 15 tests pass")
@@ -1589,11 +1591,14 @@ def test_the_end_of_a_budget_finished_run_follows_from_the_finishing_review(tmp_
     builder = _scripted("legacy-pi", tmp_path)
     snapshot = builder.snapshot()
     rows = snapshot["rows"]
-    finalize = one_row(rows, "Review budget reached: finishing the run")
+    # The adversary's checked report had nothing for the coder and no review is left.
+    finalize = one_row(rows, "Nothing for the coder and no review left: Bello finishes")
     done = one_row(rows, "Patch applied to the workspace")
     ready = one_row(rows, "Declare ready")
     adversary = [row for row in rows if row.get("a") == "adversary"][0]
-    assert has_edge(snapshot, finalize, done, "signal")
+    # Bello's own decision, on the coder's lane right above the patch: the lane line joins them.
+    assert (finalize["a"], finalize["l"]) == ("bello", 1) and index_of(rows, done) == index_of(rows, finalize) + 1
+    assert "completion" not in {row.get("a") for row in rows[index_of(rows, finalize):]}
     # The ready that completion already sent back does not lead to the adversary.
     assert not has_edge(snapshot, ready, adversary, "signal")
 

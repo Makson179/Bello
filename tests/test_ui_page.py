@@ -419,7 +419,8 @@ def test_a_terminal_line_selects_its_action_and_lights_up_its_key_step(browser: 
         # Fold to the newest line and back; make it taller.
         page.click("#termToggle")
         page.wait_for("document.getElementById('term').dataset.state === 'collapsed' && getComputedStyle(document.getElementById('termNewest')).display !== 'none'"
-                      " && document.getElementById('termNewest').textContent.includes('Patch applied')", message="the terminal folded to its newest line")
+                      " && document.getElementById('termNewest').textContent.includes('Done: accepted by completion review')",
+                      message="the terminal folded to its newest line: the end of the run")
         page.click("#termNewest")
         page.wait_for("document.getElementById('term').dataset.state === 'normal'", message="the terminal back")
         normal = page.eval("document.getElementById('termBody').clientHeight")

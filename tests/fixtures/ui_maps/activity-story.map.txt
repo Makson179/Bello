@@ -2,8 +2,8 @@ run status=complete generation=0 restarts=0 activity=True notes=0
 agent coder role=coder name='Coder' short='Coder' lane=1 state=done model=openai-codex/gpt-5.6 effort=high ctxLimit=36000 nodes=23 doing='Done: 15 of 15 tests pass'
 agent sub:d4156625-a93 role=subagent name='Subagent 1' short='Sub 1' lane=2 state=closed model=claude-code/claude-sonnet-5-5 effort=medium ctxLimit=36000 nodes=6 doing='Closed after delivering the result' subtitle='Survey how common Markdown renderers treat tables: alignment…'
 agent sub:2d68a704-5a0 role=subagent name='Subagent 2' short='Sub 2' lane=3 state=closed model=claude-code/claude-sonnet-5-5 effort=medium ctxLimit=36000 nodes=4 doing='Closed after delivering the result' subtitle='Independent edge-case review for the table formatter: list…'
-agent runtime role=runtime name='Runtime' short='Runtime' lane=0 state=closed model=openai-codex/gpt-5.6-mini effort=high ctxLimit=None nodes=1 doing='Watched the whole run'
-agent triage role=triage name='Triage' short='Triage' lane=0 state=closed model=openai-codex/gpt-5.6-mini effort=None ctxLimit=None nodes=4 doing='Done'
+agent runtime role=runtime name='Runtime' short='Runtime' lane=0 state=closed model=openai-codex/gpt-5.6-mini effort=high ctxLimit=None nodes=1 doing='Watched until the end; woke 1 time'
+agent triage role=triage name='Triage' short='Triage' lane=0 state=closed model=openai-codex/gpt-5.6-mini effort=None ctxLimit=None nodes=4 doing='Done: 4 checks'
 agent completion role=completion name='Completion' short='Completion' lane=0 state=done model=claude-code/claude-sonnet-5-5 effort=high ctxLimit=None nodes=2 doing='Accepted attempt 2'
 agent adversary role=adversary name='Adversary' short='Adversary' lane=0 state=done model=openai-codex/gpt-5.6 effort=high ctxLimit=None nodes=1 doing='Wrote its report (run 1 of 1)'
 agent checker role=checker name='Findings checker' short='Checker' lane=0 state=done model=claude-code/claude-sonnet-5-5 effort=low ctxLimit=None nodes=1 doing='2 findings kept · 1 observation passed on'
@@ -57,7 +57,8 @@ agent checker role=checker name='Findings checker' short='Checker' lane=0 state=
   47 34:45 L1 coder        ready   ready   ok KW   Declare ready again <template:ready>
   48 ---- ph: Completion review
   49 34:47 L0 completion   review  review  ok K    Completion review: accept, attempt 2 <template:completion> [accept|completion]
-  50 35:02 L1 bello        done    done    ok K    Patch applied to the workspace <template:patch-applied>
+  50 35:02 L1 bello        patch   done    ok K    Patch applied to the workspace <template:patch-applied>
+  51 35:02 L1 bello        end     done    ok K    Done: accepted by completion review <template:end>
 edge 5 -> 6 spawn subagent
 edge 5 -> 7 spawn subagent
 edge 10 -> 11 trigger triage
@@ -74,7 +75,7 @@ edge 40 -> 42 signal adversary
 edge 44 -> 45 trigger triage
 edge 47 -> 49 signal completion
 edge 49 -> 50 signal completion
-now bello -> 50 waiting=False
+now bello -> 51 waiting=False
 savings total=82780
 savings distiller tokens=20850 recorded=True estimate=True formula='tokens ≈ bytes removed ÷ 4'
 savings nnfc tokens=30430 recorded=True estimate=False formula='sum of (tokens before − tokens after)'

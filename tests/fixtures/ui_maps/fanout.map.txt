@@ -10,7 +10,7 @@ agent sub:b4c777ea-b96 role=subagent name='Subagent 7' short='Sub 7' lane=2 stat
 agent sub:0591bd2b-0b8 role=subagent name='Subagent 8' short='Sub 8' lane=6 state=closed model=openai-codex/gpt-5.6-mini effort=medium ctxLimit=36000 nodes=5 doing='Delivered its result' subtitle='Implement snake_case(name): turn CamelCase into snake_case.'
 agent sub:d8cba534-4c3 role=subagent name='Subagent 9' short='Sub 9' lane=3 state=closed model=openai-codex/gpt-5.6-mini effort=medium ctxLimit=36000 nodes=5 doing='Delivered its result' subtitle='Implement count_words(text): words separated by whitespace.'
 agent sub:2f3ebd8d-3f0 role=subagent name='Subagent 10' short='Sub 10' lane=5 state=closed model=openai-codex/gpt-5.6-mini effort=medium ctxLimit=36000 nodes=5 doing='Delivered its result' subtitle='Implement center_pad(text, width, fill): center within width.'
-agent runtime role=runtime name='Runtime' short='Runtime' lane=0 state=closed model=openai-codex/gpt-5.6-mini effort=high ctxLimit=None nodes=0 doing='Watched the whole run'
+agent runtime role=runtime name='Runtime' short='Runtime' lane=0 state=closed model=openai-codex/gpt-5.6-mini effort=high ctxLimit=None nodes=0 doing='Watched until the end; it never needed to wake'
 agent completion role=completion name='Completion' short='Completion' lane=0 state=done model=claude-code/claude-sonnet-5-5 effort=high ctxLimit=None nodes=1 doing='Accepted attempt 1'
 agent adversary role=adversary name='Adversary' short='Adversary' lane=0 state=done model=openai-codex/gpt-5.6 effort=high ctxLimit=None nodes=1 doing='Wrote its report (run 1 of 1)'
 agent checker role=checker name='Findings checker' short='Checker' lane=0 state=done model=claude-code/claude-sonnet-5-5 effort=high ctxLimit=None nodes=1 doing='Sent nothing to the coder'
@@ -91,7 +91,8 @@ agent checker role=checker name='Findings checker' short='Checker' lane=0 state=
   74 ---- ph: Adversary
   75 04:02 L0 adversary    attack  attack  ok K    Adversary: report ready <template:adversary-report> [no findings claimed|muted] [1 step|muted]
   76 05:02 L0 checker      check   funnel  ok K    Findings checked: nothing for the coder <template:checker> [nothing sent|muted]
-  77 05:11 L1 bello        done    done    ok K    Patch applied to the workspace <template:patch-applied>
+  77 05:11 L1 bello        patch   done    ok K    Patch applied to the workspace <template:patch-applied>
+  78 05:11 L1 bello        end     done    ok K    Done: accepted by completion review <template:end>
 edge 4 -> 5 spawn subagent
 edge 4 -> 6 spawn subagent
 edge 4 -> 7 spawn subagent
@@ -116,7 +117,7 @@ edge 71 -> 73 signal completion
 edge 73 -> 75 signal completion
 edge 75 -> 76 join adversary
 edge 76 -> 77 signal adversary
-now bello -> 77 waiting=False
+now bello -> 78 waiting=False
 savings total=0
 savings distiller tokens=0 recorded=True estimate=False formula=None
 savings nnfc tokens=0 recorded=True estimate=False formula=None

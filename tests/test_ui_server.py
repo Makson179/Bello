@@ -1123,7 +1123,7 @@ def _done_node_reply(project: Path) -> Reply:
         with serving(engine) as server:
             cookie = open_session(server)
             rows = call(server, "GET", "/api/map", headers={"Cookie": cookie}).json()["rows"]
-            done = [row["id"] for row in rows if row.get("k") == "done"]
+            done = [row["id"] for row in rows if row.get("k") == "patch"]
             assert len(done) == 1, "the story ends with the applied patch"
             return call(server, "GET", f"/api/node/{done[0]}", headers={"Cookie": cookie})
     finally:
