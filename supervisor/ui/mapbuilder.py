@@ -325,7 +325,8 @@ class MapBuilder:
         self.ready_seq: int | None = None
         self.approvals_by_command: list[tuple[str, ItemRef]] = []
         self.pending_jobs: dict[tuple[str, str], dict[str, Any]] = {}
-        self.transport_node: str | None = None  # (thread, item) -> Smart Execution wait, before its row
+        self.transport_node: str | None = None
+        self.thread_nnfc: dict[str, bool] = {}  # (thread, item) -> Smart Execution wait, before its row
         self.last_failed_review: Review | None = None
         self.preserved_node: str | None = None
         self.denials_drawn: set[tuple[str, str | None]] = set()
@@ -1056,6 +1057,8 @@ class MapBuilder:
         actor = dict(event.get("actor") or {})
         if data.get("parent"):
             actor["parent"] = data["parent"]
+        if data.get("nnfc") is not None:
+            self.thread_nnfc[thread] = bool(data["nnfc"])  # Bello's NNFC on this thread (else the engine's own compaction)
         agent_id = self._agent_for_thread(thread, {**event, "actor": actor})
         if agent_id and agent_id.startswith("sub:"):
             nnfc = data.get("nnfc_threshold") if data.get("nnfc") else None
@@ -1456,12 +1459,24 @@ class MapBuilder:
 
     def _native_compaction(self, agent_id: str, data: dict[str, Any], event: dict[str, Any], key: tuple[str, str],
                            finished: bool) -> None:
+        """A Codex ``contextCompaction`` item: Bello's NNFC when it is on for the thread, else Codex's own (G10).
+
+        Both arrive as the same item; Bello turns on its own compaction only with NNFC (runtime/codex.py),
+        and the thread record says whether it is on.
+        """
+
         before = data.get("ctx_before") or self.agents[agent_id].ctx
-        node_id = self._add_node(agent_id, "nnfc", L.compaction_title(before, None), event["ts"], skey=f"item:{key[0]}:{key[1]}" if key[0] and key[1] else None,
+        nnfc = self.thread_nnfc.get(key[0])
+        if nnfc is None:
+            nnfc = bool((self.config.get("nnfc") or {}).get("enabled"))
+        text = ("No Need For Context rebuilt the context from what still matters for the task." if nnfc else
+                "Codex compacted the context by itself. Bello's No Need For Context is off for this agent, so this is "
+                "the engine's own compaction, not Bello's, and it does not count as tokens saved.")
+        node_id = self._add_node(agent_id, "nnfc", L.compaction_title(before, None, own=not nnfc), event["ts"],
+                                 skey=f"item:{key[0]}:{key[1]}" if key[0] and key[1] else None,
                                  status="run" if not finished else "ok",
                                  icon="nnfc", pills=[["compressing", "nnfc", 1]] if not finished else [],
-                                 details={"engine": "codex", "before": before,
-                                          "text": "No Need For Context rebuilt the context from what still matters for the task."})
+                                 details={"engine": "codex", "before": before, "nnfc": nnfc, "text": text})
         self.item_nodes[key] = ItemRef(node_id)
         self.details[node_id]["awaiting_after"] = True
 
@@ -1580,7 +1595,7 @@ class MapBuilder:
                 info["after"] = context
                 pills = [[f"{_ktok(before)} → {_ktok(context)} tok", "nnfc"]] if before else []
                 self._update_node(node_id, st="ok", p=pills, t1=event["ts"])
-                if before and before > context:
+                if before and before > context and info.get("nnfc", True):
                     self.savings["nnfc_tokens"] += before - context
                     self.savings["nnfc_events"] += 1
                     self._push_savings()

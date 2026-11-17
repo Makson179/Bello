@@ -814,9 +814,12 @@ def approval_title(command: str | None, *, kind: str = "command", denied: bool =
     return Label(f"Ask to {_lower_first(what)}", "template:approval-request")
 
 
-def compaction_title(before: int | None, after: int | None, *, failed: bool = False) -> Label:
+def compaction_title(before: int | None, after: int | None, *, failed: bool = False, own: bool = False) -> Label:
     if failed:
         return Label("Context compression skipped", "template:nnfc-failed")
+    if own:
+        # The engine's own compaction (Codex with NNFC off), not Bello's No Need For Context.
+        return Label("Codex compacts its context", "template:codex-compaction")
     return Label("Compress context with NNFC", "template:nnfc")
 
 

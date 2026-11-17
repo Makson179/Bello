@@ -448,3 +448,37 @@ def test_g7_an_engine_outage_and_a_new_coder_thread_are_on_the_map(tmp_path: Pat
     assert second["a"] == "coder", "the new coder thread's steps are the coder's"
     [what] = [b for b in blocks(builder, outage, "kv") if b.get("label") == "What Bello recorded"]
     assert ["Attempt 1", "failed: AppServerError: spawn failed", True] in what["items"]
+
+
+# --- G10: Codex's own compaction is not NNFC -------------------------------------------------------------------
+
+def _codex_compaction_run(project: Path, *, nnfc: bool) -> MapBuilder:
+    run = RealRun(project, coder_model="openai-codex/gpt-5.6-sol", nnfc=nnfc)
+
+    def usage(context: int) -> None:
+        run.note("thread/tokenUsage/updated", {"threadId": run.coder, "turnId": run.turn, "tokenUsage": {
+            "total": {"inputTokens": context * 3, "outputTokens": 500, "totalTokens": context * 3 + 500},
+            "last": {"inputTokens": context - 500, "outputTokens": 500}, "modelContextWindow": 272000}},
+            thread=run.coder, turn=run.turn)
+
+    run.at(5).command("npm test", output="# pass 3\n# fail 0\n")
+    run.at(6)
+    usage(180000)
+    # Codex's item for its compaction, the same whether Bello's NNFC or Codex's stock auto-compaction made it.
+    run.at(7).item({"type": "contextCompaction"}, took=5)
+    run.at(13)
+    usage(30000)
+    return build(project)[1]
+
+
+def test_g10_codex_compaction_with_nnfc_off_is_codexs_own(tmp_path: Path) -> None:
+    builder = _codex_compaction_run(tmp_path / "off", nnfc=False)
+    own = one(builder, r"compact")
+    assert own["t"] == "Codex compacts its context"
+    assert "not Bello's" in builder.node_details(own["id"])["text"]
+    nnfc = [part for part in builder.savings_view()["parts"] if part["key"] == "nnfc"][0]
+    assert nnfc["tokens"] == 0 and builder.savings["nnfc_events"] == 0
+    # With NNFC on for the thread it is Bello's compression and counts.
+    builder = _codex_compaction_run(tmp_path / "on", nnfc=True)
+    assert one(builder, r"compress|compact")["t"] == "Compress context with NNFC"
+    assert builder.savings["nnfc_tokens"] == 180000 - 30000

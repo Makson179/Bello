@@ -57,7 +57,7 @@ class RealRun:
             adversary_model=ADVERSARY_MODEL, coder_intelligence="high", runtime_intelligence="low",
             completion_intelligence="low", adversary_intelligence="low", completion_review_enabled=completion_review,
             adversary=adversary, max_adversary_runs=1 if adversary else 0, runtime_enabled=runtime, cheap_runtime=False,
-            goal=goal, no_need_for_context={"enabled": nnfc, "threshold_tokens": 14000},
+            goal=goal, no_need_for_context={"enabled": nnfc, "threshold_tokens": 14000, "retain_tokens": 3500},
         )
         self.store.initialize_bello(config, mode="fresh")
         self.clock = _Clock()
