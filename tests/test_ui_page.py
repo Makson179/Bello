@@ -31,6 +31,7 @@ from tests.support.activity_story import write_run
 from tests.support.browser import Browser, BrowserUnavailable, find_browser
 from tests.support.real_run import CODER, RealRun
 from tests.support.scripted_runs import write
+from tests.test_ui_graph_builder import finish_queued_run, queued_run
 
 CHROME = find_browser()
 pytestmark = pytest.mark.skipif(CHROME is None, reason="no Chrome, Chromium or Edge installed")
@@ -440,6 +441,24 @@ def test_smart_execution_strands_and_the_log_distillers_taper(browser: Browser, 
             g.setScroll(g.L.X(k.s) - 300); g.render(true); })(); 0""")
         page.wait_for("!!document.querySelector('#gSvg .gStrand .queued') && [...document.querySelectorAll('#gLayer .gTiny')].some((e) => / waited \\d/.test(e.textContent))",
                       message="the dotted wait and its words")
+
+
+def test_a_command_waiting_for_a_slot_is_a_dotted_strand_from_its_queue_record(browser: Browser, tmp_path: Path) -> None:
+    run, items = queued_run(tmp_path / "queued")
+    finish_queued_run(run, items)
+    run.at(12)
+    waiting = "!!document.querySelector('#gSvg .gLive path.queued') && [...document.querySelectorAll('#gLayer .gTiny.queued')].some((e) => e.textContent === 'queued')"
+    # While it waits (before its own row exists): dotted from the batch to now, with "queued".
+    with serving(run.project, until=7) as url, opened(browser, url) as page:
+        page.wait_for(waiting, message="the waiting command")
+        strand = page.eval("window.__belloMap.graph.scene.strands.filter((k) => k.waiting).map((k) => [k.level, k.batch === k.row.id])")
+        assert strand == [[4, True]], strand
+    # Once it ran: a strand of its batch like the others, its wait dotted and in its words.
+    with serving(run.project) as url, opened(browser, url) as page:
+        page.wait_for("window.__belloMap.graph.scene.ended || window.__belloMap.graph.scene.strands.length >= 5", message="the batch")
+        page.wait_for("!document.querySelector('#gSvg .gLive path.queued') && !!document.querySelector('#gSvg .gStrand .queued')"
+                      " && [...document.querySelectorAll('#gLayer .gTiny')].some((e) => / waited 3\\.0 s/.test(e.textContent))",
+                      message="the wait, after it ran")
 
 
 def test_a_compaction_glows_with_a_seconds_ring_while_it_runs_and_has_a_badge_after(browser: Browser, tmp_path: Path) -> None:

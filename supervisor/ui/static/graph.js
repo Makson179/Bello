@@ -684,7 +684,7 @@ export class GraphView {
 
   tiny(k, geo, tNow) {
     const text = strandWords(k, tNow);
-    const span = el('span', { class: 'gTiny' + (k.q != null && tNow < k.t0 ? ' queued' : ''), 'aria-hidden': 'true', 'data-strand': k.id, 'data-row': k.row.id, text });
+    const span = el('span', { class: 'gTiny' + (k.q != null && (k.t0 == null || tNow < k.t0) ? ' queued' : ''), 'aria-hidden': 'true', 'data-strand': k.id, 'data-row': k.row.id, text });
     span.style.left = f1(geo.xs0 + 4) + 'px';
     span.style.top = f1(geo.yk - 12) + 'px';
     return span;
@@ -1002,7 +1002,7 @@ export class GraphView {
       g.appendChild(this.segment(seg[2], lane, xa, xNow, y, moving && (seg[2] === 'work' || seg[2] === 'nnfc')));
       if (moving && (seg[2] === 'work' || seg[2] === 'nnfc')) cursors.push([lane, y, seg[2] === 'nnfc' ? C.nnfc : lane.color]);
     }
-    // Running strands: solid to now, with a moving head.
+    // Running strands: solid to now, with a moving head; a command still waiting for its slot: dotted to now.
     for (const k of scene.strands) {
       if (k.t1 != null || tNow < k.s) continue;
       const level = L.levels.get(k.id) || 0;
@@ -1010,6 +1010,14 @@ export class GraphView {
       const geo = strandGeometry(k, L, level, from, null, false);
       const lane = scene.laneById.get(k.lane);
       const col = lane ? lane.color : C.coder;
+      if (k.t0 == null) {
+        const xw = Math.max(geo.xs0, xNow);
+        if (xw > geo.xs0 + 0.5) {
+          g.appendChild(svg('path', { d: 'M' + f1(geo.xs0) + ' ' + geo.yk + ' L' + f1(xw) + ' ' + geo.yk, stroke: hexA(col, 0.6),
+            'stroke-width': 1.6, 'stroke-dasharray': '1.5 4', fill: 'none', class: 'queued', 'data-strand': k.id }));
+        }
+        continue;
+      }
       const xb = Math.max(geo.xRun, xNow);
       if (k.q != null && tNow < k.t0) continue;
       if (xb > geo.xRun + 0.5) g.appendChild(svg('path', { d: 'M' + f1(geo.xRun) + ' ' + geo.yk + ' L' + f1(xb) + ' ' + geo.yk, stroke: col, 'stroke-width': 2 }));

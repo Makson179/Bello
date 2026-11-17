@@ -238,6 +238,15 @@ export function buildScene(model, { now, show, collapseClosed = false }) {
       // The skipped review's words above its lane; a batch's below, clear of its strands.
       side: row.k === 'finish' && row.sk ? 'above' : (row.k === 'batch' ? 'below' : null) }));
     nodeOf.set(row.id, n.id);
+    // A batch's commands that wait for a Smart Execution slot and have not started (Bello's queue
+    // record): a strand each, dotted from the batch until now, above the batch's other strands.
+    if (row.k === 'batch' && Array.isArray(row.bq)) {
+      const members = (row.bm || []).length;
+      row.bq.forEach(([item, queued], j) => {
+        strands.push({ id: 'q:' + item, row, lane, level: members + j, s: row.t0, q: Math.max(queued, row.t0), t0: null, t1: null,
+          batch: row.id, to: null, taper: null, label: '', st: 'run', back: null, took: 0, waiting: true });
+      });
+    }
   }
 
   // Bello's wake checks: ticks on the runtime lane.
@@ -279,7 +288,8 @@ export function buildScene(model, { now, show, collapseClosed = false }) {
   // Lane room: strands above a lane need levels; ticks-only lanes are low.
   const levels = new Map();
   for (const k of strands) {
-    const count = k.batch ? (model.byId.get(k.batch).bm || []).length : 1;
+    const batch = k.batch ? model.byId.get(k.batch) : null;
+    const count = batch ? (batch.bm || []).length + (batch.bq || []).length : 1;
     levels.set(k.lane, Math.max(levels.get(k.lane) || 0, count));
   }
   for (const lane of lanes) {

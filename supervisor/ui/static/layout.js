@@ -48,12 +48,12 @@ export function kb(bytes) {
 // The small words above a strand: its command, its wait for a slot, its result.
 export function strandWords(k, tNow = Infinity) {
   let text = k.label || '';
-  if (k.q != null) text += tNow < k.t0 ? '  queued' : '  waited ' + (k.t0 - k.q).toFixed(1) + ' s';
+  if (k.q != null) text += k.t0 == null || tNow < k.t0 ? '  queued' : '  waited ' + (k.t0 - k.q).toFixed(1) + ' s';
   if (k.t1 != null) {
     const pill = ((k.row || {}).p || []).find((p) => p[1] === 'ok' || p[1] === 'fail');
     if (pill) text += ' · ' + pill[0];
   }
-  return text;
+  return text.trim();
 }
 
 // The log distiller's chip on a taper: what it read and what it kept (and how long it took, when that shows).
@@ -65,9 +65,10 @@ export function chipText(k) {
 // Where a strand's words and its chip are drawn (the page draws them from the same numbers).
 export function strandBoxes(k, geo, withLabels) {
   const boxes = [];
-  if (withLabels && k.label) {
+  const words = withLabels ? strandWords(k) : '';
+  if (words) {
     const x = geo.xs0 + 4;
-    boxes.push({ x0: x, x1: x + strandWords(k).length * WORDS_FONT * MONO, y0: geo.yk - 12, y1: geo.yk - 1, words: true });
+    boxes.push({ x0: x, x1: x + words.length * WORDS_FONT * MONO, y0: geo.yk - 12, y1: geo.yk - 1, words: true });
   }
   if (geo.chip) {
     const x = geo.chip[0] - 10;
@@ -133,7 +134,8 @@ export function strandLevels(strands) {
 
 /**
  * scene: { lanes: [{id, top, bottom, collapsed, side}], nodes: [{id, lane, t, key, r, tick, free, level, label,
- *          side, after, afterT, afterGap, gap}], edges: [{from, to}], strands: [{id, lane, level, s, t0, t1, batch, to}],
+ *          side, after, afterT, afterGap, gap}], edges: [{from, to}], strands: [{id, lane, level, s, t0 (null while it
+ *          waits for a slot), t1, batch, to}],
  *          times: [extra anchor times], end: last time drawn }
  * options: { zoom, labels (bool), measure(text) -> px }
  */
@@ -334,7 +336,7 @@ export function layout(scene, { zoom = 1, labels = true, measure, room = 0 }) {
       // Its small words run from just after the rise; the distiller's chip sits on its way back down.
       const from = k.batch ? pos.get(k.batch) : null;
       const xf = from ? from.x : need;
-      const words = withLabels && k.label ? strandWords(k).length * WORDS_FONT * MONO : 0;
+      const words = withLabels ? strandWords(k).length * WORDS_FONT * MONO : 0;
       const o = { x0: Math.min(xf, need) - 4, x1: Infinity, y0: yL - STRAND_RISE - level * STRAND_STEP - 13,
         y1: k.taper ? yL - 2 : yL - 12, until: (k.t1 == null ? Infinity : (k.back != null ? k.back : k.t1) + (k.to ? 0.5 : 0.25)), end: k.t1,
         strand: k.id, xs0: xf + 16, minX1: xf + 20 + words, chip: k.taper ? CHIP_EXTRA + chipText(k).length * CHIP_FONT * MONO : 0,
@@ -415,8 +417,10 @@ export function strandGeometry(k, L, level, from, to, taper) {
   const xf = from ? from.x : L.X(k.s);
   const xs0 = xf + 16;
   const rise = [[xf, from ? yL - 12 : yL - 1.5], [xf, yk + 2], [xf + 2, yk], [xs0, yk]];
-  const xRun = Math.max(xs0, L.X(k.t0));
-  const xq = k.q != null ? Math.min(L.X(k.t0), xRun) : null;
+  // A command still waiting for its slot (no start yet) has only its rise here; the page draws its wait to now.
+  const started = k.t0 != null;
+  const xRun = started ? Math.max(xs0, L.X(k.t0)) : xs0;
+  const xq = k.q != null && started ? Math.min(L.X(k.t0), xRun) : null;
   const xe = k.t1 == null ? null : Math.max(xRun, L.X(k.t1));
   const out = { yL, yk, xf, xs0, xRun, xq, xe, rise };
   if (xe == null) return out;
