@@ -1,13 +1,13 @@
-// The terminal: every action of every agent, one line each, newest at the bottom.
-// Lines are virtualized like the map rows. It follows the newest line unless the person
-// scrolled up in it; then a "back to latest" control appears. Clicking a line selects
-// that action: the map shows the key step it belongs to and the panel shows the action.
+// The terminal: every action of every agent, one line each, newest at the bottom. Folded it
+// shows the three latest lines; "Show all" opens it. Lines are virtualized. It follows the
+// newest line unless the person scrolled up in it; then a "back to latest" control appears.
+// Clicking a line selects that action: the graph scrolls to its node and the panel opens.
 
 import { COLORS, PILL, el, timeText } from './fmt.js';
 import { icon } from './icons.js';
-import { agentColor, agentName } from './tree.js';
+import { agentColor, agentName } from './scene.js';
 
-export const LINE_H = 20;
+export const LINE_H = 22;
 const OVERSCAN = 12;
 const isThin = (node) => node.h === 'ph' || node.h === 'gap';
 
@@ -17,7 +17,7 @@ export class TerminalView {
     Object.assign(this, parts);   // root, head, body, inner, newest, search, count, latest, toggle, size
     this.handlers = handlers;
     this.lineEls = new Map();
-    this.state = '';             // normal | collapsed | expanded (set by setState)
+    this.state = '';             // normal (three lines) | expanded (set by setState)
     this.follow = true;
     this.query = '';
     this.selected = '';
@@ -46,10 +46,11 @@ export class TerminalView {
       this.focusId = '';
       this.render();
     });
-    this.toggle.addEventListener('click', () => this.setState(this.state === 'collapsed' ? 'normal' : 'collapsed'));
     this.size.addEventListener('click', () => this.setState(this.state === 'expanded' ? 'normal' : 'expanded'));
-    this.newest.addEventListener('click', () => { this.setState('normal'); this.toggle.focus({ preventScroll: true }); });
-    this.search.addEventListener('input', () => this.setQuery(this.search.value));
+    this.search.addEventListener('input', () => {
+      if (this.search.value && this.state !== 'expanded') this.setState('expanded');  // matches need room
+      this.setQuery(this.search.value);
+    });
     this.search.addEventListener('keydown', (event) => {
       if (event.key === 'Enter') { event.preventDefault(); this.step(event.shiftKey ? -1 : 1); }
       if (event.key === 'Escape') {
@@ -69,16 +70,13 @@ export class TerminalView {
     if (state === this.state) return;
     this.state = state;
     this.root.dataset.state = state;
-    this.toggle.setAttribute('aria-expanded', state === 'collapsed' ? 'false' : 'true');
-    this.toggle.setAttribute('aria-label', state === 'collapsed' ? 'Show the terminal' : 'Fold the terminal to its newest line');
-    this.toggle.title = state === 'collapsed' ? 'Show the terminal' : 'Fold to one line';
-    this.size.setAttribute('aria-label', state === 'expanded' ? 'Make the terminal smaller' : 'Make the terminal taller');
-    this.size.title = state === 'expanded' ? 'Smaller' : 'Taller';
-    this.size.replaceChildren(icon(state === 'expanded' ? 'down' : 'up', 14));
-    if (state === 'collapsed') this.follow = true;
+    this.size.textContent = state === 'expanded' ? 'Show less' : 'Show all';
+    this.size.setAttribute('aria-expanded', state === 'expanded' ? 'true' : 'false');
+    this.size.title = state === 'expanded' ? 'Back to the three latest lines' : 'Every line, with room to scroll';
+    if (state === 'normal') this.follow = true;
     this.handlers.onResize();
     this.schedule();
-    if (this.follow) requestAnimationFrame(() => this.toBottom());
+    requestAnimationFrame(() => { if (this.follow) this.toBottom(); });  // unless a line was revealed meanwhile
   }
 
   // The lines as shown: every row, or the rows that match the search.
@@ -90,8 +88,8 @@ export class TerminalView {
       + '|' + (this.query ? model.narr.v + ':' + model.showNarr : '');
     if (this.cache && this.cache.key === key) return this.cache.list;
     const q = this.query.trim().toLowerCase();
-    let list = model.rows;
-    if (q) list = list.filter((node) => !isThin(node) && model.searchText(node).includes(q));
+    let list = model.rows.filter((node) => !isThin(node));
+    if (q) list = list.filter((node) => model.searchText(node).includes(q));
     const head = q ? [] : notes.start.map((text, i) => ({ id: '#note-start-' + i, note: text }));
     const tail = q ? [] : notes.end.map((text, i) => ({ id: '#note-end-' + i, note: text }));
     list = head.concat(list, tail);
@@ -139,7 +137,7 @@ export class TerminalView {
   atBottom() { return this.body.scrollTop + this.body.clientHeight >= this.body.scrollHeight - 4; }
 
   leave() {
-    if (!this.follow || this.state === 'collapsed') return;
+    if (!this.follow || this.state === 'normal') return;
     this.follow = false;
     this.renderLatest();
   }
@@ -164,13 +162,13 @@ export class TerminalView {
     this.schedule();
   }
 
-  renderLatest() { this.latest.hidden = this.follow || this.state === 'collapsed'; }
+  renderLatest() { this.latest.hidden = this.follow || this.state === 'normal'; }
 
   // Show one line (a selection made on the map or in the panel); the terminal stops following.
   reveal(id) {
     this.lines();
     const index = this.cache.index.get(id);
-    if (index == null || this.state === 'collapsed') return;
+    if (index == null) return;
     const top = index * LINE_H;
     if (top >= this.body.scrollTop && top + LINE_H <= this.body.scrollTop + this.body.clientHeight) return;
     this.follow = false;
@@ -216,9 +214,11 @@ export class TerminalView {
     const model = this.model;
     const lines = this.lines();
     if (this.query && this.cache.key !== this.countedKey) this.refreshCount();
-    this.renderNewest();
     this.renderLatest();
-    if (this.state === 'collapsed' || !this.body.clientHeight) { this.wasCount = lines.length; return; }
+    const total = lines.filter((node) => !node.note).length;
+    const counted = total === 1 ? '1 action' : total + ' actions';
+    if (this.handlers.total && this.handlers.total.textContent !== counted) this.handlers.total.textContent = counted;
+    if (!this.body.clientHeight) { this.wasCount = lines.length; return; }
     this.inner.style.height = (lines.length * LINE_H) + 'px';
     if (this.follow && (lines.length !== this.wasCount || this.body.scrollTop + this.body.clientHeight < this.body.scrollHeight - 4)) this.toBottom();
     this.wasCount = lines.length;
@@ -236,7 +236,7 @@ export class TerminalView {
       const node = lines[i];
       keep.add(node.id);
       let entry = this.lineEls.get(node.id);
-      const owned = !!(this.owned && !node.note && !isThin(node) && model.view().owner.get(node.id) === this.owned);
+      const owned = !!(this.owned && !node.note && this.handlers.standsFor(node.id) === this.owned);
       const agent = model.agents.get(node.a);
       const stamp = [node._v || 0, model.timeMode, model.run.started || 0, this.query, model.title(node),
         agent ? model.agentLabel(agent) : ''].join('|');
@@ -265,17 +265,6 @@ export class TerminalView {
       entry.el.remove();
       this.lineEls.delete(id);
     }
-  }
-
-  // The folded terminal shows only its newest line (whatever the search).
-  renderNewest() {
-    const rows = this.model.rows;
-    let node = null;
-    for (let i = rows.length - 1; i >= 0; i--) if (!isThin(rows[i])) { node = rows[i]; break; }
-    const key = node ? node.id + ':' + (node._v || 0) + ':' + this.model.timeMode + ':' + this.model.title(node) : '';
-    if (key === this.newestKey) return;
-    this.newestKey = key;
-    this.newest.replaceChildren(...(node ? this.lineParts(node) : [el('span', { class: 'tlTitle muted', text: 'No steps yet' })]));
   }
 
   lineParts(node) {

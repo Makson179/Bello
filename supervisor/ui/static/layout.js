@@ -1,0 +1,365 @@
+// The run graph's geometry: time runs left to right, one lane per agent.
+//
+// X is piecewise linear over the distinct times of everything drawn: a gap of up to 2.5 s is
+// linear at 24 px per second (zoom 1), a longer one is compressed to 2.5 + (gap - 2.5) * 0.3 s.
+// A pass in time order then applies constraints, each by moving that time's anchor (and so
+// everything after it) to the right: room between a lane's steps, an edge's target right of its
+// source, a command's result right of its strand, labels that do not overlap labels, nodes or
+// strands. Only anchors move, so time stays monotonic and work at the same moment stays aligned.
+//
+// No DOM here: the page passes a ``measure(text)`` function; tests call the same code.
+
+export const ZOOMS = [0.3, 0.45, 0.6, 0.8, 1, 1.3, 1.7];
+export const BASE_PPS = 24;
+export const LABEL_W = 182;
+export const LABEL_LINE = 15;
+export const LABEL_MIN_ZOOM = 0.8;
+const LEFT = 40;            // the first anchor, right of the lane heads
+const TOP = 64;             // the first lane's line (the ruler and stage names are above it)
+const LINEAR = 2.5;         // seconds drawn at full width
+const SQUEEZE = 0.3;        // what is left of a longer gap
+const KEY_GAP = 30, SMALL_GAP = 15, TICK_GAP = 10, EDGE_GAP = 26;
+const STRAND_RISE = 24, STRAND_STEP = 13;
+const PAD_X = 6, PAD_Y = 2;
+
+export function compress(gap) { return gap <= LINEAR ? gap : LINEAR + (gap - LINEAR) * SQUEEZE; }
+
+const r3 = (t) => Math.round(t * 1000) / 1000;
+
+export function labelSize(text, measure) {
+  const width = Math.ceil(measure(text || '')) + 10;
+  if (width <= LABEL_W) return { w: Math.max(24, width), h: LABEL_LINE + 2, lines: 1 };
+  return { w: LABEL_W, h: LABEL_LINE * 2 + 2, lines: 2 };
+}
+
+export function overlaps(a, b) {
+  return a.x0 < b.x1 + PAD_X && b.x0 < a.x1 + PAD_X && a.y0 < b.y1 + PAD_Y && b.y0 < a.y1 + PAD_Y;
+}
+
+function labelBox(x, y, size, side, gap) {
+  const x0 = x - 10;
+  return side === 'above'
+    ? { x0, x1: x0 + size.w, y0: y - gap - size.h, y1: y - gap, w: size.w, h: size.h, side }
+    : { x0, x1: x0 + size.w, y0: y + gap, y1: y + gap + size.h, w: size.w, h: size.h, side };
+}
+
+// Where each lane's line is: lanes are stacked with room above (strands, labels) and below (labels).
+export function laneLines(lanes) {
+  const y = {};
+  let cur = TOP;
+  lanes.forEach((lane, i) => {
+    if (i > 0) cur += lane.top + lanes[i - 1].bottom;
+    y[lane.id] = cur;
+  });
+  const last = lanes[lanes.length - 1];
+  return { y, height: cur + (last ? last.bottom : 40) + 30 };
+}
+
+// Strand levels: commands of a batch stack one level each; long single commands take the lowest free one.
+export function strandLevels(strands) {
+  const busy = new Map();  // lane -> [level end times]
+  const sorted = strands.slice().sort((a, b) => a.s - b.s);
+  const levels = new Map();
+  for (const k of sorted) {
+    if (k.level != null) { levels.set(k.id, k.level); continue; }
+    const ends = busy.get(k.lane) || [];
+    let level = ends.findIndex((end) => end != null && end <= k.s);
+    if (level < 0) level = ends.length;
+    ends[level] = k.t1 == null ? Infinity : k.t1 + 0.5;
+    busy.set(k.lane, ends);
+    levels.set(k.id, level);
+  }
+  return levels;
+}
+
+/**
+ * scene: { lanes: [{id, top, bottom, collapsed, side}], nodes: [{id, lane, t, key, r, tick, free, level, label,
+ *          side, after, afterT, afterGap, gap}], edges: [{from, to}], strands: [{id, lane, level, s, t0, t1, batch, to}],
+ *          times: [extra anchor times], end: last time drawn }
+ * options: { zoom, labels (bool), measure(text) -> px }
+ */
+export function layout(scene, { zoom = 1, labels = true, measure }) {
+  const z = zoom;
+  const pps = BASE_PPS * z;
+  const spacing = Math.min(1, z);
+  const withLabels = labels && z >= LABEL_MIN_ZOOM;
+  const lines = laneLines(scene.lanes);
+  const laneY = lines.y;
+  const laneById = new Map(scene.lanes.map((lane) => [lane.id, lane]));
+
+  // Anchors: every distinct time of what is drawn.
+  const set = new Set();
+  const add = (t) => { if (t != null && isFinite(t)) set.add(r3(t)); };
+  for (const n of scene.nodes) { add(n.t); add(n.afterT); }
+  for (const k of scene.strands) { add(k.s); add(k.t0); add(k.t1); }
+  for (const t of scene.times || []) add(t);
+  add(scene.start);
+  if (!set.size) add(0);
+  const T = Array.from(set).sort((a, b) => a - b);
+  const index = new Map(T.map((t, i) => [t, i]));
+  const base = new Float64Array(T.length);
+  base[0] = LEFT;
+  for (let i = 1; i < T.length; i++) base[i] = base[i - 1] + compress(T[i] - T[i - 1]) * pps;
+
+  const groups = new Map();
+  for (const n of scene.nodes) {
+    const i = index.get(r3(n.t));
+    if (i == null) continue;
+    let list = groups.get(i);
+    if (!list) { list = []; groups.set(i, list); }
+    list.push(n);
+  }
+  const levels = strandLevels(scene.strands);
+  const strandAt = new Map();
+  for (const k of scene.strands) {
+    const i = index.get(r3(k.s));
+    if (i == null) continue;
+    let list = strandAt.get(i);
+    if (!list) { list = []; strandAt.set(i, list); }
+    list.push(k);
+  }
+  // Which way a node's edges to other lanes go: its label faces away from them.
+  const dir = new Map();
+  const nodeById = new Map(scene.nodes.map((n) => [n.id, n]));
+  const laneIndex = new Map(scene.lanes.map((lane, i) => [lane.id, i]));
+  for (const e of scene.edges) {
+    const a = nodeById.get(e.from), b = nodeById.get(e.to);
+    if (!a || !b) continue;
+    const ia = laneIndex.get(a.lane), ib = laneIndex.get(b.lane);
+    if (ia == null || ib == null || ia === ib) continue;
+    const da = dir.get(a.id) || {}, db = dir.get(b.id) || {};
+    da[ib > ia ? 'down' : 'up'] = true;
+    db[ia > ib ? 'down' : 'up'] = true;
+    dir.set(a.id, da); dir.set(b.id, db);
+  }
+  const sides = (n) => {
+    if (n.side) return [n.side];
+    const lane = laneById.get(n.lane);
+    if (lane && lane.side) return [lane.side];
+    const d = dir.get(n.id) || {};
+    return d.down && !d.up ? ['above', 'below'] : ['below', 'above'];
+  };
+
+  const xs = new Float64Array(T.length);
+  const pos = new Map(), labs = new Map(), lastX = new Map();
+  let active = [];          // obstacles that can still meet something placed from here on
+  const open = [];          // strands still running: their right end follows them
+  const nodeBox = (n, x, y) => {
+    if (n.tick) return { x0: x - 4, x1: x + 4, y0: y - n.r, y1: y + n.r, node: n.id };
+    return { x0: x - n.r, x1: x + n.r, y0: y - n.r, y1: y + n.r, node: n.id };
+  };
+  const yOf = (n) => n.free ? laneY[n.lane] - (STRAND_RISE + (n.level || 0) * STRAND_STEP) : laneY[n.lane];
+  const sizes = new Map();
+  const sizeOf = (n) => {
+    let s = sizes.get(n.id);
+    if (!s) { s = labelSize(n.label, measure); sizes.set(n.id, s); }
+    return s;
+  };
+  const labelled = (n) => withLabels && n.key && n.label && !n.free && !(laneById.get(n.lane) || {}).collapsed;
+  const prune = (need) => {
+    if (active.length < 64) return;
+    active = active.filter((o) => o.x1 + 40 >= need - LABEL_W);
+  };
+
+  for (let i = 0; i < T.length; i++) {
+    for (let j = open.length - 1; j >= 0; j--) {
+      const o = open[j];
+      if (T[i] > o.until + 1e-6) {
+        const k = o.end != null ? index.get(r3(o.end)) : null;
+        o.x1 = (k != null && k < i ? xs[k] : xs[i - 1]) + 14;
+        open.splice(j, 1);
+      }
+    }
+    let need = i === 0 ? base[0] : Math.max(xs[i - 1], xs[i - 1] + (base[i] - base[i - 1]));
+    prune(need);
+    const ns = groups.get(i) || [];
+    for (const n of ns) {
+      if (n.free) continue;
+      const lx = lastX.get(n.lane);
+      if (lx != null) need = Math.max(need, lx + (n.key ? KEY_GAP : (n.tick ? TICK_GAP : SMALL_GAP)) * spacing);
+      if (n.after && pos.has(n.after)) need = Math.max(need, pos.get(n.after).x + (n.afterGap || EDGE_GAP) * spacing);
+      if (n.afterT != null) {
+        const j = index.get(r3(n.afterT));
+        if (j != null && j < i) need = Math.max(need, xs[j] + (n.afterGap || EDGE_GAP) * spacing);
+      }
+    }
+    // Place the group tentatively at ``need``: labels on a side that is free, nodes clear of labels.
+    // If something does not fit, the anchor moves right and the group is tried again.
+    const tryGroup = (at) => {
+      let bump = at;
+      const placed = [];
+      const clashes = (box, owner) => {
+        let req = -Infinity;
+        for (const o of active) if (o.owner !== owner && o.node !== owner && overlaps(o, box)) req = Math.max(req, o.x1);
+        for (const o of placed) if (o.owner !== owner && o.node !== owner && overlaps(o, box)) req = Math.max(req, o.x1);
+        return req;
+      };
+      for (const n of ns) {
+        if (n.free) continue;
+        const y = yOf(n);
+        const box = nodeBox(n, at, y);
+        for (const o of active) {
+          if (o.label && o.owner !== n.id && overlaps(o, box)) bump = Math.max(bump, o.x1 + n.r + PAD_X + 1);
+        }
+        for (const o of placed) {
+          if (o.label && o.owner !== n.id && overlaps(o, box)) bump = Math.max(bump, o.x1 + n.r + PAD_X + 1);
+        }
+        placed.push(box);
+      }
+      const choices = new Map();
+      for (const n of ns) {
+        if (!labelled(n)) continue;
+        const y = yOf(n);
+        const size = sizeOf(n);
+        let best = Infinity, chosen = null;
+        for (const side of sides(n)) {
+          const box = labelBox(at, y, size, side, n.gap || 17);
+          const req = clashes(box, n.id);
+          if (req === -Infinity) { chosen = box; break; }
+          best = Math.min(best, isFinite(req) ? req + 17 : Infinity);
+        }
+        if (!chosen && !isFinite(best)) {
+          // Blocked only by a strand that is still running: moving right cannot help; take its first side.
+          chosen = labelBox(at, y, size, sides(n)[0], n.gap || 17);
+        }
+        if (chosen) {
+          chosen.label = true;
+          chosen.owner = n.id;
+          chosen.lines = size.lines;
+          placed.push(chosen);
+          choices.set(n.id, chosen);
+        } else bump = Math.max(bump, best);
+      }
+      for (const k of strandAt.get(i) || []) {
+        // A strand starts right of any label already in its band.
+        const yL = laneY[k.lane];
+        const level = levels.get(k.id) || 0;
+        const y0 = yL - STRAND_RISE - level * STRAND_STEP - 13, y1 = yL - 12;
+        for (const o of active) if (o.label && isFinite(o.x1) && o.y0 < y1 && y0 < o.y1 && o.x1 + 12 > bump) bump = o.x1 + 12;
+      }
+      return { bump, choices, placed };
+    };
+    let tried = tryGroup(need);
+    for (let iter = 0; iter < 24 && tried.bump > need + 0.01; iter++) {
+      need = tried.bump;
+      prune(need);
+      tried = tryGroup(need);
+    }
+    xs[i] = need;
+    for (const n of ns) {
+      const y = yOf(n);
+      pos.set(n.id, { x: need, y });
+      if (!n.free) lastX.set(n.lane, need);
+    }
+    for (const box of tried.placed) {
+      active.push(box);
+      if (box.label) labs.set(box.owner, box);
+    }
+    for (const n of ns) if (n.free) active.push(nodeBox(n, need, yOf(n)));
+    for (const k of strandAt.get(i) || []) {
+      const yL = laneY[k.lane];
+      const level = levels.get(k.id) || 0;
+      const o = { x0: need - 4, x1: Infinity, y0: yL - STRAND_RISE - level * STRAND_STEP - 13, y1: yL - 12,
+        until: (k.t1 == null ? Infinity : k.t1 + (k.to ? 0.5 : 0.25)), end: k.t1, strand: k.id };
+      active.push(o);
+      open.push(o);
+    }
+  }
+  for (const o of open) {
+    const k = o.end != null ? index.get(r3(o.end)) : null;
+    o.x1 = (k != null ? xs[k] : xs[xs.length - 1]) + 14;
+  }
+
+  const n = T.length - 1;
+  const X = (t) => {
+    if (t == null || !isFinite(t)) return xs[n];
+    if (t <= T[0]) return xs[0] - compress(T[0] - t) * pps;
+    if (t >= T[n]) return xs[n] + compress(t - T[n]) * pps;
+    let lo = 0, hi = n;
+    while (hi - lo > 1) { const m = (lo + hi) >> 1; if (T[m] <= t) lo = m; else hi = m; }
+    return xs[lo] + (t - T[lo]) / (T[hi] - T[lo]) * (xs[hi] - xs[lo]);
+  };
+  return { T, xs, X, pos, labs, laneY, height: lines.height, levels, pps, zoom: z, withLabels,
+    xEnd: X(scene.end != null ? scene.end : T[n]) };
+}
+
+// Where the fit zoom puts the whole run in the width available: the largest level that fits.
+export function fitZoom(scene, available, opts) {
+  const tried = ZOOMS.slice().reverse();
+  let z = ZOOMS[0];
+  while (z > 0.01) { z = z * 0.75; tried.push(Math.round(z * 1000) / 1000); }
+  for (const zoom of tried) {
+    const L = layout(scene, Object.assign({}, opts, { zoom }));
+    if (L.xEnd + 90 <= available) return { zoom, layout: L };
+  }
+  const zoom = tried[tried.length - 1];
+  return { zoom, layout: layout(scene, Object.assign({}, opts, { zoom })) };
+}
+
+// Cubic edge from one node to another: leaves and enters vertically, with an arrowhead.
+export function edgePath(a, b, ra, rb) {
+  const dx = b.x - a.x, dy = b.y - a.y, sg = dy >= 0 ? 1 : -1;
+  const P0 = [a.x, a.y + sg * ra], P3 = [b.x, b.y - sg * rb];
+  const P1 = [a.x + dx * 0.18, P0[1] + (P3[1] - P0[1]) * 0.55];
+  const P2 = [b.x - dx * 0.18, P3[1] - (P3[1] - P0[1]) * 0.55];
+  return [P0, P1, P2, P3];
+}
+
+export function bezierPoint(P, t) {
+  const u = 1 - t;
+  return [u * u * u * P[0][0] + 3 * u * u * t * P[1][0] + 3 * u * t * t * P[2][0] + t * t * t * P[3][0],
+    u * u * u * P[0][1] + 3 * u * u * t * P[1][1] + 3 * u * t * t * P[2][1] + t * t * t * P[3][1]];
+}
+
+export function bezierD(P) {
+  const f = (v) => v.toFixed(1);
+  return 'M' + f(P[0][0]) + ' ' + f(P[0][1]) + ' C' + f(P[1][0]) + ' ' + f(P[1][1]) + ' ' + f(P[2][0]) + ' ' + f(P[2][1]) + ' ' + f(P[3][0]) + ' ' + f(P[3][1]);
+}
+
+export function arrowHead(P, size) {
+  let dx = P[3][0] - P[2][0], dy = P[3][1] - P[2][1];
+  if (Math.abs(dx) + Math.abs(dy) < 0.01) { dx = P[3][0] - P[0][0]; dy = P[3][1] - P[0][1]; }
+  const l = Math.sqrt(dx * dx + dy * dy) || 1;
+  const ux = dx / l, uy = dy / l;
+  const tx = P[3][0], ty = P[3][1], bx = tx - ux * size, by = ty - uy * size, nx = -uy * size * 0.5, ny = ux * size * 0.5;
+  return 'M' + tx.toFixed(1) + ' ' + ty.toFixed(1) + ' L' + (bx + nx).toFixed(1) + ' ' + (by + ny).toFixed(1) + ' L'
+    + (bx - nx).toFixed(1) + ' ' + (by - ny).toFixed(1) + ' Z';
+}
+
+// A strand: the rise from its batch node (or its lane), the run above the lane and the way back.
+export function strandGeometry(k, L, level, from, to, taper) {
+  const yL = L.laneY[k.lane];
+  const yk = yL - STRAND_RISE - level * STRAND_STEP;
+  const xf = from ? from.x : L.X(k.s);
+  const xs0 = xf + 16;
+  const rise = [[xf, from ? yL - 12 : yL - 1.5], [xf, yk + 2], [xf + 2, yk], [xs0, yk]];
+  const xRun = Math.max(xs0, L.X(k.t0));
+  const xq = k.q != null ? Math.min(L.X(k.t0), xRun) : null;
+  const xe = k.t1 == null ? null : Math.max(xRun, L.X(k.t1));
+  const out = { yL, yk, xf, xs0, xRun, xq, xe, rise };
+  if (xe == null) return out;
+  if (taper && to) {
+    const xn = to.x - 13, mid = (xe + xn) / 2;
+    const P = [[xe, yk], [mid, yk], [mid, yL], [xn, yL]];
+    const left = [], right = [];
+    for (let s = 0; s <= 20; s++) {
+      const t = s / 20;
+      const p = bezierPoint(P, t), q = bezierPoint(P, Math.min(1, t + 0.01)), q0 = bezierPoint(P, Math.max(0, t - 0.01));
+      let tx = q[0] - q0[0], ty = q[1] - q0[1];
+      const l = Math.sqrt(tx * tx + ty * ty) || 1;
+      tx /= l; ty /= l;
+      const hw = 6.5 * (1 - t) + 1.2 * t;
+      left.push([p[0] - ty * hw, p[1] + tx * hw]);
+      right.push([p[0] + ty * hw, p[1] - tx * hw]);
+    }
+    out.taper = left.concat(right.reverse());
+    out.chip = bezierPoint(P, 0.42);
+  } else if (to) {
+    out.ret = [[xe, yk], [xe + 10, yk], [to.x - 24, yL], [to.x - 13, yL]];
+  } else {
+    out.ret = [[xe, yk], [xe + 8, yk], [xe + 8, yL], [xe + 18, yL]];
+  }
+  return out;
+}
+
+export const STRAND = { RISE: STRAND_RISE, STEP: STRAND_STEP };

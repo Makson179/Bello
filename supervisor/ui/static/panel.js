@@ -10,7 +10,7 @@
 import { COLORS, PILL, clamp, doingText, dur, el, isBusy, kTok, num, savingsRecorded, timeText } from './fmt.js';
 import { icon } from './icons.js';
 import { hasMarkup, renderMarkdown } from './markdown.js';
-import { agentColor, agentName } from './tree.js';
+import { agentColor, agentName } from './scene.js';
 
 export class Panel {
   constructor(model, root, handlers) {
@@ -120,7 +120,7 @@ export class Panel {
 
   // ---- Node -------------------------------------------------------------------
   async renderNode(force) {
-    const node = this.model.byId.get(this.target);
+    const node = this.model.node(this.target);
     if (!node) {
       this.renderedKey = '';
       this.mount(el('div', { class: 'stack' }, el('div', { class: 'panelHead' }, el('span'), this.closeButton()),
@@ -198,7 +198,7 @@ export class Panel {
     const owner = model.agents.get(node.a);
     if (owner) set(this.root.querySelector('.panelHead .agentText'), model.agentLabel(owner));
     for (const link of this.root.querySelectorAll('.linkTitle[data-node]')) {
-      const other = model.byId.get(link.dataset.node);
+      const other = model.node(link.dataset.node);
       if (other) set(link, model.title(other));
     }
     for (const name of this.root.querySelectorAll('.cardLabel[data-agent]')) {
@@ -346,7 +346,7 @@ export class Panel {
       const wrap = el('div', { class: 'block' }, h('Connected'));
       for (const l of b.items || []) {
         const color = agentColor(this.model, l.agent);
-        const other = this.model.byId.get(l.node);
+        const other = this.model.node(l.node);
         wrap.appendChild(el('button', { type: 'button', class: 'linkBtn btBtn', onclick: () => this.handlers.onJump(l.node) },
           el('span', { class: 'linkDir', text: l.dir }), el('span', { class: 'chipDot', style: { background: color } }),
           el('span', { class: 'linkTitle', 'data-node': l.node, text: other ? this.model.title(other) : l.title })));

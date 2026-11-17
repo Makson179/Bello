@@ -52,6 +52,17 @@ const ICONS = {
   down: [['polyline', { points: '6 9 12 15 18 9' }]],
   up: [['polyline', { points: '6 15 12 9 18 15' }]],
   arrowDown: [['line', { x1: 12, y1: 5, x2: 12, y2: 19 }], ['polyline', { points: '19 12 12 19 5 12' }]],
+  // The run graph: results of a command, Smart Execution, a review that did not happen, follow, the graph.
+  ok: [['path', { d: 'M5 12.5l4.5 4.5L19 7.5' }]],
+  fail: [['path', { d: 'M7 7l10 10 M17 7L7 17' }]],
+  batch: [['path', { d: 'M12 3l9 5-9 5-9-5z' }], ['path', { d: 'M3 13l9 5 9-5' }]],
+  skip: [['path', { d: 'M5 12h14' }], ['path', { d: 'M15 8l4 4-4 4' }]],
+  bolt: [['path', { d: 'M13 2L4 14h7l-1 8 9-12h-7z' }]],
+  follow: [['path', { d: 'M12 3v3 M12 18v3 M3 12h3 M18 12h3' }], ['circle', { cx: 12, cy: 12, r: 4 }]],
+  minus: [['path', { d: 'M5 12h14' }]],
+  plus: [['path', { d: 'M12 5v14 M5 12h14' }]],
+  terminal: [['path', { d: 'M4 7l5 5-5 5 M12 18h8' }]],
+  graph: [['path', { d: 'M4 7a2 2 0 1 0 4 0a2 2 0 1 0 -4 0 M16 17a2 2 0 1 0 4 0a2 2 0 1 0 -4 0 M16 6a2 2 0 1 0 4 0a2 2 0 1 0 -4 0 M8 7h8 M7.5 8.5l9 7' }]],
   // The left column: the map, help and settings.
   map: [['polygon', { points: '1 6 1 22 8 18 16 22 23 18 23 2 16 6 8 2 1 6' }], ['line', { x1: 8, y1: 2, x2: 8, y2: 18 }], ['line', { x1: 16, y1: 6, x2: 16, y2: 22 }]],
   help: [['circle', { cx: 12, cy: 12, r: 9.5 }], ['path', { d: 'M9.3 9.3a2.8 2.8 0 1 1 3.9 2.6c-.7.3-1.2 1-1.2 1.8v.6' }], ['line', { x1: 12, y1: 17.2, x2: 12.01, y2: 17.2 }]],

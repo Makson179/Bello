@@ -38,7 +38,8 @@ _PATHS = (
     r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
 )
 KEYS = {
-    "Enter": (13, "\r"), "Escape": (27, ""), "ArrowUp": (38, ""), "ArrowDown": (40, ""), "PageUp": (33, ""),
+    "Enter": (13, "\r"), "Escape": (27, ""), "ArrowUp": (38, ""), "ArrowDown": (40, ""), "ArrowLeft": (37, ""),
+    "ArrowRight": (39, ""), "PageUp": (33, ""), "+": (187, "+"), "-": (189, "-"),
     "PageDown": (34, ""), "Home": (36, ""), "End": (35, ""), "/": (191, "/"), "?": (191, "?"),
 }
 
@@ -384,6 +385,19 @@ class Browser:
         for step in range(1, steps + 1):
             self.call("Input.dispatchMouseEvent", type="mouseMoved", x=x, y=y0 + (y1 - y0) * step / steps, button="left", buttons=1)
         self.call("Input.dispatchMouseEvent", type="mouseReleased", x=x, y=y1, button="left", buttons=0, clickCount=1)
+
+    def drag_to(self, x0: float, y0: float, x1: float, y1: float, steps: int = 8) -> None:
+        """Press at (x0, y0), move to (x1, y1) in steps, release: a drag in any direction."""
+
+        self.call("Input.dispatchMouseEvent", type="mouseMoved", x=x0, y=y0)
+        self.call("Input.dispatchMouseEvent", type="mousePressed", x=x0, y=y0, button="left", buttons=1, clickCount=1)
+        for step in range(1, steps + 1):
+            self.call("Input.dispatchMouseEvent", type="mouseMoved", x=x0 + (x1 - x0) * step / steps, y=y0 + (y1 - y0) * step / steps,
+                      button="left", buttons=1)
+        self.call("Input.dispatchMouseEvent", type="mouseReleased", x=x1, y=y1, button="left", buttons=0, clickCount=1)
+
+    def hover(self, x: float, y: float) -> None:
+        self.call("Input.dispatchMouseEvent", type="mouseMoved", x=x, y=y)
 
     def swipe(self, x: float, y: float, distance: float, *, steps: int = 15, interval: float = 0.016, rest: float = 0.15) -> None:
         """One finger from (x, y) moving ``distance`` px down (negative: up), built from raw touch events.

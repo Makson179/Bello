@@ -12,17 +12,17 @@ const STORAGE_KEY = 'bello.runMap.settings.v1';
 const YEAR = 365 * 24 * 3600;
 
 export const DEFAULTS = Object.freeze({
-  supervision: true,
-  subagents: true,
-  triage: false,
+  labels: true,
+  small: true,
+  ticks: true,
+  ghosts: true,
   terminal: true,
   narration: true,
-  density: 'compact',
   time: 'elapsed',
 });
 
-const FLAGS = ['supervision', 'subagents', 'triage', 'terminal', 'narration'];
-const CHOICES = { density: ['compact', 'comfortable'], time: ['elapsed', 'clock'] };
+const FLAGS = ['labels', 'small', 'ticks', 'ghosts', 'terminal', 'narration'];
+const CHOICES = { time: ['elapsed', 'clock'] };
 
 // Only known keys with known values survive; anything else falls back to the default.
 export function clean(raw) {
@@ -122,73 +122,66 @@ export class Settings {
   on(fn) { this.listeners.add(fn); return () => this.listeners.delete(fn); }
 }
 
-const OPTIONS = [
+const GRAPH_OPTIONS = [
+  { key: 'labels', name: 'Step names', hint: 'Short names next to the key steps.' },
+  { key: 'small', name: 'Small actions', hint: 'Reads, file changes and messages as dots.' },
+  { key: 'ticks', name: 'Wake checks', hint: 'Ticks where Bello checked a coder action for a runtime wake.' },
+  { key: 'ghosts', name: 'Coming next', hint: 'Dashed circles for the stages still ahead.' },
+];
+const PAGE_OPTIONS = [
   { key: 'narration', name: 'Model descriptions',
-    hint: 'Short plain titles and summaries for the key steps, names for the subagents and a short task title, written by a cheap model beside the run. Off: Bello\'s own titles everywhere.' },
-  { key: 'supervision', name: 'Supervision steps on the map',
-    hint: 'Runtime, completion review and adversary checks, in the left lane.' },
-  { key: 'subagents', name: 'Subagents on the map',
-    hint: 'The subagents\' key steps, each subagent in its own lane right of the coder.' },
-  { key: 'triage', name: 'Triage steps on the map', needs: 'supervision',
-    hint: 'The quick checks that decide whether the runtime should look. Most of them change nothing.' },
-  { key: 'terminal', name: 'Terminal',
-    hint: 'Every action of every agent, one line each, under the map.' },
-  { key: 'density', name: 'Row density', choices: [['compact', 'Compact'], ['comfortable', 'Comfortable']],
-    hint: 'Compact fits more steps on the screen; comfortable gives each step more room.' },
+    hint: 'Plain titles and summaries for the key steps, names for the subagents and a short task title, written by a cheap model beside the run. Off: Bello\'s own titles everywhere.' },
+  { key: 'terminal', name: 'Terminal', hint: 'Every action of every agent under the graph.' },
   { key: 'time', name: 'Time', choices: [['elapsed', 'Since the start'], ['clock', 'Clock time']],
-    hint: 'Times as minutes since the run started, or as the time of day when it happened.' },
+    hint: 'Minutes since the run started, or the time of day.' },
 ];
 
-// The Settings screen. It replaces the map; the map icon brings the map back.
-// ``describer`` gives the line about this run's descriptions.
-export function renderSettings(root, settings, { onBack, describer }) {
-  const list = el('div', { class: 'setList' });
-  const sync = () => {
-    for (const option of OPTIONS) {
-      const row = list.querySelector('[data-key="' + option.key + '"]');
-      if (!row) continue;
+// The settings dialog behind the gear. ``describer`` gives the line about this run's descriptions.
+export function renderSettings(root, settings, { onClose, describer }) {
+  const sections = [];
+  const rows = [];
+  const switchRow = (option) => {
+    const hintId = 'set-' + option.key + '-hint';
+    const input = el('input', { type: 'checkbox', class: 'switch', role: 'switch', 'aria-describedby': hintId });
+    input.addEventListener('change', () => settings.set(option.key, input.checked));
+    const text = el('span', { class: 'setText' }, el('span', { class: 'setName', text: option.name }),
+      el('span', { class: 'setHint', id: hintId, text: option.hint }));
+    if (option.key === 'narration') text.appendChild(el('span', { class: 'setHint setNarr', id: 'setNarr' }));
+    const row = el('label', { class: 'setRow', 'data-key': option.key }, text, input);
+    rows.push([option, row]);
+    return row;
+  };
+  const choiceRow = (option) => {
+    const hintId = 'set-' + option.key + '-hint';
+    const group = el('fieldset', { class: 'setRow choice', 'data-key': option.key, 'aria-describedby': hintId },
+      el('legend', { class: 'setName', text: option.name }), el('span', { class: 'setHint', id: hintId, text: option.hint }));
+    const seg = el('div', { class: 'setSeg' });
+    for (const [value, label] of option.choices) {
+      const input = el('input', { type: 'radio', name: 'set-' + option.key, value });
+      input.addEventListener('change', () => { if (input.checked) settings.set(option.key, value); });
+      seg.appendChild(el('label', { class: 'setChoice' }, input, el('span', { text: label })));
+    }
+    group.appendChild(seg);
+    rows.push([option, group]);
+    return group;
+  };
+  sections.push(el('h2', { class: 'setTitle', text: 'Show on the graph', tabindex: '-1' }));
+  for (const option of GRAPH_OPTIONS) sections.push(switchRow(option));
+  sections.push(el('h3', { class: 'setSub', text: 'Page' }));
+  for (const option of PAGE_OPTIONS) sections.push(option.choices ? choiceRow(option) : switchRow(option));
+  const note = el('p', { class: 'setNote' });
+  const head = el('div', { class: 'setHead' }, el('span', { class: 'setHeadTitle', text: 'Settings' }),
+    el('button', { type: 'button', class: 'closeBtn small', 'aria-label': 'Close settings', onclick: onClose }, '×'));
+  root.replaceChildren(el('div', { class: 'settings' }, head, ...sections, note));
+  const refresh = () => {
+    for (const [option, row] of rows) {
       if (option.choices) {
         for (const input of row.querySelectorAll('input')) input.checked = input.value === settings.get(option.key);
       } else {
-        const input = row.querySelector('input');
-        input.checked = !!settings.get(option.key);
-        const off = option.needs && !settings.get(option.needs);
-        input.disabled = !!off;
-        row.classList.toggle('off', !!off);
+        row.querySelector('input').checked = !!settings.get(option.key);
       }
     }
-  };
-  for (const option of OPTIONS) {
-    const hintId = 'set-' + option.key + '-hint';
-    if (option.choices) {
-      const group = el('fieldset', { class: 'setRow', 'data-key': option.key, 'aria-describedby': hintId },
-        el('legend', { class: 'setName', text: option.name }),
-        el('span', { class: 'setHint', id: hintId, text: option.hint }));
-      const seg = el('div', { class: 'setSeg' });
-      for (const [value, label] of option.choices) {
-        const input = el('input', { type: 'radio', name: 'set-' + option.key, value });
-        input.addEventListener('change', () => { if (input.checked) settings.set(option.key, value); });
-        seg.appendChild(el('label', { class: 'setChoice' }, input, el('span', { text: label })));
-      }
-      group.appendChild(seg);
-      list.appendChild(group);
-    } else {
-      const input = el('input', { type: 'checkbox', class: 'switch', role: 'switch', 'aria-describedby': hintId });
-      input.addEventListener('change', () => settings.set(option.key, input.checked));
-      const text = el('span', { class: 'setText' }, el('span', { class: 'setName', text: option.name }),
-        el('span', { class: 'setHint', id: hintId, text: option.hint }));
-      // The descriptions' row also says whether this run has any, from which model.
-      if (option.key === 'narration') text.appendChild(el('span', { class: 'setHint setNarr', id: 'setNarr' }));
-      list.appendChild(el('label', { class: 'setRow', 'data-key': option.key }, text, input));
-    }
-  }
-  const note = el('p', { class: 'setNote' });
-  const back = el('button', { type: 'button', class: 'btn', onclick: onBack }, 'Back to the map');
-  root.replaceChildren(el('div', { class: 'settings' },
-    el('h1', { class: 'setTitle', text: 'Settings' }), list, note, back));
-  const refresh = () => {
-    sync();
-    const line = list.querySelector('#setNarr');
+    const line = root.querySelector('#setNarr');
     const text = describer ? describer() : '';
     if (line && line.textContent !== text) line.textContent = text;
     const port = location.port;

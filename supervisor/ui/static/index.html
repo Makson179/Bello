@@ -4,46 +4,69 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
-<title>Bello run map</title>
+<title>Bello run graph</title>
 <link rel="stylesheet" href="/static/style.css">
 <script type="module" src="/static/app.js"></script>
 </head>
 <body>
 <div id="app" class="shell">
-  <nav class="rail" id="rail" aria-label="Screens">
-    <button type="button" class="railBtn" id="railMap" aria-label="Map" title="Map" aria-current="page"></button>
+  <nav class="rail" id="rail" aria-label="Views">
+    <span class="railMark" aria-hidden="true">B</span>
+    <button type="button" class="railBtn" id="railMap" aria-label="Run graph" title="Run graph" aria-current="page"></button>
     <span class="railFill"></span>
-    <button type="button" class="railBtn" id="railHelp" aria-label="How to read the map" title="How to read the map (?)" aria-expanded="false" aria-controls="legend"></button>
-    <button type="button" class="railBtn" id="railSettings" aria-label="Settings" title="Settings"></button>
+    <button type="button" class="railBtn" id="railHelp" aria-label="How to read the graph" title="How to read the graph (?)" aria-expanded="false" aria-controls="legend"></button>
+    <button type="button" class="railBtn" id="railSettings" aria-label="Settings" title="Settings" aria-expanded="false" aria-controls="settingsPop"></button>
   </nav>
-  <main class="screen" id="mapScreen" aria-label="Run map">
+  <main class="screen" id="mapScreen" aria-label="Run graph">
     <header class="top" id="top">
-      <span class="brand">Bello</span>
-      <button type="button" class="taskBtn" id="taskTitle" title="The task and this run's settings">Connecting…</button>
-      <span class="status" id="status"><span class="statusDot" id="statusDot"></span><span id="statusText">connecting</span><span class="statusClock" id="statusClock" aria-hidden="true"></span></span>
+      <div class="titleBox">
+        <button type="button" class="taskBtn" id="taskTitle" title="The task and this run's settings">Connecting…</button>
+        <span class="projectLine" id="projectLine"></span>
+      </div>
+      <ol class="stepper" id="stepper" aria-label="Stages"></ol>
+      <span class="nowText" id="nowText"></span>
+      <span class="status" id="status"><span class="statusDot" id="statusDot"></span><span id="statusText">connecting</span></span>
+      <span class="runClock" id="runClock" aria-hidden="true"></span>
       <span class="srOnly" id="statusLive" aria-live="polite"></span>
-      <button type="button" class="nowBtn" id="nowBtn" hidden aria-haspopup="dialog" aria-expanded="false" aria-controls="pop"></button>
-      <button type="button" class="savedBtn" id="savedBtn" hidden></button>
+      <button type="button" class="savedBtn" id="savedBtn" title="Tokens saved"><span class="savedLabel">Tokens saved</span><span class="savedValue" id="savedValue">–</span></button>
     </header>
     <div class="work" id="work">
       <div class="mapCol">
-        <section class="mapArea" aria-label="Map of the key steps">
-          <div class="replayBar" id="replayBar" role="toolbar" aria-label="Replay" hidden></div>
-          <div class="treeBox" id="treeBox" tabindex="-1">
-            <div class="treeInner" id="treeInner"><div class="laneHeads" id="laneHeads"></div></div>
+        <section class="graphArea" id="graphArea" aria-label="Run graph: one lane per agent, time to the right">
+          <div class="gScroll" id="gScroll" tabindex="-1">
+            <div class="gRow">
+              <div class="gHeads" id="gHeads" aria-label="Agents"></div>
+              <div class="gCanvas" id="gCanvas">
+                <div class="gBandsLayer" id="gBands" aria-hidden="true"></div>
+                <div class="gRuler" id="gRuler" aria-hidden="true"></div>
+                <div class="gFuture" id="gFuture" aria-hidden="true" hidden></div>
+                <svg class="gSvg" id="gSvg" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"></svg>
+                <div class="gLayer" id="gLayer"></div>
+                <div class="gNow" id="gNow" aria-hidden="true" hidden></div>
+                <span class="gNowChip" id="gNowChip" aria-hidden="true" hidden></span>
+                <div class="gTip" id="gTip" role="tooltip" hidden></div>
+              </div>
+            </div>
           </div>
-          <button type="button" class="jumpBtn" id="jumpBtn" hidden></button>
+          <p class="gEmpty" id="gEmpty" hidden></p>
+          <div class="gControls" id="gControls" role="toolbar" aria-label="Graph view">
+            <span class="replayBar" id="replayBar" hidden></span>
+            <button type="button" class="gBtn follow" id="gFollow" aria-pressed="true" title="Keep now in view"><span class="gBtnIcon" id="gFollowIcon"></span>Follow</button>
+            <button type="button" class="gBtn icon" id="gZoomOut" aria-label="Zoom out" title="Zoom out (−)"></button>
+            <button type="button" class="gBtn zoom" id="gZoomFit" aria-pressed="false" title="Fit the whole run (0)">100%</button>
+            <button type="button" class="gBtn icon" id="gZoomIn" aria-label="Zoom in" title="Zoom in (+)"></button>
+          </div>
         </section>
         <section class="term" id="term" aria-label="Terminal: every action of every agent" data-state="normal">
           <div class="termHead">
-            <button type="button" class="termToggle" id="termToggle" aria-expanded="true" aria-controls="termBody"></button>
+            <span class="termIcon" id="termIcon" aria-hidden="true"></span>
             <span class="termName">Terminal</span>
-            <button type="button" class="termNewest" id="termNewest" title="Show the terminal"></button>
+            <span class="termTotal" id="termTotal"></span>
             <span class="termFill"></span>
             <button type="button" class="latestBtn" id="latestBtn" hidden>Back to latest</button>
-            <input class="termSearch" id="termSearch" type="search" placeholder="Filter" aria-label="Filter the terminal and highlight matching steps on the map" autocomplete="off" spellcheck="false">
+            <input class="termSearch" id="termSearch" type="search" placeholder="Filter" aria-label="Filter the terminal and highlight matching steps on the graph" autocomplete="off" spellcheck="false">
             <span class="termCount" id="termCount" aria-live="polite"></span>
-            <button type="button" class="termSize" id="termSize"></button>
+            <button type="button" class="termSize" id="termSize" aria-expanded="false" aria-controls="termBody">Show all</button>
           </div>
           <div class="termBody" id="termBody" role="group" aria-label="Terminal lines">
             <div class="termInner" id="termInner"></div>
@@ -51,11 +74,11 @@
           </div>
         </section>
       </div>
-      <aside class="panel" id="panel" aria-label="Details" hidden></aside>
+      <aside class="panel" id="panel" aria-label="Step details" hidden></aside>
     </div>
   </main>
-  <main class="screen" id="settingsScreen" aria-label="Settings" hidden></main>
-  <div class="pop legend" id="legend" role="dialog" aria-label="How to read the map" hidden></div>
+  <div class="pop settingsPop" id="settingsPop" role="dialog" aria-label="Settings" hidden></div>
+  <div class="pop legend" id="legend" role="dialog" aria-label="How to read the graph" hidden></div>
   <div class="pop" id="pop" role="dialog" hidden></div>
 </div>
 </body>

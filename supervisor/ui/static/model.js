@@ -1,20 +1,13 @@
-// Client copy of the map. The server builds the map; this module applies its
-// operations and derives what the page shows: the map rows (key steps that the
-// settings let through, plus phase headers, time gaps and restart dividers),
-// their positions and lane segments, and the terminal lines (every row).
+// Client copy of the map. The server builds the map; this module applies its operations:
+// rows (every step, key or not), agents, edges, the agents' tracks over time (``segs``), their
+// context (``ctx``), Bello's wake checks (``tick``), now-markers, savings and the describer's texts.
+// The graph (scene.js, layout.js, graph.js) and the terminal draw from it.
 //
 // The describer's texts (``narr`` operations: plain titles and summaries for key steps,
 // names for subagents, a short task title) are kept apart from the rows. They are shown
 // only while the "Model descriptions" setting is on; small actions keep Bello's titles.
 
 import { isStopped } from './fmt.js';
-
-export const HEADS_H = 32;        // the sticky lane heads above the first row
-const DENSITY = {
-  compact: { row: 28, thin: 22 },
-  comfortable: { row: 36, thin: 26 },
-};
-export const MAX_VISIBLE_LANES = 8;
 
 const isThin = (node) => node.h === 'ph' || node.h === 'gap';
 // Bello's start-order names, also lowercased inside a sentence ("Send to subagent 1: …").
@@ -37,8 +30,6 @@ function narrFrom(snapshot) {
 export class MapModel {
   constructor() {
     this.listeners = new Set();
-    this.show = { supervision: true, subagents: true, triage: false };
-    this.density = 'compact';
     this.timeMode = 'elapsed';
     this.showNarr = true;
     this.reset({ epoch: '', cursor: -1, run: {}, agents: [], rows: [], edges: [], now: {}, savings: {} });
@@ -61,11 +52,15 @@ export class MapModel {
     this.now = snapshot.now || {};
     this.savings = snapshot.savings || {};
     this.narr = narrFrom(snapshot.narr);
+    this.segs = new Map(Object.entries(snapshot.segs || {}));
+    this.ctx = new Map(Object.entries(snapshot.ctx || {}));
+    this.ticks = (snapshot.ticks || []).slice();
+    this.tickById = new Map(this.ticks.map((tick) => [tick.id, tick]));
     this._namesV = -1;  // the names cache belongs to the previous map
     this.freshUntil = new Map();
-    this._dirtyView = true;
     this.version = (this.version || 0) + 1;
     this.rowsVersion = (this.rowsVersion || 0) + 1;
+    this.graphVersion = (this.graphVersion || 0) + 1;
   }
 
   _addRow(node, fresh) {
@@ -83,10 +78,14 @@ export class MapModel {
     for (const op of ops) {
       const kind = op[0];
       if (kind === 'reset') { this.reset(op[1]); structural = true; reset = true; continue; }
-      if (kind === 'run') { Object.assign(this.run, op[1]); continue; }
+      if (kind === 'run') {
+        Object.assign(this.run, op[1]);
+        if ('visits' in op[1] || 'roles' in op[1] || 'ended' in op[1] || 'started' in op[1]) structural = true;
+        continue;
+      }
       if (kind === 'agent') {
         const prev = this.agents.get(op[1].id);
-        if (!prev || prev.lane !== op[1].lane) structural = true;
+        if (!prev || prev.closed !== op[1].closed || prev.hidden !== op[1].hidden) structural = true;
         this.agents.set(op[1].id, prev ? Object.assign(prev, op[1]) : op[1]);
         continue;
       }
@@ -100,23 +99,36 @@ export class MapModel {
         const node = this.byId.get(op[1]);
         if (!node) continue;
         const patch = op[2];
-        // A small step that turns out to be a test run (or the other way round) changes the map.
-        if ('key' in patch && !!patch.key !== !!node.key) {
-          structural = true;
-          if (patch.key) this.freshUntil.set(node.id, performance.now() + 1500);
-        }
-        if ('l' in patch || 'h' in patch) structural = true;
+        if ('key' in patch && !!patch.key !== !!node.key && patch.key) this.freshUntil.set(node.id, performance.now() + 1500);
         Object.assign(node, patch);
         node._v = (node._v || 0) + 1;
         this.rowsVersion += 1;
+        structural = true;
         continue;
       }
       if (kind === 'edge') { this.edges.push(op[1]); structural = true; continue; }
+      if (kind === 'segs') {
+        // An agent's track from an index on.
+        this.segs.set(op[1], (this.segs.get(op[1]) || []).slice(0, op[2]).concat(op[3]));
+        structural = true;
+        continue;
+      }
+      if (kind === 'ctx') {
+        const start = op[2];
+        this.ctx.set(op[1], (start == null ? [] : (this.ctx.get(op[1]) || []).slice(0, start)).concat(op[3]));
+        structural = true;
+        continue;
+      }
+      if (kind === 'tick') {
+        if (!this.tickById.has(op[1].id)) { this.ticks.push(op[1]); this.tickById.set(op[1].id, op[1]); }
+        structural = true;
+        continue;
+      }
       if (kind === 'now') { this.now = op[1]; continue; }
       if (kind === 'savings') { this.savings = op[1]; continue; }
       if (kind === 'narr') { this._applyNarr(op[1] || {}); narr = true; continue; }
     }
-    if (structural) this._dirtyView = true;
+    if (structural) this.graphVersion += 1;
     this.version += 1;
     this.emit({ structural, reset, narr });
   }
@@ -197,75 +209,6 @@ export class MapModel {
   }
 
 
-  // ---- settings ---------------------------------------------------------------------------
-  setShow(show) {
-    const next = { supervision: !!show.supervision, subagents: !!show.subagents, triage: !!show.triage && !!show.supervision };
-    if (JSON.stringify(next) === JSON.stringify(this.show)) return false;
-    this.show = next;
-    this._dirtyView = true;
-    this.version += 1;
-    return true;
-  }
-
-  setDensity(density) {
-    const value = DENSITY[density] ? density : 'compact';
-    if (value === this.density) return false;
-    this.density = value;
-    this._dirtyView = true;
-    this.version += 1;
-    return true;
-  }
-
-  rowH() { return DENSITY[this.density].row; }
-  thinH() { return DENSITY[this.density].thin; }
-
-  agentRole(id) { const agent = this.agents.get(id); return agent ? agent.role : ''; }
-
-  // Whether a row is drawn on the map: key steps the settings let through, and the rows
-  // that belong to the whole run (phase headers, time gaps, restart dividers).
-  visible(node) {
-    if (isThin(node) || node.h === 'div') return true;
-    if (!node.key) return false;
-    const role = this.agentRole(node.a);
-    if (role === 'subagent') return this.show.subagents;
-    if (role === 'triage') return this.show.triage;
-    if (node.l === 0) return this.show.supervision;
-    return true;
-  }
-
-  // Whether the settings show this agent's key steps on the map.
-  agentShown(agentId) {
-    const role = this.agentRole(agentId);
-    if (role === 'subagent') return this.show.subagents;
-    if (role === 'triage') return this.show.triage;
-    if (['runtime', 'completion', 'adversary', 'checker'].includes(role)) return this.show.supervision;
-    return true;
-  }
-
-  // Compact lanes for narrow screens: labels keep most of the row.
-  setCompact(compact) {
-    if (this.compact === compact) return false;
-    this.compact = compact;
-    return true;
-  }
-
-  watchShown() { return this.show.supervision || this.show.triage; }
-
-  laneX(lane) {
-    const shift = this.watchShown() ? 0 : (this.compact ? 22 : 52);
-    if (this.compact) return (!lane ? 14 : 38 + (lane - 1) * 22) - shift;
-    if (!lane) return 30;
-    if (lane === 1) return 88 - shift;
-    return 128 + (lane - 2) * 30 - shift;
-  }
-
-  textX() {
-    const view = this.view();
-    const lanes = Math.min(Math.max(view.maxLane, 1), MAX_VISIBLE_LANES + 1);
-    if (this.compact) return Math.max(this.laneX(lanes) + 18, 64);
-    return Math.max(this.laneX(lanes) + 28, 100);
-  }
-
   rootId() {
     const root = this.rows.find((node) => node.k === 'task');
     return root ? root.id : '';
@@ -279,165 +222,11 @@ export class MapModel {
     return null;
   }
 
-  // Map rows with positions, the key step that stands for every row, lane segments and
-  // edges; recomputed only when the structure or the settings changed.
-  view() {
-    if (!this._dirtyView && this._view) return this._view;
-    const rowH = this.rowH();
-    const thinH = this.thinH();
-    const items = [];
-    const indexOf = new Map();
-    const tops = [];
-    // owner: row id -> the latest key step of the same agent at or before it (its start if none yet).
-    const owner = new Map();
-    const lastKey = new Map();
-    const lastCx = new Map();
-    const rootId = this.rootId();
-    let maxLane = 1;
-    let y = HEADS_H + 4;
-    let previousThin = false;
-    for (const node of this.rows) {
-      const thin = isThin(node);
-      if (!thin) {
-        if (node.key || node.h === 'div') { lastKey.set(node.a, node.id); owner.set(node.id, node.id); }
-        else owner.set(node.id, lastKey.get(node.a) || rootId);
-      }
-      if (!this.visible(node)) {
-        if (node.cx != null) lastCx.set(node.a, node.cx);
-        continue;
-      }
-      if (thin && previousThin) {
-        // Never two thin rows of a kind in a row: the later one wins, so an emptied phase gives way.
-        const last = items[items.length - 1];
-        if (last && last.n.h === node.h) { items.pop(); tops.pop(); indexOf.delete(last.n.id); y -= last.h; }
-      }
-      previousThin = thin;
-      const h = thin ? thinH : rowH;
-      indexOf.set(node.id, items.length);
-      items.push({ n: node, y, h, cxBefore: lastCx.get(node.a) });
-      tops.push(y);
-      y += h;
-      if (node.cx != null) lastCx.set(node.a, node.cx);
-      if (!thin && node.h !== 'div') maxLane = Math.max(maxLane, node.l || 0);
-    }
-    const height = y + 16;
-    // Lane segments: consecutive map rows of the same agent. The line carries the agent's
-    // context as last measured before the lower row, so it thins after a compression.
-    const lanes = [];
-    const lastOfAgent = new Map();
-    for (let i = 0; i < items.length; i++) {
-      const node = items[i].n;
-      if (isThin(node) || node.h === 'div' || !node.a || node.l === 0) continue;
-      if (node.k === 'task' && node.a === 'task') { lastOfAgent.set('coder', i); continue; }
-      const key = node.a === 'bello' ? 'coder' : node.a;
-      const prev = lastOfAgent.get(key);
-      if (prev != null) {
-        const before = items[i].cxBefore != null ? items[i].cxBefore : items[prev].n.cx;
-        lanes.push({ from: prev, to: i, agent: key, wait: !!items[prev].n.w, cx: node.k === 'nnfc' && before == null ? null : before });
-      }
-      lastOfAgent.set(key, i);
-    }
-    // Explicit edges, each end on the map row that stands for it. A hidden triage check
-    // passes its signal on from the step that triggered it.
-    const triggerOf = new Map();
-    for (const edge of this.edges) if (edge.k === 'trigger') triggerOf.set(edge.to, edge.f);
-    const onMap = (id, depth = 0) => {
-      const at = indexOf.get(id);
-      if (at != null) return at;
-      const node = this.byId.get(id);
-      if (!node || depth > 3) return null;
-      if (node.key) {
-        const source = this.agentRole(node.a) === 'triage' ? triggerOf.get(id) : null;
-        return source ? onMap(source, depth + 1) : null;
-      }
-      const stand = owner.get(id);
-      const index = stand != null ? indexOf.get(stand) : null;
-      return index == null ? null : index;
-    };
-    const edges = [];
-    const seen = new Set();
-    for (const edge of this.edges) {
-      const from = onMap(edge.f), to = onMap(edge.to);
-      if (from == null || to == null || from === to) continue;
-      const sig = edge.k + ':' + from + ':' + to;
-      if (seen.has(sig)) continue;
-      seen.add(sig);
-      edges.push({ from, to, k: edge.k, c: edge.c, id: edge.id });
-    }
-    const all = lanes.map((e) => Object.assign({ k: e.wait ? 'wait' : 'lane' }, e)).concat(edges);
-    // Bucket edges by row index so a frame only looks at edges near the viewport.
-    const BUCKET = 64;
-    const buckets = new Map();
-    const long = [];
-    for (const e of all) {
-      const a = Math.min(e.from, e.to), b = Math.max(e.from, e.to);
-      e.min = a; e.max = b;
-      if (b - a > 256) { long.push(e); continue; }
-      for (let k = Math.floor(a / BUCKET); k <= Math.floor(b / BUCKET); k++) {
-        let list = buckets.get(k);
-        if (!list) { list = []; buckets.set(k, list); }
-        list.push(e);
-      }
-    }
-    this._view = { items, indexOf, tops, height, buckets, long, BUCKET, owner, maxLane, rowH, triggerOf };
-    this._dirtyView = false;
-    return this._view;
-  }
-
-  edgesInRange(i0, i1) {
-    const view = this.view();
-    const seen = new Set();
-    const out = [];
-    for (let k = Math.floor(i0 / view.BUCKET); k <= Math.floor(i1 / view.BUCKET); k++) {
-      for (const e of view.buckets.get(k) || []) {
-        if (seen.has(e) || e.max < i0 || e.min > i1) continue;
-        seen.add(e);
-        out.push(e);
-      }
-    }
-    for (const e of view.long) if (!(e.max < i0 || e.min > i1)) out.push(e);
-    return out;
-  }
-
-  // Binary search: first visible item whose bottom is below y.
-  indexAtY(y) {
-    const { tops, items } = this.view();
-    let lo = 0, hi = tops.length - 1, ans = tops.length;
-    while (lo <= hi) {
-      const mid = (lo + hi) >> 1;
-      if (tops[mid] + items[mid].h > y) { ans = mid; hi = mid - 1; } else lo = mid + 1;
-    }
-    return ans;
-  }
-
   isFresh(id) {
     const until = this.freshUntil.get(id);
     if (!until) return false;
     if (performance.now() > until) { this.freshUntil.delete(id); return false; }
     return true;
-  }
-
-  // The map row that stands for any row: itself when it is drawn, else the latest key step of
-  // its agent at or before it; when a setting hides that one too, the nearest map row above.
-  mapRowOf(id, depth = 0) {
-    if (!id) return '';
-    const view = this.view();
-    if (view.indexOf.has(id) && !isThin(this.byId.get(id))) return id;
-    const node = this.byId.get(id);
-    // A hidden triage check stands where the step that triggered it stands.
-    if (node && node.key && this.agentRole(node.a) === 'triage' && view.triggerOf.has(id) && depth < 3) {
-      return this.mapRowOf(view.triggerOf.get(id), depth + 1);
-    }
-    const stand = view.owner.get(id);
-    if (stand && view.indexOf.has(stand)) return stand;
-    const start = this.rowIndex.get(stand || id);
-    if (start == null) return '';
-    for (let i = start; i >= 0; i--) {
-      const row = this.rows[i];
-      if (view.indexOf.has(row.id) && !isThin(row)) return row.id;
-    }
-    const first = view.items.find((item) => !isThin(item.n));
-    return first ? first.n.id : '';
   }
 
   // Now-markers as drawn. With the controller gone and the run not ended, one marker
@@ -450,19 +239,10 @@ export class MapModel {
     return id ? { [id]: { node: this.now[id].node, waiting: false, stopped: true } } : {};
   }
 
-  // Agents whose now-marker is drawn on this map row.
-  currentAgents(rowId) {
-    const out = [];
-    const markers = this.markers();
-    for (const agentId of Object.keys(markers)) {
-      const marker = markers[agentId];
-      if (!marker || !marker.node || !this.agentShown(agentId)) continue;
-      if (this.mapRowOf(marker.node) === rowId) out.push(agentId);
-    }
-    return out;
-  }
+  hasNode(id) { return this.byId.has(id) || this.tickById.has(id); }
 
-  hasNode(id) { return this.byId.has(id); }
+  // A row or a wake check by id (the panel and the terminal open both).
+  node(id) { return this.byId.get(id) || this.tickById.get(id) || null; }
 
   // The pills worth a place on a row: not the ones whose words are already in the title,
   // and not the reviewers' step counts or compression counts (those are in the panel).

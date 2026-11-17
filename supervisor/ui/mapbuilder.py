@@ -1379,6 +1379,8 @@ class MapBuilder:
             details["queued_ms"] = waited
         node_id = self._add_node(agent_id, kind, label, ts, status=status, icon=icon, pills=pills, details=details, t1=t1,
                                  muted=(data.get("src") in {"events"}), skey=f"item:{thread}:{item_id}" if item_id and thread else None)
+        if job is not None and isinstance(details.get("queued_ms"), int):
+            self._update_node(node_id, q=details["queued_ms"])  # the graph draws the wait as a dotted start
         if item_id:
             self.item_nodes[key] = ItemRef(node_id)
         if isinstance(event.get("seq"), int):
@@ -3097,7 +3099,8 @@ class MapBuilder:
             self._update_node(ref.node, p=[p for p in node.get("p", []) if p[0] != "running"] + [["queued", "muted", 1]])
         elif data.get("state") == "slot":
             info["queued_ms"] = data.get("waited_ms")
-            self._update_node(ref.node, p=[p for p in node.get("p", []) if p[0] != "queued"])
+            self._update_node(ref.node, p=[p for p in node.get("p", []) if p[0] != "queued"],
+                              q=data.get("waited_ms") if isinstance(data.get("waited_ms"), int) else None)
 
     # --- errors and controller events
     def _on_run_patch_failed(self, event: dict[str, Any]) -> None:

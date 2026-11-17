@@ -1,10 +1,9 @@
-"""The run-map page in a real headless browser.
+"""The run-graph page in a real headless browser.
 
-Each test serves a scripted run with the real engine and server, opens the
-page in Chrome or Chromium over the DevTools protocol and drives it with real
-mouse, wheel, touch and key events. Any JavaScript exception, unhandled
-rejection, console error or CSP violation fails the test. Without an installed
-Chrome, Chromium or Edge, or when it cannot start, the tests are skipped
+Each test serves a run with the real engine and server, opens the page in Chrome or Chromium
+over the DevTools protocol and drives it with real mouse, wheel, touch and key events. Any
+JavaScript exception, unhandled rejection, console error or CSP violation fails the test.
+Without an installed Chrome, Chromium or Edge, or when it cannot start, the tests are skipped
 (``BELLO_TEST_CHROME`` points at a browser explicitly).
 
 The page draws asynchronously: every check of what it shows waits for it.
@@ -13,6 +12,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import os
 import socket
 import subprocess
 import sys
@@ -29,6 +29,7 @@ from supervisor.ui.sources import ReplayReader
 from tests.support import narration as NS
 from tests.support.activity_story import write_run
 from tests.support.browser import Browser, BrowserUnavailable, find_browser
+from tests.support.real_run import CODER, RealRun
 from tests.support.scripted_runs import write
 
 CHROME = find_browser()
@@ -36,13 +37,15 @@ pytestmark = pytest.mark.skipif(CHROME is None, reason="no Chrome, Chromium or E
 
 PANEL_OPEN = "!document.getElementById('panel').hidden"
 PANEL_TITLE = "((document.querySelector('#panel:not([hidden]) h2') || {}).textContent || '')"
-SELECTED = "window.__belloMap.tree.selected"
-JUMP_SHOWN = "!document.getElementById('jumpBtn').hidden"
+SELECTED = "window.__belloMap.graph.sel"
+FOLLOW = "window.__belloMap.graph.follow"
 NEXT_FRAMES = "new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))"
 # The panel keeps what it shows until the next view has loaded: mark it, then wait for the mark to go.
 MARK_PANEL = "document.querySelectorAll('#panel > *').forEach((e) => { e.dataset.stale = '1'; }); 0"
 PANEL_REDRAWN = "!document.querySelector('#panel > [data-stale]')"
-MAP_ROLES = "[...new Set(window.__belloMap.model.view().items.map((i) => window.__belloMap.model.agentRole(i.n.a)))]"
+LANES = "window.__belloMap.graph.scene.lanes.map((l) => l.name + (l.off ? ' (off)' : ''))"
+# Recorded runs live beside the repository on the maintainer's machine; their layout tests skip elsewhere.
+RUNS_ROOT = Path(os.environ.get("BELLO_UI_RUNS", str(Path.home() / "cc-bridge/work/bello-ui")))
 
 
 def _js(value: object) -> str:
@@ -95,12 +98,15 @@ def _project(kind: str, tmp_path: Path) -> tuple[Path, bool]:
     return write(kind, tmp_path)
 
 
+READY = ("!window.__belloStale && window.__belloMap && window.__belloMap.graph.scene"
+         " && window.__belloMap.graph.scene.nodes.length > 0")
+
+
 def _goto(browser: Browser, url: str) -> None:
     # Until the new page has replaced the old one, every check would read the old one.
     browser.eval("window.__belloStale = true; 0")
     browser.goto(url)
-    browser.wait_for("!window.__belloStale && window.__belloMap && document.querySelectorAll('#treeInner .row').length > 0",
-                     timeout=15, message="the first map rows")
+    browser.wait_for(READY, timeout=20, message="the first graph nodes")
     browser.wait_for(NEXT_FRAMES)
 
 
@@ -117,14 +123,34 @@ def opened(browser: Browser, url: str, *, width: int = 1440, height: int = 900, 
     assert browser.errors == [], "the page reported errors"
 
 
-def _row(label_start: str) -> str:
-    return f"#treeInner .row[aria-label^={_js(label_start)}]"
+def _reload(page: Browser) -> None:
+    page.eval("window.__belloStale = true; location.reload(); 0")
+    page.wait_for(READY, timeout=20, message="the reloaded page")
+
+
+def _node_id(page: Browser, title: str) -> str:
+    row = page.wait_for(f"window.__belloMap.findNode({_js(title)})", message=f"the row {title!r}")
+    return page.wait_for(f"window.__belloMap.graph.nodeForRow({_js(row)})", message=f"the node of {title!r}")
+
+
+def _show(page: Browser, title: str) -> str:
+    """Bring the graph node of the row titled ``title`` into view; returns the node's selector."""
+
+    node = _node_id(page, title)
+    page.eval(f"(() => {{ const g = window.__belloMap.graph; g.setFollow(false); g.reveal({_js(node)}); g.render(true); }})(); 0")
+    selector = f"#gLayer .gNode[data-nid={_js(node)}]"
+    page.wait_for(f"!!document.querySelector({_js(selector)})", message=f"the node {title!r} drawn")
+    page.wait_for(NEXT_FRAMES)
+    return selector
 
 
 def _line_for(page: Browser, title: str) -> str:
     """The terminal line of the row with this title, scrolled into view; returns its selector."""
 
     node_id = page.wait_for(f"window.__belloMap.findNode({_js(title)})", message=f"the row {title!r}")
+    if page.eval("window.__belloMap.term.state") != "expanded":
+        page.click("#termSize")
+        page.wait_for("document.getElementById('term').dataset.state === 'expanded'", message="the whole terminal")
     page.eval(f"window.__belloMap.term.reveal({_js(node_id)}); 0")
     selector = f"#termInner .tl[data-id={_js(node_id)}]"
     page.wait_for(f"!!document.querySelector({_js(selector)})", message=f"the terminal line {title!r}")
@@ -152,90 +178,346 @@ def test_the_harness_fails_on_page_errors_and_unhandled_rejections(browser: Brow
         browser.errors.clear()
 
 
-# --------------------------------------------------------------------------------------------- the map
+# --------------------------------------------------------------------------------------------- the graph
 
 @pytest.mark.parametrize("kind", ["activity-story", "legacy-codex"])
-def test_the_map_draws_key_steps_and_the_terminal_lists_every_action(browser: Browser, tmp_path: Path, kind: str) -> None:
+def test_the_graph_draws_a_lane_per_agent_and_the_terminal_lists_every_action(browser: Browser, tmp_path: Path, kind: str) -> None:
     project, sample = _project(kind, tmp_path)
     with serving(project, sample=sample) as url, opened(browser, url) as page:
-        # Nothing is selected, so there is no panel, no chips, no toolbar and no overview strip.
-        assert page.eval(f"!({PANEL_OPEN})")
-        assert page.eval("!document.querySelector('#chips, #overview, #toolbar, .overview')")
-        facts = page.eval("""(() => { const m = window.__belloMap.model, v = m.view();
-            const drawn = v.items.filter((i) => !['ph', 'gap', 'div'].includes(i.n.h));
-            return {drawn: drawn.length, allKey: drawn.every((i) => i.n.key), rows: m.rows.filter((n) => !['ph', 'gap'].includes(n.h)).length,
-                    small: m.rows.filter((n) => !n.key && !n.h).length, terminal: window.__belloMap.term.lines().filter((n) => !n.note).length,
-                    triageDrawn: drawn.some((i) => m.agentRole(i.n.a) === 'triage')}; })()""")
-        assert facts["allKey"] and facts["drawn"] > 5 and facts["small"] > 5, facts
-        assert facts["terminal"] >= facts["rows"], "every row is a line in the terminal"
-        assert not facts["triageDrawn"], "triage steps are off by default"
-        # Rows are 28 px high and the time sits right after the label, not at the far edge.
-        geometry = page.eval("""(() => { const row = [...document.querySelectorAll('#treeInner .row')].find((r) => r.querySelector('.pill'))
-            || document.querySelector('#treeInner .row');
-            const clockBox = row.querySelector('.rowClock').getBoundingClientRect(), rowBox = row.getBoundingClientRect();
-            const last = [...row.querySelectorAll('.rowTitle, .rowSub, .pill')].pop().getBoundingClientRect();
-            return {h: rowBox.height, gap: clockBox.left - last.right, fromEdge: rowBox.right - clockBox.right}; })()""")
-        assert geometry["h"] == 28 and 0 <= geometry["gap"] <= 12 and geometry["fromEdge"] > 200, geometry
+        page.wait_for("document.getElementById('statusText').textContent === 'Finished'", message="the finished run")
+        assert page.eval(f"!({PANEL_OPEN})"), "nothing selected: no panel"
+        lanes = page.eval(LANES)
+        assert lanes[:6] == ["Runtime supervisor", "Cheap triage", "Completion review", "Adversary", "Findings checker", "Coder"], lanes
+        assert all(name.startswith("Subagent") for name in lanes[6:]) and len(lanes) >= 7, lanes
+        facts = page.eval("""(() => { const m = window.__belloMap, g = m.graph, s = g.scene;
+            return {keys: s.nodes.filter((n) => n.key).length, small: s.nodes.filter((n) => !n.key && !n.tick && n.shape === 'dot').length,
+              edges: s.edges.length, rows: m.model.rows.filter((n) => !['ph', 'gap'].includes(n.h)).length,
+              terminal: m.term.lines().filter((n) => !n.note).length, heads: document.querySelectorAll('#gHeads .gHead').length,
+              tracks: document.querySelectorAll('#gSvg .gSeg').length, arrows: document.querySelectorAll('#gSvg .gEdge path').length}; })()""")
+        assert facts["keys"] > 8 and facts["small"] > 5 and facts["edges"] > 5, facts
+        assert facts["terminal"] == facts["rows"], "every row is a line in the terminal"
+        assert facts["heads"] == len(lanes) and facts["tracks"] > 5, facts
+        # The terminal shows the three latest lines; Show all opens it.
+        assert page.eval("document.querySelectorAll('#termInner .tl').length") >= 3
+        assert page.eval("document.getElementById('termBody').clientHeight") == 72
+        assert page.eval("document.getElementById('termTotal').textContent") == f"{facts['terminal']} actions"
 
-        # A row opens the details panel on the right; the close button and Escape close it again.
-        rows = page.wait_for("""(() => { const labels = [...document.querySelectorAll('#treeInner .row')]
-            .filter((r) => { const b = r.getBoundingClientRect(); return b.top > 60 && b.bottom < innerHeight - 220; })
-            .map((r) => r.getAttribute('aria-label')); return labels.length >= 3 && labels; })()""", message="three rows in view")
-        width_before = page.eval("document.getElementById('treeBox').clientWidth")
-        for label in rows[:3]:
-            selector = f"#treeInner .row[aria-label={_js(label)}]"
-            page.eval(MARK_PANEL)
-            page.click(selector)
-            page.wait_for(f"{PANEL_OPEN} && {PANEL_REDRAWN} && !!document.querySelector('#panel .pmeta')", message=f"the details of {label!r}")
-            page.wait_for(f"document.querySelector({_js(selector)}).classList.contains('selected')", message=f"{label!r} selected")
+        # A node opens the details panel on the right; the close button and Escape close it again.
+        end = _show(page, page.eval("window.__belloMap.model.endRow().t"))
+        width_before = page.eval("document.getElementById('gScroll').clientWidth")
+        page.eval(MARK_PANEL)
+        page.click(end)
+        page.wait_for(f"{PANEL_OPEN} && {PANEL_REDRAWN} && !!document.querySelector('#panel .pmeta')", message="the end's details")
+        page.wait_for(f"document.querySelector({_js(end)}).classList.contains('sel')", message="the end drawn as selected")
         panel = page.eval("(() => { const b = document.getElementById('panel').getBoundingClientRect(); return {w: b.width, right: innerWidth - b.right}; })()")
         assert 380 <= panel["w"] <= 420 and panel["right"] == 0, panel
-        page.wait_for(f"document.getElementById('treeBox').clientWidth < {width_before} - 300", message="the map to make room for the panel")
+        page.wait_for(f"document.getElementById('gScroll').clientWidth < {width_before} - 300", message="the graph to make room")
         page.click("#panel .closeBtn")
-        page.wait_for(f"!({PANEL_OPEN}) && {SELECTED} === '' && document.querySelectorAll('#treeInner .row.selected').length === 0",
-                      message="the close button to close the panel")
-        page.wait_for(f"document.getElementById('treeBox').clientWidth === {width_before}", message="the map to take the full width again")
-        page.click(f"#treeInner .row[aria-label={_js(rows[0])}]")
-        page.wait_for(PANEL_OPEN, message="the panel again")
+        page.wait_for(f"!({PANEL_OPEN}) && {SELECTED} === ''", message="the close button to close the panel")
+        page.wait_for(f"document.getElementById('gScroll').clientWidth === {width_before}", message="the graph back to full width")
+        label = page.eval("""(() => { const l = [...document.querySelectorAll('#gLayer .gLabel')].find((e) => {
+            const b = e.getBoundingClientRect(); return b.left > 260 && b.right < innerWidth - 60 && b.top > 70 && b.bottom < innerHeight - 200; });
+            return l && l.dataset.nid; })()""")
+        assert label, "a label in view"
+        page.click(f"#gLayer .gLabel[data-nid={_js(label)}]")
+        page.wait_for(PANEL_OPEN, message="a click on a label opens its step")
         page.key("Escape")
         page.wait_for(f"!({PANEL_OPEN}) && {SELECTED} === ''", message="Escape to close the panel")
 
-        # Arrow keys work right after a mouse click on a row: the row keeps focus when it is drawn as selected.
-        first_selector = f"#treeInner .row[aria-label={_js(rows[0])}]"
-        page.click(first_selector)
-        first_id = page.wait_for(f"document.querySelector({_js(first_selector)}).classList.contains('selected') && {SELECTED}",
-                                 message="the clicked row selected")
-        order = "window.__belloMap.model.view().items.filter((i) => !['ph', 'gap'].includes(i.n.h)).map((i) => i.n.id)"
-        second_id, third_id = page.eval(f"{order}.slice({order}.indexOf({_js(first_id)}) + 1).slice(0, 2)")
-        page.key("ArrowDown")
-        page.wait_for(f"{SELECTED} === {_js(second_id)}", message="ArrowDown after a click")
-        page.wait_for("document.activeElement.classList.contains('selected')", message="focus to follow the selection")
-        page.key("ArrowDown")
-        page.wait_for(f"{SELECTED} === {_js(third_id)}", message="a second ArrowDown")
-        page.key("ArrowUp")
-        page.wait_for(f"{SELECTED} === {_js(second_id)}", message="ArrowDown, ArrowUp")
+        # The keyboard: one node takes Tab, the arrows move along time, Enter opens it.
+        assert page.eval("document.querySelectorAll('#gLayer .gNode[tabindex=\"0\"]').length") == 1
+        page.eval("document.querySelector('#gLayer .gNode[tabindex=\"0\"]').focus(); 0")
+        first = page.eval("document.activeElement.dataset.nid")
+        page.key("ArrowLeft")
+        page.wait_for(f"document.activeElement.classList.contains('gNode') && document.activeElement.dataset.nid !== {_js(first)}",
+                      message="ArrowLeft moves to an earlier node")
+        assert not page.eval(PANEL_OPEN), "moving the focus selects nothing"
+        page.key("Enter")
+        page.wait_for(PANEL_OPEN, message="Enter opens the focused node")
         page.key("Escape")
         page.wait_for(f"!({PANEL_OPEN})", message="Escape")
 
-        # Lane heads open agent cards: the coder's directly, the watch lane's through a short list.
-        page.click("#laneHeads .laneHead[data-group='coder']")
+        # A lane head opens the agent's card.
+        page.click("#gHeads .gHead[data-lane='coder']")
         page.wait_for(f"{PANEL_TITLE} === 'Coder' && !!document.querySelector('#panel .grid2')", message="the coder's card")
-        page.wait_equal("[...document.querySelectorAll('#panel .btn')].map((b) => b.textContent)", ["Show its last step"],
-                        message="a finished run's card leads to the agent's last step")
-        page.eval(MARK_PANEL)
-        page.click("#panel .btn")
-        page.wait_for(f"""(() => {{ const m = window.__belloMap, last = m.model.lastNodeOf('coder');
-            return !!last && m.term.selected === last && {PANEL_REDRAWN} && !!document.querySelector('#panel .pmeta'); }})()""",
-                      message="Show its last step to select the coder's last step")
-        page.click("#laneHeads .laneHead[data-group='watch']")
-        page.wait_for("!document.getElementById('pop').hidden && document.querySelectorAll('#pop .popItem').length >= 3",
-                      message="the list of supervision agents")
-        name = page.eval("document.querySelector('#pop .popItem .popName').textContent")
-        page.click("#pop .popItem")
-        page.wait_for(f"document.getElementById('pop').hidden && {PANEL_TITLE} === {_js(name)}", message=f"the card of {name}")
         page.key("Escape")
         page.wait_for(f"!({PANEL_OPEN})", message="Escape to close the card")
 
+
+def test_hover_keeps_a_node_and_what_it_connects_bright_and_dims_the_rest(browser: Browser, tmp_path: Path) -> None:
+    project, sample = _project("activity-story", tmp_path)
+    with serving(project, sample=sample) as url, opened(browser, url) as page:
+        node = _show(page, "Spawn 2 subagents")
+        spawn = page.eval(f"document.querySelector({_js(node)}).dataset.nid")
+        related = page.eval(f"[...window.__belloMap.graph.rel.get({_js(spawn)})]")
+        assert len(related) >= 3, "the spawn and the two subagent starts"
+        box = page.rect(node)
+        page.hover(box["x"], box["y"])
+        page.wait_for("document.getElementById('gCanvas').classList.contains('hovering')", message="hovering")
+        facts = page.eval(f"""(() => {{ const rel = new Set({_js(related)});
+            const nodes = [...document.querySelectorAll('#gLayer .gNode')];
+            return {{ lit: nodes.filter((n) => rel.has(n.dataset.nid)).every((n) => !n.classList.contains('dim')),
+              dim: nodes.filter((n) => !rel.has(n.dataset.nid)).every((n) => n.classList.contains('dim')),
+              others: nodes.filter((n) => !rel.has(n.dataset.nid)).length,
+              edgesLit: [...document.querySelectorAll('#gSvg .gEdge')].filter((e) => e.dataset.from === {_js(spawn)}).every((e) => !e.classList.contains('dim')),
+              edgesDim: [...document.querySelectorAll('#gSvg .gEdge')].filter((e) => !rel.has(e.dataset.from) || !rel.has(e.dataset.to)).every((e) => e.classList.contains('dim')),
+              opacity: getComputedStyle(nodes.find((n) => !rel.has(n.dataset.nid))).opacity }}; }})()""")
+        assert facts["lit"] and facts["dim"] and facts["others"] > 3 and facts["edgesLit"] and facts["edgesDim"], facts
+        page.wait_for("getComputedStyle([...document.querySelectorAll('#gLayer .gNode.dim')][0]).opacity === '0.2'", message="dimmed to 20 %")
+        page.hover(5, 5)
+        page.wait_for("!document.getElementById('gCanvas').classList.contains('hovering') && !document.querySelector('#gLayer .gNode.dim')",
+                      message="nothing dimmed once the mouse leaves")
+
+
+def test_zoom_steps_through_levels_hides_labels_below_80_and_fit_shows_the_whole_run(browser: Browser, tmp_path: Path) -> None:
+    project, sample = _project("activity-story", tmp_path)
+    with serving(project, sample=sample) as url, opened(browser, url) as page:
+        zoom = "window.__belloMap.graph.zoomValue()"
+        page.wait_for(f"{zoom} === 1 && document.getElementById('gZoomFit').textContent === '100%'", message="100 % on open")
+        page.click("#gZoomIn")
+        page.wait_for(f"{zoom} === 1.3 && document.getElementById('gZoomFit').textContent === '130%'", message="130 %")
+        page.click("#gZoomOut")
+        page.click("#gZoomOut")
+        page.wait_for(f"{zoom} === 0.8 && document.querySelectorAll('#gLayer .gLabel').length > 0", message="80 %: labels still shown")
+        page.click("#gZoomOut")
+        page.wait_for(f"{zoom} === 0.6 && document.querySelectorAll('#gLayer .gLabel').length === 0", message="60 %: no labels")
+        # Without labels a hover shows the step's name.
+        node = page.eval("""(() => { const n = [...document.querySelectorAll('#gLayer .gNode.key')].find((e) => {
+            const b = e.getBoundingClientRect(); return b.left > 270 && b.right < innerWidth - 300 && b.top > 90 && b.bottom < innerHeight - 220; });
+            return n && n.dataset.nid; })()""")
+        box = page.rect(f"#gLayer .gNode[data-nid={_js(node)}]")
+        page.hover(box["x"], box["y"])
+        page.wait_for("!document.getElementById('gTip').hidden && document.querySelector('#gTip .gTipTitle').textContent.length > 3",
+                      message="the tooltip")
+        page.hover(5, 5)
+        page.click("#gZoomFit")
+        page.wait_for("window.__belloMap.graph.zoom === 'fit' && document.getElementById('gZoomFit').textContent === 'fit'"
+                      " && document.getElementById('gZoomFit').getAttribute('aria-pressed') === 'true'", message="fit")
+        fits = page.eval("""(() => { const g = window.__belloMap.graph, box = document.getElementById('gScroll');
+            return {end: g.L.xEnd, available: box.clientWidth - g.headWidth() - 30, zoom: g.fitZ}; })()""")
+        assert fits["end"] + 90 <= fits["available"], fits
+        bigger = page.eval(f"window.__belloMap.graph.layoutAt({fits['zoom']} === 0.3 ? 0.45 : {fits['zoom']} / 0.75).xEnd")
+        assert bigger + 90 > fits["available"] or fits["zoom"] >= 1.7, "fit picks the largest level that fits"
+        page.click("#gZoomFit")
+        page.wait_for(f"{zoom} === 1", message="fit again: back to 100 %")
+
+
+def test_follow_keeps_now_in_view_until_a_manual_pan_and_the_button_brings_it_back(browser: Browser, tmp_path: Path) -> None:
+    project, sample = _project("fanout", tmp_path)
+    with serving(project, sample=sample, until=60, speed=1) as url, opened(browser, url) as page:
+        page.wait_for(f"{FOLLOW} && document.getElementById('gFollow').getAttribute('aria-pressed') === 'true'", message="following on open")
+        page.click("#replayPlay")
+        page.wait_for("document.getElementById('statusText').textContent === 'Running'", message="playing")
+        at_now = """(() => { const g = window.__belloMap.graph, box = document.getElementById('gScroll');
+            const x = g.L.X(window.__belloMap.graph.handlers.nowSeconds()); const view = box.clientWidth - g.headWidth();
+            return Math.abs(x - box.scrollLeft - view * 0.62) < 40; })()"""
+        page.wait_for(at_now, timeout=15, message="now at 62 % of the view")
+        box = page.rect("#gScroll")
+        page.wheel(box["x"], box["y"], -400)
+        page.wait_for(f"!{FOLLOW} && document.getElementById('gFollow').getAttribute('aria-pressed') === 'false'", message="a wheel turns Follow off")
+        parked = page.wait_still("document.getElementById('gScroll').scrollLeft", message="the view to stay where it was put")
+        page.wait_for("new Promise((d) => setTimeout(() => d(true), 1200))")
+        assert abs(page.eval("document.getElementById('gScroll').scrollLeft") - parked) < 2, "it no longer follows"
+        page.click("#gFollow")
+        page.wait_for(f"{FOLLOW} && {at_now}", timeout=10, message="Follow brings now back")
+        # Dragging pans, and turns Follow off too.
+        page.drag_to(box["x"] + 200, box["y"] - 100, box["x"] + 500, box["y"] - 100)
+        page.wait_for(f"!{FOLLOW}", message="a drag turns Follow off")
+
+
+def test_the_stepper_marks_the_stages_and_what_comes_next_waits_ahead_of_now(browser: Browser, tmp_path: Path) -> None:
+    project, sample = _project("activity-story", tmp_path)
+    with serving(project, sample=sample, until=6 * 60, speed=10) as url, opened(browser, url) as page:
+        steps = "[...document.querySelectorAll('#stepper .step')].map((s) => s.querySelector('.stepLabel').textContent + (s.classList.contains('cur') ? '*' : s.classList.contains('done') ? '+' : ''))"
+        page.wait_equal(steps, ["Coding*", "Review", "Adversary", "Follow-up", "Done"], message="coding is the current stage")
+        page.click("#replayPlay")
+        page.wait_for("document.querySelectorAll('#gCanvas .gGhost').length >= 3", message="what comes next")
+        ghosts = page.eval("[...document.querySelectorAll('#gCanvas .gGhostText')].map((e) => e.textContent)")
+        assert ghosts[:3] == ["Review starts when the coder says ready", "Adversary runs after the review accepts",
+                              "Checker reads the adversary's report"], ghosts
+        assert "Finish" in ghosts
+        page.eval("document.querySelector('#replayBar [data-action=\"speed100\"]').click(); 0")
+        page.wait_for("document.getElementById('statusText').textContent === 'Finished'", timeout=40, message="the end")
+        page.wait_equal(steps, ["Coding+", "Review+", "Adversary+", "Follow-up+", "Done+"], message="every stage done")
+        page.wait_for("document.querySelectorAll('#gCanvas .gGhost').length === 0", message="nothing comes next any more")
+        stages = page.eval("[...document.querySelectorAll('#gBands .gStageName')].map((e) => e.textContent)")
+        assert stages and all(stage.split(" · ")[0] in {"CODING", "REVIEW", "ADVERSARY", "FOLLOW-UP", "DONE"} for stage in stages), stages
+    # A review that returned the work says so on the stepper.
+    project, sample = _project("legacy-pi", tmp_path / "pi")
+    with serving(project, sample=sample) as url, opened(browser, url) as page:
+        page.wait_equal("(document.querySelector('#stepper .stepNote') || {}).textContent", "returned 1×", message="returned 1×")
+
+
+def test_smart_execution_strands_and_the_log_distillers_taper(browser: Browser, tmp_path: Path) -> None:
+    project, sample = _project("activity-story", tmp_path)
+    with serving(project, sample=sample) as url, opened(browser, url) as page:
+        strands = page.eval("window.__belloMap.graph.scene.strands.map((k) => [k.id, k.taper, k.q != null, k.batch])")
+        assert any(k[1] for k in strands), "a distilled log has a taper"
+        assert any(k[2] for k in strands), "a command that waited for a slot has a dotted start"
+        page.eval("""(() => { const g = window.__belloMap.graph, k = g.scene.strands.find((s) => s.taper);
+            g.setFollow(false); g.setScroll(g.L.X(k.t1) - 400); g.render(true); })(); 0""")
+        page.wait_for("!!document.querySelector('#gSvg .gTaper') && !!document.querySelector('#gLayer .gChip')", message="the taper and its chip")
+        chips = page.eval("[...document.querySelectorAll('#gLayer .gChipText')].map((e) => e.textContent)")
+        assert any(text.startswith("log ") and " KB → " in text for text in chips), chips
+        page.eval("""(() => { const g = window.__belloMap.graph, k = g.scene.strands.find((s) => s.q != null);
+            g.setScroll(g.L.X(k.s) - 300); g.render(true); })(); 0""")
+        page.wait_for("!!document.querySelector('#gSvg .gStrand .queued') && [...document.querySelectorAll('#gLayer .gTiny')].some((e) => / waited \\d/.test(e.textContent))",
+                      message="the dotted wait and its words")
+
+
+def test_a_compaction_glows_with_a_seconds_ring_while_it_runs_and_has_a_badge_after(browser: Browser, tmp_path: Path) -> None:
+    project = tmp_path / "nnfc"
+    run = RealRun(project, nnfc=True)
+    run.at(2).note("turn/started", {"threadId": CODER, "turn": {"id": run.turn, "status": "inProgress"}}, thread=CODER, turn=run.turn)
+    run.activity.client_event("context", {"engine": "claude-code", "thread": CODER, "turn": run.turn, "prompt": 15_000})
+    run.at(4).command("cat big.log", took=0.2)
+    run.at(6)
+    run.activity.client_event("compaction.start", {"engine": "claude-code", "thread": CODER, "turn": run.turn, "before": 15_100,
+                                                   "projected": 15_300, "threshold": 14_000, "trigger": "threshold"})
+    with serving(project, live=True) as url, opened(browser, url) as page:
+        node = _show(page, "Compress context with NNFC")
+        page.wait_for(f"document.querySelector({_js(node)}).classList.contains('compressing')"
+                      f" && !!document.querySelector({_js(node)} + ' .gGlow') && !!document.querySelector({_js(node)} + ' .gRing')",
+                      message="the glow and the ring")
+        assert "compressing its context" in page.eval("document.querySelector(\"#gHeads .gHead[data-lane='coder']\").textContent")
+        assert page.eval("document.querySelector(\"#gHeads .gHead[data-lane='coder'] .gGauge\").classList.contains('compressing')")
+        run.at(14).note("thread/contextCompacted", {"threadId": CODER, "previousTokens": 15_100, "freshTokens": 4_200, "summarizedRounds": 3,
+                                                    "retainedRounds": 1, "effectiveThresholdTokens": 14_000, "trigger": "threshold"}, thread=CODER)
+        page.wait_for(f"!!document.querySelector({_js(node)} + ' .gBadge') && !document.querySelector({_js(node)} + ' .gGlow')",
+                      timeout=10, message="the badge after it")
+        page.wait_for("[...document.querySelectorAll('#gLayer .gLabel')].some((e) => e.textContent === 'Context compressed, 15.1k → 4.2k')",
+                      message="the label says what it did")
+
+
+def test_triage_ticks_wake_checks_and_the_switches_that_hide_them(browser: Browser, tmp_path: Path) -> None:
+    project = tmp_path / "ticks"
+    run = RealRun(project)
+    run.at(2).note("turn/started", {"threadId": CODER, "turn": {"id": run.turn, "status": "inProgress"}}, thread=CODER, turn=run.turn)
+    run.at(4).command("python3 -m unittest", output="Ran 4 tests in 0.1s\n\nOK", took=0.2)
+    run.trace(run.seq, command="python3 -m unittest", files=[], lines=0, additions=0, deletions=0)
+    run.at(6).command("ls", took=0.1)
+    run.trace(run.seq, command="ls", files=[], lines=0, additions=0, deletions=0)
+    run.at(8).ready()
+    run.at(9)
+    run.completion_review("accept")
+    run.at(12).finish("complete", "accepted by completion_review: done", accepted=True)
+    with serving(project) as url, opened(browser, url) as page:
+        ticks = "document.querySelectorAll('#gLayer .gNode.tick.wcheck').length"
+        page.eval("(() => { const g = window.__belloMap.graph; g.setZoom('fit'); })(); 0")
+        page.wait_for(f"{ticks} === 2", message="two wake checks on the runtime lane")
+        page.click("#railSettings")
+        page.wait_for("!document.getElementById('settingsPop').hidden", message="the settings")
+        page.click("#settingsPop [data-key='ticks'] input")
+        page.wait_for(f"{ticks} === 0", message="the switch hides the wake checks")
+        page.click("#settingsPop [data-key='small'] input")
+        page.wait_for("document.querySelectorAll('#gLayer .gNode.dot').length === 0", message="no small actions")
+        page.click("#settingsPop [data-key='labels'] input")
+        page.wait_for("document.querySelectorAll('#gLayer .gLabel').length === 0", message="no step names")
+    project, sample = _project("activity-story", tmp_path / "story")
+    with serving(project, sample=sample) as url, opened(browser, url) as page:
+        facts = page.eval("""(() => { const s = window.__belloMap.graph.scene; const t = s.nodes.filter((n) => n.lane === 'triage');
+            return {ticks: t.filter((n) => n.tick).length, esc: t.filter((n) => n.tick === 'esc').length,
+              escLabel: t.filter((n) => n.tick === 'esc' && n.key && n.label).length,
+              edge: s.edges.some((e) => e.kind === 'escalate')}; })()""")
+        assert facts == {"ticks": 4, "esc": 1, "escLabel": 1, "edge": True}, facts
+        page.wait_for("document.querySelector(\"#gHeads .gHead[data-lane='triage']\").textContent.includes('4 checks · 1 wake')",
+                      message="the triage head counts its checks")
+
+
+def test_a_closed_subagents_lane_folds_when_many_agents_do_not_fit(browser: Browser, tmp_path: Path) -> None:
+    project, sample = _project("fanout", tmp_path)
+    with serving(project, sample=sample) as url, opened(browser, url, height=700) as page:
+        page.wait_for("window.__belloMap.graph.scene.lanes.filter((l) => l.collapsed).length >= 5", message="folded lanes")
+        lane = page.eval("window.__belloMap.graph.scene.lanes.find((l) => l.collapsed).id")
+        page.eval(f"(() => {{ const g = window.__belloMap.graph; document.getElementById('gScroll').scrollTop = g.L.laneY[{_js(lane)}] - 200; }})(); 0")
+        page.click(f"#gHeads .gHead[data-lane={_js(lane)}]")
+        page.wait_for(f"!window.__belloMap.graph.scene.laneById.get({_js(lane)}).collapsed", message="a click opens the lane")
+        page.click(f"#gHeads .gHead[data-lane={_js(lane)}]")
+        page.wait_for(f"window.__belloMap.graph.scene.laneById.get({_js(lane)}).collapsed", message="a second click folds it")
+
+
+# --------------------------------------------------------------------------------------------- the layout on every run
+
+def _layout_runs(tmp_path: Path) -> list[tuple[str, Path, bool]]:
+    runs = []
+    for kind in ("activity-story", "fanout", "legacy-codex", "legacy-goal", "legacy-pi"):
+        project, sample = _project(kind, tmp_path / kind)
+        runs.append((kind, project, sample))
+    for name in ("map-demo", "map-demo2", "map-demo3", "claude-run", "codex-run", "codex-run2", "codex-run3", "graph-demo"):
+        folder = RUNS_ROOT / "realruns" / name
+        if (folder / ".supervisor").is_dir():
+            runs.append((name, folder, False))
+    for name in ("claude-goal-nnfc", "codex-mixed-2048", "pi-openrouter-review"):
+        folder = RUNS_ROOT / "samples" / name
+        if (folder / ".supervisor").is_dir():
+            runs.append((name, folder, True))
+    return runs
+
+
+def _overlap(a: dict, b: dict) -> bool:
+    return a["x0"] < b["x1"] - 0.5 and b["x0"] < a["x1"] - 0.5 and a["y0"] < b["y1"] - 0.5 and b["y0"] < a["y1"] - 0.5
+
+
+def _layout_problems(geo: dict) -> list:
+    problems: list = []
+    xs, times = geo["xs"], geo["T"]
+    if any(xs[i] < xs[i - 1] - 1e-6 for i in range(1, len(xs))) or any(times[i] <= times[i - 1] for i in range(1, len(times))):
+        problems.append("time is not monotonic")
+    nodes = sorted(geo["nodes"], key=lambda n: n["t"])
+    for before, after in zip(nodes, nodes[1:]):
+        if after["t"] > before["t"] and after["x"] < before["x"] - 1e-6:
+            problems.append(("a later step stands left of an earlier one", before["id"], after["id"]))
+    labels = geo["labels"]
+    for i, a in enumerate(labels):
+        for b in labels[i + 1:]:
+            if _overlap(a, b):
+                problems.append(("label over label", a["id"], b["id"]))
+        for n in geo["nodes"]:
+            if n["id"] == a["id"]:
+                continue
+            half = 4 if n["tick"] else n["r"]
+            if _overlap(a, {"x0": n["x"] - half, "x1": n["x"] + half, "y0": n["y"] - n["r"], "y1": n["y"] + n["r"]}):
+                problems.append(("label over node", a["id"], n["id"]))
+        for k in geo["strands"]:
+            if _overlap(a, {"x0": k["x0"], "x1": k["x1"], "y0": k["y"] - 1, "y1": k["y"] + 1}):
+                problems.append(("label over strand", a["id"], k["id"]))
+    # Steps of different agents at the same moment share one x.
+    by_time: dict[float, set] = {}
+    for n in geo["nodes"]:
+        by_time.setdefault(round(n["t"], 3), set()).add(round(n["x"], 3))
+    problems.extend(("same moment, different x", t, sorted(x)) for t, x in by_time.items() if len(x) > 1)
+    return problems
+
+
+def test_the_layout_keeps_time_monotonic_aligned_and_labels_clear_on_every_run(browser: Browser, tmp_path: Path) -> None:
+    """At zoom 1 and 1.3: no label over another label, a node or a strand; time monotonic; parallel work aligned.
+
+    Without labels (60 %), only the compression rules place steps: two steps of different agents a
+    few milliseconds apart stand within 2 px of each other."""
+
+    checked = []
+    for name, project, sample in _layout_runs(tmp_path):
+        with serving(project, sample=sample) as url, opened(browser, url) as page:
+            page.wait_for("window.__belloMap.model.rows.length > 0 && window.__belloMap.graph.scene.nodes.length > 0", timeout=30,
+                          message=f"{name} loaded")
+            for zoom in (1, 1.3):
+                geo = page.eval(f"window.__belloMap.geometry({zoom})")
+                assert geo["withLabels"], name
+                problems = _layout_problems(geo)
+                assert problems == [], (name, zoom, problems[:8])
+            plain = page.eval("window.__belloMap.geometry(0.6)")
+            assert not plain["withLabels"]
+            nodes = sorted(plain["nodes"], key=lambda n: n["t"])
+            for a, b in zip(nodes, nodes[1:]):
+                if a["lane"] != b["lane"] and 0 <= b["t"] - a["t"] <= 0.005 and not a["free"] and not b["free"]:
+                    # Only a lane's own spacing (30 px between key steps) or an edge's rule (its target 26 px right of its
+                    # source) may set them apart, both scaled by the zoom.
+                    assert abs(b["x"] - a["x"]) <= 2.0 + 30 * 0.6, (name, a["id"], b["id"], a["x"], b["x"])
+            checked.append(name)
+    assert {"activity-story", "fanout", "legacy-codex"} <= set(checked)
+
+
+# --------------------------------------------------------------------------------------------- settings
 
 SETTINGS_COOKIE = ("(() => { const c = document.cookie.split(';').map((s) => s.trim()).find((s) => s.startsWith('bello_map_settings='));"
                    " return c ? decodeURIComponent(c.slice(19)) : null; })()")
@@ -243,60 +525,41 @@ COOKIE_NOTE = ("Kept in this browser in a cookie for 127.0.0.1, so every map you
                "whatever its port. The map server ignores it.")
 
 
-def test_settings_change_what_the_map_shows_and_persist_in_this_browser(browser: Browser, tmp_path: Path) -> None:
+def test_settings_show_four_graph_switches_change_the_graph_and_persist(browser: Browser, tmp_path: Path) -> None:
     project, sample = _project("activity-story", tmp_path)
     with serving(project, sample=sample) as url, opened(browser, url) as page:
-        page.wait_for(f"{MAP_ROLES}.includes('subagent') && !{MAP_ROLES}.includes('triage')", message="subagents shown, triage hidden")
         page.click("#railSettings")
-        page.wait_for("document.getElementById('mapScreen').hidden && !document.getElementById('settingsScreen').hidden"
-                      " && document.getElementById('railSettings').getAttribute('aria-current') === 'page'", message="the Settings screen")
-        names = page.eval("[...document.querySelectorAll('#settingsScreen .setName')].map((e) => e.textContent)")
-        assert names == ["Model descriptions", "Supervision steps on the map", "Subagents on the map", "Triage steps on the map",
-                         "Terminal", "Row density", "Time"]
-        assert all(page.eval("[...document.querySelectorAll('#settingsScreen .setHint')].map((e) => e.textContent.length > 20)"))
-        note = page.eval("document.querySelector('#settingsScreen .setNote').textContent")
+        page.wait_for("!document.getElementById('settingsPop').hidden && document.getElementById('railSettings').getAttribute('aria-expanded') === 'true'",
+                      message="the settings next to the gear")
+        names = page.eval("[...document.querySelectorAll('#settingsPop .setName')].map((e) => e.textContent)")
+        assert names == ["Step names", "Small actions", "Wake checks", "Coming next", "Model descriptions", "Terminal", "Time"], names
+        assert page.eval("document.querySelector('#settingsPop .setTitle').textContent") == "Show on the graph"
+        note = page.eval("document.querySelector('#settingsPop .setNote').textContent")
         assert note == COOKIE_NOTE, note
-        assert "127.0.0.1" in note
-
-        page.click("#settingsScreen [data-key='subagents'] input")
-        page.click("#settingsScreen [data-key='triage'] input")
-        page.click("#settingsScreen [data-key='density'] input[value='comfortable']")
-        page.click("#settingsScreen [data-key='time'] input[value='clock']")
-        page.click("#railMap")
-        page.wait_for("!document.getElementById('mapScreen').hidden && document.getElementById('settingsScreen').hidden", message="the map again")
-        page.wait_for(f"!{MAP_ROLES}.includes('subagent') && {MAP_ROLES}.includes('triage')", message="subagents hidden, triage shown")
-        page.wait_for("document.querySelector('#treeInner .row').getBoundingClientRect().height === 36", message="comfortable rows")
-        page.wait_for("/^\\d\\d:\\d\\d:\\d\\d$/.test(document.querySelector('#treeInner .row .rowClock').textContent)", message="clock times")
-
-        # Stored per browser: a reload keeps them.
-        page.eval("window.__belloStale = true; location.reload(); 0")
-        page.wait_for("!window.__belloStale && window.__belloMap && document.querySelectorAll('#treeInner .row').length > 0",
-                      timeout=15, message="the reloaded page")
-        page.wait_for(f"!{MAP_ROLES}.includes('subagent') && {MAP_ROLES}.includes('triage')"
-                      " && document.querySelector('#treeInner .row').getBoundingClientRect().height === 36", message="the settings kept")
+        labels = "document.querySelectorAll('#gLayer .gLabel').length"
+        page.wait_for(f"{labels} > 0", message="step names on by default")
+        page.click("#settingsPop [data-key='labels'] input")
+        page.click("#settingsPop [data-key='ghosts'] input")
+        page.click("#settingsPop [data-key='time'] input[value='clock']")
+        page.wait_for(f"{labels} === 0", message="no step names")
+        page.wait_for("/^\\d\\d:\\d\\d:\\d\\d$/.test(document.querySelector('#gRuler .gTick').textContent)", message="clock times on the ruler")
+        page.key("Escape")
+        page.wait_for("document.getElementById('settingsPop').hidden", message="Escape closes the settings")
+        _reload(page)
+        page.wait_for(f"{labels} === 0", message="kept after a reload")
         stored = json.loads(page.eval(SETTINGS_COOKIE))
-        assert stored == {"supervision": True, "subagents": False, "triage": True, "terminal": True, "narration": True,
-                          "density": "comfortable", "time": "clock"}
+        assert stored == {"labels": False, "small": True, "ticks": True, "ghosts": False, "terminal": True, "narration": True, "time": "clock"}
         assert page.eval("localStorage.getItem('bello.runMap.settings.v1')") is None
-
-        # Supervision off hides the watch lane, triage with it; the terminal can be hidden.
         page.click("#railSettings")
-        page.click("#settingsScreen [data-key='supervision'] input")
-        page.wait_for("document.querySelector(\"#settingsScreen [data-key='triage'] input\").disabled", message="triage needs supervision")
-        page.click("#settingsScreen [data-key='terminal'] input")
-        page.click("#settingsScreen .btn")
-        page.wait_for("window.__belloMap.model.view().items.every((i) => i.n.l !== 0 || ['ph', 'gap', 'div'].includes(i.n.h))"
-                      " && document.getElementById('term').hidden", message="no watch lane and no terminal")
-        page.wait_for("!document.querySelector(\"#laneHeads .laneHead[data-group='watch']\")", message="no watch lane head")
+        page.click("#settingsPop [data-key='terminal'] input")
+        page.wait_for("document.getElementById('term').hidden", message="the terminal hidden")
         # Bad stored values fall back to the defaults.
-        page.eval("document.cookie = 'bello_map_settings=' + encodeURIComponent(JSON.stringify({supervision: 'yes', density: 'huge',"
+        page.eval("document.cookie = 'bello_map_settings=' + encodeURIComponent(JSON.stringify({labels: 'yes', time: 'huge',"
                   " terminal: false, narration: 'off', evil: '<img>'})) + '; Path=/; SameSite=Strict'; 0")
-        page.eval("window.__belloStale = true; location.reload(); 0")
-        page.wait_for("!window.__belloStale && window.__belloMap && document.querySelectorAll('#treeInner .row').length > 0",
-                      timeout=15, message="the reloaded page")
+        _reload(page)
         page.wait_equal("JSON.stringify(window.__belloMap.settings.values)",
-                        json.dumps({"supervision": True, "subagents": True, "triage": False, "terminal": False,
-                                    "narration": True, "density": "compact", "time": "elapsed"}, separators=(",", ":")),
+                        json.dumps({"labels": True, "small": True, "ticks": True, "ghosts": True, "terminal": False,
+                                    "narration": True, "time": "elapsed"}, separators=(",", ":")),
                         message="known values kept, unknown ones back to the default")
 
 
@@ -307,23 +570,19 @@ def test_settings_are_found_again_by_a_map_on_another_port(browser: Browser, tmp
     with serving(project, sample=sample) as url, opened(browser, url) as page:
         first_port = page.eval("location.port")
         page.click("#railSettings")
-        page.click("#settingsScreen [data-key='density'] input[value='comfortable']")
-        page.click("#settingsScreen [data-key='narration'] input")
-        page.click("#railMap")
-        page.wait_for("document.querySelector('#treeInner .row').getBoundingClientRect().height === 36", message="comfortable rows")
+        page.click("#settingsPop [data-key='labels'] input")
+        page.click("#settingsPop [data-key='narration'] input")
+        page.wait_for("document.querySelectorAll('#gLayer .gLabel').length === 0", message="no step names")
     with serving(project, sample=sample) as url, opened(browser, url, keep_cookies=True) as page:
         assert page.eval("location.port") != first_port
-        page.wait_for("document.querySelector('#treeInner .row').getBoundingClientRect().height === 36",
-                      message="the other map keeps the setting")
+        page.wait_for("document.querySelectorAll('#gLayer .gLabel').length === 0", message="the other map keeps the setting")
         assert page.eval("window.__belloMap.settings.values.narration") is False
         assert page.eval("window.__belloMap.settings.where") == "cookie"
     # An older page kept them in localStorage: they move to the cookie once.
     with serving(project, sample=sample) as url, opened(browser, url) as page:
-        page.eval("localStorage.setItem('bello.runMap.settings.v1', JSON.stringify({density: 'comfortable', time: 'clock'})); 0")
-        page.eval("window.__belloStale = true; location.reload(); 0")
-        page.wait_for("!window.__belloStale && window.__belloMap && document.querySelectorAll('#treeInner .row').length > 0",
-                      timeout=15, message="the reloaded page")
-        page.wait_for("document.querySelector('#treeInner .row').getBoundingClientRect().height === 36", message="kept from localStorage")
+        page.eval("localStorage.setItem('bello.runMap.settings.v1', JSON.stringify({labels: false, time: 'clock'})); 0")
+        _reload(page)
+        page.wait_for("document.querySelectorAll('#gLayer .gLabel').length === 0", message="kept from localStorage")
         assert json.loads(page.eval(SETTINGS_COOKIE))["time"] == "clock"
 
 
@@ -335,11 +594,11 @@ def test_without_cookies_the_settings_stay_in_local_storage_for_this_address(bro
         with serving(project, sample=sample) as url, opened(browser, url) as page:
             page.click("#railSettings")
             port = page.eval("location.port")
-            page.click("#settingsScreen [data-key='density'] input[value='comfortable']")
-            page.wait_equal("document.querySelector('#settingsScreen .setNote').textContent",
+            page.click("#settingsPop [data-key='labels'] input")
+            page.wait_equal("document.querySelector('#settingsPop .setNote').textContent",
                             "Kept in this browser for this address only (cookies are off). bello ui picks a new port on each start: "
                             f"start it with --port {port} to find them again.", message="the localStorage note")
-            assert json.loads(page.eval("localStorage.getItem('bello.runMap.settings.v1')"))["density"] == "comfortable"
+            assert json.loads(page.eval("localStorage.getItem('bello.runMap.settings.v1')"))["labels"] is False
     finally:
         browser.call("Page.removeScriptToEvaluateOnNewDocument", identifier=script["identifier"])
 
@@ -352,41 +611,52 @@ def test_the_page_works_where_the_browser_keeps_no_storage(browser: Browser, tmp
     try:
         with serving(project, sample=sample) as url, opened(browser, url) as page:
             page.click("#railSettings")
-            page.wait_equal("document.querySelector('#settingsScreen .setNote').textContent",
+            page.wait_equal("document.querySelector('#settingsPop .setNote').textContent",
                             "This browser does not keep them: they last until the page is closed.", message="the note without storage")
-            page.click("#settingsScreen [data-key='density'] input[value='comfortable']")
-            page.click("#railMap")
-            page.wait_for("document.querySelector('#treeInner .row').getBoundingClientRect().height === 36",
-                          message="the setting works for this page")
+            page.click("#settingsPop [data-key='labels'] input")
+            page.wait_for("document.querySelectorAll('#gLayer .gLabel').length === 0", message="the setting works for this page")
     finally:
         browser.call("Page.removeScriptToEvaluateOnNewDocument", identifier=script["identifier"])
 
 
+def test_two_maps_open_at_once_keep_each_others_settings(browser: Browser, tmp_path: Path) -> None:
+    project, sample = _project("activity-story", tmp_path)
+    with serving(project, sample=sample) as url, opened(browser, url) as page:
+        result = page.wait_for("""import('/static/settings.js').then(({ Settings }) => {
+            const a = new Settings(), b = new Settings();   // two pages, each with its own copy
+            a.set('narration', false);
+            b.set('labels', false);
+            return JSON.stringify(new Settings().values); })""", message="two pages' settings")
+        values = json.loads(result)
+        assert values["narration"] is False and values["labels"] is False
+
+
 # --------------------------------------------------------------------------------------------- the terminal
 
-def test_a_terminal_line_selects_its_action_and_lights_up_its_key_step(browser: Browser, tmp_path: Path) -> None:
+def test_a_terminal_line_selects_its_step_and_brings_its_node_into_view(browser: Browser, tmp_path: Path) -> None:
     project, sample = _project("activity-story", tmp_path)
     with serving(project, sample=sample) as url, opened(browser, url, height=760) as page:
-        # A small step of subagent 1: it is not on the map, its key step is "Subagent 1 starts".
+        page.wait_equal("document.getElementById('termSize').textContent", "Show all", message="three lines first")
         line = _line_for(page, "Fetch spec.example.org")
-        start = page.eval("window.__belloMap.findNode('Subagent 1 starts')")
+        page.wait_equal("document.getElementById('termSize').textContent", "Show less", message="Show all opened it")
         fetch = page.eval("window.__belloMap.findNode('Fetch spec.example.org')")
-        assert page.eval(f"window.__belloMap.model.view().indexOf.has({_js(fetch)})") is False
         line_text = page.eval(f"document.querySelector({_js(line)}).textContent")
-        assert line_text.startswith("02:30") and "Sub 1" in line_text and "Fetch spec.example.org" in line_text
+        assert line_text.startswith("02:30") and "Sub 1" in line_text and "Fetch spec.example.org" in line_text, line_text
         tip = page.eval(f"document.querySelector({_js(line)}).title")
         assert tip.startswith("Subagent 1 (Survey how common Markdown renderers") and tip.endswith(": Fetch spec.example.org"), tip
         assert page.eval(f"document.querySelector({_js(line)} + ' .tlIcon svg') !== null")
+        page.eval("(() => { const g = window.__belloMap.graph; g.setFollow(false); g.setScroll(0); g.render(true); })(); 0")
         page.eval(MARK_PANEL)
         page.click(line)
         page.wait_for(f"{PANEL_OPEN} && {PANEL_REDRAWN} && {PANEL_TITLE} === 'Fetch spec.example.org'", message="the action's details")
-        page.wait_for(f"{SELECTED} === {_js(start)} && document.querySelector({_js(_row('Subagent 1 starts'))}).classList.contains('selected')",
-                      message="its key step selected on the map")
-        page.wait_for(f"""(() => {{ const r = document.querySelector({_js(_row('Subagent 1 starts'))}).getBoundingClientRect(),
-            b = document.getElementById('treeBox').getBoundingClientRect(); return r.top >= b.top && r.bottom <= b.bottom; }})()""",
-                      message="the key step in view")
+        node = page.eval(f"window.__belloMap.graph.nodeForRow({_js(fetch)})")
+        page.wait_for(f"{SELECTED} === {_js(fetch)} && !!document.querySelector('#gLayer .gNode.sel[data-nid=' + {_js(json.dumps(node))} + ']')",
+                      message="its node selected on the graph")
+        page.wait_for(f"""(() => {{ const n = document.querySelector('#gLayer .gNode[data-nid=' + {_js(json.dumps(node))} + ']');
+            if (!n) return false; const r = n.getBoundingClientRect(), b = document.getElementById('gScroll').getBoundingClientRect();
+            return r.left >= b.left + 190 && r.right <= b.right && r.top >= b.top && r.bottom <= b.bottom; }})()""",
+                      message="the graph scrolled to the node")
         page.wait_for(f"document.querySelector({_js(line)}).classList.contains('selected')", message="the line selected")
-        assert page.eval(f"window.__belloMap.term.selected === {_js(fetch)} && {SELECTED} !== {_js(fetch)}")
         # The agent's name on a line opens the agent's card; so does the name in the panel.
         page.click(line + " .tlAgent")
         page.wait_for(f"{PANEL_TITLE} === 'Subagent 1' && document.querySelector('#panel .psub').textContent.startsWith('Survey how')",
@@ -398,42 +668,29 @@ def test_a_terminal_line_selects_its_action_and_lights_up_its_key_step(browser: 
         page.key("Escape")
         page.wait_for(f"!({PANEL_OPEN})", message="Escape")
 
-        # Search: filters the lines, lights up matching key steps on the map; Enter selects the matches in turn.
+        # Search: filters the lines, lights matching steps; Enter selects the matches in turn.
         page.eval("document.activeElement && document.activeElement.blur(); 0")
         page.key("/")
         page.wait_for("document.activeElement && document.activeElement.id === 'termSearch'", message="/ to focus the search")
         page.type("npm test")
         page.wait_for("document.getElementById('termCount').textContent === '2 lines'"
                       " && [...document.querySelectorAll('#termInner .tl')].every((e) => e.textContent.includes('npm test'))", message="two lines")
-        page.wait_equal("[...document.querySelectorAll('#treeInner .row.match')].map((r) => r.querySelector('.rowTitle').textContent)",
-                        ["Run npm test", "Rerun npm test"], message="the matching key steps lit up")
         page.key("Enter")
         page.wait_for(f"document.getElementById('termCount').textContent === '1 of 2' && {PANEL_TITLE} === 'Run npm test'", message="the first match")
         page.key("Enter")
         page.wait_for(f"document.getElementById('termCount').textContent === '2 of 2' && {PANEL_TITLE} === 'Rerun npm test'", message="the second")
         page.click("#termSearch")
         page.key("Escape")
-        page.wait_for("document.getElementById('termSearch').value === '' && document.querySelectorAll('#treeInner .row.match').length === 0",
-                      message="Escape to clear the search")
-
-        # Fold to the newest line and back; make it taller.
-        page.click("#termToggle")
-        page.wait_for("document.getElementById('term').dataset.state === 'collapsed' && getComputedStyle(document.getElementById('termNewest')).display !== 'none'"
-                      " && document.getElementById('termNewest').textContent.includes('Done: accepted by completion review')",
-                      message="the terminal folded to its newest line: the end of the run")
-        page.click("#termNewest")
-        page.wait_for("document.getElementById('term').dataset.state === 'normal'", message="the terminal back")
-        normal = page.eval("document.getElementById('termBody').clientHeight")
-        assert 6 * 20 <= normal <= 8 * 20, normal
+        page.wait_for("document.getElementById('termSearch').value === ''", message="Escape to clear the search")
         page.click("#termSize")
-        page.wait_for(f"document.getElementById('term').dataset.state === 'expanded' && document.getElementById('termBody').clientHeight > {normal}",
-                      message="a taller terminal")
-        page.click("#termSize")
+        page.wait_for("document.getElementById('term').dataset.state === 'normal' && document.getElementById('termBody').clientHeight === 72",
+                      message="Show less: the three latest lines again")
 
 
 def test_the_terminal_follows_new_lines_until_the_person_scrolls_up(browser: Browser, tmp_path: Path) -> None:
     project, sample = _project("fanout", tmp_path)
     with serving(project, sample=sample, until=40, speed=1) as url, opened(browser, url) as page:
+        page.click("#termSize")
         body = "document.getElementById('termBody')"
         at_bottom = f"({body}.scrollTop + {body}.clientHeight >= {body}.scrollHeight - 4)"
         page.wait_for(f"{at_bottom} && document.getElementById('latestBtn').hidden", message="the terminal at its newest line")
@@ -453,68 +710,18 @@ def test_the_terminal_follows_new_lines_until_the_person_scrolls_up(browser: Bro
         page.wait_for(f"{at_bottom} && document.getElementById('latestBtn').hidden", message="Back to latest")
 
 
-# --------------------------------------------------------------------------------------------- follow and jump
-
-def test_scrolling_up_shows_jump_to_now_and_it_brings_the_live_end_back(browser: Browser, tmp_path: Path) -> None:
+def test_search_results_follow_new_lines(browser: Browser, tmp_path: Path) -> None:
     project, sample = _project("fanout", tmp_path)
-    # Paused mid-run with more key steps than fit; Play later lets the rest come in, three times the recorded pace.
-    with serving(project, sample=sample, until=150, speed=3) as url, opened(browser, url, height=640) as page:
-        box = page.rect("#treeBox")
-        x, y = box["x"], box["y"]
-        top = "document.getElementById('treeBox').scrollTop"
-        newest_visible = """(() => { const m = window.__belloMap.model, v = m.view(), b = document.getElementById('treeBox');
-            const last = v.items[v.items.length - 1]; return last.y >= b.scrollTop && last.y + last.h <= b.scrollTop + b.clientHeight; })()"""
-        page.wait_for("document.getElementById('treeBox').scrollHeight > document.getElementById('treeBox').clientHeight + 200",
-                      message="a map taller than its box")
-        page.wait_for(f"window.__belloMap.tree.follow && {newest_visible} && !({JUMP_SHOWN})", message="following, no Jump to now")
-        page.wait_still(top, message="the map to settle")
-
-        def back_to_now() -> None:
-            page.click("#jumpBtn")
-            page.wait_for(f"window.__belloMap.tree.follow && !({JUMP_SHOWN})", message="Jump to now to follow again and go away")
-            page.wait_for(newest_visible, message="Jump to now to show the newest step")
-            page.wait_still(top, message="Jump to now to finish scrolling")
-
-        # Mouse wheel.
-        start = page.eval(top)
-        page.wheel(x, y, -400)
-        page.wait_for(f"!window.__belloMap.tree.follow && {JUMP_SHOWN}", message="a wheel scroll up to show Jump to now")
-        page.wait_for(f"{top} < {start} - 100", message="the wheel scroll to move the view up")
-        parked = page.wait_still(top, message="the wheel scroll to settle")
-        assert page.eval("document.getElementById('jumpBtn').textContent") == "Jump to now"
-        count = page.eval("window.__belloMap.model.view().items.length")
+    with serving(project, sample=sample, until=30, speed=10) as url, opened(browser, url) as page:
+        page.click("#termSearch")
+        page.type("unittest")
+        page.wait_for("/^\\d+ lines?$/.test(document.getElementById('termCount').textContent)", message="a count")
+        before = int(page.eval("parseInt(document.getElementById('termCount').textContent, 10)"))
         page.click("#replayPlay")
-        page.wait_for(f"window.__belloMap.model.view().items.length > {count}", timeout=15, message="new key steps after Play")
-        page.wait_for("window.__belloMap.tree.lastCount === window.__belloMap.model.view().items.length", message="the new steps drawn")
-        page.wait_for(NEXT_FRAMES)
-        assert page.eval(top) == parked and page.eval(JUMP_SHOWN)
-        back_to_now()
-
-        # Keyboard on the focused map.
-        page.eval("document.getElementById('treeBox').focus(); 0")
-        page.key("PageUp")
-        page.wait_for(JUMP_SHOWN, message="PageUp to show Jump to now")
-        back_to_now()
-
-        # Touch: a finger moving down scrolls the view up.
-        page.swipe(x, box["y"] - box["h"] / 2 + 40, min(300, box["h"] - 80))
-        page.wait_for(JUMP_SHOWN, message="a touch scroll up to show Jump to now")
-        back_to_now()
-
-        # Scrolling back down to the newest step by hand follows again too.
-        page.wheel(x, y, -400)
-        page.wait_for(JUMP_SHOWN, message="a wheel scroll up")
-        page.wait_still(top, message="the scroll to settle")
-
-        def wheeled_to_the_bottom() -> None:
-            page.wheel(x, y, 600)
-            page.wait_still(top, message="the wheel scroll down to settle")
-            assert page.eval(f"window.__belloMap.tree.follow && !({JUMP_SHOWN})"), page.eval(f"[{top}, window.__belloMap.tree.follow]")
-
-        page.until(wheeled_to_the_bottom, message="the wheel scroll down to the newest step")
+        page.wait_for(f"parseInt(document.getElementById('termCount').textContent, 10) > {before}", timeout=20, message="the count to grow")
 
 
-# --------------------------------------------------------------------------------------------- the panel
+# --------------------------------------------------------------------------------------------- the panel and the legend
 
 def test_markdown_from_run_data_renders_as_text_never_as_html(browser: Browser, tmp_path: Path) -> None:
     """Subagent 7's result in the fanout run holds Markdown, a table and script and img tags."""
@@ -522,10 +729,8 @@ def test_markdown_from_run_data_renders_as_text_never_as_html(browser: Browser, 
     project, sample = _project("fanout", tmp_path)
     with serving(project, sample=sample) as url, opened(browser, url) as page:
         page.eval("window.__fanoutXss = undefined; 0")
-        row = _row("Result from Subagent 7")
-        page.eval(f"window.__belloMap.tree.scrollToNode(window.__belloMap.findNode('Result from Subagent 7')); 0")
-        page.wait_for(f"!!document.querySelector({_js(row)})", message="the result row")
-        page.click(row)
+        node = _show(page, "Result from Subagent 7")
+        page.click(node)
         page.wait_for("!!document.querySelector('#panel .foldBody .mdTable')", message="the rendered message")
         facts = page.eval("""(() => { const body = [...document.querySelectorAll('#panel .foldBody')].find((b) => b.querySelector('.mdTable'));
             return {headings: [...body.querySelectorAll('h4, h5, h6')].map((h) => h.textContent),
@@ -540,23 +745,22 @@ def test_markdown_from_run_data_renders_as_text_never_as_html(browser: Browser, 
         assert '<img src=x onerror="window.__fanoutXss = 2">' in facts["text"]
         assert facts["bad"] == 0 and facts["xss"]
         assert "# " not in facts["text"] and "**" not in facts["text"], "no raw Markdown markers"
-        # The raw text is one click away, and it is text too.
         page.eval("[...document.querySelectorAll('#panel .moreBtn')].find((b) => b.textContent === 'Raw text').click(); 0")
         page.wait_for("!!document.querySelector('#panel .foldBody pre.rawText')", message="the raw text")
         raw = page.eval("[...document.querySelectorAll('#panel .foldBody pre.rawText')].map((e) => e.textContent).join('\\n')")
         assert raw.startswith("## Result") and "<script>window.__fanoutXss = 1</script>" in raw
         assert page.eval("document.querySelectorAll('#panel script, #panel img').length === 0 && window.__fanoutXss === undefined")
-        assert "Bello keeps a preview" in page.eval("document.getElementById('panel').textContent")
+        # Nothing of the run's text reaches the graph as markup either.
+        assert page.eval("document.querySelectorAll('#gCanvas script, #gCanvas img, #gCanvas iframe').length") == 0
 
 
 def test_long_texts_start_folded_behind_show_more(browser: Browser, tmp_path: Path) -> None:
     project, sample = _project("activity-story", tmp_path)
     with serving(project, sample=sample) as url, opened(browser, url) as page:
-        page.click(_row("Task: build a Markdown table formatter"))
+        page.click("#taskTitle")
         page.wait_for("!!document.querySelector('#panel .fold')", message="the task's details")
         page.eval("""(() => { const body = document.querySelector('#panel .foldBody');
             const p = body.firstElementChild; for (let i = 0; i < 40; i++) body.appendChild(p.cloneNode(true)); })(); 0""")
-        # Folding is decided when the panel is drawn: draw the same step again with the longer text.
         page.eval("window.__belloMap.panel.mount(document.querySelector('#panel > .stack')); 0")
         page.wait_for("(() => { const b = document.querySelector('#panel .moreBtn'); return b && !b.hidden && b.textContent === 'Show more'; })()",
                       message="Show more on a long text")
@@ -567,23 +771,24 @@ def test_long_texts_start_folded_behind_show_more(browser: Browser, tmp_path: Pa
                       " && document.querySelector('#panel .moreBtn').textContent === 'Show less'", message="the whole text")
 
 
-def test_the_panel_opens_full_screen_on_a_phone(browser: Browser, tmp_path: Path) -> None:
+def test_the_graph_scrolls_on_a_phone_with_small_lane_heads_and_the_panel_opens_full_screen(browser: Browser, tmp_path: Path) -> None:
     project, sample = _project("activity-story", tmp_path)
     with serving(project, sample=sample) as url, opened(browser, url, width=390, height=844) as page:
-        page.wait_for("document.documentElement.scrollWidth <= innerWidth", message="no sideways scroll on a phone")
-        rail = page.eval("(() => { const b = document.getElementById('rail').getBoundingClientRect(); return {top: b.top, h: b.height, w: b.width}; })()")
-        assert rail["top"] >= 844 - 60 and rail["w"] == 390, "the left column is a bottom bar on a phone"
-        label = page.wait_for("""(() => { const b = document.getElementById('treeBox').getBoundingClientRect();
-            const row = [...document.querySelectorAll('#treeInner .row')].find((r) => { const x = r.getBoundingClientRect();
-                return x.top > b.top + 40 && x.bottom < b.bottom - 10; }); return row && row.getAttribute('aria-label'); })()""",
-                              message="a row in view")
-        page.click(f"#treeInner .row[aria-label={_js(label)}]")
-        page.wait_for(f"{PANEL_OPEN} && !!document.querySelector('#panel h2')", message="the panel")
+        page.wait_for("document.documentElement.scrollWidth <= innerWidth", message="no sideways scroll of the page itself")
+        rail = page.eval("(() => { const b = document.getElementById('rail').getBoundingClientRect(); return {top: b.top, w: b.width}; })()")
+        assert rail["top"] >= 844 - 60 and rail["w"] == 390, "the rail is a bottom bar on a phone"
+        assert page.eval("document.getElementById('gHeads').getBoundingClientRect().width") == 64
+        assert page.eval("[...document.querySelectorAll('#gHeads .gHeadText')].length") == 0, "only a dot and a tag"
+        assert page.eval("document.getElementById('gScroll').scrollWidth > document.getElementById('gScroll').clientWidth"), "the graph scrolls"
+        node = _show(page, "Done: accepted by completion review")
+        page.click(node)
+        page.wait_for(f"{PANEL_OPEN} && !!document.querySelector('#panel h2') && document.getElementById('panel').contains(document.activeElement)",
+                      message="the panel with the focus")
         box = page.eval("(() => { const b = document.getElementById('panel').getBoundingClientRect(); return [b.left, b.top, b.width, b.height]; })()")
         assert box == [0, 0, 390, 844], box
-        assert page.eval("document.documentElement.scrollWidth <= innerWidth")
-        page.click("#panel .closeBtn")
-        page.wait_for(f"!({PANEL_OPEN})", message="the close button on a phone")
+        assert page.eval("document.querySelector('#work > .mapCol').inert && document.getElementById('rail').inert")
+        page.key("Escape")
+        page.wait_for(f"!({PANEL_OPEN}) && !document.querySelector('#work > .mapCol').inert", message="everything usable again")
 
 
 def test_the_legend_opens_on_demand_and_closes_three_ways(browser: Browser, tmp_path: Path) -> None:
@@ -593,7 +798,10 @@ def test_the_legend_opens_on_demand_and_closes_three_ways(browser: Browser, tmp_
         assert not page.eval(legend), "the legend is never shown by default"
         page.click("#railHelp")
         page.wait_for(f"{legend} && document.getElementById('railHelp').getAttribute('aria-expanded') === 'true'", message="the legend")
-        assert "How to read the map" in page.eval("document.getElementById('legend').textContent")
+        text = page.eval("document.getElementById('legend').textContent")
+        for words in ("How to read the graph", "Working", "Waiting for someone else", "NNFC", "Log distiller", "Smart Execution",
+                      "Cheap triage", "Coming next"):
+            assert words in text, words
         page.click("#railHelp")
         page.wait_for(f"!{legend}", message="? again to close it")
         page.eval("document.activeElement && document.activeElement.blur(); 0")
@@ -603,37 +811,61 @@ def test_the_legend_opens_on_demand_and_closes_three_ways(browser: Browser, tmp_
         page.wait_for(f"!{legend}", message="Escape to close it")
         page.click("#railHelp")
         page.wait_for(legend, message="the legend again")
-        box = page.rect("#treeBox")
+        box = page.rect("#gScroll")
         page.click_at(box["x"] + 300, box["y"])
         page.wait_for(f"!{legend}", message="a click outside to close it")
 
 
+def test_long_model_names_and_titles_wrap_inside_the_panel(browser: Browser, tmp_path: Path) -> None:
+    project = tmp_path / "long"
+    write_run(project)
+    keys = NS.keys(project)
+    subs = NS.agents(project)
+    NS.write(project, NS.record(agents=[{"key": subs["Subagent 1"], "name": "Tableformatteredgecasereviewer"},
+                                        {"key": subs["Subagent 2"], "name": "Columnwidthandalignmentrules"}],
+                                steps=[{"key": keys["Subagent 1 starts"]["key"], "title": "Startofthereviewerforedgecasesandotherthings",
+                                        "summary": "It starts."}]))
+    with serving(project) as url, opened(browser, url) as page:
+        page.eval(MARK_PANEL)
+        page.click(_show(page, "Spawn 2 subagents"))
+        page.wait_for(f"{PANEL_OPEN} && {PANEL_REDRAWN} && !!document.querySelector('#panel .cardLabel')", message="the spawn panel")
+        page.wait_for(NEXT_FRAMES)
+        assert page.eval("(() => { const p = document.getElementById('panel'); return p.scrollWidth <= p.clientWidth + 1; })()"), \
+            "nothing widens the panel"
+        assert page.eval("[...document.querySelectorAll('#panel .ptag')].every((t) => t.getBoundingClientRect().height < 24)"), \
+            "the Sub N tags stay on one line"
+        # A long described name wraps in its lane head instead of pushing the graph.
+        assert page.eval("document.getElementById('gHeads').getBoundingClientRect().width") == 196
+
+
 # --------------------------------------------------------------------------------------------- run states
+
+def _stopped(project: Path, pid: int) -> None:
+    state = project / ".supervisor"
+    config = json.loads((state / "config.json").read_text())
+    (state / "config.json").write_text(_js({**config, "status": "running"}))
+    lines = (state / "activity.jsonl").read_text().splitlines(keepends=True)
+    meta = json.loads(lines[0])
+    assert meta["kind"] == "run.meta"
+    (state / "activity.jsonl").write_text(_js({**meta, "pid": pid}) + "\n" + "".join(lines[1:]))
+
 
 def test_a_run_whose_controller_is_gone_reads_as_stopped(browser: Browser, tmp_path: Path) -> None:
     project = tmp_path / "stopped"
     write_run(project)
-    state = project / ".supervisor"
-    config = json.loads((state / "config.json").read_text())
-    (state / "config.json").write_text(_js({**config, "status": "running"}))
     gone = subprocess.Popen([sys.executable, "-c", "pass"])
     gone.wait()
-    lines = (state / "activity.jsonl").read_text().splitlines(keepends=True)
-    meta = json.loads(lines[0])
-    assert meta["kind"] == "run.meta"
-    (state / "activity.jsonl").write_text(_js({**meta, "pid": gone.pid}) + "\n" + "".join(lines[1:]))
+    _stopped(project, gone.pid)
     with serving(project, live=True) as url, opened(browser, url) as page:
-        page.wait_for("document.getElementById('statusText').textContent === 'stopped'", message="the stopped status")
+        page.wait_for("document.getElementById('statusText').textContent === 'Stopped'", message="the stopped status")
 
         def drawn_as_stopped() -> None:
-            assert page.eval("document.getElementById('nowBtn').hidden"), "no Now summary for a stopped run"
-            assert page.eval("document.querySelectorAll('#treeInner .pulse').length") == 0
-            assert page.eval("[...document.querySelectorAll('#treeInner .tag')].map((t) => t.textContent)") in ([], ["STOPPED"])
-            assert page.eval("document.getElementById('jumpBtn').hidden")
+            assert page.eval("document.querySelectorAll('#gCanvas .gCursor, #gLayer .gPulse, #gSvg .gFlow').length") == 0, "nothing moves"
+            assert page.eval("document.querySelectorAll('#gCanvas .gGhost').length") == 0, "nothing comes next"
             assert "Stopped: the controller of this run is not running" in page.eval("window.__belloMap.term.lines().map((l) => l.note || '').join(' ')")
 
-        page.until(drawn_as_stopped, message="the header, the map and the terminal drawn as stopped")
-        page.click("#laneHeads .laneHead[data-group='coder']")
+        page.until(drawn_as_stopped, message="the header, the graph and the terminal drawn as stopped")
+        page.click("#gHeads .gHead[data-lane='coder']")
         page.wait_for(f"{PANEL_TITLE} === 'Coder' && document.querySelector('#panel .nowCardText').textContent.startsWith('Stopped')",
                       message="the coder's card says stopped")
 
@@ -645,158 +877,89 @@ def test_a_replay_that_ends_before_the_outcome_reads_as_stopped_at_its_end(brows
     config = json.loads((state / "config.json").read_text())
     (state / "config.json").write_text(_js({**config, "status": "running"}))
     with serving(project) as url, opened(browser, url) as page:
-        page.wait_for("document.getElementById('statusText').textContent === 'recording ends'", message="the end-of-recording status")
+        page.wait_for("document.getElementById('statusText').textContent === 'Recording ends'", message="the end-of-recording status")
 
         def drawn_as_ended() -> None:
-            assert page.eval("document.querySelectorAll('#treeInner .pulse').length") == 0
-            assert page.eval("[...document.querySelectorAll('#treeInner .tag')].map((t) => t.textContent)") in ([], ["STOPPED"])
+            assert page.eval("document.querySelectorAll('#gCanvas .gCursor, #gLayer .gPulse').length") == 0
             assert "The recording ends here" in page.eval("window.__belloMap.term.lines().map((l) => l.note || '').join(' ')")
 
-        page.until(drawn_as_ended, message="the map and the terminal drawn as ended")
+        page.until(drawn_as_ended, message="the graph and the terminal drawn as ended")
 
 
-def test_tokens_saved_show_only_when_something_was_recorded(browser: Browser, tmp_path: Path) -> None:
+def test_a_controller_that_dies_while_the_page_is_open_reads_as_stopped(browser: Browser, tmp_path: Path) -> None:
+    project = tmp_path / "dies"
+    write_run(project)
+    alive = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"])
+    try:
+        _stopped(project, alive.pid)
+        with serving(project, live=True) as url, opened(browser, url) as page:
+            page.wait_for("document.getElementById('statusText').textContent === 'Running'", message="a live run")
+            alive.kill()
+            alive.wait()
+            page.wait_for("document.getElementById('statusText').textContent === 'Stopped'", timeout=15, message="stopped once the controller is gone")
+            page.wait_for("window.__belloMap.term.lines().some((l) => (l.note || '').startsWith('Stopped:'))", message="the terminal's stop note")
+            page.wait_for("document.querySelectorAll('#gCanvas .gCursor, #gLayer .gPulse').length === 0", message="nothing moves")
+    finally:
+        if alive.poll() is None:
+            alive.kill()
+
+
+def test_tokens_saved_show_what_was_recorded(browser: Browser, tmp_path: Path) -> None:
     project, sample = _project("legacy-codex", tmp_path)
     with serving(project, sample=sample) as url, opened(browser, url) as page:
-        page.wait_for("document.getElementById('savedBtn').hidden && document.getElementById('statusText').textContent.startsWith('finished in')",
-                      message="no tokens saved on an old run that recorded none")
+        page.wait_for("document.getElementById('savedValue').textContent === '–' && document.getElementById('statusText').textContent === 'Finished'",
+                      message="a dash on an old run that recorded nothing")
         notes = page.eval("window.__belloMap.term.lines().filter((l) => l.note).map((l) => l.note)")
         assert len(notes) == 1 and notes[0].startswith("Older Bello: partial data"), notes
-        assert page.eval("!document.querySelector('.top .badge')"), "the header keeps no badges"
     project, sample = _project("activity-story", tmp_path / "story")
     with serving(project, sample=sample) as url, opened(browser, url) as page:
-        page.wait_for("!document.getElementById('savedBtn').hidden && document.getElementById('savedBtn').textContent === '82.8k tokens saved'",
-                      message="the tokens saved")
+        page.wait_for("document.getElementById('savedValue').textContent === '≈ 82.8k'", message="the tokens saved")
         page.click("#savedBtn")
         page.wait_for(f"{PANEL_TITLE} === '82,780 tokens'", message="the breakdown")
         parts = page.eval("[...document.querySelectorAll('#panel .h3')].map((h) => h.textContent)")
         assert parts == ["Log distiller", "No Need For Context", "Cheap triage"]
 
 
-# --------------------------------------------------------------------------------------------- regressions from the QA pass
-
-def test_the_now_popover_stays_usable_while_the_run_moves(browser: Browser, tmp_path: Path) -> None:
-    project, sample = _project("fanout", tmp_path)
-    with serving(project, sample=sample, until=20, speed=1) as url, opened(browser, url) as page:
-        page.wait_for("document.getElementById('statusText').textContent === 'paused'", message="a paused replay reads as paused")
-        assert page.eval("document.querySelectorAll('#treeInner .pulse').length") == 0, "nothing pulses while paused"
-        page.wait_for("document.getElementById('nowBtn').textContent.startsWith('Now: Coder')", message="the Now summary")
-        assert ":" not in page.eval("document.getElementById('nowBtn').textContent").removeprefix("Now:"), "no quoted message"
-        page.click("#replayPlay")
-        page.wait_for("document.getElementById('statusText').textContent === 'running'", message="playing")
-        page.click("#nowBtn")
-        page.wait_for("!document.getElementById('pop').hidden && document.querySelectorAll('#pop .popItem').length > 0", message="the popover")
-        page.eval("document.querySelector('#pop .popItem').dataset.probe = '1'; 0")
-        page.wait_for("new Promise((done) => setTimeout(() => done(true), 1500))")
-        stable = page.eval("""(() => { const item = document.querySelector('#pop .popItem[data-probe]');
-            return {kept: !!item, focused: !!item && document.activeElement === item}; })()""")
-        # The busy list can change while the run moves; when it did not, the very same buttons are still there.
-        if stable["kept"]:
-            assert stable["focused"], "the keyboard focus stays on the item"
-        name = page.eval("document.querySelector('#pop .popItem .popName').textContent.replace(' · ', '')")
-        page.click("#pop .popItem")
-        page.wait_for(f"document.getElementById('pop').hidden && {PANEL_TITLE} === {_js(name)}", message="the agent's card from the popover")
-
-
 def test_a_replay_restart_drops_the_selection_and_follows_again(browser: Browser, tmp_path: Path) -> None:
     project, sample = _project("activity-story", tmp_path)
     with serving(project, sample=sample) as url, opened(browser, url) as page:
-        page.wait_for("document.getElementById('statusText').textContent.startsWith('finished in')", message="the end")
-        page.click(_row("Run npm test"))
+        page.wait_for("document.getElementById('statusText').textContent === 'Finished'", message="the end")
+        page.click(_show(page, "Run npm test"))
         page.wait_for(PANEL_OPEN, message="a step selected")
         page.eval("window.__belloStaleRows = window.__belloMap.model.epoch; 0")
         page.eval("document.querySelector('#replayBar [data-action=\"restart\"]').click(); 0")
         page.wait_for("window.__belloMap.model.epoch !== window.__belloStaleRows", message="a new epoch after the restart")
-        page.wait_for(f"!({PANEL_OPEN}) && {SELECTED} === '' && window.__belloMap.tree.follow", message="no stale selection, following")
+        page.wait_for(f"!({PANEL_OPEN}) && {SELECTED} === '' && {FOLLOW}", message="no stale selection, following")
 
 
-def test_hidden_triage_stands_where_its_trigger_stands(browser: Browser, tmp_path: Path) -> None:
+def test_the_findings_checker_has_a_lane_of_its_own_with_the_report_and_delivery_edges(browser: Browser, tmp_path: Path) -> None:
     project, sample = _project("activity-story", tmp_path)
-    with serving(project, sample=sample, until=13 * 60 + 35) as url, opened(browser, url) as page:
-        # Triage is checking (hidden by default): no ring or tag of it lands on another agent's row.
-        page.wait_for("window.__belloMap.model.now.triage !== undefined", message="triage checking")
-        assert "TRIAGE" not in page.eval("[...document.querySelectorAll('#treeInner .tag')].map((t) => t.textContent)")
-    with serving(project, sample=sample) as url, opened(browser, url) as page:
-        line = _line_for(page, "Triage: tests failed, no wake")
-        page.click(line)
-        npm = page.eval("window.__belloMap.findNode('Run npm test')")
-        page.wait_for(f"{SELECTED} === {_js(npm)}", message="the triage line lights up the test run that triggered it")
-
-
-def test_the_findings_checker_has_its_own_small_diamond_under_the_adversarys(browser: Browser, tmp_path: Path) -> None:
-    project, sample = _project("activity-story", tmp_path)
-    # While the checker works (the story's 27:51-28:06), the map says so, and its marker is on the watch lane.
+    # While the checker works (the story's 27:51-28:06), its lane works and the coder waits for it.
     with serving(project, sample=sample, until=27 * 60 + 58) as url, opened(browser, url) as page:
         page.wait_for("window.__belloMap.model.now.checker !== undefined", message="the checker checking")
-        facts = page.eval("""(() => { const m = window.__belloMap.model, items = m.view().items;
-            const at = (title) => items.findIndex((i) => m.title(i.n) === title);
-            return {adversary: at('Adversary: report ready'), checker: at("Checking the adversary's report"),
-                    tags: [...document.querySelectorAll('#treeInner .tag')].map((t) => t.textContent)}; })()""")
-        assert facts["checker"] == facts["adversary"] + 1, facts
-        assert "CHECKER" in facts["tags"], facts
+        page.wait_for("document.querySelector(\"#gHeads .gHead[data-lane='checker']\").textContent.includes('working')",
+                      message="the checker's head says it works")
     with serving(project, sample=sample) as url, opened(browser, url) as page:
-        page.eval("window.__belloMap.tree.scrollToNode(window.__belloMap.findNode('Findings checked')); 0")
-        page.wait_for("!!document.querySelector('#treeInner .row[aria-label^=\"Findings checked: 2 findings kept\"]')",
-                      message="the checker's row")
-        # The join line is solid, in the adversary's color; the arrow to the coder starts at the checker.
-        joins = page.eval("""[...document.querySelectorAll('#treeInner svg path')]
-            .filter((p) => p.getAttribute('stroke') === '#FF7A8C').map((p) => p.getAttribute('stroke-dasharray'))""")
-        assert "none" in joins and "5 5" in joins, joins
-        page.click("#laneHeads .laneHead[data-group='watch']")
-        page.wait_for("!document.getElementById('pop').hidden", message="the watch lane's agents")
-        assert "Findings checker" in page.eval("document.getElementById('pop').textContent")
+        facts = page.eval("""(() => { const s = window.__belloMap.graph.scene;
+            const verdict = s.nodes.find((n) => n.lane === 'checker' && n.key);
+            const adversary = s.nodes.find((n) => n.lane === 'adversary' && n.key);
+            return {verdict: !!verdict && verdict.shape, report: s.edges.filter((e) => e.kind === 'report').map((e) => [s.byId.get(e.from).lane, s.byId.get(e.to).lane]),
+              deliver: s.edges.filter((e) => e.kind === 'deliver').map((e) => [s.byId.get(e.from).lane, s.byId.get(e.to).lane]),
+              adversary: !!adversary && adversary.shape}; })()""")
+        assert facts["verdict"] == "diamond-sm" and facts["adversary"] == "diamond", facts
+        assert facts["report"] == [["adversary", "checker"]] and facts["deliver"] == [["checker", "coder"]], facts
+        node = _show(page, "Findings checked: 2 findings kept")
+        page.wait_for("[...document.querySelectorAll('#gSvg .gEdge[data-kind=\"deliver\"] path')].some((p) => p.getAttribute('stroke') === '#F7A6B5')"
+                      " && [...document.querySelectorAll('#gSvg .gEdge[data-kind=\"report\"] path')].some((p) => p.getAttribute('stroke') === '#FF7A8C' && !p.getAttribute('stroke-dasharray'))",
+                      message="the pink delivery and the solid report edge")
+        assert node
 
 
-def test_search_results_follow_new_lines(browser: Browser, tmp_path: Path) -> None:
-    project, sample = _project("fanout", tmp_path)
-    with serving(project, sample=sample, until=30, speed=10) as url, opened(browser, url) as page:
-        page.click("#termSearch")
-        page.type("unittest")
-        page.wait_for("/^\\d+ lines?$/.test(document.getElementById('termCount').textContent)", message="a count")
-        before = int(page.eval("parseInt(document.getElementById('termCount').textContent, 10)"))
-        page.click("#replayPlay")
-        page.wait_for(f"parseInt(document.getElementById('termCount').textContent, 10) > {before}", timeout=20, message="the count to grow")
-        page.wait_for("""(() => { const m = window.__belloMap; const hits = m.model.view().items.filter((i) => i.n.key && m.model.searchText(i.n).includes('unittest'));
-            return hits.every((i) => m.tree.matches.has(i.n.id)); })()""", message="new matching key steps lit up")
-
-
-def test_a_controller_that_dies_while_the_page_is_open_reads_as_stopped(browser: Browser, tmp_path: Path) -> None:
-    project = tmp_path / "dies"
-    write_run(project)
-    state = project / ".supervisor"
-    config = json.loads((state / "config.json").read_text())
-    (state / "config.json").write_text(json.dumps({**config, "status": "running"}))
-    alive = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"])
-    try:
-        lines = (state / "activity.jsonl").read_text().splitlines(keepends=True)
-        meta = json.loads(lines[0])
-        (state / "activity.jsonl").write_text(json.dumps({**meta, "pid": alive.pid}) + "\n" + "".join(lines[1:]))
-        with serving(project, live=True) as url, opened(browser, url) as page:
-            page.wait_for("document.getElementById('statusText').textContent === 'running'", message="a live run")
-            alive.kill()
-            alive.wait()
-            page.wait_for("document.getElementById('statusText').textContent === 'stopped'", timeout=15, message="stopped once the controller is gone")
-            page.wait_for("window.__belloMap.term.lines().some((l) => (l.note || '').startsWith('Stopped:'))", message="the terminal's stop note")
-            page.wait_for("document.querySelectorAll('#treeInner .pulse').length === 0", message="no pulsing")
-    finally:
-        if alive.poll() is None:
-            alive.kill()
-
-
-def test_rows_and_lines_are_one_tab_stop_each_and_keep_the_keyboard(browser: Browser, tmp_path: Path) -> None:
+def test_nodes_and_lines_are_one_tab_stop_each_and_keep_the_keyboard(browser: Browser, tmp_path: Path) -> None:
     project, sample = _project("fanout", tmp_path)
     with serving(project, sample=sample) as url, opened(browser, url, height=700) as page:
-        assert page.eval("document.querySelectorAll('#treeInner .row[tabindex=\"0\"]').length") == 1
-        first = page.eval("document.querySelector('#treeInner .row[tabindex=\"0\"]').dataset.id")
-        page.eval("document.querySelector('#treeInner .row[tabindex=\"0\"]').focus(); 0")
-        page.key("ArrowUp")
-        page.wait_for(f"document.activeElement.classList.contains('row') && document.activeElement.dataset.id !== {_js(first)}", message="ArrowUp moves to the row above")
-        assert not page.eval(PANEL_OPEN), "moving the focus selects nothing"
-        page.key("Enter")
-        page.wait_for(PANEL_OPEN, message="Enter opens the focused row")
-        page.key("Escape")
-        page.wait_for(f"!({PANEL_OPEN}) && document.activeElement.classList.contains('row')", message="the focus back on the row")
-        # A terminal line keeps the keyboard even when it scrolls out of the drawn range.
+        assert page.eval("document.querySelectorAll('#gLayer .gNode[tabindex=\"0\"]').length") == 1
+        page.click("#termSize")
         assert page.eval("document.querySelectorAll('#termInner .tl[tabindex=\"0\"]').length") == 1
         page.eval("document.querySelector('#termInner .tl[tabindex=\"0\"]').focus(); 0")
         for _ in range(6):
@@ -806,19 +969,13 @@ def test_rows_and_lines_are_one_tab_stop_each_and_keep_the_keyboard(browser: Bro
         page.wait_for("document.activeElement.classList.contains('tl')", message="the focus still on a terminal line")
 
 
-def test_the_panel_takes_the_focus_on_a_phone_and_leaves_the_terminal_free_on_a_narrow_screen(browser: Browser, tmp_path: Path) -> None:
+def test_on_a_narrow_screen_the_panel_slides_over_the_graph_and_leaves_the_terminal_free(browser: Browser, tmp_path: Path) -> None:
     project, sample = _project("activity-story", tmp_path)
-    with serving(project, sample=sample) as url, opened(browser, url, width=390, height=844) as page:
-        page.eval("window.__belloMap.select('node', window.__belloMap.findNode('Run npm test'), {from: 'term'}); 0")
-        page.wait_for(f"{PANEL_OPEN} && document.getElementById('panel').contains(document.activeElement)", message="the focus in the panel")
-        assert page.eval("document.querySelector('#work > .mapCol').inert && document.getElementById('rail').inert")
-        page.key("Escape")
-        page.wait_for(f"!({PANEL_OPEN}) && !document.querySelector('#work > .mapCol').inert", message="everything usable again")
     with serving(project, sample=sample) as url, opened(browser, url, width=1024, height=768) as page:
-        page.click(_row("Run npm test"))
-        page.wait_for(PANEL_OPEN, message="the panel over the map")
+        page.click(_show(page, "Run npm test"))
+        page.wait_for(PANEL_OPEN, message="the panel over the graph")
         boxes = page.eval("""(() => { const p = document.getElementById('panel').getBoundingClientRect(), t = document.getElementById('term').getBoundingClientRect();
-            const s = document.getElementById('termSearch').getBoundingClientRect(); return {panelBottom: p.bottom, termTop: t.top, searchLeft: s.left, panelLeft: p.left}; })()""")
+            return {panelBottom: p.bottom, termTop: t.top}; })()""")
         assert abs(boxes["panelBottom"] - boxes["termTop"]) <= 1, boxes
         assert page.eval("document.elementFromPoint(...(() => { const r = document.getElementById('termSearch').getBoundingClientRect(); return [r.left + 10, r.top + r.height / 2]; })()) === document.getElementById('termSearch')")
 
@@ -850,124 +1007,79 @@ def _describe_story(project: Path, *, sample: bool = False) -> dict[str, dict]:
 
 def test_descriptions_name_the_steps_the_subagents_and_the_task_and_a_setting_hides_them(browser: Browser, tmp_path: Path) -> None:
     project, sample = _project("activity-story", tmp_path)
-    keys = _describe_story(project, sample=sample)
+    _describe_story(project, sample=sample)
     with serving(project, sample=sample) as url, opened(browser, url) as page:
         page.eval("window.__narrXss = undefined; 0")
         page.wait_equal("document.getElementById('taskTitle').textContent", "Markdown table formatter", message="the short task title")
         assert page.eval("document.getElementById('taskTitle').title") == (
             "The task and this run's settings: Build a Markdown table formatter")
-        assert page.eval("document.title") == "Markdown table formatter · Bello run map"
-        # Map rows: the described key step, a title that names a subagent, and a dropped description.
-        page.wait_for(f"!!document.querySelector({_js(_row('First test run fails two checks'))})", message="the described row")
-        for title in ("Width rules starts", "Renderer survey starts", "Result from Width rules", "Renderer survey comes back",
-                      "Spawn 2 subagents"):
-            page.eval(f"window.__belloMap.tree.scrollToNode(window.__belloMap.findNode({_js(title)})); 0")
-            page.wait_for(f"!!document.querySelector({_js(_row(title))})", message=f"the row {title!r}")
-        assert page.eval("[...document.querySelectorAll('#treeInner .rowTitle')].every((e) => !/Subagent \\d/.test(e.textContent))")
+        assert page.eval("document.title") == "Markdown table formatter · Bello run graph"
+        # Labels on the graph: the described key step, a title that names a subagent, a dropped description.
+        labels = "[...document.querySelectorAll('#gLayer .gLabel')].map((e) => e.textContent)"
+        for title, label in (("First test run fails two checks", "First test run fails two checks"),
+                             ("Renderer survey comes back", "Renderer survey comes back"),
+                             ("Spawn 2 subagents", "Spawn 2 subagents"),
+                             ("Width rules starts", "Width rules starts")):
+            _show(page, title)
+            page.wait_for(f"{labels}.includes({_js(label)})", message=f"the label {label!r}")
+        assert page.eval(f"{labels}.every((t) => !/Subagent \\d/.test(t))"), "the describer's names on the graph"
+        assert page.eval("[...document.querySelectorAll('#gHeads .gHeadText')].map((e) => e.textContent)").count("Renderer survey") == 1
+        # Run data is text on the graph: no element came from a description.
+        assert page.eval("document.querySelectorAll('#gCanvas b, #gCanvas img').length === 0 && window.__narrXss === undefined")
         # The terminal: the key step's line shows the description's title, a small action keeps Bello's.
         line = _line_for(page, "First test run fails two checks")
         assert "First test run fails two checks" in page.eval(f"document.querySelector({_js(line)}).textContent")
         fetch = _line_for(page, "Fetch spec.example.org")
         text = page.eval(f"document.querySelector({_js(fetch)}).textContent")
         assert "Fetch spec.example.org" in text and "Spec page fetched" not in text and "Sub 1" in text, text
-        assert page.eval(f"document.querySelector({_js(fetch)}).title").startswith("Renderer survey (Sub 1) (Survey how common")
         # The panel: the summary first, who wrote it and Bello's title; HTML in it is text.
         page.eval(MARK_PANEL)
-        page.click(_row("First test run fails two checks"))
+        page.click(_show(page, "First test run fails two checks"))
         page.wait_for(f"{PANEL_OPEN} && {PANEL_REDRAWN} && {PANEL_TITLE} === 'First test run fails two checks'", message="the panel")
         facts = page.eval("""(() => ({summary: document.querySelector('#panel .nsum').textContent,
             note: document.querySelector('#panel .nnote').textContent,
-            order: [...document.querySelector('#panel .stack').children].map((e) => e.className).slice(0, 4),
-            bad: document.querySelectorAll('#panel img, #panel script, #panel [onerror]').length,
-            command: !!document.querySelector('#panel .jobCmd')}))()""")
+            bad: document.querySelectorAll('#panel img, #panel script, #panel [onerror]').length}))()""")
         assert facts["summary"].startswith("The coder ran npm test.") and '<img src=x onerror="window.__narrXss = 1">' in facts["summary"]
         assert facts["note"] == "Described by claude-haiku-5-5 · Bello's title: Run npm test"
-        assert facts["order"][:3] == ["panelHead", "ptitle", "narr"], facts["order"]
-        assert facts["bad"] == 0 and facts["command"] and page.eval("window.__narrXss === undefined")
-        # The agent card: the new name with Bello's short tag beside it.
-        page.eval(f"window.__belloMap.select('agent', {_js(NS.agents(project, sample=sample)['Subagent 1'])}, {{from: 'panel'}}); 0")
-        page.wait_for(f"{PANEL_TITLE} === 'Renderer surveySub 1'", message="the agent card")
-        assert page.eval("document.querySelector('#panel h2').getAttribute('aria-label')") == "Renderer survey (Sub 1)"
-        assert page.eval("document.querySelector('#panel .nnote').textContent") == "Named by claude-haiku-5-5 · Bello calls it Subagent 1"
+        assert facts["bad"] == 0 and page.eval("window.__narrXss === undefined")
         page.eval("window.__belloMap.closePanel(); 0")
         # Settings: the line about this run's descriptions, then the setting turns them off everywhere.
         page.click("#railSettings")
         page.wait_equal("document.getElementById('setNarr').textContent",
                         "This run has descriptions from claude-haiku-5-5 (2 steps and 2 subagent names).",
                         message="the descriptions line")
-        page.click("#settingsScreen [data-key='narration'] input")
-        page.click("#railMap")
+        page.click("#settingsPop [data-key='narration'] input")
+        page.key("Escape")
         page.wait_equal("document.getElementById('taskTitle').textContent", "Build a Markdown table formatter", message="Bello's task title")
-        page.eval(f"window.__belloMap.tree.scrollToNode(window.__belloMap.findNode('Run npm test')); 0")
-        page.wait_for(f"!!document.querySelector({_js(_row('Run npm test'))})", message="Bello's own title again")
-        page.eval(f"window.__belloMap.tree.scrollToNode(window.__belloMap.findNode('Subagent 2 starts')); 0")
-        page.wait_for(f"!!document.querySelector({_js(_row('Subagent 2 starts'))})", message="Bello's subagent names again")
-        page.eval(MARK_PANEL)
-        page.click(_row("Run npm test"))
-        page.wait_for(f"{PANEL_OPEN} && {PANEL_REDRAWN} && {PANEL_TITLE} === 'Run npm test'", message="the panel without a description")
-        assert page.eval("document.querySelector('#panel .nsum') === null && document.querySelector('#panel .nnote') === null")
+        _show(page, "Run npm test")
+        page.wait_for(f"{labels}.includes('Run npm test')", message="Bello's own title again")
+        _show(page, "Subagent 2 starts")
+        page.wait_for(f"{labels}.includes('Subagent 2 starts')", message="Bello's subagent names again")
 
 
-def test_a_description_that_arrives_live_changes_only_the_title_text(browser: Browser, tmp_path: Path) -> None:
+def test_a_description_that_arrives_live_changes_the_label_and_the_open_panel(browser: Browser, tmp_path: Path) -> None:
     project = tmp_path / "live"
     write_run(project)
     keys = NS.keys(project)
     with serving(project, live=True) as url, opened(browser, url) as page:
-        page.click("#railSettings")
-        page.wait_equal("document.getElementById('setNarr').textContent",
-                        "This run has no descriptions. To add them to a finished run: bello describe <project folder>. "
-                        "A run started with --ui describes itself as it goes.", message="no descriptions yet")
-        page.click("#railMap")
-        page.eval(f"window.__belloMap.tree.scrollToNode(window.__belloMap.findNode('Run npm test')); 0")
-        page.wait_for(f"!!document.querySelector({_js(_row('Run npm test'))})", message="the row")
+        node = _show(page, "Run npm test")
+        nid = page.eval(f"document.querySelector({_js(node)}).dataset.nid")
         page.eval(MARK_PANEL)
-        page.click(_row("Run npm test"))
+        page.click(node)
         page.wait_for(f"{PANEL_OPEN} && {PANEL_REDRAWN} && {PANEL_TITLE} === 'Run npm test'", message="the panel")
         page.eval("document.querySelector('#panel .jobCmd').dataset.kept = '1'; 0")
-        geometry = """(() => [...document.querySelectorAll('#treeInner .row, #termInner .tl')].map((e) => {
-            const r = e.getBoundingClientRect(); return [e.dataset.id, Math.round(r.top), Math.round(r.height), Math.round(r.width)]; })
-            .sort((a, b) => (a[0] < b[0] ? -1 : 1)))()"""
-        before = page.eval(geometry)
-        command_top = "Math.round(document.querySelector('#panel .jobCmd').getBoundingClientRect().top)"
-        top = page.eval(command_top)
+        lane_and_time = f"(() => {{ const n = window.__belloMap.graph.scene.byId.get({_js(nid)}); return [n.lane, n.t]; }})()"
+        before = page.eval(lane_and_time)
         NS.write(project, NS.record(steps=[{"key": keys["Run npm test"]["key"], "title": "First test run fails two checks",
                                             "summary": "The coder ran npm test. Two of eight checks failed."}],
                                     task="Markdown table formatter"))
-        page.wait_for(f"!!document.querySelector({_js(_row('First test run fails two checks'))})", timeout=10, message="the new title")
+        page.wait_for(f"!!document.querySelector('#gLayer .gLabel[data-nid=' + {_js(json.dumps(nid))} + ']')"
+                      f" && document.querySelector('#gLayer .gLabel[data-nid=' + {_js(json.dumps(nid))} + ']').textContent === 'First test run fails two checks'",
+                      timeout=10, message="the new label")
         page.wait_for(f"{PANEL_TITLE} === 'First test run fails two checks'", message="the open panel's title")
-        page.wait_for(NEXT_FRAMES)
-        assert page.eval(geometry) == before, "rows and lines keep their place and size"
+        assert page.eval(lane_and_time) == before, "the step keeps its lane and its moment"
         assert page.eval("document.querySelector('#panel .jobCmd').dataset.kept === '1'"), "the panel was patched, not redrawn"
-        assert page.eval(command_top) == top and page.eval("document.querySelector('#panel .nsum') === null"), \
-            "nothing in the open panel moves: the summary waits for the next time the step opens"
         assert page.eval("document.getElementById('taskTitle').textContent") == "Markdown table formatter"
-        # Opened again, the step starts with its summary.
-        page.eval("window.__belloMap.closePanel(); 0")
-        page.eval(MARK_PANEL)
-        page.click(_row("First test run fails two checks"))
-        page.wait_for(f"{PANEL_OPEN} && {PANEL_REDRAWN} && !!document.querySelector('#panel .nsum')", message="the summary")
-
-
-def test_described_review_steps_keep_their_verdict_and_the_terminal_keeps_the_keyboard(browser: Browser, tmp_path: Path) -> None:
-    project = tmp_path / "verdict"
-    write_run(project)
-    keys = NS.keys(project)
-    NS.write(project, NS.record(steps=[{"key": keys["Completion review: accept, attempt 1"]["key"],
-                                        "title": "Reviewer checks the finished formatter", "summary": "It looked at the work."}]))
-    with serving(project, live=True) as url, opened(browser, url) as page:
-        row = _row("Reviewer checks the finished formatter")
-        page.eval(f"window.__belloMap.tree.scrollToNode(window.__belloMap.findNode('Reviewer checks the finished formatter')); 0")
-        page.wait_for(f"!!document.querySelector({_js(row)})", message="the described review")
-        assert "accept" in page.eval(f"[...document.querySelectorAll({_js(row + ' .pill')})].map((e) => e.textContent).join(' ')"), \
-            "the verdict pill stays: the model's title does not repeat it"
-        line = _line_for(page, "Rerun npm test")
-        page.eval(f"document.querySelector({_js(line)}).focus(); 0")
-        NS.write(project, NS.record(steps=[{"key": keys["Declare ready"]["key"], "title": "Coder says the formatter is done",
-                                            "summary": "The coder declared the task ready."}]))
-        page.wait_for("window.__belloMap.model.title(window.__belloMap.model.byId.get("
-                      f"{_js(keys['Declare ready']['node'])})) === 'Coder says the formatter is done'", message="the new description")
-        page.wait_for(NEXT_FRAMES)
-        assert page.eval(f"document.activeElement === document.querySelector({_js(line)})"), "the focused line keeps the focus"
 
 
 def test_names_that_arrive_while_a_step_is_open_change_its_text_in_place(browser: Browser, tmp_path: Path) -> None:
@@ -975,18 +1087,15 @@ def test_names_that_arrive_while_a_step_is_open_change_its_text_in_place(browser
     write_run(project)
     subs = NS.agents(project)
     with serving(project, live=True) as url, opened(browser, url) as page:
-        page.eval(f"window.__belloMap.tree.scrollToNode(window.__belloMap.findNode('Result from Subagent 2')); 0")
-        page.wait_for(f"!!document.querySelector({_js(_row('Result from Subagent 2'))})", message="the row")
         page.eval(MARK_PANEL)
-        page.click(_row("Result from Subagent 2"))
+        page.click(_show(page, "Result from Subagent 2"))
         page.wait_for(f"{PANEL_OPEN} && {PANEL_REDRAWN} && {PANEL_TITLE} === 'Result from Subagent 2'", message="the panel")
         page.eval("document.querySelector('#panel .stack').dataset.kept = '1'; 0")
         NS.write(project, NS.record(agents=[{"key": subs["Subagent 2"], "name": "Width rules"}]))
         page.wait_for(f"{PANEL_TITLE} === 'Result from Width rules'", message="the new name in the open panel")
-        text = page.eval("document.getElementById('panel').textContent")
-        assert "The result of Width rules arrived." in text and "Subagent 2" not in text.replace("Bello calls it Subagent 2", "")
+        head = "document.querySelector('#gHeads .gHead[data-lane=\"' + " + _js(subs["Subagent 2"]) + " + '\"]')"
+        page.wait_for(f"{head}.textContent.includes('Width rules')", message="the new name on its lane head")
         assert page.eval("document.querySelector('#panel .stack').dataset.kept === '1'"), "patched in place"
-        # The setting turns them off again, also in the open panel.
         page.eval("window.__belloMap.settings.set('narration', false); 0")
         page.wait_for(f"{PANEL_TITLE} === 'Result from Subagent 2'", message="Bello's name again")
 
@@ -1002,36 +1111,3 @@ def test_the_filter_finds_descriptions_that_arrive_while_it_is_on(browser: Brows
         NS.write(project, NS.record(steps=[{"key": keys["Result from Subagent 1"]["key"], "title": "Survey comes back",
                                             "summary": "Five renderers agree on escaped pipes."}]))
         page.wait_for("document.getElementById('termCount').textContent === '1 line'", timeout=10, message="the arriving match")
-        page.wait_for("window.__belloMap.tree.matches.size === 1", message="its key step lit up on the map")
-
-
-def test_two_maps_open_at_once_keep_each_others_settings(browser: Browser, tmp_path: Path) -> None:
-    project, sample = _project("activity-story", tmp_path)
-    with serving(project, sample=sample) as url, opened(browser, url) as page:
-        result = page.wait_for("""import('/static/settings.js').then(({ Settings }) => {
-            const a = new Settings(), b = new Settings();   // two pages, each with its own copy
-            a.set('narration', false);
-            b.set('density', 'comfortable');
-            return JSON.stringify(new Settings().values); })""", message="two pages' settings")
-        values = json.loads(result)
-        assert values["narration"] is False and values["density"] == "comfortable"
-
-
-def test_long_model_names_and_titles_wrap_inside_the_panel(browser: Browser, tmp_path: Path) -> None:
-    project = tmp_path / "long"
-    write_run(project)
-    keys = NS.keys(project)
-    subs = NS.agents(project)
-    NS.write(project, NS.record(agents=[{"key": subs["Subagent 1"], "name": "Tableformatteredgecasereviewer"},
-                                        {"key": subs["Subagent 2"], "name": "Columnwidthandalignmentrules"}],
-                                steps=[{"key": keys["Subagent 1 starts"]["key"], "title": "Startofthereviewerforedgecasesandotherthings",
-                                        "summary": "It starts."}]))
-    with serving(project) as url, opened(browser, url) as page:
-        page.eval(MARK_PANEL)
-        page.click(_row("Spawn 2 subagents"))
-        page.wait_for(f"{PANEL_OPEN} && {PANEL_REDRAWN} && !!document.querySelector('#panel .cardLabel')", message="the spawn panel")
-        page.wait_for(NEXT_FRAMES)
-        assert page.eval("(() => { const p = document.getElementById('panel'); return p.scrollWidth <= p.clientWidth + 1; })()"), \
-            "nothing widens the panel"
-        assert page.eval("[...document.querySelectorAll('#panel .ptag')].every((t) => t.getBoundingClientRect().height < 24)"), \
-            "the Sub N tags stay on one line"
