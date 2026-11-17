@@ -214,6 +214,78 @@ def batch_run(project: Path, *, record: bool = True, distill: bool = False) -> R
     return run
 
 
+def queued_run(project: Path) -> tuple[RealRun, list[str]]:
+    """Five commands of one turn: four take the slots, the fifth's queue record comes first (as in the real
+    run, before the others' item records) and it starts only after the four ended."""
+
+    run = RealRun(project)
+    run.at(2)
+    turn(run, "started")
+    run.at(5)
+    items = []
+    for _ in range(5):
+        run.items += 1
+        items.append(f"tool-{run.items:064x}")
+    run.activity.client_event("job", {"state": "queued", "thread": CODER, "turn": run.turn, "item": items[4]})
+    for index in range(4):
+        run.note("item/started", {"threadId": CODER, "turnId": run.turn, "item": {
+            "type": "commandExecution", "command": f"python3 tools/check.py part{index}", "cwd": "/w", "id": items[index],
+            "status": "inProgress"}}, thread=CODER, turn=run.turn, item=items[index])
+    return run, items
+
+
+def finish_queued_run(run: RealRun, items: list[str]) -> None:
+    run.at(8)
+    run.activity.client_event("job", {"state": "slot", "thread": CODER, "turn": run.turn, "item": items[4], "waited_ms": 3000})
+    for index in range(4):
+        run.note("item/completed", {"threadId": CODER, "turnId": run.turn, "item": {
+            "type": "commandExecution", "command": f"python3 tools/check.py part{index}", "cwd": "/w", "id": items[index],
+            "exitCode": 0, "aggregatedOutput": "ok\n", "status": "completed", "durationMs": 3000}}, thread=CODER, turn=run.turn,
+            item=items[index])
+    run.at(9)
+    run.note("item/started", {"threadId": CODER, "turnId": run.turn, "item": {
+        "type": "commandExecution", "command": "python3 tools/check.py part4", "cwd": "/w", "id": items[4],
+        "status": "inProgress"}}, thread=CODER, turn=run.turn, item=items[4])
+
+
+def test_a_command_waiting_for_a_slot_shows_in_its_batch_from_its_queue_record(tmp_path: Path) -> None:
+    run, items = queued_run(tmp_path / "proj")
+    _engine, live = build(run.project)
+    [batch] = [r for r in live.snapshot()["rows"] if r.get("k") == "batch"]
+    assert batch["st"] == "run" and len(batch["bm"]) == 4
+    assert [item for item, _queued in batch["bq"]] == [items[4]], "it waits from its queue record, before it has a row"
+    assert round(batch["bq"][0][1] - T0) == 5
+    finish_queued_run(run, items)
+    run.at(10)
+    _engine, mid = build(run.project)
+    [batch] = [r for r in mid.snapshot()["rows"] if r.get("k") == "batch"]
+    fifth = mid.nodes[mid.item_nodes[(CODER, items[4])].node]
+    assert not batch.get("bq") and fifth["bt"] == batch["id"] and batch["bm"][-1] == fifth["id"]
+    assert batch["st"] == "run", "the batch stayed open for the command that waited, though the four had ended"
+    assert fifth["q"] == 3000
+    run.at(12).note("item/completed", {"threadId": CODER, "turnId": run.turn, "item": {
+        "type": "commandExecution", "command": "python3 tools/check.py part4", "cwd": "/w", "id": items[4], "exitCode": 0,
+        "aggregatedOutput": "ok\n", "status": "completed", "durationMs": 3000}}, thread=CODER, turn=run.turn, item=items[4])
+    _engine, done = build(run.project)
+    [batch] = [r for r in done.snapshot()["rows"] if r.get("k") == "batch"]
+    assert batch["st"] == "ok" and round(batch["t1"] - T0) == 12 and len(batch["bm"]) == 5
+
+
+def test_a_queued_command_whose_turn_ends_does_not_keep_its_batch_open(tmp_path: Path) -> None:
+    run, items = queued_run(tmp_path / "proj")
+    run.at(8)
+    for index in range(4):
+        run.note("item/completed", {"threadId": CODER, "turnId": run.turn, "item": {
+            "type": "commandExecution", "command": f"python3 tools/check.py part{index}", "cwd": "/w", "id": items[index],
+            "exitCode": 0, "aggregatedOutput": "ok\n", "status": "completed", "durationMs": 3000}}, thread=CODER, turn=run.turn,
+            item=items[index])
+    run.at(9)
+    turn(run, "completed")
+    _engine, builder = build(run.project)
+    [batch] = [r for r in builder.snapshot()["rows"] if r.get("k") == "batch"]
+    assert batch["st"] == "ok" and not batch.get("bq")
+
+
 def test_commands_that_run_side_by_side_are_one_batch_with_their_queue_wait(tmp_path: Path) -> None:
     _engine, builder = build(batch_run(tmp_path / "proj").project)
     rows = builder.snapshot()["rows"]
