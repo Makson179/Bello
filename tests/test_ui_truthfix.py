@@ -536,3 +536,49 @@ def test_g14_a_goal_continuation_is_one_row(tmp_path: Path) -> None:
     run.at(12).write("textkit/counts.py")
     _engine, builder = build(tmp_path / "p")
     assert [row["t"] for row in titled(builder, r"^Goal: keep going$")] == ["Goal: keep going"]
+
+
+# --- G16: records with no step of their own -------------------------------------------------------------------------
+
+def test_g16_cleanup_errors_warnings_and_metrics_are_not_dropped(tmp_path: Path) -> None:
+    from supervisor.schemas import AppEventSource
+    run = RealRun(tmp_path / "p", coder_model="openai-codex/gpt-5.6-sol")
+    run.at(5).write("textkit/slug.py")
+    run.event("configWarning", source=AppEventSource.APP_SERVER)
+    run.event("deprecationNotice", source=AppEventSource.APP_SERVER)
+    run.at(6).log({"type": "cleanup_error", "cleanup_kind": "terminal_coder_interrupt", "thread_id": run.coder,
+                   "turn_id": run.turn, "error_type": "AppServerError", "error": "turn already finished"})
+    run.store.update_runtime_metrics(lambda m: {**m, "runtime_events_total": 4, "runtime_skipped_noop_total": 4})
+    run.at(9).finish("complete", "accepted by completion_review: fine", accepted=True)
+    engine, builder = build(tmp_path / "p")
+    cleanup = one(builder, r"^Cleanup error")
+    assert cleanup["t"] == "Cleanup error: terminal coder interrupt" and cleanup.get("muted") == 1 and not cleanup.get("key")
+    facts = {item[0]: item[1] for b in engine.node_details(one(builder, r"^Task:")["id"])["blocks"]
+             if b["type"] == "kv" and b.get("label") == "This run" for item in b["items"]}
+    assert facts["Engine warnings"] == "2 (Bello keeps no text for them)"
+    assert facts["Runtime trigger checks"] == "4 coder actions, none woke the runtime"
+
+
+# --- G17: a restart divider only for a restart that happened -----------------------------------------------------
+
+def test_g17_a_restart_at_the_cap_draws_no_divider_and_a_real_one_does(tmp_path: Path) -> None:
+    run = RealRun(tmp_path / "cap")
+    run.at(5).write("textkit/slug.py")
+    run.at(9).runtime_review("Runtime trigger (repeated_same_failing_validation): command completed: npm test exit=1",
+                             decision="restart", triggers=("repeated_same_failing_validation",))
+    run.at(14).restart("supervisor requested restart", happens=False)  # the cap is reached after the mark
+    run.at(15).finish("stuck", "restart cap reached", accepted=False)
+    _engine, builder = build(tmp_path / "cap")
+    assert not titled(builder, r"^Restart"), [row["t"] for row in rows(builder)]
+    assert one(builder, r"^Stuck")["t"] == "Stuck: the restart limit was reached"
+
+    run = RealRun(tmp_path / "real")
+    run.at(5).write("textkit/slug.py")
+    run.at(9).typed("/restart")
+    run.at(10).restart("user requested supervised restart")
+    run.at(20).write("textkit/counts.py")
+    engine, builder = build(tmp_path / "real")
+    divider = one(builder, r"^Restart: generation 1")
+    assert divider["t"] == "Restart: generation 1: user requested supervised restart" and divider["h"] == "div"
+    handoff = [b for b in engine.node_details(divider["id"])["blocks"] if b.get("label") == "Handoff to the new coder (HANDOFF.md)"]
+    assert handoff and "user requested supervised restart" in handoff[0]["text"]

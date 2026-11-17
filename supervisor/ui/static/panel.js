@@ -129,7 +129,7 @@ export class Panel {
     }
     const run = this.model.run;
     // The task's details hold the run's facts, which change without the row changing.
-    const facts = node.k === 'task' ? [run.status, run.generation, run.restarts, run.rateLimit, run.version, run.activity].join(',') : '';
+    const facts = node.k === 'task' ? [run.status, run.generation, run.restarts, run.rateLimit, run.version, run.activity, run.warnings, run.unreadable].join(',') : '';
     const key = 'node|' + this.model.epoch + '|' + node.id + '|' + (node._v || 0) + '|' + this.model.timeMode + '|' + facts;
     if (!force && key === this.renderedKey) { this.patchLive(node); return; }
     this.renderedKey = key;

@@ -651,8 +651,12 @@ class Normalizer:
             return [self.event(raw, "adversary.limit", role="adversary", summary="adversary run limit reached",
                                data={"run": row.get("adversary_run_count"), "max_runs": row.get("max_adversary_runs")})]
         if kind in {"cleanup_error", "supervisor_cleanup_error"}:
+            # controller.py:2039-2057 (cleanup_error) and supervisor_agent.py:714-755 (a reviewer thread's archive).
             return [self.event(raw, "health.cleanup_error", role="system", severity="debug", summary="cleanup error",
-                               data={"cleanup_kind": row.get("cleanup_kind")})]
+                               data={"cleanup_kind": row.get("cleanup_kind") or ("reviewer_thread_archive" if kind == "supervisor_cleanup_error" else None),
+                                     "error_type": row.get("error_type"),
+                                     "error": _short(row.get("error") or row.get("archive_error"), 300),
+                                     "thread": row.get("thread_id") if row.get("thread_id") != "unknown" else None})]
         if kind in _TRANSPORT_LOGS:
             if kind == "coder_transport_recovery_fallback_thread" and isinstance(row.get("new_thread_id"), str):
                 # A new coder thread in the same generation; Bello writes no bind record for it.

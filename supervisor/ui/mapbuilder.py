@@ -57,7 +57,7 @@ KIND_LABEL = {
     "exec": "command", "tool": "tool", "plan": "plan", "think": "message", "spawn": "spawn", "spawned": "start",
     "send": "message out", "recv": "message in", "nnfc": "context", "ready": "ready", "done": "done",
     "patch": "patch", "finish": "finish", "end": "end of the run",
-    "user": "your input", "pause": "pause",
+    "user": "your input", "pause": "pause", "cleanup": "cleanup",
     "transport": "engine connection",
     "triage": "triage", "alert": "runtime", "review": "review", "attack": "attack", "check": "findings check",
     "approval": "approval",
@@ -328,9 +328,11 @@ class MapBuilder:
         self.pending_jobs: dict[tuple[str, str], dict[str, Any]] = {}  # (thread, item) -> Smart Execution wait, before its row
         self.transport_node: str | None = None
         self.thread_nnfc: dict[str, bool] = {}
+        self.pending_restart: dict[str, Any] | None = None  # a restart Bello announced; drawn once the new coder starts
         self.pending_user_text: str | None = None  # typed text Bello hands to the coder (runtime supervision off)
         self.user_messages: list[tuple[str, str]] = []  # (text, row) of messages you sent the runtime
         self.paused_by: str | None = None
+        self.metrics: dict[str, int] | None = None  # runtime trigger checks, from runtime_metrics.json
         self.last_failed_review: Review | None = None
         self.preserved_node: str | None = None
         self.denials_drawn: set[tuple[str, str | None]] = set()
@@ -770,6 +772,9 @@ class MapBuilder:
             self._event = event
             if self.root is None and event["kind"] not in DOC_KINDS | {"run.meta"}:
                 self._ensure_root(ts)
+            if self.pending_restart is not None and not self.run.get("activity") and isinstance(event.get("gen"), int) \
+                    and event["gen"] >= (self.pending_restart["generation"] or 0) and event["kind"] not in DOC_KINDS:
+                self._restart_happened(event["gen"], ts)  # older runs: a record of the new generation
             handler = getattr(self, "_on_" + event["kind"].replace(".", "_"), None)
             if handler is None and event["kind"].startswith("controller."):
                 handler = self._on_controller
@@ -1113,6 +1118,8 @@ class MapBuilder:
         agent = self._ensure_agent(agent_id)
         if thread not in agent.threads:
             agent.threads.append(thread)
+        if agent_id == "coder" and self.pending_restart is not None and isinstance(data.get("generation"), int):
+            self._restart_happened(data["generation"], event.get("ts"))  # the new generation's coder: the restart happened
         actor = event.get("actor") or {}
         if agent_id in REVIEWERS:
             self._reviewer_identity(agent_id, actor)  # its thread record may have come first
@@ -2420,8 +2427,18 @@ class MapBuilder:
         return "bello", "Get a message from Bello", "coder"
 
     def _on_mark_restart(self, event: dict[str, Any]) -> None:
+        """Bello is about to restart the coder. On the runtime's path it writes this before it checks the
+        restart cap, so the divider waits for the new generation's coder (G17)."""
+
         data = event["data"]
-        self._restart_divider(data.get("reason"), (data.get("generation") or 0) + 1, event["ts"])
+        self.pending_restart = {"reason": data.get("reason"), "generation": (data.get("generation") or 0) + 1}
+
+    def _restart_happened(self, generation: int | None, ts: float | None) -> None:
+        pending = self.pending_restart
+        if pending is None or (generation is not None and pending["generation"] is not None and generation < pending["generation"]):
+            return
+        self.pending_restart = None
+        self._restart_divider(pending["reason"], pending["generation"], ts)
 
     def _restart_divider(self, reason: str | None, generation: int | None, ts: float | None) -> None:
         key = (generation, (reason or "")[:80])
@@ -2738,6 +2755,45 @@ class MapBuilder:
         pills = [p for p in node.get("p", []) if p[0] not in PROVIDER_PILLS and p[0] != "failed"] + [pill]
         self._update_node(review.node, p=pills, st="fail")
 
+    # --- records with no step of their own (G16): each is shown somewhere, or left out on purpose
+    def _on_health_cleanup_error(self, event: dict[str, Any]) -> None:
+        """Bello could not stop or archive something while cleaning up: a muted line in the terminal."""
+
+        data = event["data"]
+        what = str(data.get("cleanup_kind") or "a cleanup step").replace("_", " ")
+        self._add_node("system", "cleanup", L.Label(L._clip(f"Cleanup error: {what}", 90), "template:cleanup-error"), event["ts"],
+                       lane=WATCH, shape="diamond-sm", status="info", icon="unknown", muted=True,
+                       details={"text": "Bello could not finish a cleanup step (stopping, interrupting or archiving a thread). "
+                                        "It does not change the run's result.",
+                                "error": f"{data.get('error_type') or 'error'}: {data.get('error')}" if data.get("error") else None})
+
+    def _on_health_warning(self, event: dict[str, Any]) -> None:
+        """An engine warning (Codex's warning, configWarning, deprecationNotice): Bello keeps no text, so a count."""
+
+        self.run["warnings"] = int(self.run.get("warnings") or 0) + 1
+        self._op(["run", {"warnings": self.run["warnings"]}])
+
+    def _on_raw_error(self, event: dict[str, Any]) -> None:
+        self.run["unreadable"] = int(self.run.get("unreadable") or 0) + 1  # a record the map could not read
+        self._op(["run", {"unreadable": self.run["unreadable"]}])
+
+    _on_raw_activity = _on_raw_error  # an activity kind this map does not know
+    _on_raw_wake = _on_raw_error  # a review record of an unknown kind
+
+    def _on_run_metrics(self, event: dict[str, Any]) -> None:
+        """runtime_metrics.json: how many coder actions Bello checked for runtime triggers, and how many woke it."""
+
+        data = event["data"]
+        checked, woke = data.get("runtime_events_total"), data.get("runtime_wakes_total")
+        if isinstance(checked, int):
+            self.metrics = {"checked": checked, "woke": woke if isinstance(woke, int) else 0}
+
+    def _on_goal_updated(self, event: dict[str, Any]) -> None:
+        """Codex's own Goal notification: Bello records only that it came, with no content. Left out."""
+
+    def _on_run_handoff(self, event: dict[str, Any]) -> None:
+        """HANDOFF.md exists: the engine shows it in the latest restart's panel."""
+
     def _on_health_review_retry(self, event: dict[str, Any]) -> None:
         data = event["data"]
         self.health.setdefault("review_retries", 0)
@@ -2749,7 +2805,9 @@ class MapBuilder:
         ts = event["ts"]
         reason = data.get("reason")
         if event_type == "controller/restart":
-            self._restart_divider(reason, (event.get("gen") or 0) + 1, ts)
+            if self.pending_restart is None:
+                # Without an activity log this is the only record of the request; the new generation proves it.
+                self.pending_restart = {"reason": reason, "generation": (event.get("gen") or 0) + 1}
             return
         if event_type.startswith("completion/"):
             decision = event_type.split("/", 1)[1]
@@ -3630,6 +3688,14 @@ def _run_facts(builder: MapBuilder) -> dict[str, Any]:
     items.append(["No Need For Context", f"at {threshold:,} tokens" if threshold else ("on" if run.get("nnfc") else "off")])
     if run.get("rateLimit") is not None:
         items.append(["Rate limit used", f"{round(run['rateLimit'])}%"])
+    if builder.metrics is not None:
+        checked, woke = builder.metrics["checked"], builder.metrics["woke"]
+        items.append(["Runtime trigger checks", f"{L.plural(checked, 'coder action')}, "
+                      + (f"{woke} woke the runtime" if woke else "none woke the runtime")])
+    if run.get("warnings"):
+        items.append(["Engine warnings", f"{run['warnings']} (Bello keeps no text for them)"])
+    if run.get("unreadable"):
+        items.append(["Records the map could not read", str(run["unreadable"])])
     if run.get("version"):
         items.append(["Bello", str(run["version"])])
     items.append(["Activity log", "yes" if run.get("activity") else "no: recorded by an older Bello, partial data"])
