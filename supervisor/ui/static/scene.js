@@ -285,6 +285,13 @@ export function buildScene(model, { now, show, collapseClosed = false }) {
     if ((time(e.from) || 0) >= prev && byId.get(e.from).lane !== target.lane) target.after = e.from;
   }
 
+  // Which steps carry words on the graph.
+  assignTiers(nodes, edges, lanes, run.visits || []);
+  for (const n of nodes) {
+    // A compression of the coder or a subagent says only what it did.
+    if (n.tier === 'i' && n.k === 'nnfc') n.words = compressionWords(n.row);
+  }
+
   // Lane room: strands above a lane need levels; ticks-only lanes are low.
   const levels = new Map();
   for (const k of strands) {
@@ -336,6 +343,106 @@ export function separate(nodes, order) {
     laneAt.add(n.lane + '|' + at);
     if (n.key) keyAt.add(at);
   }
+}
+
+// --- words on the graph ---------------------------------------------------------------------
+// Only important steps carry words (M, 2026-11-17); every other step keeps its icon or dot, its
+// tooltip, its panel and its terminal line. Two tiers:
+//   'm' milestones, at every zoom: the task; the coder starting subagents (or the revision coder);
+//       each subagent's outcome (its last result on its lane, else where its result reaches the
+//       coder); the coder's ready signals; every verdict of the
+//       review, the adversary and the checker; the runtime stepping in (and policy denials); a triage
+//       escalation; Bello finishing without a review; errors; the end of the run.
+//   'i' important, at 80 % and above: a command result of the coder that changes the picture (a
+//       command's first failure, its first pass after failures) and the last one before a ready
+//       signal; a Smart Execution batch of the coder; a compression of the coder or a subagent; the
+//       coder receiving what a supervision agent sent it (problems, findings, the runtime's message);
+//       a user's message.
+// Not too few: a lane that did something, and every stage, keeps at least one word.
+const SUPERVISION = new Set(['runtime', 'triage', 'completion', 'adversary', 'checker']);
+const STEPPING_IN = new Set(['sent to the coder', 'restart', 'paused the run']);
+const MILESTONE_KINDS = new Set(['task', 'spawn', 'revision', 'ready', 'review', 'attack', 'check', 'finish', 'deny', 'restart',
+  'pause', 'end']);
+const failedRow = (row) => row.st === 'fail' || (row.p || []).some((p) => p[1] === 'fail');
+
+export function assignTiers(nodes, edges, lanes, visits) {
+  const laneById = new Map(lanes.map((lane) => [lane.id, lane]));
+  const coderLane = (id) => id === 'coder' || id === 'revision';
+  const step = (n) => n.key && !n.free && !n.tick && n.shape !== 'wake';
+  const byLane = new Map();
+  for (const n of nodes) {
+    n.tier = null;
+    if (!byLane.has(n.lane)) byLane.set(n.lane, []);
+    byLane.get(n.lane).push(n);
+  }
+  for (const list of byLane.values()) list.sort((a, b) => a.t - b.t);
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  const fromSupervision = new Set();
+  for (const e of edges) {
+    const from = byId.get(e.from);
+    if (from && SUPERVISION.has(from.lane)) fromSupervision.add(e.to);
+  }
+  for (const n of nodes) {
+    const row = n.row || {};
+    if (n.tick === 'esc' && n.key) { n.tier = 'm'; continue; }  // triage wakes the runtime
+    if (!step(n)) continue;
+    if (MILESTONE_KINDS.has(row.k)) n.tier = 'm';
+    else if (row.k === 'alert') { if ((row.p || []).some((p) => STEPPING_IN.has(p[0]))) n.tier = 'm'; }
+    else if ((row.k === 'error' || row.k === 'transport' || row.k === 'report') && row.st === 'fail') n.tier = 'm';
+    else if (row.k === 'batch') { if (coderLane(n.lane)) n.tier = 'i'; }
+    else if (row.k === 'nnfc') { if ((coderLane(n.lane) || (laneById.get(n.lane) || {}).sub) && !row.muted) n.tier = 'i'; }
+    else if (row.k === 'recv') { if (coderLane(n.lane) && fromSupervision.has(n.id)) n.tier = 'i'; }
+    else if (row.k === 'user') n.tier = 'i';
+  }
+  // Each subagent's outcome: its last result on its lane; a subagent without a step of its own there has
+  // it where its result reaches the coder.
+  for (const lane of lanes) {
+    if (!lane.sub) continue;
+    const done = (byLane.get(lane.id) || []).filter((n) => step(n) && (n.row || {}).k !== 'spawned');
+    if (done.length) { done[done.length - 1].tier = 'm'; continue; }
+    const delivered = edges.map((e) => [byId.get(e.from), byId.get(e.to)])
+      .filter(([from, to]) => from && to && from.lane === lane.id && (to.row || {}).k === 'recv' && step(to))
+      .map(([, to]) => to).sort((a, b) => a.t - b.t);
+    if (delivered.length) delivered[delivered.length - 1].tier = 'm';
+  }
+  // The coder's commands: a command's first failure, its first pass after failures, the last one before ready.
+  for (const id of ['coder', 'revision']) {
+    const last = new Map();
+    let previous = null;
+    for (const n of byLane.get(id) || []) {
+      const row = n.row || {};
+      if (row.k === 'ready') {
+        if (previous && !previous.tier) previous.tier = 'i';
+        previous = null;
+        continue;
+      }
+      if (row.k !== 'exec' || !step(n)) continue;
+      const command = shortCommand(row);
+      const outcome = failedRow(row) ? 'fail' : 'pass';
+      const before = last.get(command);
+      if ((outcome === 'fail' && before !== 'fail') || (outcome === 'pass' && before === 'fail')) n.tier = n.tier || 'i';
+      last.set(command, outcome);
+      previous = n;
+    }
+  }
+  // Not too few: a lane that did something keeps a word (a subagent that only started has done nothing yet) ...
+  for (const list of byLane.values()) {
+    const steps = list.filter((n) => step(n) && (n.row || {}).k !== 'spawned');
+    if (steps.length && !steps.some((n) => n.tier)) steps[steps.length - 1].tier = 'i';
+  }
+  // ... and so does every stage.
+  for (const visit of visits) {
+    const [a, b] = [visit[1], visit[2]];
+    const inside = nodes.filter((n) => step(n) && n.t >= a - 1e-6 && (b == null || n.t <= b + 1e-6) && (n.row || {}).k !== 'spawned');
+    if (inside.length && !inside.some((n) => n.tier)) inside[inside.length - 1].tier = 'i';
+  }
+}
+
+// The words of a compression on the graph: what it did (the panel and the tooltip have the rest).
+export function compressionWords(row) {
+  if (row.st === 'run' && row.t1 == null) return row.nb != null ? 'compressing ' + kTok(row.nb) : 'compressing';
+  if (row.nb != null && row.na != null) return kTok(row.nb) + ' → ' + kTok(row.na);
+  return 'compressed';
 }
 
 // When the agent got a command's result: right after it ended, or when the log distiller was done

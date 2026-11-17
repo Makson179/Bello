@@ -229,9 +229,13 @@ def test_the_graph_draws_a_lane_per_agent_and_the_terminal_lists_every_action(br
         assert page.eval("document.querySelectorAll('#gLayer .gNode[tabindex=\"0\"]').length") == 1
         page.eval("document.querySelector('#gLayer .gNode[tabindex=\"0\"]').focus(); 0")
         first = page.eval("document.activeElement.dataset.nid")
-        page.key("ArrowLeft")
+        # Along time to a neighbour (forward when the focused step is the run's first).
+        earlier = page.eval(f"""(() => {{ const g = window.__belloMap.graph, x = g.L.pos.get({_js(first)}).x;
+            return g.scene.nodes.some((n) => g.drawable(n) && g.L.pos.get(n.id) && g.L.pos.get(n.id).x < x - 0.5); }})()""")
+        arrow = "ArrowLeft" if earlier else "ArrowRight"
+        page.key(arrow)
         page.wait_for(f"document.activeElement.classList.contains('gNode') && document.activeElement.dataset.nid !== {_js(first)}",
-                      message="ArrowLeft moves to an earlier node")
+                      message=f"{arrow} moves to a neighbouring node")
         assert not page.eval(PANEL_OPEN), "moving the focus selects nothing"
         page.key("Enter")
         page.wait_for(PANEL_OPEN, message="Enter opens the focused node")
@@ -270,7 +274,10 @@ def test_hover_keeps_a_node_and_what_it_connects_bright_and_dims_the_rest(browse
                       message="nothing dimmed once the mouse leaves")
 
 
-def test_zoom_steps_through_levels_hides_labels_below_80_and_fit_shows_the_whole_run(browser: Browser, tmp_path: Path) -> None:
+LABEL_TIERS = "[...document.querySelectorAll('#gLayer .gLabel')].map((e) => window.__belloMap.graph.scene.byId.get(e.dataset.nid).tier)"
+
+
+def test_zoom_steps_through_levels_names_by_tier_and_fit_shows_the_whole_run(browser: Browser, tmp_path: Path) -> None:
     project, sample = _project("activity-story", tmp_path)
     with serving(project, sample=sample) as url, opened(browser, url) as page:
         zoom = "window.__belloMap.graph.zoomValue()"
@@ -279,9 +286,10 @@ def test_zoom_steps_through_levels_hides_labels_below_80_and_fit_shows_the_whole
         page.wait_for(f"{zoom} === 1.3 && document.getElementById('gZoomFit').textContent === '130%'", message="130 %")
         page.click("#gZoomOut")
         page.click("#gZoomOut")
-        page.wait_for(f"{zoom} === 0.8 && document.querySelectorAll('#gLayer .gLabel').length > 0", message="80 %: labels still shown")
+        page.wait_for(f"{zoom} === 0.8 && {LABEL_TIERS}.includes('i')", message="80 %: important steps keep their names")
         page.click("#gZoomOut")
-        page.wait_for(f"{zoom} === 0.6 && document.querySelectorAll('#gLayer .gLabel').length === 0", message="60 %: no labels")
+        page.wait_for(f"{zoom} === 0.6 && {LABEL_TIERS}.length > 0 && {LABEL_TIERS}.every((t) => t === 'm')",
+                      message="60 %: only the milestones' names")
         # Without labels a hover shows the step's name.
         node = page.eval("""(() => { const n = [...document.querySelectorAll('#gLayer .gNode.key')].find((e) => {
             const b = e.getBoundingClientRect(); return b.left > 270 && b.right < innerWidth - 300 && b.top > 90 && b.bottom < innerHeight - 220; });
@@ -372,6 +380,48 @@ def test_a_short_graph_sits_in_the_middle_of_its_area_and_a_tall_one_scrolls(bro
         assert lanes["scrolls"]
 
 
+def test_only_important_steps_carry_names_and_below_80_only_the_milestones(browser: Browser, tmp_path: Path) -> None:
+    project, sample = _project("activity-story", tmp_path)
+    with serving(project, sample=sample) as url, opened(browser, url) as page:
+        page.wait_for("window.__belloMap.graph.scene.ended", message="the run")
+        named = page.eval("""(() => { const g = window.__belloMap.graph, L = g.layoutAt(1);
+            return g.scene.nodes.filter((n) => L.labs.has(n.id)).map((n) => ({k: n.row && n.row.k, tier: n.tier, lane: n.lane,
+              title: n.row ? window.__belloMap.model.title(n.row) : '', words: n.words || n.label})); })()""")
+        kinds = {n["k"] for n in named}
+        # Milestones: the task, the spawn, the ready signals, every verdict, the runtime stepping in, the triage
+        # escalation, the end; important: the first failure, a compaction (its numbers only), the coder receiving
+        # the runtime's message and the adversary's findings.
+        assert {"task", "spawn", "ready", "review", "attack", "check", "alert", "triage", "end", "exec", "nnfc", "recv"} <= kinds, kinds
+        # No names: subagent starts, reads and writes, the patch, a rerun whose result did not change.
+        assert not kinds & {"spawned", "read", "write", "patch", "think", "send"}, kinds
+        titles = [n["title"] for n in named]
+        assert "Run npm test" in titles and "Rerun npm test" not in titles, titles
+        assert [n["words"] for n in named if n["k"] == "nnfc"] == ["41.9k → 11.4k"]
+        # Each subagent's outcome once (here where its result reaches the coder: no step of its own on its lane).
+        assert sum(1 for n in named if n["k"] == "recv" and n["tier"] == "m") == 2, named
+        assert 12 <= len(named) <= 20, len(named)
+        # Not too few: every lane that did something, and every stage, keeps a name.
+        bare = page.eval("""(() => { const g = window.__belloMap.graph, L = g.layoutAt(1), named = new Set(L.labs.keys());
+            const step = (n) => n.key && !n.free && !n.tick && n.shape !== 'wake' && (n.row || {}).k !== 'spawned';
+            const lanes = g.scene.lanes.filter((lane) => g.scene.nodes.some((n) => n.lane === lane.id && step(n))
+              && !g.scene.nodes.some((n) => n.lane === lane.id && named.has(n.id))).map((lane) => lane.id);
+            const stages = g.scene.visits.filter((v) => !g.scene.nodes.some((n) => named.has(n.id) && n.t >= v.a - 1e-6
+              && (v.b == null || n.t <= v.b + 1e-6))).map((v) => v.stage);
+            return {lanes, stages}; })()""")
+        assert bare == {"lanes": [], "stages": []}, bare
+        # Below 80 % only the milestones keep their names.
+        low = page.eval("""(() => { const g = window.__belloMap.graph, L = g.layoutAt(0.6);
+            return [...L.labs.keys()].map((id) => g.scene.byId.get(id).tier); })()""")
+        assert low and all(tier == "m" for tier in low), low
+        # An unnamed step keeps its tooltip.
+        page.eval("window.__belloMap.graph.setZoom(1); 0")
+        node = _show(page, "Rerun npm test")
+        box = page.rect(node)
+        page.hover(box["x"], box["y"])
+        page.wait_for("!document.getElementById('gTip').hidden && document.querySelector('#gTip .gTipTitle').textContent === 'Rerun npm test'",
+                      message="the tooltip of a step without a name")
+
+
 def test_follow_keeps_now_in_view_until_a_manual_pan_and_the_button_brings_it_back(browser: Browser, tmp_path: Path) -> None:
     project, sample = _project("fanout", tmp_path)
     with serving(project, sample=sample, until=60, speed=1) as url, opened(browser, url) as page:
@@ -442,6 +492,7 @@ def test_a_paused_replay_shows_what_comes_next_like_the_live_run(browser: Browse
 def test_smart_execution_strands_and_the_log_distillers_taper(browser: Browser, tmp_path: Path) -> None:
     project, sample = _project("activity-story", tmp_path)
     with serving(project, sample=sample) as url, opened(browser, url) as page:
+        page.eval("window.__belloMap.graph.setZoom(1); 0")  # a strand's words show from 80 %
         strands = page.eval("window.__belloMap.graph.scene.strands.map((k) => [k.id, k.taper, k.q != null, k.batch])")
         assert any(k[1] for k in strands), "a distilled log has a taper"
         assert any(k[2] for k in strands), "a command that waited for a slot has a dotted start"
@@ -494,8 +545,8 @@ def test_a_compaction_glows_with_a_seconds_ring_while_it_runs_and_has_a_badge_af
                                                     "retainedRounds": 1, "effectiveThresholdTokens": 14_000, "trigger": "threshold"}, thread=CODER)
         page.wait_for(f"!!document.querySelector({_js(node)} + ' .gBadge') && !document.querySelector({_js(node)} + ' .gGlow')",
                       timeout=10, message="the badge after it")
-        page.wait_for("[...document.querySelectorAll('#gLayer .gLabel')].some((e) => e.textContent === 'Context compressed, 15.1k → 4.2k')",
-                      message="the label says what it did")
+        page.wait_for("[...document.querySelectorAll('#gLayer .gLabel')].some((e) => e.textContent === '15.1k → 4.2k')",
+                      message="the label says what it did, short")
 
 
 def test_the_compaction_ring_spins_and_counts_its_seconds_in_text(browser: Browser, tmp_path: Path) -> None:
@@ -586,7 +637,7 @@ def _layout_runs(tmp_path: Path) -> list[tuple[str, Path, bool]]:
     for kind in ("activity-story", "fanout", "legacy-codex", "legacy-goal", "legacy-pi"):
         project, sample = _project(kind, tmp_path / kind)
         runs.append((kind, project, sample))
-    for name in ("map-demo", "map-demo2", "map-demo3", "claude-run", "codex-run", "codex-run2", "codex-run3", "graph-demo"):
+    for name in ("map-demo", "map-demo2", "map-demo3", "claude-run", "codex-run", "codex-run2", "codex-run3", "graph-demo", "graph-demo2"):
         folder = RUNS_ROOT / "realruns" / name
         if (folder / ".supervisor").is_dir():
             runs.append((name, folder, False))
@@ -611,6 +662,9 @@ def _layout_problems(geo: dict) -> list:
         if after["t"] > before["t"] and after["x"] < before["x"] - 1e-6:
             problems.append(("a later step stands left of an earlier one", before["id"], after["id"]))
     labels = geo["labels"]
+    for a in labels:
+        if a["x1"] - a["x0"] > 130.5 or a["y1"] - a["y0"] > 3 * 15 + 2.5:
+            problems.append(("a name wider than 130 px or longer than 3 lines", a["id"]))
     for i, a in enumerate(labels):
         for b in labels[i + 1:]:
             if _overlap(a, b):
@@ -651,8 +705,9 @@ def test_the_layout_keeps_time_monotonic_aligned_and_labels_clear_on_every_run(b
                 assert geo["withLabels"], name
                 problems = _layout_problems(geo)
                 assert problems == [], (name, zoom, problems[:8])
-            plain = page.eval("window.__belloMap.geometry(0.6)")
-            assert not plain["withLabels"]
+            # Alignment by the compression rules alone: no names at all (the milestones keep theirs below 80 %).
+            plain = page.eval("window.__belloMap.geometry(0.6, {labels: false})")
+            assert not plain["withLabels"] and not plain["labels"]
             nodes = sorted(plain["nodes"], key=lambda n: n["t"])
             for a, b in zip(nodes, nodes[1:]):
                 if a["lane"] != b["lane"] and 0 <= b["t"] - a["t"] <= 0.005 and not a["free"] and not b["free"]:
@@ -1196,14 +1251,18 @@ def test_descriptions_name_the_steps_the_subagents_and_the_task_and_a_setting_hi
         assert page.eval("document.getElementById('taskTitle').title") == (
             "The task and this run's settings: Build a Markdown table formatter")
         assert page.eval("document.title") == "Markdown table formatter · Bello run graph"
-        # Labels on the graph: the described key step, a title that names a subagent, a dropped description.
+        # Names on the graph: the described key step, a subagent's outcome under the describer's name, a dropped
+        # description. A subagent's start carries no name: its lane head says who it is.
+        page.eval("window.__belloMap.graph.setZoom(1); 0")
         labels = "[...document.querySelectorAll('#gLayer .gLabel')].map((e) => e.textContent)"
         for title, label in (("First test run fails two checks", "First test run fails two checks"),
                              ("Renderer survey comes back", "Renderer survey comes back"),
                              ("Spawn 2 subagents", "Spawn 2 subagents"),
-                             ("Width rules starts", "Width rules starts")):
+                             ("Result from Width rules", "Result from Width rules")):
             _show(page, title)
             page.wait_for(f"{labels}.includes({_js(label)})", message=f"the label {label!r}")
+        start = _show(page, "Width rules starts")
+        assert not page.eval(f"!!document.querySelector('#gLayer .gLabel[data-nid=' + JSON.stringify(document.querySelector({_js(start)}).dataset.nid) + ']')")
         assert page.eval(f"{labels}.every((t) => !/Subagent \\d/.test(t))"), "the describer's names on the graph"
         assert page.eval("[...document.querySelectorAll('#gHeads .gHeadText')].map((e) => e.textContent)").count("Renderer survey") == 1
         # Run data is text on the graph: no element came from a description.
@@ -1235,8 +1294,8 @@ def test_descriptions_name_the_steps_the_subagents_and_the_task_and_a_setting_hi
         page.wait_equal("document.getElementById('taskTitle').textContent", "Build a Markdown table formatter", message="Bello's task title")
         _show(page, "Run npm test")
         page.wait_for(f"{labels}.includes('Run npm test')", message="Bello's own title again")
-        _show(page, "Subagent 2 starts")
-        page.wait_for(f"{labels}.includes('Subagent 2 starts')", message="Bello's subagent names again")
+        _show(page, "Result from Subagent 2")
+        page.wait_for(f"{labels}.includes('Result from Subagent 2')", message="Bello's subagent names again")
 
 
 def test_a_description_that_arrives_live_changes_the_label_and_the_open_panel(browser: Browser, tmp_path: Path) -> None:
@@ -1244,6 +1303,7 @@ def test_a_description_that_arrives_live_changes_the_label_and_the_open_panel(br
     write_run(project)
     keys = NS.keys(project)
     with serving(project, live=True) as url, opened(browser, url) as page:
+        page.eval("window.__belloMap.graph.setZoom(1); 0")  # the first failure carries its name from 80 %
         node = _show(page, "Run npm test")
         nid = page.eval(f"document.querySelector({_js(node)}).dataset.nid")
         page.eval(MARK_PANEL)

@@ -190,7 +190,7 @@ div.gHead { cursor: default; }
   animation: gPulse 1.6s ease-out infinite; pointer-events: none; }
 .gLabel { position: absolute; margin: 0; padding: 1px 4px; border: 0; border-radius: 4px; text-align: left; cursor: pointer; font-family: var(--sans);
   font-size: 11.5px; line-height: 15px; background-color: rgba(13, 15, 18, .86); color: #C2C8D0; overflow: hidden; display: -webkit-box;
-  -webkit-box-orient: vertical; -webkit-line-clamp: 2; z-index: 3; white-space: normal; overflow-wrap: anywhere; animation: gFade .5s ease-out;
+  -webkit-box-orient: vertical; -webkit-line-clamp: 3; z-index: 3; white-space: normal; overflow-wrap: anywhere; animation: gFade .5s ease-out;
   transition: opacity .2s; }
 .gLabel:hover { color: var(--strong); background-color: rgba(22, 27, 33, .95); }
 .gLabel.sel { color: #FFFFFF; }

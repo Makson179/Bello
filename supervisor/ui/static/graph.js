@@ -775,14 +775,16 @@ export class GraphView {
       frag.appendChild(button);
       const entry = { node: button, label: null };
       const box = L.labs.get(n.id);
-      if (box && show.labels && L.withLabels) {
-        const label = el('button', { type: 'button', class: 'gLabel', 'data-nid': n.id, tabindex: '-1', text: n.label,
-          title: n.label !== (n.row ? model.title(n.row) : n.label) ? model.title(n.row) : '' });
+      if (box && show.labels) {
+        const words = n.words || n.label;
+        const full = n.row ? model.title(n.row) : n.label;
+        const label = el('button', { type: 'button', class: 'gLabel', 'data-nid': n.id, tabindex: '-1', text: words,
+          title: words !== full ? full : '' });
         label.style.left = f1(box.x0) + 'px';
         label.style.top = f1(box.y0) + 'px';
         label.style.width = box.w + 'px';
         label.style.height = box.h + 'px';
-        if (box.lines > 1) label.classList.add('two');
+        if (box.lines > 1) label.classList.add(box.lines > 2 ? 'three' : 'two');
         if (this.sel && this.rowOf(n) === this.sel) label.classList.add('sel');
         frag.appendChild(label);
         entry.label = label;
@@ -796,9 +798,13 @@ export class GraphView {
       if (best) this.els.get(best).node.tabIndex = 0;
     }
     for (const item of extra) frag.appendChild(item);
+    // A redraw replaces the buttons: the step that had the keyboard's focus keeps it.
+    const active = document.activeElement;
+    const kept = active && active.classList && active.classList.contains('gNode') && this.layer.contains(active) ? active.dataset.nid : '';
     this.layer.replaceChildren(frag);
-    if (this.focusId && this.els.has(this.focusId)) {
-      this.els.get(this.focusId).node.focus({ preventScroll: true });
+    const focusTo = this.focusId || kept;
+    if (focusTo && this.els.has(focusTo)) {
+      this.els.get(focusTo).node.focus({ preventScroll: true });
       this.focusId = '';
     }
   }
@@ -912,7 +918,7 @@ export class GraphView {
     const tip = this.tip;
     const n = this.hover && this.scene ? this.scene.byId.get(this.hover) : null;
     const L = this.L;
-    if (!n || !L || (L.labs.get(n.id) && this.show().labels && L.withLabels)) { tip.hidden = true; return; }
+    if (!n || !L || (L.labs.get(n.id) && this.show().labels)) { tip.hidden = true; return; }
     const p = L.pos.get(n.id);
     if (!p) { tip.hidden = true; return; }
     const model = this.model;
@@ -1149,14 +1155,17 @@ export class GraphView {
 
   // ---- for tests and screenshots ------------------------------------------------------------
   // Boxes of what a layout at ``zoom`` draws: labels, nodes and strands, in canvas pixels.
-  geometry(zoom) {
-    const L = zoom == null ? this.L : this.layoutAt(zoom);
+  geometry(zoom, opts = {}) {
+    const L = opts.labels === false
+      ? layout(this.sceneForLayout(), { zoom: zoom == null ? this.zoomValue() : zoom, labels: false, measure: this.measure, room: this.room() })
+      : (zoom == null ? this.L : this.layoutAt(zoom));
     const scene = this.scene;
     const nodes = [], labels = [], strands = [];
     for (const n of scene.nodes) {
       const p = L.pos.get(n.id);
       if (!p) continue;
-      nodes.push({ id: n.id, lane: n.lane, t: n.t, x: p.x, y: p.y, r: n.r, key: !!n.key, free: !!n.free, tick: n.tick || null });
+      nodes.push({ id: n.id, lane: n.lane, t: n.t, x: p.x, y: p.y, r: n.r, key: !!n.key, free: !!n.free,
+        tick: n.tick || null, tier: n.tier || null });
     }
     for (const [id, box] of L.labs) labels.push({ id, x0: box.x0, x1: box.x1, y0: box.y0, y1: box.y1, side: box.side });
     for (const k of scene.strands) {

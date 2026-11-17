@@ -14,7 +14,8 @@
 
 export const ZOOMS = [0.3, 0.45, 0.6, 0.8, 1, 1.3, 1.7];
 export const BASE_PPS = 24;
-export const LABEL_W = 182;
+export const LABEL_W = 130;
+export const LABEL_LINES = 3;
 export const LABEL_LINE = 15;
 export const LABEL_MIN_ZOOM = 0.8;
 const LEFT = 40;            // the first anchor, right of the lane heads
@@ -33,10 +34,27 @@ export function compress(gap) { return gap <= LINEAR ? gap : LINEAR + (gap - LIN
 
 const r3 = (t) => Math.round(t * 1000) / 1000;
 
+// A step's words: one line when they fit, else wrapped at spaces into lines of at most LABEL_W
+// (as the browser wraps them), at most LABEL_LINES lines.
 export function labelSize(text, measure) {
   const width = Math.ceil(measure(text || '')) + 10;
   if (width <= LABEL_W) return { w: Math.max(24, width), h: LABEL_LINE + 2, lines: 1 };
-  return { w: LABEL_W, h: LABEL_LINE * 2 + 2, lines: 2 };
+  let lines = 1, line = '';
+  for (const word of String(text).split(/\s+/)) {
+    const next = line ? line + ' ' + word : word;
+    // measure() includes the label's padding; a pixel to spare against rounding.
+    if (line && Math.ceil(measure(next)) + 1 > LABEL_W) {
+      lines += 1;
+      line = word;
+    } else line = next;
+    // A word wider than a line breaks inside itself (overflow-wrap: anywhere).
+    while (Math.ceil(measure(line)) + 1 > LABEL_W && line.length > 1) {
+      lines += 1;
+      line = line.slice(Math.max(1, Math.floor(line.length * (LABEL_W - 9) / measure(line))));
+    }
+  }
+  lines = Math.min(LABEL_LINES, lines);
+  return { w: LABEL_W, h: LABEL_LINE * lines + 2, lines };
 }
 
 export function kb(bytes) {
@@ -143,6 +161,7 @@ export function layout(scene, { zoom = 1, labels = true, measure, room = 0 }) {
   const z = zoom;
   const pps = BASE_PPS * z;
   const spacing = Math.min(1, z);
+  // Milestones carry their words at every zoom; important steps and the strands' words from 80 %.
   const withLabels = labels && z >= LABEL_MIN_ZOOM;
   const lines = laneLines(scene.lanes, room);
   const laneY = lines.y;
@@ -193,12 +212,18 @@ export function layout(scene, { zoom = 1, labels = true, measure, room = 0 }) {
     db[ia > ib ? 'down' : 'up'] = true;
     dir.set(a.id, da); dir.set(b.id, db);
   }
-  const sides = (n) => {
+  const lastLabel = new Map();  // lane -> its last words placed
+  const sides = (n, at) => {
     if (n.side) return [n.side];
     const lane = laneById.get(n.lane);
     if (lane && lane.side) return [lane.side];
     const d = dir.get(n.id) || {};
-    return d.down && !d.up ? ['above', 'below'] : ['below', 'above'];
+    if (d.down && !d.up) return ['above', 'below'];
+    if (d.up && !d.down) return ['below', 'above'];
+    // While the lane's previous words still reach here, the other side first: the two steps stand closer.
+    const prev = lastLabel.get(n.lane);
+    if (prev && prev.x1 + PAD_X > at - 10) return prev.side === 'below' ? ['above', 'below'] : ['below', 'above'];
+    return ['below', 'above'];
   };
 
   const xs = new Float64Array(T.length);
@@ -213,10 +238,11 @@ export function layout(scene, { zoom = 1, labels = true, measure, room = 0 }) {
   const sizes = new Map();
   const sizeOf = (n) => {
     let s = sizes.get(n.id);
-    if (!s) { s = labelSize(n.label, measure); sizes.set(n.id, s); }
+    if (!s) { s = labelSize(n.words || n.label, measure); sizes.set(n.id, s); }
     return s;
   };
-  const labelled = (n) => withLabels && n.key && n.label && !n.free && !(laneById.get(n.lane) || {}).collapsed;
+  const labelled = (n) => labels && n.label && !n.free && !(laneById.get(n.lane) || {}).collapsed
+    && (n.tier === 'm' || (n.tier === 'i' && withLabels));
   const prune = (need) => {
     if (active.length < 64) return;
     active = active.filter((o) => o.x1 + 40 >= need - LABEL_W);
@@ -286,7 +312,7 @@ export function layout(scene, { zoom = 1, labels = true, measure, room = 0 }) {
         const y = yOf(n);
         const size = sizeOf(n);
         let best = Infinity, chosen = null;
-        for (const side of sides(n)) {
+        for (const side of sides(n, at)) {
           const box = labelBox(at, y, size, side, n.gap || 17);
           const req = clashes(box, n.id);
           if (req === -Infinity) { chosen = box; break; }
@@ -294,7 +320,7 @@ export function layout(scene, { zoom = 1, labels = true, measure, room = 0 }) {
         }
         if (!chosen && !isFinite(best)) {
           // Blocked only by a strand that is still running: moving right cannot help; take its first side.
-          chosen = labelBox(at, y, size, sides(n)[0], n.gap || 17);
+          chosen = labelBox(at, y, size, sides(n, at)[0], n.gap || 17);
         }
         if (chosen) {
           chosen.label = true;
@@ -327,7 +353,11 @@ export function layout(scene, { zoom = 1, labels = true, measure, room = 0 }) {
     }
     for (const box of tried.placed) {
       active.push(box);
-      if (box.label) labs.set(box.owner, box);
+      if (box.label) {
+        labs.set(box.owner, box);
+        const owner = ns.find((n) => n.id === box.owner);
+        if (owner) lastLabel.set(owner.lane, box);
+      }
     }
     for (const n of ns) if (n.free) active.push(nodeBox(n, need, yOf(n)));
     for (const k of strandAt.get(i) || []) {
@@ -364,7 +394,7 @@ export function layout(scene, { zoom = 1, labels = true, measure, room = 0 }) {
   const xEnd = Math.max(X(scene.end != null ? scene.end : T[n]), xs[n]);
   let xRight = xEnd + 24;
   for (const box of labs.values()) xRight = Math.max(xRight, box.x1);
-  return { T, xs, X, pos, labs, laneY, height: lines.height, lanesFit: lines.fit, levels, pps, zoom: z, withLabels, xEnd, xRight };
+  return { T, xs, X, pos, labs, laneY, height: lines.height, lanesFit: lines.fit, levels, pps, zoom: z, withLabels, labels, xEnd, xRight };
 }
 
 // Where the fit zoom puts the whole run in the width available: the largest level that fits.

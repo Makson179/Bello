@@ -560,6 +560,7 @@ function onModel(change) {
 }
 
 // A run that ended (or stopped) opens on the whole graph when that is still readable, else at its end.
+// A run that ended (or stopped) opens on the whole graph when that is still readable, else at its end.
 function initialView() {
   const run = model.run;
   const over = run.ended || TERMINAL.has(run.status) || run.alive === false || (run.replay && run.replay.finished);
@@ -638,7 +639,7 @@ async function boot() {
   window.__belloMap = {
     model, graph, term, panel, settings, select, closePanel, jumpTo, state,
     findNode: (text) => (model.rows.find((n) => (n.t || '').includes(text) || model.title(n).includes(text)) || {}).id,
-    geometry: (zoom) => graph.geometry(zoom),
+    geometry: (zoom, opts) => graph.geometry(zoom, opts),
   };
   onModel();
   graph.update(true);
