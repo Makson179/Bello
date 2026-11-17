@@ -324,3 +324,77 @@ def test_g9_the_run_files_are_shown_where_they_belong(tmp_path: Path) -> None:
                for b in end["blocks"])
     patch = engine.node_details(one(builder, r"^Patch applied")["id"])
     assert not any("FINAL_REPORT" in str(b.get("label")) for b in patch["blocks"]), "the report belongs to the end"
+
+
+# --- G4: a reviewer's provider trouble is the reviewer's -----------------------------------------------------
+
+def test_g4_a_reviewers_provider_trouble_stays_on_its_check(tmp_path: Path) -> None:
+    run = RealRun(tmp_path / "p", adversary=False)
+    run.at(5).write("textkit/slug.py")
+    run.at(9).ready()
+    run.at(10).completion_review_fails()
+    run.at(60).completion_review("accept", attempt=1)
+    run.at(70).event("completion/accept", decision="accept", reason="The work matches the task; tests pass.")
+    run.at(71).patch_applied("textkit/slug.py")
+    run.finish("complete", "accepted by completion_review: The work matches the task; tests pass.", accepted=True)
+    _engine, builder = build(tmp_path / "p")
+    assert not titled(builder, r"^Provider"), [row["t"] for row in rows(builder)]
+    assert not [row for row in rows(builder) if row["a"] in {"coder", "bello"} and row["k"] == "error"]
+    failed = one(builder, r"^Completion review failed")
+    assert failed["t"] == "Completion review failed: no answer, attempt 1"
+    assert failed["a"] == "completion" and failed["st"] == "fail" and ["no answer, retrying", "warn"] in failed["p"]
+    [call] = [b for b in blocks(builder, failed, "checklist") if b["label"] == "Its model call"]
+    assert "supervisor check timed out after 900s" in call["items"][0]["text"]
+    assert one(builder, r"^Completion review: accept")["st"] == "ok"
+    assert one(builder, r"^Done")["t"] == "Done: accepted by completion review"
+
+
+# --- G5: a patch conflict, an adversary error and a preserved copy say what happened -------------------------
+
+def test_g5_a_patch_conflict_is_not_a_provider_error(tmp_path: Path) -> None:
+    run = RealRun(tmp_path / "p", adversary=False)
+    run.at(5).write("textkit/slug.py")
+    run.at(9).ready()
+    run.at(10).completion_review("accept")
+    run.at(20).event("completion/accept", decision="accept", reason="The work matches the task; tests pass.")
+    preserved = run.at(21).patch_fails()
+    run.finish("escalated", "escalated: accepted snapshot could not be applied to the real workspace; snapshot preserved at "
+               f"{preserved}: error: patch failed: textkit/slug.py:3", accepted=False)
+    _engine, builder = build(tmp_path / "p")
+    assert not titled(builder, r"provider error|unaccepted"), [row["t"] for row in rows(builder)]
+    kept = one(builder, r"^Patch could not be applied")
+    assert kept["a"] == "bello" and kept["st"] == "fail" and ["CalledProcessError", "fail"] in kept["p"]
+    [where] = [b for b in blocks(builder, kept, "kv") if b.get("label") == "Coder's copy"]
+    assert ["Kept at", preserved, True] in where["items"]
+    assert one(builder, r"^Escalated")["t"] == "Escalated: the accepted patch could not be applied"
+
+
+def test_g5_an_adversary_error_shows_once_on_the_adversary(tmp_path: Path) -> None:
+    error = "adversary turn completion wait timed out after 4000s thread_id=adad turn_id=t1"
+    run = RealRun(tmp_path / "p")
+    run.at(5).write("textkit/slug.py")
+    run.at(9).ready()
+    wake = run.at(10).completion_review("accept")
+    run.at(20).adversary_fails(wake=wake, error=error)
+    run.at(41).event("completion/accept", decision="accept", reason="The work matches the task; tests pass.")
+    run.at(42).patch_applied("textkit/slug.py")
+    run.finish("complete", f"accepted by completion_review; adversary tester could not run: {error}", accepted=True)
+    _engine, builder = build(tmp_path / "p")
+    assert not titled(builder, r"^Provider"), [row["t"] for row in rows(builder)]
+    attack = one(builder, r"^Adversary")
+    assert attack["t"] == "Adversary could not finish" and attack["st"] == "fail"
+    assert any(b["type"] == "quote" and b["text"] == error for b in builder.node_details(attack["id"])["blocks"])
+    assert one(builder, r"^Done")["t"] == "Done: accepted by completion review; the adversary could not run"
+
+
+@pytest.mark.parametrize(("reason", "title"), [
+    ("stuck", "Coder's copy kept for recovery (the run is stuck)"),
+    ("runtime_integrity", "The accepted work failed the runtime-controls check: its copy is kept"),
+    ("unhandled_shutdown", "Coder's copy kept for recovery: Bello stopped unexpectedly"),
+])
+def test_g5_a_preserved_copy_says_why_it_was_kept(tmp_path: Path, reason: str, title: str) -> None:
+    run = RealRun(tmp_path / "p")
+    run.at(5).write("textkit/slug.py")
+    run.at(6).log({"type": "coder_workspace_preserved", "reason": reason, "workspace": "/p/.supervisor/recovery/run1/workspace"})
+    _engine, builder = build(tmp_path / "p")
+    assert one(builder, r"copy").get("t") == title

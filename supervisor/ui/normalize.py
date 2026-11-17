@@ -647,13 +647,27 @@ class Normalizer:
         if kind in {"cleanup_error", "supervisor_cleanup_error"}:
             return [self.event(raw, "health.cleanup_error", role="system", severity="debug", summary="cleanup error",
                                data={"cleanup_kind": row.get("cleanup_kind")})]
-        if kind in {"provider_failure_recovery", "adversary_error", "coder_snapshot_patch_failed"}:
-            return [self.event(raw, "health.error", role="system", severity="error", summary=kind.replace("_", " "),
-                               data={"log_type": kind, "message": _short(row.get("error") or row.get("reason") or "", 300)})]
+        if kind == "provider_failure_recovery":
+            # A reviewer's model call failed (completion review or runtime): its text is in "message".
+            scope = row.get("scope")
+            return [self.event(raw, "health.provider_recovery", severity="warn", summary=f"provider {row.get('kind')} ({scope})",
+                               role={"completion_review": "completion", "runtime_monitor": "runtime"}.get(str(scope), "system"),
+                               data={"failure": row.get("kind"), "scope": scope, "attempts": row.get("attempts_before"),
+                                     "message": _short(row.get("message"), 300)})]
+        if kind == "adversary_error":
+            return [self.event(raw, "adversary.error", role="adversary", severity="error", summary="adversary error",
+                               data={"error": _short(row.get("error"), 300), "run": row.get("adversary_run_count"),
+                                     "max_runs": row.get("max_adversary_runs"), "wake": row.get("completion_wake_sequence")})]
+        if kind == "coder_snapshot_patch_failed":
+            # Applying the accepted patch to the project failed (a conflict): not a provider error.
+            return [self.event(raw, "run.patch_failed", role="system", severity="error", summary="patch could not be applied",
+                               data={"preserved": row.get("snapshot_root"), "error_type": row.get("error_type"),
+                                     "error": _short(row.get("error"), 300)})]
         if kind in {"completion_accept_gate_pass", "completion_accept_gate_rejection", "controller_idle_guard",
                     "coder_workspace_preserved", "fresh_generation_continuation_started", "adversary_limit_reached"}:
             return [self.event(raw, "log." + kind, role="system", summary=kind.replace("_", " "),
-                               data={"reason": _short(row.get("reason") or row.get("detail") or "", 300)})]
+                               data={"reason": _short(row.get("reason") or row.get("detail") or "", 300),
+                                     "workspace": _short(row.get("workspace"), 300) or None})]
         return [self.event(raw, "log.other", role="system", severity="debug", summary=str(kind), data={"log_type": kind})]
 
     # --- supervisor_wakes.jsonl ----------------------------------------------------------------

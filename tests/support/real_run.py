@@ -258,6 +258,27 @@ class RealRun:
             self.event(f"completion/{decision}", decision=decision, reason=reason)
         return wake
 
+    def completion_review_fails(self, *, error: str = "no_message", attempt: int = 1,
+                                message: str = "supervisor check timed out after 900s without a structured answer") -> int:
+        """A completion review whose model call gives no answer: the review's error record
+        (runtime_review.py:1094-1098), the recovery log row (completion.py:522-532), then the retry
+        event (completion.py:556-561). Bello then retries on a fresh thread."""
+
+        self.wakes += 10
+        wake = self.seq + self.wakes
+        thread = f"c0c0{wake:04d}-0000-4000-8000-00000000000f"
+        summary = "Coder provided exact readiness marker; running configured final reviews."
+        self.activity.review("started", "completion", wake=wake, seq=self.seq, model=REVIEW_MODEL, attempt=attempt, summary=summary)
+        self.activity.bind("completion_review", thread)
+        self.thread(thread, model=REVIEW_MODEL, effort="low", role="completion_review")
+        self.clock.now += 30
+        self.activity.review("finished", "completion", wake=wake, seq=self.seq, model=REVIEW_MODEL, attempt=attempt,
+                             summary=summary, status="error", error=error, latency_ms=30000)
+        self.log({"type": "provider_failure_recovery", "kind": error, "scope": "completion_review", "attempts_before": 0,
+                  "completion_review": True, "message": message})
+        self.event("provider/no_message_retry", decision="retry", reason=f"supervisor check failed ({error}): {message}")
+        return wake
+
     def adversary_report(self, *, wake: int, findings: bool = False, report_chars: int = 1900, steps: int = 1,
                          requests: tuple[tuple[str, bool, str, str], ...] = ()) -> str:
         """The adversary attacks its copy and writes its report (completion.py:695-847).
@@ -284,6 +305,21 @@ class RealRun:
                   "report_chars": report_chars, "report_sha256": "0" * 64})
         self.event("adversary/report_ready", decision="normalize", reason="pre-complete adversarial report is ready for normalization")
         return thread
+
+    def adversary_fails(self, *, wake: int, error: str) -> None:
+        """The adversary's attempts fail (completion.py:752-776); an optional adversary lets the accept stand
+        (completion.py:1282-1291)."""
+
+        thread = "adad0000-0000-4000-8000-000000000003"
+        self.config(adversary_run_count=1)
+        self.activity.review("started", "adversary", run=1, max_runs=1, wake=wake, model=ADVERSARY_MODEL)
+        self.activity.bind("adversary", thread)
+        self.thread(thread, model=ADVERSARY_MODEL, effort="low", role="adversary")
+        self.clock.now += 20
+        self.activity.review("finished", "adversary", status="error", error=error, run=1, max_runs=1, latency_ms=20000)
+        self.log({"type": "adversary_error", "completion_wake_sequence": wake, "adversary_run_count": 1,
+                  "max_adversary_runs": 1, "error": error})
+        self.event("adversary/unavailable", reason=error)
 
     def checker_starts(self, *, wake: int) -> str:
         """The adversary report controller starts: its own thread, started with the completion_review runtime role
@@ -350,6 +386,17 @@ class RealRun:
         self.log({"type": "coder_snapshot_patch_applied", "snapshot_root": WORK, "original_root": str(self.project),
                   "applied": True, "changed_paths": list(paths), "ignored_paths": [], "patch_bytes": 900})
         self.progress(f"- Applied accepted coder snapshot patch to the real workspace ({len(paths)} paths).")
+
+    def patch_fails(self, *, error: str = "error: patch failed: textkit/slug.py:3") -> str:
+        """shutdown.py:183-240: the accepted patch does not apply; the copy is preserved first."""
+
+        preserved = str(self.project / ".supervisor" / "recovery" / "run1" / "workspace")
+        self.progress(f"- Preserved coder workspace for recovery at {preserved} (patch_failed).")
+        self.log({"type": "coder_workspace_preserved", "reason": "patch_failed", "workspace": preserved})
+        self.progress(f"- escalated: accepted snapshot could not be applied to the real workspace; snapshot preserved at {preserved}: {error}")
+        self.log({"type": "coder_snapshot_patch_failed", "snapshot_root": preserved, "original_root": str(self.project),
+                  "error_type": "CalledProcessError", "error": error})
+        return preserved
 
     def finish(self, status: str, result: str, *, accepted: bool | None = None, files: list[str] | None = None) -> None:
         """``finalize`` (shutdown.py:91-174): FINAL_REPORT, the config status, then the terminal checkpoint."""

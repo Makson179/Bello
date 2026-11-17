@@ -67,6 +67,9 @@ KEY_KINDS = {"task", "spawn", "spawned", "ready", "done", "report", "triage", "r
              "restart", "revision", "patch", "finish", "end"}
 # Deliveries from these senders are a supervisor's verdict reaching the coder.
 KEY_DELIVERY_SOURCES = {"runtime", "completion", "adversary", "approval"}
+# Pills of a reviewer's failed model call (``provider/*`` events and ``provider_failure_recovery``).
+PROVIDER_PILLS = {"timed out, retrying", "no answer, retrying", "no answer, skipped", "no answer, gave up", "no answer",
+                  "it timed out", "its turn failed", "rate limited", "not signed in", "an error", "failed"}
 SHORT_NAMES = {"coder": "Coder", "revision": "Revision", "runtime": "Runtime", "triage": "Triage",
                "completion": "Completion", "adversary": "Adversary", "checker": "Checker"}
 DOC_KINDS = {"run.config", "run.journal", "run.health", "run.metrics", "run.final_report", "run.handoff", "run.phase",
@@ -320,6 +323,8 @@ class MapBuilder:
         self.unknown_thread_items: dict[str, int] = {}
         self.ready_seq: int | None = None
         self.approvals_by_command: list[tuple[str, ItemRef]] = []
+        self.last_failed_review: Review | None = None
+        self.preserved_node: str | None = None
         self.denials_drawn: set[tuple[str, str | None]] = set()
         self._fix_phase_pending = False
         # Stable row keys and the describer's texts keyed to them (see the module docstring).
@@ -1680,6 +1685,8 @@ class MapBuilder:
                                                                       "triggers": data.get("triggers"), "summary": data.get("summary"),
                                                                       "item": data.get("item"), "src": data.get("src")})
         review = Review(node=node_id, use_case=use_case, wake=wake if isinstance(wake, int) else None, started=ts, diff=self.diff_now)
+        if use_case in {"completion", "runtime"}:
+            self.last_failed_review = None  # provider trouble from here on is about this check or a later one
         if use_case == "adversary":
             self.adversary_runs += 1
         if review.wake is not None:
@@ -1822,7 +1829,7 @@ class MapBuilder:
         node = self.nodes.get(node_id, {})
         return [pill for pill in node.get("p", []) if str(pill[0]).startswith("NNFC")
                 or str(pill[0]).endswith(" step") or str(pill[0]).endswith(" steps")
-                or re.match(r"^\d+ requests? (denied|approved)$", str(pill[0]))]
+                or re.match(r"^\d+ requests? (denied|approved)$", str(pill[0])) or (pill[0] in PROVIDER_PILLS and pill[0] != "failed")]
 
     def _gap_before_update(self, ts: float | None, label: str) -> None:
         """A long review that ends without new rows still gets its time-gap marker."""
@@ -1867,8 +1874,12 @@ class MapBuilder:
         review.decision = decision
         self.active_reviews.pop("runtime", None)
         if data.get("status") == "error":
-            self._update_node(review.node, t=f"Runtime check failed (wake #{review.wake})" if review.wake else "Runtime check failed",
-                              ts="template:runtime-error", st="fail", p=[["failed", "fail"]], t1=event["ts"])
+            label = L.review_failed_title("runtime", data.get("error"), wake=review.wake)
+            review.decision = "error"
+            self.last_failed_review = review
+            kept = self._kept_pills(review.node)
+            self._update_node(review.node, t=label.title, ts=label.source, st="fail", t1=event["ts"],
+                              p=([] if any(p[0] in PROVIDER_PILLS for p in kept) else [["failed", "fail"]]) + kept)
             self._set_agent("runtime", state="idle", doing="Watching the coder")
             return
         info = self.details.get(review.node, {})
@@ -1911,8 +1922,16 @@ class MapBuilder:
         decision = data.get("decision")
         if decision is None:
             if data.get("status") == "error":
-                self._update_node(review.node, st="fail", p=[["failed", "fail"]], t1=event["ts"])
+                attempt = data.get("attempt") or self.details[review.node].get("attempt")
+                label = L.review_failed_title("completion", data.get("error"), attempt=attempt)
+                review.finished = True
+                review.decision = "error"
+                self.last_failed_review = review
+                kept = self._kept_pills(review.node)
+                self._update_node(review.node, t=label.title, ts=label.source, st="fail", t1=event["ts"],
+                                  p=([] if any(p[0] in PROVIDER_PILLS for p in kept) else [["failed", "fail"]]) + kept)
                 self.active_reviews.pop("completion", None)
+                self._set_agent("completion", state="sleeping", doing="Its review call failed")
             return
         if not review.finished:
             self._gap_before_update(event.get("ts"), "waiting for completion review")
@@ -2480,6 +2499,39 @@ class MapBuilder:
             info["queued_ms"] = data.get("waited_ms")
 
     # --- errors and controller events
+    def _on_run_patch_failed(self, event: dict[str, Any]) -> None:
+        """The accepted patch could not be applied to the project (a conflict): Bello's step, not a provider's (G5)."""
+
+        data = event["data"]
+        node = self.preserved_node if self.preserved_node and self.details[self.preserved_node].get("reason") == "patch_failed" else None
+        if node is None:
+            text = ("Completion review accepted the work, but Bello could not apply the coder's changes to the project"
+                    + (f"; the coder's copy is kept at {data['preserved']}" if data.get("preserved") else "") + ".")
+            node = self._add_node("bello", "report", L.preserved_title("patch_failed"), event["ts"], lane=CODER, status="fail",
+                                  icon="report", color="fail", details={"reason": "patch_failed", "text": text})
+            self.preserved_node = node
+        info = self.details[node]
+        info.update({"error_type": data.get("error_type"), "error": data.get("error"), "workspace": info.get("workspace") or data.get("preserved")})
+        self._update_node(node, st="fail", c="fail", p=[[str(data.get("error_type") or "patch failed"), "fail"]])
+
+    def _on_adversary_error(self, event: dict[str, Any]) -> None:
+        """``adversary_error``: the adversary's run failed. Its check shows it; nothing else (G5)."""
+
+        data = event["data"]
+        review = self.active_reviews.get("adversary") or self.last_review.get("adversary")
+        if review is None:
+            review = self._start_review("adversary", event, finished=True)
+        info = self.details[review.node]
+        info["error"] = data.get("error") or info.get("error")
+        if not info.get("reported"):
+            info["reported"] = True
+            review.finished = True
+            review.decision = "error"
+            self.active_reviews.pop("adversary", None)
+            self._update_node(review.node, t="Adversary could not finish", ts="template:adversary-error", st="fail",
+                              p=[["failed", "fail"]] + self._kept_pills(review.node), t1=event["ts"])
+            self._set_agent("adversary", state="done", doing="Failed")
+
     def _on_health_error(self, event: dict[str, Any]) -> None:
         data = event["data"]
         thread = (event.get("actor") or {}).get("thread")
@@ -2492,6 +2544,44 @@ class MapBuilder:
                         "template:provider-error")
         node_id = self._add_node(agent_id, "error", label, event["ts"], status="fail", icon="error", color="fail",
                                  details={"message": message, "will_retry": retry, "text": "The model provider reported an error."})
+
+    def _on_health_provider_recovery(self, event: dict[str, Any]) -> None:
+        """``provider_failure_recovery``: a reviewer's failed call, with Bello's error text."""
+
+        data = event["data"]
+        use_case = {"completion_review": "completion", "runtime_monitor": "runtime"}.get(str(data.get("scope")))
+        words = L.REVIEW_ERROR_WORDS.get(str(data.get("failure") or ""), "failed")
+        self._reviewer_provider(use_case, [words, "fail"], {"failure": data.get("failure"), "message": data.get("message"),
+                                                            "attempts": data.get("attempts"), "scope": data.get("scope")},
+                                event.get("ts"), soft=True)
+
+    def _reviewer_provider(self, use_case: str | None, pill: list[Any], entry: dict[str, Any], ts: float | None, *,
+                           soft: bool = False) -> None:
+        """Provider trouble of a reviewer's call, on that reviewer's check (G4)."""
+
+        failed = self.last_failed_review
+        if failed is not None and use_case in {None, failed.use_case}:
+            review = failed
+        elif use_case is not None:
+            review = self.last_review.get(use_case)
+        else:
+            # The event does not say whose call it was; the files can arrive in either order: the latest such check.
+            candidates = [r for r in (self.last_review.get("completion"), self.last_review.get("runtime")) if r is not None]
+            review = max(candidates, key=lambda r: self.rows.index(r.node)) if candidates else None
+        if review is None:
+            # No check of that reviewer on the map yet (older runs record a review only when it ends).
+            self._add_node("system", "unknown", L.Label("A review call failed: " + str(pill[0]), "template:provider"), ts, lane=WATCH,
+                           shape="diamond-sm", status="info", icon="unknown", muted=True,
+                           details={"text": "Bello recorded trouble with a reviewer's model call.", **entry})
+            return
+        info = self.details[review.node]
+        info.setdefault("provider", []).append({key: value for key, value in entry.items() if value is not None})
+        node = self.nodes[review.node]
+        known = [p for p in node.get("p", []) if p[0] in PROVIDER_PILLS]
+        if soft and known:
+            return  # the event already said what happened next (retrying, gave up)
+        pills = [p for p in node.get("p", []) if p[0] not in PROVIDER_PILLS and p[0] != "failed"] + [pill]
+        self._update_node(review.node, p=pills, st="fail")
 
     def _on_health_review_retry(self, event: dict[str, Any]) -> None:
         data = event["data"]
@@ -2576,9 +2666,14 @@ class MapBuilder:
                                lane=WATCH, shape="diamond", status="fail", icon="error", details={"reason": reason})
             return
         if event_type.startswith("provider/"):
-            label = L.Label("Provider gave no answer; " + ("retrying" if "retry" in event_type else "handled"), "template:provider")
-            node = self._add_node("coder", "error", label, ts, status="fail", icon="error", color="fail",
-                                  details={"reason": reason, "event_type": event_type})
+            # Bello writes these only about the completion reviewer and the runtime (completion.py), never the coder.
+            use_case, pill = {
+                "provider/completion_timeout_retry": ("completion", ["timed out, retrying", "warn"]),
+                "provider/no_message_retry": (None, ["no answer, retrying", "warn"]),
+                "provider/runtime_no_message_skipped": ("runtime", ["no answer, skipped", "muted"]),
+                "provider/no_message_infra_invalid": ("completion", ["no answer, gave up", "fail"]),
+            }.get(event_type, (None, [L._clip(event_type.split("/", 1)[1].replace("_", " "), 40), "warn"]))
+            self._reviewer_provider(use_case, pill, {"event_type": event_type, "reason": reason, "decision": data.get("decision")}, ts)
             return
         if event_type in {"subagent/profile_denied", "subagent/depth_denied"}:
             agent_id = self._agent_for_thread((event.get("actor") or {}).get("thread")) or "coder"
@@ -2610,8 +2705,17 @@ class MapBuilder:
         kind = event["kind"].removeprefix("log.")
         ts = event["ts"]
         if kind == "coder_workspace_preserved":
-            self._add_node("bello", "report", L.Label("Unaccepted workspace preserved for recovery", "template:preserved"), ts,
-                           lane=CODER, status="info", icon="report", details=event["data"])
+            data = event["data"]
+            reason = data.get("reason")
+            failed = reason in {"patch_failed", "runtime_integrity", "task_integrity"}
+            text = ("Bello kept the coder's workspace copy so its work is not lost"
+                    + (f", at {data['workspace']}" if data.get("workspace") else "") + "; the project itself was not changed.")
+            if failed:
+                text = "Completion review accepted the work, but Bello did not put it into the project. " + text
+            self.preserved_node = self._add_node("bello", "report", L.preserved_title(reason), ts, lane=CODER,
+                                                 status="fail" if failed else "info", icon="report",
+                                                 color="fail" if failed else None,
+                                                 details={"reason": reason, "workspace": data.get("workspace"), "text": text})
         elif kind == "completion_accept_gate_rejection":
             self._add_node("completion", "review", L.Label("Accept gate: the coder must address one more check", "template:accept-gate"),
                            ts, lane=WATCH, shape="diamond-sm", status="info", icon="review", details=event["data"])
@@ -3095,6 +3199,15 @@ def describe(builder: MapBuilder, node: dict[str, Any], info: dict[str, Any]) ->
                                      "restart": "runtime", "escalate": "runtime"}.get(str(decision), "muted"),
                            "reason": reason if kind not in {"alert", "review", "deny"} else None,
                            "message": message, "messageLabel": "Sent to the coder"})
+        trouble = info.get("provider") or []
+        if trouble:
+            blocks.append({"type": "checklist", "label": "Its model call", "items": [
+                {"text": entry.get("message") or entry.get("reason") or str(entry.get("event_type") or ""),
+                 "status": L.REVIEW_ERROR_WORDS.get(str(entry.get("failure") or ""), "")
+                 or str(entry.get("event_type") or "").removeprefix("provider/").replace("_", " "), "color": "warn"}
+                for entry in trouble[-10:]]})
+        if info.get("error") and kind in {"attack", "review", "alert"}:
+            blocks.append({"type": "quote", "label": "What Bello recorded", "text": info["error"]})
         requests = [entry for entry in info.get("approvals") or [] if entry.get("command") or entry.get("decision")]
         if requests:
             blocks.append({"type": "checklist", "label": "Requests to leave its sandbox", "items": [
@@ -3145,6 +3258,11 @@ def describe(builder: MapBuilder, node: dict[str, Any], info: dict[str, Any]) ->
         reason = info.get("reason")
         if reason:
             blocks.append({"type": "quote", "label": "Why", "text": reason})
+    if kind == "report" and (info.get("workspace") or info.get("error")):
+        items = [["Kept at", info.get("workspace"), True]] if info.get("workspace") else []
+        if info.get("error"):
+            items.append(["Error", f"{info.get('error_type') or 'error'}: {info['error']}", True])
+        blocks.append({"type": "kv", "label": "Coder's copy", "items": items})
     if kind == "end" and info.get("end_detail"):
         blocks.append({"type": "quote", "label": "What Bello recorded", "text": info["end_detail"]})
     if kind == "finish" and info.get("reason"):

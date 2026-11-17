@@ -706,6 +706,34 @@ def policy_deny_title(command: str | None, reason: str | None = None) -> Label:
     return Label(f"Bello's policy denies: {target}", "template:policy-deny")
 
 
+# A failed reviewer call (Bello's error kinds, controller_parts/evidence_rules.py), in plain words.
+REVIEW_ERROR_WORDS = {"no_message": "no answer", "tool_timeout": "it timed out", "terminal_turn": "its turn failed",
+                      "rate": "rate limited", "auth": "not signed in", "unknown": "an error"}
+
+
+def review_failed_title(use_case: str, error: str | None, *, wake: int | None = None, attempt: int | None = None) -> Label:
+    why = REVIEW_ERROR_WORDS.get(str(error or ""), "")
+    if use_case == "runtime":
+        tail = f" (wake #{wake})" if wake is not None else ""
+        return Label(f"Runtime check failed{': ' + why if why else ''}{tail}", "template:runtime-error")
+    tail = f", attempt {attempt}" if attempt else ""
+    return Label(f"Completion review failed{': ' + why if why else ''}{tail}", "template:completion-error")
+
+
+def preserved_title(reason: str | None) -> Label:
+    """``coder_workspace_preserved``: Bello kept the coder's copy so its work is not lost (shutdown.py)."""
+
+    why = {"patch_failed": "Patch could not be applied: the coder's copy is kept for recovery",
+           "runtime_integrity": "The accepted work failed the runtime-controls check: its copy is kept",
+           "task_integrity": "The accepted work failed the task check: its copy is kept",
+           "escalated": "Coder's copy kept for recovery (the run was escalated)",
+           "stuck": "Coder's copy kept for recovery (the run is stuck)",
+           "provider_failure": "Coder's copy kept for recovery (provider failure)",
+           "exited": "Coder's copy kept for recovery (you stopped the run)",
+           "unhandled_shutdown": "Coder's copy kept for recovery: Bello stopped unexpectedly"}.get(str(reason or ""))
+    return Label(why or "Coder's copy kept for recovery", "template:preserved")
+
+
 def completion_title(decision: str | None, attempt: int | None) -> Label:
     tail = f", attempt {attempt}" if attempt else ""
     if decision is None:
