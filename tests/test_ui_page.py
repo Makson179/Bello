@@ -357,6 +357,12 @@ def test_a_short_graph_sits_in_the_middle_of_its_area_and_a_tall_one_scrolls(bro
         assert page.eval("window.__belloMap.graph.scene === window.__sceneBefore"), "a resize does not rebuild the scene"
         lower = page.eval(LANE_LINES)
         assert lower["ys"][-1] < lanes["ys"][-1] and all(offset in (-25, -29, -8) for offset in lower["heads"])
+        # In fit mode a new height is fitted again.
+        page.eval("window.__belloMap.graph.setZoom('fit'); 0")
+        page.wait_for("window.__belloMap.graph.zoom === 'fit'", message="fit")
+        page.size(1440, 820)
+        page.wait_for(f"window.__belloMap.graph.L.lanesFit.room > {lower['fit']['room']} + 30 && window.__belloMap.graph.zoom === 'fit'"
+                      " && window.__belloMap.graph.L.zoom === window.__belloMap.graph.fitZ", message="the fit for the new height")
     # The same graph in a low window needs more than its area: as before, and it scrolls.
     with serving(project, sample=sample) as url, opened(browser, url, width=1440, height=430) as page:
         page.wait_for("window.__belloMap.graph.scene.ended", message="the run")
