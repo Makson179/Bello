@@ -373,7 +373,7 @@ export class GraphView {
     const now = this.handlers.nowSeconds();
     const box = this.scroll;
     const key = [model.graphVersion, model.narr.v, model.showNarr, show.labels, show.small, show.ticks, show.ghosts,
-      this.expanded.size, [...this.expanded].join(','), box.clientHeight > 0, model.timeMode].join('|');
+      this.expanded.size, [...this.expanded].join(','), this.room(), model.timeMode].join('|');
     if (!force && key === this.version && this.scene) return;
     this.version = key;
     // Many agents: a closed subagent's lane is a thin line until it is opened.
@@ -405,13 +405,22 @@ export class GraphView {
   }
 
   layoutAt(zoom) {
-    const key = zoom + '|' + this.show().labels;
+    const room = this.room();
+    const key = zoom + '|' + this.show().labels + '|' + room;
     let L = this.layouts.get(key);
     if (!L) {
-      L = layout(this.sceneForLayout(), { zoom, labels: this.show().labels, measure: this.measure });
+      L = layout(this.sceneForLayout(), { zoom, labels: this.show().labels, measure: this.measure, room });
       this.layouts.set(key, L);
     }
     return L;
+  }
+
+  // The graph's area for its lanes: the scroll box's height, less the floating controls at its bottom.
+  room() {
+    const box = this.scroll;
+    if (!box.clientHeight) return 0;
+    const bar = this.ctl.follow && this.ctl.follow.closest ? this.ctl.follow.closest('.gControls') : null;
+    return Math.max(0, Math.round(box.clientHeight - (bar ? bar.offsetHeight + 20 : 0)));
   }
 
   sceneForLayout() {
@@ -424,9 +433,10 @@ export class GraphView {
     this.fitDirty = false;
     const box = this.scroll;
     const available = (box.clientWidth || 1200) - this.headWidth() - 30;
-    const fit = fitZoom(this.sceneForLayout(), available, { labels: this.show().labels, measure: this.measure });
+    const room = this.room();
+    const fit = fitZoom(this.sceneForLayout(), available, { labels: this.show().labels, measure: this.measure, room });
     this.fitZ = fit.zoom;
-    this.layouts.set(fit.zoom + '|' + this.show().labels, fit.layout);
+    this.layouts.set(fit.zoom + '|' + this.show().labels + '|' + room, fit.layout);
     if (this.zoom === 'fit') this.L = fit.layout;
   }
 
@@ -1136,7 +1146,7 @@ export class GraphView {
         boxes: strandBoxes(k, geo, L.withLabels && this.show().labels) });
     }
     return { zoom: L.zoom, withLabels: L.withLabels, T: Array.from(L.T), xs: Array.from(L.xs), nodes, labels, strands,
-      laneY: L.laneY, lanes: scene.lanes.map((lane) => ({ id: lane.id, name: lane.name, off: !!lane.off, collapsed: !!lane.collapsed })) };
+      laneY: L.laneY, lanesFit: L.lanesFit, lanes: scene.lanes.map((lane) => ({ id: lane.id, name: lane.name, off: !!lane.off, collapsed: !!lane.collapsed })) };
   }
 }
 

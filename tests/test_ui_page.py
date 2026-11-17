@@ -323,6 +323,41 @@ def test_a_new_step_pops_in_at_its_own_place_on_the_graph(browser: Browser, tmp_
         assert page.eval("window.__offGraph.slice(0, 5)") == []
 
 
+LANE_LINES = """(() => { const g = window.__belloMap.graph, L = g.L, lanes = g.scene.lanes, box = document.getElementById('gScroll');
+    const ys = lanes.map((l) => L.laneY[l.id]);
+    return {ys, natural: lanes.slice(1).map((l, i) => l.top + lanes[i].bottom), fit: L.lanesFit, tail: lanes[lanes.length - 1].bottom + 30,
+            heads: lanes.map((l, i) => parseFloat(document.querySelector('#gHeads .gHead[data-lane="' + l.id + '"]').style.top) - ys[i]),
+            scrolls: box.scrollHeight > box.clientHeight + 1}; })()"""
+
+
+def test_a_short_graph_sits_in_the_middle_of_its_area_and_a_tall_one_scrolls(browser: Browser, tmp_path: Path) -> None:
+    project, sample = _project("legacy-pi", tmp_path)
+    with serving(project, sample=sample) as url, opened(browser, url) as page:
+        page.wait_for("window.__belloMap.graph.scene.ended", message="the run")
+        lanes = page.eval(LANE_LINES)
+        fit = lanes["fit"]
+        assert fit["natural"] < fit["room"], lanes
+        gaps = [b - a for a, b in zip(lanes["ys"], lanes["ys"][1:])]
+        ratios = [gap / natural for gap, natural in zip(gaps, lanes["natural"])]
+        # Every gap between lanes grows by the same share, at most 1.4 times ...
+        assert all(abs(r - ratios[0]) < 0.03 for r in ratios) and 1.0 < ratios[0] <= 1.4 + 0.01, ratios
+        # ... and what is left is shared above and below: the lanes sit in the middle of the area.
+        above = lanes["ys"][0] - 64
+        below = fit["room"] - (lanes["ys"][-1] + lanes["tail"])
+        assert above >= 0 and abs(above - below) <= 2, (above, below)
+        # The lane heads follow their lines; nothing scrolls.
+        assert all(offset in (-25, -29, -8) for offset in lanes["heads"]), lanes["heads"]
+        assert not lanes["scrolls"]
+        assert _layout_problems(page.eval("window.__belloMap.geometry(1)")) == []
+    # The same graph in a low window needs more than its area: as before, and it scrolls.
+    with serving(project, sample=sample) as url, opened(browser, url, width=1440, height=430) as page:
+        page.wait_for("window.__belloMap.graph.scene.ended", message="the run")
+        lanes = page.eval(LANE_LINES)
+        assert lanes["fit"]["natural"] > lanes["fit"]["room"], lanes
+        assert [b - a for a, b in zip(lanes["ys"], lanes["ys"][1:])] == lanes["natural"] and lanes["ys"][0] == 64
+        assert lanes["scrolls"]
+
+
 def test_follow_keeps_now_in_view_until_a_manual_pan_and_the_button_brings_it_back(browser: Browser, tmp_path: Path) -> None:
     project, sample = _project("fanout", tmp_path)
     with serving(project, sample=sample, until=60, speed=1) as url, opened(browser, url) as page:

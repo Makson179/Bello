@@ -7,6 +7,9 @@
 // source, a command's result right of its strand, labels that do not overlap labels, nodes or
 // strands. Only anchors move, so time stays monotonic and work at the same moment stays aligned.
 //
+// Lanes: a graph that needs less height than its area (``room``) spreads its lanes and sits in
+// the middle of it (laneLines).
+//
 // No DOM here: the page passes a ``measure(text)`` function; tests call the same code.
 
 export const ZOOMS = [0.3, 0.45, 0.6, 0.8, 1, 1.3, 1.7];
@@ -20,6 +23,7 @@ const LINEAR = 2.5;         // seconds drawn at full width
 const SQUEEZE = 0.3;        // what is left of a longer gap
 const KEY_GAP = 30, SMALL_GAP = 15, TICK_GAP = 10, EDGE_GAP = 26;
 const STRAND_RISE = 24, STRAND_STEP = 13;
+export const GAP_STRETCH = 1.4;    // how much the gaps between lanes may grow to fill the graph's area
 const PAD_X = 6, PAD_Y = 2;
 const MONO = 0.61;          // the advance of the page's monospace font, per pixel of its size
 const WORDS_FONT = 9.5, CHIP_FONT = 10.5, CHIP_EXTRA = 36;   // .gTiny, .gChipText; the chip's ring, gap and padding
@@ -84,15 +88,30 @@ function labelBox(x, y, size, side, gap) {
 }
 
 // Where each lane's line is: lanes are stacked with room above (strands, labels) and below (labels).
-export function laneLines(lanes) {
-  const y = {};
-  let cur = TOP;
-  lanes.forEach((lane, i) => {
-    if (i > 0) cur += lane.top + lanes[i - 1].bottom;
-    y[lane.id] = cur;
-  });
+export function laneLines(lanes, room) {
+  // The gaps between lane lines, the room above the first (ruler, stage names) and below the last.
+  const gaps = lanes.map((lane, i) => (i > 0 ? lane.top + lanes[i - 1].bottom : 0));
   const last = lanes[lanes.length - 1];
-  return { y, height: cur + (last ? last.bottom : 40) + 30 };
+  const tail = (last ? last.bottom : 40) + 30;
+  const inner = gaps.reduce((a, b) => a + b, 0);
+  const natural = TOP + inner + tail;
+  // A graph that needs less than its area: the gaps grow (up to GAP_STRETCH times), and what is
+  // still left goes half above and half below, so the lanes sit in the middle. Else as they are.
+  let factor = 1, offset = 0;
+  if (room && room > natural) {
+    const spare = room - natural;
+    const grow = Math.min(spare, inner * (GAP_STRETCH - 1));
+    factor = inner > 0 ? 1 + grow / inner : 1;
+    offset = Math.floor((spare - grow) / 2);
+  }
+  const y = {};
+  let cur = TOP + offset;
+  lanes.forEach((lane, i) => {
+    cur += gaps[i] * factor;
+    y[lane.id] = Math.round(cur);
+  });
+  const height = room && room > natural ? room : natural;
+  return { y, height, fit: { room: room || 0, natural, factor, offset } };
 }
 
 // Strand levels: commands of a batch stack one level each; long single commands take the lowest free one.
@@ -118,12 +137,12 @@ export function strandLevels(strands) {
  *          times: [extra anchor times], end: last time drawn }
  * options: { zoom, labels (bool), measure(text) -> px }
  */
-export function layout(scene, { zoom = 1, labels = true, measure }) {
+export function layout(scene, { zoom = 1, labels = true, measure, room = 0 }) {
   const z = zoom;
   const pps = BASE_PPS * z;
   const spacing = Math.min(1, z);
   const withLabels = labels && z >= LABEL_MIN_ZOOM;
-  const lines = laneLines(scene.lanes);
+  const lines = laneLines(scene.lanes, room);
   const laneY = lines.y;
   const laneById = new Map(scene.lanes.map((lane) => [lane.id, lane]));
 
@@ -343,7 +362,7 @@ export function layout(scene, { zoom = 1, labels = true, measure }) {
   const xEnd = Math.max(X(scene.end != null ? scene.end : T[n]), xs[n]);
   let xRight = xEnd + 24;
   for (const box of labs.values()) xRight = Math.max(xRight, box.x1);
-  return { T, xs, X, pos, labs, laneY, height: lines.height, levels, pps, zoom: z, withLabels, xEnd, xRight };
+  return { T, xs, X, pos, labs, laneY, height: lines.height, lanesFit: lines.fit, levels, pps, zoom: z, withLabels, xEnd, xRight };
 }
 
 // Where the fit zoom puts the whole run in the width available: the largest level that fits.
