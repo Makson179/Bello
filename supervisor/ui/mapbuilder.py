@@ -3072,6 +3072,11 @@ class MapBuilder:
         # The graph's taper: the raw log narrows to what the coder reads, when the distiller was done.
         self._update_node(ref.node, p=[p for p in node.get("p", []) if not p[0].startswith("log ")] + [pill],
                           ds=[before, after, round(event["ts"], 3) if isinstance(event.get("ts"), (int, float)) else None])
+        # The agent got the result only when the distiller was done: its track waits for it until then.
+        ended, owner = node.get("t1"), node.get("a")
+        if isinstance(ended, (int, float)) and isinstance(event.get("ts"), (int, float)) and event["ts"] > ended + 0.05 \
+                and owner in self.agents:
+            self.timeline.distill(owner, self.agents[owner].role, ref.node, ended, event["ts"])
 
     def _running_coder_command(self) -> ItemRef | None:
         running = [ref for ref in self.item_nodes.values() if self.nodes.get(ref.node, {}).get("st") == "run"

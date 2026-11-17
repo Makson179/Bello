@@ -195,12 +195,12 @@ export function buildScene(model, { now, show, collapseClosed = false }) {
       const level = Math.max(0, (batch.bm || []).indexOf(row.id));
       const queued = row.q ? row.q / 1000 : 0;
       const strand = { id: 's:' + row.id, row, lane, level, s: batch.t0, q: queued ? row.t0 - queued : null, t0: row.t0, t1: row.t1,
-        batch: row.bt, to: null, taper: row.ds ? row.ds.slice(0, 2) : null, label: shortCommand(row), st: row.st };
+        batch: row.bt, to: null, taper: row.ds ? row.ds.slice(0, 2) : null, label: shortCommand(row), st: row.st, ...resultTime(row) };
       strands.push(strand);
       if (row.t1 != null) {
         if (key) {
           // The coder reads the result after the strand came back: an anchor of its own, right of the strand's end.
-          const n = add(Object.assign(base, { id: row.id, t: row.t1 + 0.001, r: 13, shape: 'circle', afterT: row.t1,
+          const n = add(Object.assign(base, { id: row.id, t: strand.back, r: 13, shape: 'circle', afterT: row.t1,
             afterGap: row.ds ? 56 : 30 }));
           strand.to = n.id;
           nodeOf.set(row.id, n.id);
@@ -217,10 +217,10 @@ export function buildScene(model, { now, show, collapseClosed = false }) {
     if (long && (row.k === 'exec' || row.ds)) {
       const strand = { id: 's:' + row.id, row, lane, level: null, s: row.q ? row.t0 - row.q / 1000 : row.t0,
         q: row.q ? row.t0 - row.q / 1000 : null, t0: row.t0, t1: row.t1, batch: null,
-        to: null, taper: row.ds ? row.ds.slice(0, 2) : null, label: shortCommand(row), st: row.st };
+        to: null, taper: row.ds ? row.ds.slice(0, 2) : null, label: shortCommand(row), st: row.st, ...resultTime(row) };
       strands.push(strand);
       if (row.t1 != null) {
-        const n = add(Object.assign(base, { id: row.id, t: row.t1 + 0.001, r: key ? 13 : 5, shape: key ? 'circle' : 'dot', afterT: row.t1,
+        const n = add(Object.assign(base, { id: row.id, t: strand.back, r: key ? 13 : 5, shape: key ? 'circle' : 'dot', afterT: row.t1,
           afterGap: row.ds ? 56 : 30 }));
         strand.to = n.id;
         nodeOf.set(row.id, n.id);
@@ -326,6 +326,15 @@ export function separate(nodes, order) {
     laneAt.add(n.lane + '|' + at);
     if (n.key) keyAt.add(at);
   }
+}
+
+// When the agent got a command's result: right after it ended, or when the log distiller was done
+// with its output (``back``); ``took``: how long the distiller took.
+function resultTime(row) {
+  if (row.t1 == null) return { back: null, took: 0 };
+  const done = row.ds && row.ds[2] != null ? row.ds[2] : null;
+  const back = Math.max(row.t1 + 0.001, done != null ? done : 0);
+  return { back, took: done != null ? Math.max(0, done - row.t1) : 0 };
 }
 
 // The words on a key step: the describer's title, else Bello's; a compression says what it did.

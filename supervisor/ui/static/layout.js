@@ -52,9 +52,10 @@ export function strandWords(k, tNow = Infinity) {
   return text;
 }
 
-// The log distiller's chip on a taper: what it read and what it kept.
+// The log distiller's chip on a taper: what it read and what it kept (and how long it took, when that shows).
 export function chipText(k) {
-  return ((k.row || {}).k === 'exec' ? 'log ' : 'output ') + kb(k.taper[0]) + ' → ' + kb(k.taper[1]);
+  return ((k.row || {}).k === 'exec' ? 'log ' : 'output ') + kb(k.taper[0]) + ' → ' + kb(k.taper[1])
+    + (k.took >= 1 ? ' · ' + k.took.toFixed(1) + ' s' : '');
 }
 
 // Where a strand's words and its chip are drawn (the page draws them from the same numbers).
@@ -316,7 +317,7 @@ export function layout(scene, { zoom = 1, labels = true, measure }) {
       const xf = from ? from.x : need;
       const words = withLabels && k.label ? strandWords(k).length * WORDS_FONT * MONO : 0;
       const o = { x0: Math.min(xf, need) - 4, x1: Infinity, y0: yL - STRAND_RISE - level * STRAND_STEP - 13,
-        y1: k.taper ? yL - 2 : yL - 12, until: (k.t1 == null ? Infinity : k.t1 + (k.to ? 0.5 : 0.25)), end: k.t1,
+        y1: k.taper ? yL - 2 : yL - 12, until: (k.t1 == null ? Infinity : (k.back != null ? k.back : k.t1) + (k.to ? 0.5 : 0.25)), end: k.t1,
         strand: k.id, xs0: xf + 16, minX1: xf + 20 + words, chip: k.taper ? CHIP_EXTRA + chipText(k).length * CHIP_FONT * MONO : 0,
         to: k.to };
       active.push(o);

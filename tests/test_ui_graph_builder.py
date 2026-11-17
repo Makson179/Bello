@@ -243,6 +243,33 @@ def test_a_distilled_log_carries_its_sizes_for_the_taper(tmp_path: Path) -> None
     assert ["log 31.2 KB → 4.1 KB", "distill"] in row["p"]
 
 
+def test_the_coder_waits_for_a_slow_distiller_before_it_reads_the_result(tmp_path: Path) -> None:
+    """The distiller's first call loads its model (11 s in the real run): the coder gets the log only then."""
+    run = RealRun(tmp_path / "proj")
+    run.at(2)
+    turn(run, "started")
+    run.at(5)
+    run.items += 1
+    item = f"tool-{run.items:064x}"
+    run.note("item/started", {"threadId": CODER, "turnId": run.turn, "item": {
+        "type": "commandExecution", "command": "pytest", "cwd": "/w", "id": item, "status": "inProgress"}},
+        thread=CODER, turn=run.turn, item=item)
+    run.at(6)
+    output = "".join(f"tests/test_{n}.py::test_case PASSED\n" for n in range(900)) + "1 failed, 899 passed in 0.9s\n"
+    run.note("item/completed", {"threadId": CODER, "turnId": run.turn, "item": {
+        "type": "commandExecution", "command": "pytest", "cwd": "/w", "id": item, "exitCode": 1,
+        "aggregatedOutput": output, "status": "failed", "durationMs": 1000}}, thread=CODER, turn=run.turn, item=item)
+    run.at(17)
+    run.activity.client_event("distill", {"engine": "host", "thread": CODER, "turn": run.turn, "item": item,
+                                          "outcome": "changed", "in_bytes": 31_200, "out_bytes": 4_100})
+    run.at(19).message("One test fails.")
+    _engine, builder = build(run.project)
+    row = one(builder, "Run pytest")
+    assert round(row["ds"][2] - row["t1"]) == 11
+    waits = [(round(a), round(b), caption) for a, b, kind, caption in segs(builder, "coder") if kind == "wait"]
+    assert (6, 17, "waiting for the log distiller") in waits
+
+
 def test_a_compaction_runs_from_its_start_mark_to_its_receipt(tmp_path: Path) -> None:
     run = RealRun(tmp_path / "proj", nnfc=True)
     run.at(2)

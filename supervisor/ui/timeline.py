@@ -46,6 +46,7 @@ class Spans:
     commands: dict[str, list[Any]] = field(default_factory=dict)    # row -> [t0, t1 | None, batch row | None]
     batches: dict[str, list[Any]] = field(default_factory=dict)     # batch row -> [t0, t1 | None, count]
     compactions: dict[str, list[Any]] = field(default_factory=dict)  # row -> [t0, t1 | None]
+    distills: dict[str, list[Any]] = field(default_factory=dict)    # row -> [command ended, distilled output delivered]
     checks: list[list[Any]] = field(default_factory=list)           # reviewer: [t0, t1 | None, outcome, key]
     check_index: dict[str, list[Any]] = field(default_factory=dict)  # key -> its entry in checks
     life: list[Any] | None = None                                   # subagent: [spawned, delivered or closed | None]
@@ -182,6 +183,15 @@ class Timeline:
     def compaction(self, agent: str, role: str, row: str, t0: float, t1: float | None) -> None:
         spans = self.spans(agent, role)
         spans.compactions[row] = [t0, t1]
+        self.touch(agent)
+
+    def distill(self, agent: str, role: str, row: str, t0: float, t1: float) -> None:
+        """The log distiller read a command's output from t0 (the command ended) to t1 (the agent got it)."""
+
+        spans = self.spans(agent, role)
+        if spans.distills.get(row) == [t0, t1]:
+            return
+        spans.distills[row] = [t0, t1]
         self.touch(agent)
 
     def check(self, agent: str, role: str, t0: float, t1: float | None, outcome: str | None, *, key: str) -> None:
@@ -348,6 +358,8 @@ class Timeline:
             add(t0, t1, "command", count)
         for t0, t1 in spans.compactions.values():
             add(t0, t1, "nnfc")
+        for t0, t1 in spans.distills.values():
+            add(t0, t1, "distill")
         if self._exact_waits:
             for t0, t1 in spans.waits:
                 add(t0, t1, "wait")
@@ -358,7 +370,7 @@ class Timeline:
             add(min(max(c0, a), b) if b is not None else max(c0, a), c1, "child")
         events.sort(key=lambda event: event[0])
         points = sorted({a} | ({b} if b is not None else set()) | {time for time, _kind, _weight in events})
-        active = {"command": 0, "nnfc": 0, "wait": 0, "child": 0}
+        active = {"command": 0, "nnfc": 0, "wait": 0, "child": 0, "distill": 0}
         out: list[list[Any]] = []
         cursor = 0
         for index, lo in enumerate(points):
@@ -375,6 +387,8 @@ class Timeline:
             elif active["command"] > 0:
                 total = active["command"]
                 out.append([lo, hi, "wait", "waiting for its command" if total == 1 else f"waiting for {total} commands"])
+            elif active["distill"] > 0:
+                out.append([lo, hi, "wait", "waiting for the log distiller"])
             elif active["wait"] > 0:
                 running = active["child"]
                 out.append([lo, hi, "wait", f"waiting for {plural(running, 'subagent')}" if running else "waiting for its subagents"])
