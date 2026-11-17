@@ -174,7 +174,14 @@ export class GraphView {
       }
       if (lane.agent) this.handlers.onAgent(lane.agent.id);
     });
-    if (typeof ResizeObserver === 'function') new ResizeObserver(() => { this.window = null; this.fitDirty = true; this.schedule(true); }).observe(box);
+    // A new size: the browser may clamp the scroll (not a pan), and Follow puts now (or the end) back in view.
+    if (typeof ResizeObserver === 'function') {
+      new ResizeObserver(() => {
+        this.window = null; this.fitDirty = true; this.resized = true;
+        this.programmaticUntil = Math.max(this.programmaticUntil || 0, performance.now() + 250);
+        this.schedule(true);
+      }).observe(box);
+    }
     const c = this.ctl;
     c.zoomOut.addEventListener('click', () => this.stepZoom(-1));
     c.zoomIn.addEventListener('click', () => this.stepZoom(1));
@@ -439,7 +446,8 @@ export class GraphView {
     this.heads.style.minHeight = height + 'px';
     this.width = width;
     this.height = height;
-    if (this.follow && !this.drag) this.followNow(false);
+    if (this.follow && !this.drag) this.followNow(this.resized);
+    this.resized = false;
     const view = Math.max(200, box.clientWidth - headW);
     const left = Math.max(0, Math.min(box.scrollLeft, width + headW - box.clientWidth));
     const w = this.window;

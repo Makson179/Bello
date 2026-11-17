@@ -933,6 +933,17 @@ def test_a_finished_run_opens_with_its_end_vertex_and_its_words_in_view(browser:
             _assert_end_in_view(page)
 
 
+def test_the_end_stays_in_view_when_the_window_changes_size(browser: Browser, tmp_path: Path) -> None:
+    project, sample = _project("activity-story", tmp_path)
+    with serving(project, sample=sample) as url, opened(browser, url) as page:
+        page.wait_for("window.__belloMap.graph.scene.ended && window.__belloMap.graph.scene.nodes.length > 0", message="ended")
+        _assert_end_in_view(page)
+        following = page.eval(FOLLOW)
+        page.size(390, 844)
+        _assert_end_in_view(page)
+        assert page.eval(FOLLOW) == following, "a resize is not a pan"
+
+
 def test_a_controller_that_dies_while_the_page_is_open_reads_as_stopped(browser: Browser, tmp_path: Path) -> None:
     project = tmp_path / "dies"
     write_run(project)
