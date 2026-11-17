@@ -417,3 +417,34 @@ def test_g6_a_queued_command_keeps_its_wait_in_bellos_real_record_order(tmp_path
     assert command["label"] == "Command · Smart Execution"
     assert "Smart Execution queued it for 1.4 s until a slot was free." in command["note"]
     assert not builder.pending_jobs, "nothing waits for a row that came"
+
+
+# --- G7: engine connection recovery and the Codex stall probe ---------------------------------------------------
+
+def test_g7_an_engine_outage_and_a_new_coder_thread_are_on_the_map(tmp_path: Path) -> None:
+    from supervisor.schemas import AppEventSource
+    run = RealRun(tmp_path / "p", coder_model="openai-codex/gpt-5.6-sol")
+    run.at(5).command("npm test", output="# pass 3\n# fail 0\n")
+    # coder_lifecycle.py: the outage event, then the recovery rows; the old thread cannot be resumed.
+    run.at(400).event("coder/progressStalled", source=AppEventSource.APP_SERVER, thread=run.coder, turn=run.turn,
+                      reason="Coder has no new progress; checking native turn status without restarting it. Native turn status: inProgress")
+    run.at(410).event("appServer/transportError", source=AppEventSource.APP_SERVER, reason="engine process exited (code 137)")
+    run.log({"type": "app_server_transport_recovery_started", "phase": "coder", "message": "engine process exited (code 137)",
+             "coder_thread_id": run.coder, "active_coder_turn_id": run.turn})
+    run.at(411).log({"type": "app_server_transport_recovery_attempt_failed", "attempt": 1, "phase": "coder",
+                     "error": "AppServerError: spawn failed"})
+    run.at(413).log({"type": "app_server_transport_recovered", "attempt": 2, "phase": "coder", "coder_thread_id": run.coder,
+                     "active_coder_turn_id": run.turn})
+    run.log({"type": "coder_thread_resume_failed", "thread_id": run.coder, "error_type": "AppServerError", "error": "thread not found"})
+    new = "c0de0000-0000-4000-8000-0000000000f2"
+    run.log({"type": "coder_transport_recovery_fallback_thread", "previous_thread_id": run.coder, "new_thread_id": new})
+    run.at(414).thread(new, model="openai-codex/gpt-5.6-sol", effort="high", role="coder", engine="codex")
+    run.at(420).command("npm test", output="# pass 4\n# fail 0\n", thread=new)
+    _engine, builder = build(tmp_path / "p")
+    outage = one(builder, r"^Engine connection lost")
+    assert outage["t"] == "Engine connection lost: restarted on attempt 2 of 3, new coder thread" and outage["h"] == "div"
+    first, second = titled(builder, r"npm test")
+    assert ["no progress for 5 min, checked", "warn"] in first["p"]
+    assert second["a"] == "coder", "the new coder thread's steps are the coder's"
+    [what] = [b for b in blocks(builder, outage, "kv") if b.get("label") == "What Bello recorded"]
+    assert ["Attempt 1", "failed: AppServerError: spawn failed", True] in what["items"]

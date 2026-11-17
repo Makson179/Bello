@@ -720,6 +720,19 @@ def review_failed_title(use_case: str, error: str | None, *, wake: int | None = 
     return Label(f"Completion review failed{': ' + why if why else ''}{tail}", "template:completion-error")
 
 
+def transport_title(*, attempt: int | None, failed: int, outcome: str | None, thread: str | None) -> Label:
+    """An engine outage (Bello restarts the engine up to 3 times), as far as its records go."""
+
+    if outcome == "exhausted":
+        return Label(f"Engine connection lost: gave up after {plural(max(failed, 3), 'attempt')}", "template:transport")
+    if outcome == "recovered" or attempt:
+        tail = {"new thread": ", new coder thread", "resume failed": ", coder thread not resumed"}.get(str(thread), ", coder resumed")
+        return Label(f"Engine connection lost: restarted on attempt {attempt or '?'} of 3{tail}", "template:transport")
+    if failed:
+        return Label(f"Engine connection lost: {plural(failed, 'attempt')} failed so far", "template:transport")
+    return Label("Engine connection lost: Bello restarts the engine", "template:transport")
+
+
 def preserved_title(reason: str | None) -> Label:
     """``coder_workspace_preserved``: Bello kept the coder's copy so its work is not lost (shutdown.py)."""
 

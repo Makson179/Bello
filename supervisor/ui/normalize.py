@@ -478,6 +478,12 @@ class Normalizer:
                                          "will_retry": payload.get("willRetry")})]
             if event_type in {"warning", "configWarning", "deprecationNotice"}:
                 return [self.event(raw, "health.warning", thread=thread, seq=seq, severity="debug", summary=event_type, data={})]
+            if event_type in _RECOVERY_EVENTS:
+                # Bello's own records under the app_server source (coder_lifecycle.py): the engine connection
+                # was lost, the coder's turn was replayed, a stalled Codex turn was probed or recovered.
+                return [self.event(raw, _RECOVERY_EVENTS[event_type], thread=thread, seq=seq, severity="warn",
+                                   summary=f"{event_type}: {_short(event.get('reason'), 120)}" if event.get("reason") else event_type,
+                                   role="coder" if thread else "system", data={"reason": _short(event.get("reason"), 300)})]
             # Codex-only stream bookkeeping carries no payload in events.jsonl.
             return []
         if source == "approval":
@@ -647,6 +653,18 @@ class Normalizer:
         if kind in {"cleanup_error", "supervisor_cleanup_error"}:
             return [self.event(raw, "health.cleanup_error", role="system", severity="debug", summary="cleanup error",
                                data={"cleanup_kind": row.get("cleanup_kind")})]
+        if kind in _TRANSPORT_LOGS:
+            if kind == "coder_transport_recovery_fallback_thread" and isinstance(row.get("new_thread_id"), str):
+                # A new coder thread in the same generation; Bello writes no bind record for it.
+                self.roles[row["new_thread_id"]] = "coder"
+                self.coder_threads.add(row["new_thread_id"])
+            errors = row.get("errors")
+            return [self.event(raw, _TRANSPORT_LOGS[kind], role="system", severity="warn", summary=kind.replace("_", " "),
+                               data={"attempt": row.get("attempt"), "phase": row.get("phase"),
+                                     "error": _short(row.get("error") or row.get("message"), 300),
+                                     "errors": len(errors) if isinstance(errors, list) else None,
+                                     "thread": row.get("thread_id") or row.get("coder_thread_id"),
+                                     "previous_thread": row.get("previous_thread_id"), "new_thread": row.get("new_thread_id")})]
         if kind == "provider_failure_recovery":
             # A reviewer's model call failed (completion review or runtime): its text is in "message".
             scope = row.get("scope")
@@ -730,6 +748,16 @@ class Normalizer:
             return [self._review_event(raw, record, src="wakes")]
         return [self.event(raw, "raw.wake", role="system", severity="debug", summary=f"review {use_case}",
                            refs={"wake": wake_seq}, data={"use_case": use_case})]
+
+
+_RECOVERY_EVENTS = {"appServer/transportError": "transport.error", "transport/replayedCoderMessage": "transport.replayed",
+                    "coder/progressStalled": "coder.stalled", "coder/completionRecovered": "coder.recovered"}
+_TRANSPORT_LOGS = {"app_server_transport_recovery_started": "transport.recovering",
+                   "app_server_transport_recovery_attempt_failed": "transport.attempt_failed",
+                   "app_server_transport_recovered": "transport.recovered",
+                   "app_server_transport_recovery_exhausted": "transport.exhausted",
+                   "coder_thread_resume_failed": "transport.resume_failed",
+                   "coder_transport_recovery_fallback_thread": "transport.fallback_thread"}
 
 
 def _config_view(value: dict[str, Any]) -> dict[str, Any]:

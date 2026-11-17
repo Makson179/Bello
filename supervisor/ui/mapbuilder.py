@@ -57,6 +57,7 @@ KIND_LABEL = {
     "exec": "command", "tool": "tool", "plan": "plan", "think": "message", "spawn": "spawn", "spawned": "start",
     "send": "message out", "recv": "message in", "nnfc": "context", "ready": "ready", "done": "done",
     "patch": "patch", "finish": "finish", "end": "end of the run",
+    "transport": "engine connection",
     "triage": "triage", "alert": "runtime", "review": "review", "attack": "attack", "check": "findings check",
     "approval": "approval",
     "deny": "denied", "error": "error", "restart": "restart", "goal": "goal", "report": "report",
@@ -323,7 +324,8 @@ class MapBuilder:
         self.unknown_thread_items: dict[str, int] = {}
         self.ready_seq: int | None = None
         self.approvals_by_command: list[tuple[str, ItemRef]] = []
-        self.pending_jobs: dict[tuple[str, str], dict[str, Any]] = {}  # (thread, item) -> Smart Execution wait, before its row
+        self.pending_jobs: dict[tuple[str, str], dict[str, Any]] = {}
+        self.transport_node: str | None = None  # (thread, item) -> Smart Execution wait, before its row
         self.last_failed_review: Review | None = None
         self.preserved_node: str | None = None
         self.denials_drawn: set[tuple[str, str | None]] = set()
@@ -2553,6 +2555,82 @@ class MapBuilder:
                               p=[["failed", "fail"]] + self._kept_pills(review.node), t1=event["ts"])
             self._set_agent("adversary", state="done", doing="Failed")
 
+    # --- the engine connection (G7): Bello restarts the engine and resumes or replaces the coder's thread
+    def _transport(self, ts: float | None, **fields: Any) -> str:
+        """The divider of the current engine outage, made on its first record and updated by the next ones."""
+
+        if self.transport_node is None or self.details[self.transport_node].get("over"):
+            node = self._add_node("system", "transport", L.Label("Engine connection lost: Bello restarts the engine",
+                                                                 "template:transport"), ts, lane=CODER, status="info",
+                                  icon="restart", details={"text": "The connection to the engine process was lost. Bello "
+                                                           "restarts it up to 3 times, then resumes the coder's thread or "
+                                                           "starts a new one.", "attempts": []})
+            self._update_node(node, h="div")
+            self.transport_node = node
+        info = self.details[self.transport_node]
+        for key, value in fields.items():
+            if value is not None:
+                info[key] = value
+        title = L.transport_title(attempt=info.get("recovered_on"), failed=len(info["attempts"]), outcome=info.get("outcome"),
+                                  thread=info.get("thread_outcome"))
+        self._update_node(self.transport_node, t=title.title, ts=title.source)
+        return self.transport_node
+
+    def _on_transport_error(self, event: dict[str, Any]) -> None:
+        self._transport(event["ts"], error=event["data"].get("reason"))
+
+    def _on_transport_recovering(self, event: dict[str, Any]) -> None:
+        self._transport(event["ts"], error=event["data"].get("error"), phase=event["data"].get("phase"))
+
+    def _on_transport_attempt_failed(self, event: dict[str, Any]) -> None:
+        node = self._transport(event["ts"])
+        self.details[node]["attempts"].append({"attempt": event["data"].get("attempt"), "error": event["data"].get("error")})
+        self._transport(event["ts"])
+
+    def _on_transport_recovered(self, event: dict[str, Any]) -> None:
+        self._transport(event["ts"], recovered_on=event["data"].get("attempt"), outcome="recovered")
+
+    def _on_transport_exhausted(self, event: dict[str, Any]) -> None:
+        node = self._transport(event["ts"], outcome="exhausted")
+        self.details[node]["over"] = True
+
+    def _on_transport_replayed(self, event: dict[str, Any]) -> None:
+        self._transport(event["ts"], replayed=True)  # the coder's thread was resumed; its ended turn replayed
+
+    def _on_transport_resume_failed(self, event: dict[str, Any]) -> None:
+        self._transport(event["ts"], thread_outcome="resume failed", resume_error=event["data"].get("error"))
+
+    def _on_transport_fallback_thread(self, event: dict[str, Any]) -> None:
+        data = event["data"]
+        new = data.get("new_thread")
+        if new:
+            agent = self.agents.get("coder")
+            self.thread_roles[new] = "coder"
+            self.thread_agent[new] = "coder"
+            if agent is not None and new not in agent.threads:
+                agent.threads.append(new)
+        node = self._transport(event["ts"], thread_outcome="new thread", new_thread=new)
+        self.details[node]["over"] = True
+
+    def _coder_note(self, pill: list[Any], note: str, event: dict[str, Any]) -> None:
+        """A note about the coder's current step (the Codex stall probe), as a pill on its latest row."""
+
+        agent_id = self._agent_for_thread((event.get("actor") or {}).get("thread"), event) or "coder"
+        agent = self.agents.get(agent_id)
+        node_id = agent.last_node if agent else None
+        if node_id is None:
+            return
+        info = self.details[node_id]
+        info.setdefault("notes", []).append(note)
+        pills = [p for p in self.nodes[node_id].get("p", []) if p[0] != pill[0]] + [pill]
+        self._update_node(node_id, p=pills)
+
+    def _on_coder_stalled(self, event: dict[str, Any]) -> None:
+        self._coder_note(["no progress for 5 min, checked", "warn"], event["data"].get("reason") or "", event)
+
+    def _on_coder_recovered(self, event: dict[str, Any]) -> None:
+        self._coder_note(["turn end recovered", "muted"], event["data"].get("reason") or "", event)
+
     def _on_health_error(self, event: dict[str, Any]) -> None:
         data = event["data"]
         thread = (event.get("actor") or {}).get("thread")
@@ -3279,6 +3357,21 @@ def describe(builder: MapBuilder, node: dict[str, Any], info: dict[str, Any]) ->
         reason = info.get("reason")
         if reason:
             blocks.append({"type": "quote", "label": "Why", "text": reason})
+    if kind == "transport":
+        items = [["Lost", info.get("error"), True]] if info.get("error") else []
+        items += [[f"Attempt {entry.get('attempt')}", f"failed: {entry.get('error')}", True] for entry in info.get("attempts") or []]
+        if info.get("recovered_on"):
+            items.append(["Engine", f"restarted on attempt {info['recovered_on']} of 3"])
+        if info.get("replayed"):
+            items.append(["Coder", "its turn had ended during the outage; Bello replayed its last message"])
+        if info.get("resume_error"):
+            items.append(["Resume", f"failed: {info['resume_error']}", True])
+        if info.get("new_thread"):
+            items.append(["New coder thread", info["new_thread"], True])
+        if items:
+            blocks.append({"type": "kv", "label": "What Bello recorded", "items": items})
+    for note in info.get("notes") or []:
+        blocks.append({"type": "quote", "label": "Bello noted", "text": note})
     if kind == "report" and (info.get("workspace") or info.get("error")):
         items = [["Kept at", info.get("workspace"), True]] if info.get("workspace") else []
         if info.get("error"):
