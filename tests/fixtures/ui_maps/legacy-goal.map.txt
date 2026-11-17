@@ -14,18 +14,18 @@ agent completion role=completion name='Completion' short='Completion' lane=0 sta
    9 00:38 L1 coder        nnfc    nnfc    info M    Context compression skipped <template:nnfc-failed> [skipped: not reducing|muted]
   10 00:40 L1 coder        think   think   ok      compat is a plain module, and the usage line offers --csv; writing the edges with names… <message>
   11 00:42 L1 coder        exec    exec    ok K    Rerun python3 tools/import_graph.py <command> [checks pass|ok]
-  12 00:54 L1 coder        nnfc    nnfc    ok      Compress context with NNFC <template:nnfc> [38.6k → 9.7k tok|nnfc]
+  12 00:54 L1 coder        nnfc    nnfc    ok K    Compress context with NNFC <template:nnfc> [38.6k → 9.7k tok|nnfc]
   13 00:58 L1 coder        read    read    ok      Read deps.csv <template:read-command>
-  14 01:09 L1 coder        nnfc    nnfc    ok      Compress context with NNFC <template:nnfc> [27.4k → 8.9k tok|nnfc]
+  14 01:09 L1 coder        nnfc    nnfc    ok K    Compress context with NNFC <template:nnfc> [27.4k → 8.9k tok|nnfc]
   15 01:14 L1 coder        write   write   ok      Edit files <template:write-unknown>
   16 01:15 L1 coder        search  search  ok      Search for old_round <template:search-command>
-  17 01:27 L1 coder        nnfc    nnfc    ok      Compress context with NNFC <template:nnfc> [31.7k → 9.3k tok|nnfc]
+  17 01:27 L1 coder        nnfc    nnfc    ok K    Compress context with NNFC <template:nnfc> [31.7k → 9.3k tok|nnfc]
   18 01:32 L1 coder        think   think   ok      Three modules name old_round directly; adding them to the goal map, then looking for… <message>
   19 01:34 L1 coder        write   write   ok      Write GOAL_MAP.md <template:write-command>
-  20 01:46 L1 coder        nnfc    nnfc    ok      Compress context with NNFC <template:nnfc> [29.9k → 9.1k tok|nnfc]
+  20 01:46 L1 coder        nnfc    nnfc    ok K    Compress context with NNFC <template:nnfc> [29.9k → 9.1k tok|nnfc]
   21 01:48 L1 coder        think   think   ok      The report package star-imports compat, so it picks up old_round as well: four importers. <message>
   22 01:49 L1 coder        write   write   ok      Write CHANGELOG.md <template:write-command>
-  23 02:02 L1 coder        nnfc    nnfc    ok      Compress context with NNFC <template:nnfc> [23.4k → 2.7k tok|nnfc]
+  23 02:02 L1 coder        nnfc    nnfc    ok K    Compress context with NNFC <template:nnfc> [23.4k → 2.7k tok|nnfc]
   24 02:04 L1 coder        think   think   ok      Step 1 is done: GOAL_MAP.md lists the four importers and CHANGELOG.md notes them. <message>
   25 02:04 L1 coder        goal    goal    ok      Goal: keep going <template:goal-auto-next>
   26 02:08 L1 coder        read    read    ok      Read TASK.md, CHANGELOG.md and 1 more <template:read-command>

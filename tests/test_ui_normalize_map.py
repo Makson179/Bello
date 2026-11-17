@@ -168,6 +168,9 @@ class ClientModel:
         self.edges: list[dict[str, Any]] = []
         self.now: dict[str, Any] = {}
         self.savings: dict[str, Any] = {}
+        self.segs: dict[str, list[Any]] = {}
+        self.ctx: dict[str, list[Any]] = {}
+        self.ticks: list[dict[str, Any]] = []
         self.orphan_updates: list[str] = []
 
     def apply(self, ops: list[list[Any]]) -> None:
@@ -195,6 +198,17 @@ class ClientModel:
                 self.now = op[1]
             elif kind == "savings":
                 self.savings = op[1]
+            elif kind == "segs":
+                # An agent's track: its segments from an index on.
+                self.segs[op[1]] = self.segs.get(op[1], [])[: op[2]] + op[3]
+            elif kind == "ctx":
+                # Context points: appended from an index (None: the whole list again).
+                start = op[2]
+                self.ctx[op[1]] = ([] if start is None else self.ctx.get(op[1], [])[:start]) + op[3]
+            elif kind == "tick":
+                self.ticks.append(op[1])
+            elif kind == "narr":
+                pass
             else:
                 raise AssertionError(f"an operation the page does not know: {kind!r}")
 
@@ -209,6 +223,9 @@ class ClientModel:
         assert self.edges == snapshot["edges"]
         assert self.now == snapshot["now"]
         assert self.savings == snapshot["savings"]
+        assert self.segs == snapshot["segs"]
+        assert self.ctx == snapshot["ctx"]
+        assert self.ticks == snapshot["ticks"]
         assert sorted(self.agents) == sorted(agent["id"] for agent in snapshot["agents"])
         assert [self.agents[agent["id"]] for agent in snapshot["agents"]] == snapshot["agents"]
         # Every run field the operations set holds its final value.
@@ -694,6 +711,7 @@ def test_story_key_steps(story: Built) -> None:
         ("triage", "Triage: repeated failure, wake the runtime"),
         ("runtime", "Runtime steps in (wake #236)"),
         ("coder", "Read the runtime intervention"),
+        ("coder", "Compress context with NNFC"),  # a compression is a key step: the graph shows it glow
         ("coder", "Result from Subagent 1"),
         ("coder", "Run node test/format.test.js"),
         ("coder", "Declare ready"),
@@ -709,7 +727,7 @@ def test_story_key_steps(story: Built) -> None:
         ("bello", "Done: accepted by completion review"),
     ]
     small = {row["k"] for row in story.rows if not row.get("key") and not row.get("h")}
-    assert small == {"read", "list", "web", "think", "write", "send", "nnfc", "exec"}
+    assert small == {"read", "list", "web", "think", "write", "send", "exec"}  # a compression that ran is a key step
     # A supervisor's signal goes to the coder's next key step, never to a small step.
     by_id = {row["id"]: row for row in story.rows}
     for edge in story.snapshot["edges"]:

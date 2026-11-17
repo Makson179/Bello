@@ -814,13 +814,27 @@ def approval_title(command: str | None, *, kind: str = "command", denied: bool =
     return Label(f"Ask to {_lower_first(what)}", "template:approval-request")
 
 
-def compaction_title(before: int | None, after: int | None, *, failed: bool = False, own: bool = False) -> Label:
+def compaction_title(before: int | None, after: int | None, *, failed: bool = False, own: bool = False,
+                     engine: str | None = None) -> Label:
     if failed:
         return Label("Context compression skipped", "template:nnfc-failed")
     if own:
-        # The engine's own compaction (Codex with NNFC off), not Bello's No Need For Context.
+        # The engine's own compaction (NNFC off), not Bello's No Need For Context.
+        if engine == "claude-code":
+            return Label("Claude Code compacts its context", "template:claude-compaction")
         return Label("Codex compacts its context", "template:codex-compaction")
     return Label("Compress context with NNFC", "template:nnfc")
+
+
+def batch_title(kinds: list[str]) -> Label:
+    """Smart Execution: several tool calls of one turn ran side by side."""
+
+    count = len(kinds)
+    if kinds and all(kind == "exec" for kind in kinds):
+        return Label(f"Run {count} commands at once", "template:batch")
+    if kinds and all(kind == "read" for kind in kinds):
+        return Label(f"Read {count} files at once", "template:batch")
+    return Label(f"Run {count} tool calls at once", "template:batch")
 
 
 def ready_title(again: bool = False) -> Label:

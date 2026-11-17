@@ -37,7 +37,7 @@ agent checker role=checker name='Findings checker' short='Checker' lane=0 state=
   27 17:43 L1 coder        recv    recv    ok K    Read the runtime intervention <template:deliver>
   28 17:45 L1 coder        think   think   ok      Going back to the two failing cases instead of rerunning everything. <message>
   29 18:30 L2 sub:d4156625 write   write   ok      Write notes/renderer-survey.md <template:write>
-  30 19:15 L1 coder        nnfc    nnfc    ok      Compress context with NNFC <template:nnfc> [41.9k → 11.4k tok|nnfc]
+  30 19:15 L1 coder        nnfc    nnfc    ok K    Compress context with NNFC <template:nnfc> [41.9k → 11.4k tok|nnfc]
   31 20:14 L2 sub:d4156625 send    send    ok      Send to the coder: Survey summary <template:subagent-send+message>
   32 21:08 L1 coder        recv    recv    ok K    Result from Subagent 1 <template:subagent-receive>
   33 21:51 L1 coder        think   think   ok      The padding code was right; both failures came from wrong widths for wide characters in… <message>

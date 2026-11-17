@@ -29,6 +29,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from . import labels as L
+from .timeline import LONG_COMMAND, Timeline
 
 WATCH, CODER = 0, 1
 MAX_SUB_LANES = 64
@@ -63,10 +64,19 @@ KIND_LABEL = {
     "approval": "approval",
     "deny": "denied", "error": "error", "restart": "restart", "goal": "goal", "report": "report",
     "revision": "revision coder", "partial": "not recorded", "unknown": "event", "phase": "phase", "gap": "time gap",
+    "batch": "smart execution", "wcheck": "wake check",
 }
 # Kinds that are always key steps on the map. Others depend on what the row holds (``MapBuilder._is_key``).
 KEY_KINDS = {"task", "spawn", "spawned", "ready", "done", "report", "triage", "review", "attack", "check", "deny", "error",
-             "restart", "revision", "patch", "finish", "end"}
+             "restart", "revision", "patch", "finish", "end", "batch"}
+# Rows a time graph draws at the end of their span: a check's verdict comes when it ends.
+CHECK_KINDS = {"triage", "alert", "review", "attack", "check"}
+# Stages of the run as the graph's stepper names them, from the builder's phase names.
+STAGES = {"Coding": "Coding", "Completion review": "Review", "Adversary": "Adversary", "Fixes": "Follow-up",
+          "Follow-up": "Follow-up"}
+WORKER_ROLES = {"coder", "revision", "subagent"}
+# Tool steps that can run side by side (Smart Execution); messages and spawns do not.
+TOOL_KINDS = {"exec", "read", "search", "list", "web", "write", "tool"}
 # Deliveries from these senders are a supervisor's verdict reaching the coder.
 KEY_DELIVERY_SOURCES = {"runtime", "completion", "adversary", "approval"}
 # Pills of a reviewer's failed model call (``provider/*`` events and ``provider_failure_recovery``).
@@ -293,7 +303,7 @@ class MapBuilder:
         self.last_reasoning: dict[str, str] = {}
         self.unrecorded: dict[str, int] = {}
         self.unrecorded_total = 0
-        self.pending_signal: list[tuple[str, str, str, float]] = []  # (from node, color, kind, ts) waiting for a coder node
+        self.pending_signal: list[tuple[str, str, str, float, str]] = []  # (from node, color, kind, ts, graph kind) for a coder node
         self.ready_node: str | None = None
         self.config: dict[str, Any] = {}
         self.phase: str | None = None
@@ -321,6 +331,7 @@ class MapBuilder:
         self.snapshot_root: str | None = None
         self.pending_ready_seq: int | None = None
         self.seq_nodes: dict[int, str] = {}
+        self.done_seq_nodes: dict[int, str] = {}  # the seq of an item's completed record (Bello's trace names it)
         self.distill_unattributed = 0
         self.wake_offsets: dict[str, int] = {}
         self.adversary_runs = 0
@@ -357,6 +368,25 @@ class MapBuilder:
         self.narr_info: dict[str, Any] = {}
         self._narr_waiting: list[dict[str, Any]] = []
         self.task_hash = hashlib.sha256((task_text or "").encode("utf-8")).hexdigest()[:16]
+        # The run graph: what each agent did when (segments), its context over time, Bello's wake checks,
+        # Smart Execution batches and the stages of the run.
+        self.timeline = Timeline()
+        self.segs_sent: dict[str, list[list[Any]]] = {}
+        self.ctx_points: dict[str, list[list[Any]]] = {}
+        self.ctx_sent: dict[str, int] = {}
+        self.ticks: list[str] = []
+        self.tick_counter = 0
+        self.ticked: set[str] = set()
+        self.review_list: list[Review] = []
+        self.review_by_node: dict[str, Review] = {}
+        self.reviews_dirty: set[str] = set()  # checks whose rows changed since the graph last saw them
+        self.open_batch: dict[str, str] = {}  # agent -> its batch row while commands run side by side
+        self.batch_items: dict[tuple[str, str], str] = {}  # (thread, item) -> batch row (from Bello's batch record)
+        self.compacting: dict[str, str] = {}  # thread -> the compaction row under way (from its start mark)
+        self.running_tools: dict[str, set[str]] = {}  # agent -> its tool rows still running
+        self.phase_rows: list[tuple[str, float | None]] = []
+        self.visits_sent: list[list[Any]] | None = None
+        self.roles_sent: dict[str, Any] | None = None
         self._ensure_agent("coder")
 
     # ------------------------------------------------------------------ ops
@@ -503,6 +533,9 @@ class MapBuilder:
             self._op(["narr", {"agents": {agent_id: self.narr_agents[agent_id]}}])
         self.sub_start[agent_id] = start
         self._edge(spawn_node, start, "spawn", "subagent")
+        if isinstance(ts, (int, float)):
+            self.timeline.child(parent_agent, self.agents[parent_agent].role if parent_agent in self.agents else "coder",
+                                agent_id, ts)
         node = self.nodes[spawn_node]
         count = self.details[spawn_node].setdefault("spawned", [])
         count.append(agent_id)
@@ -611,12 +644,13 @@ class MapBuilder:
             return
         self.phase = phase
         self._insert_thin("phase", phase, ts)
+        self.phase_rows.append((phase, ts))
 
     def _add_node(self, agent_id: str, kind: str, label: L.Label, ts: float | None, *, lane: int | None = None,
                   shape: str | None = None, status: str = "ok", icon: str | None = None, pills: list[Any] | None = None,
                   details: dict[str, Any] | None = None, t1: float | None = None, muted: bool = False,
                   denied: bool = False, color: str | None = None, partial: bool = False, wait_after: bool = False,
-                  skey: str | None = None, names: str | None = None) -> str:
+                  skey: str | None = None, names: str | None = None, graph: str | None = None) -> str:
         agent = self.agents.get(agent_id) if agent_id not in {"task", "bello", "system"} else None
         if agent is not None and lane is None:
             self._rehome(agent)
@@ -647,6 +681,8 @@ class MapBuilder:
             wire["cx"] = agent.ctx
         if names:
             wire["ra"] = names  # the title names this agent ("Subagent 2 starts"): the page may use its new name
+        if graph:
+            wire["ga"] = graph  # the agent whose lane the run graph draws this row on (Bello's own rows)
         self.nodes[node_id] = wire
         info = dict(details or {})
         info.setdefault("agent_model", agent.model if agent else None)
@@ -668,6 +704,10 @@ class MapBuilder:
             unrecorded = self.unrecorded.pop(agent_id, 0)
             if unrecorded:
                 info["unrecorded_before"] = unrecorded
+            if agent.role in WORKER_ROLES and ts is not None and kind not in {"spawned", "recv"}:
+                self.timeline.mark(agent_id, agent.role, ts)  # its own step (a result arriving is not)
+                if kind == "exec":
+                    self.timeline.command(agent_id, agent.role, node_id, ts, t1)
         return node_id
 
     def _index(self, node_id: str) -> int:
@@ -714,6 +754,14 @@ class MapBuilder:
                 node["key"] = key
                 changed["key"] = key
         self._op(["upd", node_id, changed])
+        if node_id in self.review_by_node:
+            self.reviews_dirty.add(node_id)
+        if "t1" in changed and node.get("k") == "exec":
+            agent = self.agents.get(str(node.get("a") or ""))
+            if agent is not None and agent.role in WORKER_ROLES:
+                self.timeline.command(agent.id, agent.role, node_id, node.get("t0"), node.get("t1"), node.get("bt"))
+                if node.get("t1") is not None:
+                    self.timeline.mark(agent.id, agent.role, node["t1"])
 
     def _refresh_key(self, node_id: str) -> None:
         """Recheck a row's key flag after its details changed (a test summary or a trace arrived)."""
@@ -741,6 +789,8 @@ class MapBuilder:
         kind = node.get("k")
         if node.get("h") == "div" or kind in KEY_KINDS:
             return True
+        if kind == "nnfc":
+            return not node.get("muted")  # a compression that ran (the graph shows it glow); a skipped one is small
         if kind == "alert":
             return not info.get("self_test")
         if info.get("signal_in"):
@@ -755,14 +805,18 @@ class MapBuilder:
             return _is_test_run(info)
         return False
 
-    def _edge(self, source: str | None, target: str | None, kind: str, color: str) -> None:
+    def _edge(self, source: str | None, target: str | None, kind: str, color: str, graph: str | None = None) -> None:
+        """``graph`` names the edge as the run graph draws it: spawn, result, ready, accept, ret, report,
+        deliver, escalate, intervene, deny, finish, skipped, fail or trigger."""
+
         if not source or not target or source == target:
             return
         for existing in self.edge_index.get(source, []):
             if existing["to"] == target and existing["k"] == kind:
                 return
         self.edge_counter += 1
-        edge = {"id": f"e{self.edge_counter}", "f": source, "to": target, "k": kind, "c": color}
+        edge = {"id": f"e{self.edge_counter}", "f": source, "to": target, "k": kind, "c": color,
+                "g": graph or {"spawn": "spawn", "result": "result", "join": "report", "trigger": "trigger"}.get(kind, "signal")}
         self.edges.append(edge)
         self.edge_index.setdefault(source, []).append(edge)
         self.edge_index.setdefault(target, []).append(edge)
@@ -799,6 +853,7 @@ class MapBuilder:
             status = self.run.get("status")
             self._show_end(None, status=status if status in TERMINAL else None)
         self._refresh_now()
+        self._sync_graph()
         for agent_id in sorted(self._counted):
             agent = self.agents.get(agent_id)
             if agent is not None:
@@ -978,9 +1033,13 @@ class MapBuilder:
             key = f"run-stopped:{int(round((self.meta_ts or 0) * 1000))}" if status is None else "run-end"
             self.end_node = self._add_node("bello", "end", label, ts, lane=CODER, shape="big", status=state, icon=icon,
                                            color=color, details=details, skey=key)
+            if self.finalize_node is not None and self.finalize_node in self.nodes:
+                # Bello's finish without (another) review is what led to the end.
+                self._edge(self.finalize_node, self.end_node, "signal", "muted",
+                           "skipped" if self.finalize_kind == "budget" else "finish")
             checker = self.last_review.get("checker")
             if checker is not None and checker.decision == "error":
-                self._edge(checker.node, self.end_node, "signal", "fail")  # the failed check ended the run
+                self._edge(checker.node, self.end_node, "signal", "fail", "fail")  # the failed check ended the run
         else:
             self._update_node(self.end_node, t=label.title, ts=label.source, st=state, i=icon, c=color)
             self.details[self.end_node].update(details)
@@ -1089,11 +1148,11 @@ class MapBuilder:
             pass  # Bello's own finish row is right above, on the same lane
         elif checker and checker.decision == "none" and (completion is None or self._index(checker.node) > self._index(completion.node)):
             # The checker found nothing for the coder: the accept stands and the run ends from there.
-            self._edge(checker.node, self.done_node, "signal", "adversary")
+            self._edge(checker.node, self.done_node, "signal", "adversary", "finish")
         elif completion and completion.decision in {"accept", None}:
-            self._edge(completion.node, self.done_node, "signal", "completion")
+            self._edge(completion.node, self.done_node, "signal", "completion", "finish")
         elif self.last_review.get("adversary"):
-            self._edge(self.last_review["adversary"].node, self.done_node, "signal", "completion")
+            self._edge(self.last_review["adversary"].node, self.done_node, "signal", "completion", "finish")
 
     # --- threads and turns
     def _on_thread_started(self, event: dict[str, Any]) -> None:
@@ -1184,6 +1243,7 @@ class MapBuilder:
         agent_id = self.thread_agent.get(thread or "")
         if agent_id and agent_id.startswith("sub:"):
             agent = self.agents[agent_id]
+            self.timeline.delivered(agent_id, event.get("ts"))
             doing = "Closed after delivering the result" if agent.result_delivered else "Closed"
             self._set_agent(agent_id, closed=True, state="closed", doing=doing)
 
@@ -1196,6 +1256,10 @@ class MapBuilder:
             self.coder_started = True
             agent = self.agents[agent_id]
             agent.turn_active = True
+            if isinstance(event.get("ts"), (int, float)):
+                self.timeline.turn_started(agent_id, agent.role, event["ts"])
+                if agent.role == "subagent":
+                    self.timeline.resumed(agent_id, event["ts"])
             if agent.state not in {"working", "waiting"}:
                 self._set_agent(agent_id, state="working", doing=agent.doing if agent.doing not in {"Starting", ""} else "Working")
 
@@ -1207,6 +1271,8 @@ class MapBuilder:
             return
         agent = self.agents[agent_id]
         agent.turn_active = False
+        if agent.role in WORKER_ROLES and isinstance(event.get("ts"), (int, float)):
+            self.timeline.turn_finished(agent_id, agent.role, event["ts"])
         if data.get("status") == "failed" and agent_id in {"coder", "revision"} or (data.get("status") == "failed" and agent_id.startswith("sub:")):
             self._add_node(agent_id, "error", L.Label("Turn failed" + (f": {data.get('error')}" if data.get("error") else ""), "template:turn-failed"),
                            event["ts"], status="fail", icon="error", color="fail", details={"text": data.get("error") or "The provider returned a failed turn."})
@@ -1275,6 +1341,10 @@ class MapBuilder:
         if item_type in {"userMessage", "hookPrompt"}:
             return
         if item_type == "dynamicToolCall" and str(data.get("tool") or "") in DELEGATION_TOOLS:
+            agent = self.agents.get(agent_id)
+            if str(data.get("tool")) in {"wait_agent", "bello_wait_agent"} and agent is not None and agent.role in WORKER_ROLES \
+                    and isinstance(event.get("ts"), (int, float)):
+                self.timeline.wait(agent_id, agent.role, event["ts"], ended=finished)
             return
         if item_type == "dynamicToolCall" and not data.get("tool") and self._folds_into_spawn(agent_id, event.get("ts")):
             # Older runs: the unnamed tool call right after a child started is the spawn call itself.
@@ -1313,6 +1383,10 @@ class MapBuilder:
             self.item_nodes[key] = ItemRef(node_id)
         if isinstance(event.get("seq"), int):
             self.seq_nodes[event["seq"]] = node_id
+        if not finished and kind in TOOL_KINDS and self.agents[agent_id].role in WORKER_ROLES:
+            self._tool_started(agent_id, node_id)
+        if data.get("src") == "trace" and isinstance(data.get("trace"), dict):
+            self._wake_check(node_id, data["trace"], ts)  # older runs: the trace row is the action itself
         self._agent_doing_from(agent_id, node_id)
         self._deliver_pending_signals(agent_id, node_id)
 
@@ -1470,6 +1544,11 @@ class MapBuilder:
             self._update_node(ref.node, st=status, t1=event["ts"], p=pills)
             self._refresh_key(ref.node)
             self._agent_doing_from(agent_id, ref.node)
+            if isinstance(event.get("seq"), int):
+                self.done_seq_nodes[event["seq"]] = ref.node  # Bello's trace names the completed record
+            self._tool_finished(agent_id, ref.node)
+            if data.get("src") == "trace" and isinstance(data.get("trace"), dict):
+                self._wake_check(ref.node, data["trace"], event.get("ts"))
 
     def _message_node(self, agent_id: str, data: dict[str, Any], event: dict[str, Any], key: tuple[str, str]) -> None:
         text = str(data.get("text") or "")
@@ -1537,6 +1616,12 @@ class MapBuilder:
                                  details={"engine": "codex", "before": before, "nnfc": nnfc, "text": text})
         self.item_nodes[key] = ItemRef(node_id)
         self.details[node_id]["awaiting_after"] = True
+        if before is not None:
+            self._update_node(node_id, nb=before)
+        agent = self.agents[agent_id]
+        if agent.lane != WATCH:
+            self.timeline.compaction(agent_id, agent.role, node_id, event["ts"], None)
+            self._ctx_point(agent_id, event["ts"], before)
 
     def _agent_doing_from(self, agent_id: str, node_id: str) -> None:
         node = self.nodes.get(node_id)
@@ -1578,8 +1663,8 @@ class MapBuilder:
     def _take_signals(self, node_id: str) -> None:
         if not self.pending_signal or node_id not in self.nodes:
             return
-        for source, color, kind, _ts in self.pending_signal:
-            self._edge(source, node_id, kind, color)
+        for source, color, kind, _ts, graph in self.pending_signal:
+            self._edge(source, node_id, kind, color, graph)
         self.pending_signal = []
         self.details.setdefault(node_id, {})["signal_in"] = True
         self._refresh_key(node_id)
@@ -1597,7 +1682,7 @@ class MapBuilder:
                         "category": data.get("category")})
         done = [entry for entry in entries if not entry["failed"] and entry["before"] and entry["after"] is not None]
         node = self.nodes[review.node]
-        pills = [pill for pill in node.get("p", []) if not pill[0].startswith("NNFC")]
+        pills = [pill for pill in node.get("p", []) if not pill[0].startswith("NNFC") and pill[0] != "compressing"]
         if done:
             pills.append([f"NNFC ×{len(done)}" if len(done) > 1 else f"NNFC {_ktok(done[0]['before'])} → {_ktok(done[0]['after'])}", "nnfc"])
         self._update_node(review.node, p=pills)
@@ -1639,6 +1724,7 @@ class MapBuilder:
         agent = self.agents[agent_id]
         previous = agent.ctx
         self._set_agent(agent_id, ctx=context)
+        self._ctx_point(agent_id, event.get("ts"), context)
         if agent.last_node:
             node = self.nodes.get(agent.last_node)
             if node is not None and (previous is None or abs((node.get("cx") or 0) - context) > max(500, 0.03 * context)):
@@ -1652,7 +1738,9 @@ class MapBuilder:
                 before = info.get("before")
                 info["after"] = context
                 pills = [[f"{_ktok(before)} → {_ktok(context)} tok", "nnfc"]] if before else []
-                self._update_node(node_id, st="ok", p=pills, t1=event["ts"])
+                self._update_node(node_id, st="ok", p=pills, t1=event["ts"], na=context)
+                if agent.lane != WATCH:
+                    self.timeline.compaction(agent_id, agent.role, node_id, self.nodes[node_id].get("t0") or event["ts"], event["ts"])
                 if before and before > context and info.get("nnfc", True):
                     self.savings["nnfc_tokens"] += before - context
                     self.savings["nnfc_events"] += 1
@@ -1665,6 +1753,40 @@ class MapBuilder:
         if primary.get("used_pct") is not None:
             self.run["rateLimit"] = primary.get("used_pct")
             self._op(["run", {"rateLimit": primary.get("used_pct")}])
+
+    def _on_context_compaction_started(self, event: dict[str, Any]) -> None:
+        """A compaction starts (Bello's start mark): its row is under way until the receipt comes."""
+
+        thread = (event.get("actor") or {}).get("thread")
+        agent_id = self._agent_for_thread(thread, event)
+        if agent_id is None or not thread:
+            return
+        data = event["data"]
+        agent = self.agents[agent_id]
+        own = bool(data.get("own"))
+        if agent.lane == WATCH:
+            review = self._review_of(agent_id, thread) if agent_id in REVIEWERS else None
+            if review is not None:
+                node = self.nodes[review.node]
+                if not any(pill[0] == "compressing" for pill in node.get("p", [])):
+                    self._update_node(review.node, p=node.get("p", []) + [["compressing", "nnfc", 1]])
+            return
+        if thread in self.compacting:
+            return
+        before = data.get("before")
+        label = L.compaction_title(before, None, own=own, engine=data.get("engine"))
+        node_id = self._add_node(agent_id, "nnfc", label, event["ts"], status="run", icon="nnfc", pills=[["compressing", "nnfc", 1]],
+                                 details={"before": before, "projected": data.get("projected"), "threshold": data.get("threshold"),
+                                          "engine": data.get("engine"), "own": own, "started": event["ts"],
+                                          "summarized_rounds": data.get("summarized_rounds"),
+                                          "retained_rounds": data.get("retained_rounds"),
+                                          "text": "The context is being compressed." if own else
+                                          "No Need For Context is rebuilding the context from what still matters for the task."})
+        if before is not None:
+            self._update_node(node_id, nb=before)
+        self.compacting[thread] = node_id
+        self.timeline.compaction(agent_id, agent.role, node_id, event["ts"], None)
+        self._ctx_point(agent_id, event["ts"], before)
 
     def _on_context_compacted(self, event: dict[str, Any]) -> None:
         self._compaction(event, failed=False)
@@ -1682,6 +1804,15 @@ class MapBuilder:
         if lane_agent is None:
             self._reviewer_compaction(agent_id, data, failed=failed)
             return
+        thread = (event.get("actor") or {}).get("thread") or ""
+        open_row = self.compacting.pop(thread, None)
+        if open_row is None and isinstance(data.get("started"), (int, float)) and data["started"] < event["ts"]:
+            # Pi says when it started, with its end: the row spans the compaction.
+            open_row = self._add_node(agent_id, "nnfc", L.compaction_title(before, None), data["started"], status="run",
+                                      icon="nnfc", details={"before": before, "engine": data.get("engine"), "started": data["started"]})
+        if open_row is not None:
+            self._end_compaction(open_row, agent_id, data, event, failed=failed)
+            return
         if failed:
             category = data.get("category") or data.get("failure") or data.get("stage")
             label = L.compaction_title(before, after, failed=True)
@@ -1691,23 +1822,73 @@ class MapBuilder:
                                                           "category": category, "stage": data.get("stage"),
                                                           "text": "No Need For Context tried to compress the context and kept the original instead."})
             return
-        label = L.compaction_title(before, after)
+        own = bool(data.get("own"))
+        label = L.compaction_title(before, after, own=own, engine=data.get("engine"))
         pills = [[f"{_ktok(before)} → {_ktok(after)} tok", "nnfc"]] if before is not None and after is not None else []
         node_id = self._add_node(agent_id, "nnfc", label, event["ts"], status="ok", icon="nnfc", pills=pills,
                                  details={"before": before, "after": after, "threshold": data.get("threshold"),
                                           "summarized_rounds": data.get("summarized_rounds"),
                                           "retained_rounds": data.get("retained_rounds"), "engine": data.get("engine"),
-                                          "text": (f"The context passed the {_ktok(data.get('threshold'))} threshold. " if data.get("threshold") else "")
-                                          + "No Need For Context rebuilt it from what still matters for the task."})
+                                          "own": own,
+                                          "text": ("Claude Code compacted the context by itself; Bello's No Need For Context is off "
+                                                   "for this agent, so it does not count as tokens saved." if own else
+                                                   (f"The context passed the {_ktok(data.get('threshold'))} threshold. " if data.get("threshold") else "")
+                                                   + "No Need For Context rebuilt it from what still matters for the task.")})
+        self._update_node(node_id, nb=before, na=after)
+        self._ctx_point(agent_id, event["ts"], after)
         if after is not None:
             self._set_agent(agent_id, ctx=after)
             self._update_node(node_id, cx=after)
         if data.get("threshold") and not self.agents[agent_id].ctx_limit:
             self._set_agent(agent_id, ctx_limit=data["threshold"])
-        if before is not None and after is not None and before > after:
+        if not own and before is not None and after is not None and before > after:
             self.savings["nnfc_tokens"] += before - after
             self.savings["nnfc_events"] += 1
             self._push_savings()
+
+    def _end_compaction(self, node_id: str, agent_id: str, data: dict[str, Any], event: dict[str, Any], *, failed: bool) -> None:
+        """The receipt of a compaction whose row is under way (it started with Bello's start mark)."""
+
+        agent = self.agents[agent_id]
+        info = self.details[node_id]
+        before = data.get("before") if data.get("before") is not None else info.get("before")
+        after = data.get("after")
+        own = bool(data.get("own") or info.get("own"))
+        ts = event["ts"]
+        t0 = self.nodes[node_id].get("t0") or ts
+        info.update({"before": before, "after": after, "threshold": data.get("threshold") or info.get("threshold"),
+                     "summarized_rounds": data.get("summarized_rounds") or info.get("summarized_rounds"),
+                     "retained_rounds": data.get("retained_rounds") or info.get("retained_rounds"),
+                     "engine": data.get("engine") or info.get("engine"), "took_s": round(max(0.0, ts - t0), 3)})
+        if failed:
+            category = data.get("category") or data.get("failure") or data.get("stage")
+            label = L.compaction_title(before, after, failed=True)
+            info.update({"category": category, "stage": data.get("stage"),
+                         "text": "No Need For Context tried to compress the context and kept the original instead."})
+            self._update_node(node_id, t=label.title, ts=label.source, st="info", t1=ts, muted=1,
+                              p=[[f"skipped: {str(category).replace('_', ' ')}" if category else "skipped", "muted"]])
+        else:
+            label = L.compaction_title(before, after, own=own, engine=data.get("engine") or info.get("engine"))
+            pills = [[f"{_ktok(before)} → {_ktok(after)} tok", "nnfc"]] if before is not None and after is not None else []
+            if own:
+                info["text"] = (("Claude Code" if (data.get("engine") or info.get("engine")) == "claude-code" else "The engine")
+                                + " compacted the context by itself. Bello's No Need For Context is off for this agent, so "
+                                "this is the engine's own compaction, and it does not count as tokens saved.")
+            else:
+                info["text"] = ((f"The context passed the {_ktok(info.get('threshold'))} threshold. " if info.get("threshold") else "")
+                                + "No Need For Context rebuilt it from what still matters for the task.")
+            self._update_node(node_id, t=label.title, ts=label.source, st="ok", t1=ts, p=pills, nb=before, na=after)
+            if after is not None:
+                self._set_agent(agent_id, ctx=after)
+                self._update_node(node_id, cx=after)
+                self._ctx_point(agent_id, ts, after)
+            if data.get("threshold") and not agent.ctx_limit:
+                self._set_agent(agent_id, ctx_limit=data["threshold"])
+            if not own and before is not None and after is not None and before > after:
+                self.savings["nnfc_tokens"] += before - after
+                self.savings["nnfc_events"] += 1
+                self._push_savings()
+        self.timeline.compaction(agent_id, agent.role, node_id, t0, ts)
 
     # --- reviews
     def _review_node_for(self, use_case: str, wake: Any, event: dict[str, Any], *, create: bool = True) -> Review | None:
@@ -1769,6 +1950,9 @@ class MapBuilder:
                                                                       "triggers": data.get("triggers"), "summary": data.get("summary"),
                                                                       "item": data.get("item"), "src": data.get("src")})
         review = Review(node=node_id, use_case=use_case, wake=wake if isinstance(wake, int) else None, started=ts, diff=self.diff_now)
+        self.review_list.append(review)
+        self.review_by_node[node_id] = review
+        self.reviews_dirty.add(node_id)
         if use_case in {"completion", "runtime"}:
             self.last_failed_review = None  # provider trouble from here on is about this check or a later one
         if use_case == "adversary":
@@ -1793,19 +1977,19 @@ class MapBuilder:
             if asked is not None:
                 self._edge(asked, node_id, "trigger", "runtime")  # it reads your message
             elif triage is not None:
-                self._edge(triage.node, node_id, "signal", "runtime")
+                self._edge(triage.node, node_id, "signal", "runtime", "escalate")
             else:
                 self._edge(self._trigger_source(data), node_id, "trigger", "runtime")
         elif use_case == "completion":
             ready = self.ready_node
             if ready is not None:
-                self._edge(ready, node_id, "signal", "completion")
+                self._edge(ready, node_id, "signal", "completion", "ready")
         elif use_case == "adversary":
             completion = self.last_review.get("completion")
             if completion is not None and completion.decision in {"accept", None}:
-                self._edge(completion.node, node_id, "signal", "completion")
+                self._edge(completion.node, node_id, "signal", "completion", "accept")
             elif self._unreviewed_ready():
-                self._edge(self.ready_node, node_id, "signal", "completion")
+                self._edge(self.ready_node, node_id, "signal", "completion", "ready")
         elif use_case == "checker":
             # Right under the adversary's diamond, joined to it: the report it checks.
             adversary = self.last_review.get("adversary")
@@ -1984,7 +2168,7 @@ class MapBuilder:
                           t1=event["ts"], i=icon, muted=1 if decision == "noop" else None)
         if decision in {"intervene", "restart", "pause"}:
             if decision == "intervene":
-                self.pending_signal.append((review.node, "runtime", "signal", event["ts"]))
+                self.pending_signal.append((review.node, "runtime", "signal", event["ts"], "intervene"))
             if decision == "pause":
                 self.paused_by = "runtime"
         message = data.get("message")
@@ -2046,7 +2230,7 @@ class MapBuilder:
                                    finished=False)
         elif decision == "return":
             self._set_agent("completion", state="sleeping", doing=f"Sent the work back{f' (attempt {attempt})' if attempt else ''}")
-            self.pending_signal.append((review.node, "completion", "signal", event["ts"]))
+            self.pending_signal.append((review.node, "completion", "signal", event["ts"], "ret"))
             self._set_phase_after_return()
         else:
             self._set_agent("completion", state="sleeping", doing=f"Asked for a restart{f' (attempt {attempt})' if attempt else ''}")
@@ -2189,7 +2373,7 @@ class MapBuilder:
         counts = self.details[review.node].get("counts") or {}
         self._fix_phase_label = "Fixes" if counts.get("kept") or (counts.get("kept") is None and counts.get("findings_section")) else "Follow-up"
         self._fix_phase_pending = True
-        self.pending_signal.append((review.node, "adversary", "signal", ts))
+        self.pending_signal.append((review.node, "adversary", "signal", ts, "deliver"))
 
     def _on_adversary_discarded(self, event: dict[str, Any]) -> None:
         """``stale_adversary_result_discarded``: the run changed (a restart, a pause) while the adversary or the
@@ -2417,9 +2601,10 @@ class MapBuilder:
             # Bello's own rules (hard rules, runtime supervision off, no answer in time): no model decided.
             node_id = self._add_node("system", "deny", L.policy_deny_title(command, data.get("reason")), event["ts"], lane=WATCH,
                                      shape="diamond-sm", status="deny", icon="deny", denied=True, color="fail",
-                                     pills=[["denied", "fail"]], details=details)
+                                     pills=[["denied", "fail"]], details=details,
+                                     graph=str(self.nodes[ref.node].get("a")) if ref is not None else "coder")
         if ref is not None:
-            self._edge(node_id, ref.node, "signal", "runtime" if by == "runtime" else "fail")
+            self._edge(node_id, ref.node, "signal", "runtime" if by == "runtime" else "fail", "deny")
 
     def _reviewer_approval(self, agent_id: str, data: dict[str, Any], *, requested: bool = False, decision: str | None = None,
                            by: str | None = None, denied: bool = False) -> None:
@@ -2506,7 +2691,7 @@ class MapBuilder:
             self._fix_phase_pending = True
             self._fix_phase_label = "Fixes" if counts.get("kept") or (counts.get("kept") is None and counts.get("findings_section")) else "Follow-up"
             self.pending_signal = [signal for signal in self.pending_signal if signal[0] != checker.node]
-            self.pending_signal.append((checker.node, "adversary", "signal", event["ts"]))
+            self.pending_signal.append((checker.node, "adversary", "signal", event["ts"], "deliver"))
         if getattr(self, "_fix_phase_pending", False) and source in {"completion", "adversary"}:
             self._fix_phase_pending = False
             self._set_phase(getattr(self, "_fix_phase_label", "Fixes"), event["ts"])
@@ -2626,6 +2811,15 @@ class MapBuilder:
                 return edge["f"]
         return None
 
+    def _on_subagent_wait(self, event: dict[str, Any]) -> None:
+        """Bello's mark of a wait for subagents (wait_agent in its tool host): the agent waits for their results."""
+
+        agent_id = self._agent_for_thread((event.get("actor") or {}).get("thread"), event)
+        agent = self.agents.get(agent_id or "")
+        if agent is None or agent.role not in WORKER_ROLES or not isinstance(event.get("ts"), (int, float)):
+            return
+        self.timeline.wait(agent.id, agent.role, event["ts"], ended=event["data"].get("phase") == "ended")
+
     def _on_subagent_message_in(self, event: dict[str, Any]) -> None:
         data = event["data"]
         agent_id = self.thread_agent.get(data.get("child") or "")
@@ -2633,6 +2827,7 @@ class MapBuilder:
             return
         self._add_node(agent_id, "recv", L.Label("Get a new message from its parent", "template:child-message"), event["ts"],
                        shape="ring", status="ok", icon="recv", details={"message": data.get("message")})
+        self.timeline.resumed(agent_id, event["ts"])
 
     def _on_subagent_result(self, event: dict[str, Any]) -> None:
         data = event["data"]
@@ -2660,6 +2855,7 @@ class MapBuilder:
         self._edge(last, recv, "result", "subagent")
         child.result_delivered = True
         self.result_node[child_agent] = child.last_node
+        self.timeline.delivered(child_agent, event["ts"])
         self._set_agent(child_agent, state="closed" if child.closed else "idle",
                         doing="Delivered its result" if not child.closed else "Closed after delivering the result")
 
@@ -2668,8 +2864,182 @@ class MapBuilder:
         if agent_id is None:
             return
         agent = self.agents[agent_id]
+        self.timeline.delivered(agent_id, event.get("ts"))
         self._set_agent(agent_id, closed=True, state="closed",
                         doing="Closed after delivering the result" if agent.result_delivered else "Closed")
+
+    # --- Smart Execution batches: tool steps of one agent that run side by side
+    def _tool_started(self, agent_id: str, node_id: str) -> None:
+        running = self.running_tools.setdefault(agent_id, set())
+        others = sorted((row for row in running if row in self.nodes and row != node_id), key=self._index)
+        running.add(node_id)
+        if not others:
+            return
+        batch = self.open_batch.get(agent_id)
+        if batch is None or batch not in self.nodes:
+            self._open_batch(agent_id, others + [node_id])
+        else:
+            self._batch_member(batch, node_id)
+
+    def _tool_finished(self, agent_id: str, node_id: str) -> None:
+        running = self.running_tools.get(agent_id)
+        if not running or node_id not in running:
+            return
+        running.discard(node_id)
+        batch = self.open_batch.get(agent_id)
+        if running or batch is None or batch not in self.nodes:
+            return
+        self.open_batch.pop(agent_id, None)
+        self._close_batch(batch)
+
+    def _open_batch(self, agent_id: str, members: list[str]) -> str:
+        agent = self.agents[agent_id]
+        t0 = min(self.nodes[row]["t0"] for row in members)
+        label = L.batch_title([self.nodes[row]["k"] for row in members])
+        batch = self._add_node(agent_id, "batch", label, t0, status="run", icon="batch", pills=[["running", "muted", 1]],
+                               details={"members": list(members), "text": "Smart Execution ran these tool calls of one turn "
+                                        "side by side instead of one after the other."})
+        self.nodes[batch]["bm"] = list(members)
+        self._op(["upd", batch, {"bm": list(members)}])
+        self.open_batch[agent_id] = batch
+        for row in members:
+            self._update_node(row, bt=batch)
+            if self.nodes[row].get("k") == "exec":
+                self.timeline.command(agent_id, agent.role, row, self.nodes[row].get("t0"), self.nodes[row].get("t1"), batch)
+        self.timeline.batch(agent_id, agent.role, batch, t0, None, len(members))
+        return batch
+
+    def _batch_member(self, batch: str, row: str) -> None:
+        members = self.details[batch].setdefault("members", [])
+        if row in members:
+            return
+        members.append(row)
+        agent = self.agents.get(str(self.nodes[batch].get("a")))
+        label = L.batch_title([self.nodes[member]["k"] for member in members])
+        self._update_node(batch, bm=list(members), t=label.title, ts=label.source)
+        self._update_node(row, bt=batch)
+        if agent is not None:
+            node = self.nodes[row]
+            if node.get("k") == "exec":
+                self.timeline.command(agent.id, agent.role, row, node.get("t0"), node.get("t1"), batch)
+            self.timeline.batch(agent.id, agent.role, batch, self.nodes[batch]["t0"], self.nodes[batch].get("t1"), len(members))
+
+    def _close_batch(self, batch: str) -> None:
+        members = [row for row in self.details[batch].get("members", []) if row in self.nodes]
+        ends = [self.nodes[row].get("t1") for row in members if self.nodes[row].get("t1") is not None]
+        t1 = max(ends) if ends else self.nodes[batch]["t0"]
+        failed = sum(1 for row in members if self.nodes[row].get("st") == "fail")
+        pills = [pill for pill in self.nodes[batch].get("p", []) if pill[0] != "running"]
+        if failed and not any(pill[0].endswith("failed") for pill in pills):
+            pills.append([f"{failed} failed", "fail"])
+        self._update_node(batch, st="ok", t1=t1, p=pills)
+        agent = self.agents.get(str(self.nodes[batch].get("a")))
+        if agent is not None:
+            self.timeline.batch(agent.id, agent.role, batch, self.nodes[batch]["t0"], t1, len(members))
+
+    def _on_coder_batch(self, event: dict[str, Any]) -> None:
+        """Bello's record of a Smart Execution batch: which calls ran side by side and how long each waited for a slot."""
+
+        data = event["data"]
+        thread = (event.get("actor") or {}).get("thread")
+        agent_id = self._agent_for_thread(thread, event)
+        agent = self.agents.get(agent_id or "")
+        if agent is None:
+            return
+        calls = [call for call in data.get("calls") or [] if isinstance(call, dict)]
+        if agent.role not in WORKER_ROLES:
+            review = self._review_of(agent.id, thread)
+            if review is not None:
+                self.details[review.node].setdefault("batches", []).append({"count": data.get("count"), "queued": data.get("queued")})
+            return
+        rows: list[str] = []
+        call_of: dict[str, dict[str, Any]] = {}
+        for call in calls:
+            ref = self.item_nodes.get((thread or "", str(call.get("item") or "")))
+            if ref is not None and ref.node in self.nodes and ref.node not in rows:
+                rows.append(ref.node)
+                call_of[ref.node] = call
+        if len(rows) < 2:
+            return
+        batch = next((self.nodes[row].get("bt") for row in rows if self.nodes[row].get("bt") in self.nodes), None)
+        if batch is None:
+            batch = self._open_batch(agent.id, rows)
+            if self.open_batch.get(agent.id) == batch and not self.running_tools.get(agent.id):
+                self.open_batch.pop(agent.id, None)
+                self._close_batch(batch)
+        for row in rows:
+            if self.nodes[row].get("bt") != batch:
+                old = self.nodes[row].get("bt")
+                if old in self.details:
+                    self.details[old]["members"] = [m for m in self.details[old].get("members", []) if m != row]
+                self._batch_member(batch, row)
+        for row in rows:
+            call = call_of.get(row)
+            if call is not None and isinstance(call.get("queued_ms"), int):
+                self._update_node(row, q=call["queued_ms"])
+                self.details[row]["queued_ms"] = call["queued_ms"]
+        info = self.details[batch]
+        info.update({"recorded": True, "count": data.get("count"), "parallel": data.get("parallel"), "queued": data.get("queued"),
+                     "batch_t0": data.get("t0"), "batch_t1": data.get("t1")})
+        queued = data.get("queued") or 0
+        pills = [pill for pill in self.nodes[batch].get("p", []) if not pill[0].endswith("waited for a slot")]
+        if queued:
+            pills.append([f"{queued} waited for a slot", "muted"])
+        self._update_node(batch, p=pills)
+
+    # --- wake checks: Bello checked a coder action for runtime wake triggers and nothing fired
+    def _wake_check(self, node_id: str | None, trace: dict[str, Any], ts: float | None) -> None:
+        if trace.get("should_wake_runtime_supervisor") or ts is None:
+            return
+        if node_id is not None and node_id in self.ticked:
+            return
+        if node_id is not None:
+            self.ticked.add(node_id)
+        self.tick_counter += 1
+        tick_id = f"w{self.tick_counter}"
+        action = self.nodes.get(node_id or "", {}).get("t")
+        title = f"Wake check after {action}: no trigger" if action else "Wake check: no trigger"
+        wire = {"id": tick_id, "h": "tick", "a": "runtime", "k": "wcheck", "i": "watch", "t": title, "t0": ts, "of": node_id}
+        self.nodes[tick_id] = wire
+        self.details[tick_id] = {"trace": dict(trace), "of": node_id,
+                                 "text": "Bello checked this coder action against the runtime's wake triggers. Nothing fired, "
+                                         "so no runtime model was called."}
+        self.ticks.append(tick_id)
+        self._op(["tick", wire])
+
+    # --- context over time, for the band around an agent's line
+    def _ctx_point(self, agent_id: str | None, ts: float | None, tokens: Any) -> None:
+        if agent_id is None or ts is None or not isinstance(tokens, (int, float)) or isinstance(tokens, bool) or tokens < 0:
+            return
+        points = self.ctx_points.setdefault(agent_id, [])
+        point = [round(ts, 3), int(tokens)]
+        if points and points[-1] == point:
+            return
+        if points and point[0] < points[-1][0]:
+            return  # out of order: the band keeps time order
+        points.append(point)
+        if len(points) > 5000:
+            del points[: len(points) - 5000]
+            self.ctx_sent[agent_id] = 0
+            self._op(["ctx", agent_id, None, list(points)])  # resent whole
+
+    def _on_usage_context(self, event: dict[str, Any]) -> None:
+        """The prompt size of a Claude Code model request: the agent's context now."""
+
+        agent_id = self._agent_for_thread((event.get("actor") or {}).get("thread"), event)
+        if agent_id is None:
+            return
+        prompt = event["data"].get("prompt")
+        if not isinstance(prompt, int) or prompt <= 0:
+            return
+        agent = self.agents[agent_id]
+        self._set_agent(agent_id, ctx=prompt)
+        if agent.last_node and agent.lane != WATCH:
+            node = self.nodes.get(agent.last_node)
+            if node is not None and abs((node.get("cx") or 0) - prompt) > max(500, 0.03 * prompt):
+                self._update_node(agent.last_node, cx=prompt)
+                self.details[agent.last_node]["ctx"] = prompt
+        self._ctx_point(agent_id, event.get("ts"), prompt)
 
     # --- distiller and Smart Execution
     def _on_coder_distill(self, event: dict[str, Any]) -> None:
@@ -2681,7 +3051,7 @@ class MapBuilder:
         self.savings["distiller_events"] += 1
         self._push_savings()
         thread = (event.get("actor") or {}).get("thread")
-        ref = self._item_ref(thread, data.get("item"))
+        ref = self._item_ref(thread, data.get("command_item")) or self._item_ref(thread, data.get("item"))
         if ref is None and data.get("engine") == "codex":
             ref = self._running_coder_command()
         if ref is None:
@@ -2692,7 +3062,9 @@ class MapBuilder:
         self.details[ref.node]["distill"] = {"in": before, "out": after, "engine": data.get("engine"),
                                              "matched": "by item" if data.get("item") else "by time (the only running command)"}
         self.details[ref.node]["distill_pill"] = pill
-        self._update_node(ref.node, p=[p for p in node.get("p", []) if not p[0].startswith("log ")] + [pill])
+        # The graph's taper: the raw log narrows to what the coder reads, when the distiller was done.
+        self._update_node(ref.node, p=[p for p in node.get("p", []) if not p[0].startswith("log ")] + [pill],
+                          ds=[before, after, round(event["ts"], 3) if isinstance(event.get("ts"), (int, float)) else None])
 
     def _running_coder_command(self) -> ItemRef | None:
         running = [ref for ref in self.item_nodes.values() if self.nodes.get(ref.node, {}).get("st") == "run"
@@ -2988,9 +3360,12 @@ class MapBuilder:
                 label = L.finish_title(kind, reason)
                 node = self._add_node("bello", "finish", label, ts, lane=CODER, status="ok", icon="done", color="muted",
                                       pills=pills, skey=f"finalize:{kind}",
+                                      graph="completion" if kind == "budget" and "completion" in self.agents else None,
                                       details={"reason": reason, "decision_detail": data.get("decision_detail"), "text": text})
+                if kind == "budget":
+                    self._update_node(node, sk=1)  # the graph draws a review that did not happen
                 if self._unreviewed_ready():
-                    self._edge(self.ready_node, node, "signal", "muted")
+                    self._edge(self.ready_node, node, "signal", "muted", "skipped" if kind == "budget" else "finish")
                 self.finalize_node = node
                 return
             if decision == "no_marker_idle_review":
@@ -3162,8 +3537,9 @@ class MapBuilder:
         item = (event.get("refs") or {}).get("item")
         ref = self._item_ref(None, item) if item else None
         if ref is None and isinstance(event.get("seq"), int):
-            node = self.seq_nodes.get(event["seq"])
+            node = self.done_seq_nodes.get(event["seq"]) or self.seq_nodes.get(event["seq"])
             ref = ItemRef(node) if node else None
+        self._wake_check(ref.node if ref is not None else None, data, event.get("ts"))
         if ref is None:
             return
         info = self.details.setdefault(ref.node, {})
@@ -3255,6 +3631,104 @@ class MapBuilder:
         agents = {agent_id: entry for agent_id, entry in self.narr_agents.items() if agent_id in self.agents}
         return {"rows": rows, "agents": agents, "task": self.narr_task, "by": [dict(entry) for entry in self.narr_by],
                 "info": dict(self.narr_info)}
+
+    # ------------------------------------------------------------------ the run graph
+    def _sync_graph(self) -> None:
+        """Send what changed for the time graph: segments per agent, context points, stages and roles."""
+
+        timeline = self.timeline
+        started = self.run.get("started")
+        if isinstance(started, (int, float)) and (timeline.start is None or started < timeline.start):
+            timeline.start = started  # the run's first record: the task, where every lane begins
+            timeline.dirty.update(timeline.agents)
+        for node_id in sorted(self.reviews_dirty, key=lambda node_id: self.row_index.get(node_id, 0)):
+            review = self.review_by_node[node_id]
+            node = self.nodes.get(review.node)
+            agent = self.agents.get(review.use_case)
+            if node is None or agent is None:
+                continue
+            t1 = node.get("t1") if review.finished else None
+            if t1 is None and review.finished:
+                t1 = node.get("t0")
+            timeline.check(agent.id, agent.role, review.started, t1, review.decision, key=review.node)
+        self.reviews_dirty.clear()
+        for agent_id, agent in self.agents.items():
+            if agent_id not in timeline.agents and not agent.hidden:
+                timeline.spans(agent_id, agent.role)  # an agent that never acted still has a track (watching, asleep)
+                timeline.dirty.add(agent_id)
+        end = self.nodes[self.end_node].get("t0") if self.end_node is not None and self.end_node in self.nodes else None
+        if end is None and self.run.get("status") in TERMINAL:
+            end = self.run.get("ended") or self.run.get("lastTs")
+        timeline.finish(end)
+        for agent_id in sorted(timeline.dirty):
+            if agent_id not in self.agents:
+                continue
+            segments = timeline.segments(agent_id)
+            old = self.segs_sent.get(agent_id, [])
+            same = 0
+            while same < min(len(old), len(segments)) and old[same] == segments[same]:
+                same += 1
+            if same == len(old) == len(segments):
+                continue
+            self.segs_sent[agent_id] = [list(segment) for segment in segments]
+            self._op(["segs", agent_id, same, segments[same:]])
+        timeline.dirty.clear()
+        for agent_id, points in self.ctx_points.items():
+            sent = self.ctx_sent.get(agent_id, 0)
+            if len(points) > sent:
+                self._op(["ctx", agent_id, sent, points[sent:]])
+                self.ctx_sent[agent_id] = len(points)
+        visits = self._visits(end)
+        if visits != self.visits_sent:
+            self.visits_sent = visits
+            self.run["visits"] = visits
+            self._op(["run", {"visits": visits}])
+        roles = self._roles()
+        if roles != self.roles_sent:
+            self.roles_sent = roles
+            self.run["roles"] = roles
+            self._op(["run", {"roles": roles}])
+
+    def _visits(self, end: float | None) -> list[list[Any]]:
+        """The stages the run went through: [stage, from, to or None, result or None]."""
+
+        out: list[list[Any]] = []
+        for name, ts in self.phase_rows:
+            if ts is None:
+                continue
+            stage = STAGES.get(name, name)
+            if stage == "Follow-up" and out and out[-1][0] == "Review":
+                stage = "Coding"  # the coder works again on what the review sent back
+            if out and out[-1][0] == stage:
+                continue
+            if out:
+                out[-1][2] = ts
+            out.append([stage, ts, None, None])
+        for visit in out:
+            if visit[0] != "Review":
+                continue
+            decisions = [review.decision for review in self.review_list if review.use_case == "completion"
+                         and visit[1] - 0.001 <= review.started and (visit[2] is None or review.started < visit[2])]
+            decision = next((d for d in reversed(decisions) if d in {"accept", "return", "restart"}), None)
+            visit[3] = {"accept": "accepted", "return": "returned", "restart": "restart"}.get(decision or "")
+        if end is not None and out:
+            if out[-1][2] is None or out[-1][2] > end:
+                out[-1][2] = end
+            out.append(["Done", end, None, None])
+        return [[visit[0], round(visit[1], 3), round(visit[2], 3) if visit[2] is not None else None, visit[3]] for visit in out]
+
+    def _roles(self) -> dict[str, Any]:
+        """Which supervision roles this run has on (from config.json); the graph shows the others as off."""
+
+        config = self.config
+        if not config:
+            return {}
+        runtime = config.get("runtime_enabled") is not False
+        triage = config.get("cheap_runtime")
+        adversary = bool(config.get("adversary") or (config.get("max_adversary_runs") or 0) > 0)
+        return {"runtime": runtime, "triage": (bool(triage) and runtime) if triage is not None else (False if not runtime else None),
+                "completion": config.get("completion_review_enabled") is not False or bool(config.get("goal")),
+                "adversary": adversary, "checker": adversary}
 
     # ------------------------------------------------------------------ now markers
     def _refresh_now(self) -> None:
@@ -3353,6 +3827,9 @@ class MapBuilder:
             "run": dict(self.run), "agents": [agent.wire() for agent in sorted(self.agents.values(), key=lambda a: a.order)],
             "rows": [self.nodes[node_id] for node_id in self.rows], "edges": list(self.edges), "now": dict(self.now),
             "savings": self.savings_view(), "narr": self.narr_view(),
+            "segs": {agent: [list(segment) for segment in segments] for agent, segments in self.segs_sent.items()},
+            "ctx": {agent: [list(point) for point in points] for agent, points in self.ctx_points.items()},
+            "ticks": [self.nodes[tick] for tick in self.ticks],
         }
 
     def agent_name(self, agent_id: str) -> str:
@@ -3498,6 +3975,8 @@ def describe(builder: MapBuilder, node: dict[str, Any], info: dict[str, Any]) ->
     if node.get("h") in {"ph", "gap"}:
         return {"id": node["id"], "agentName": "", "kindLabel": KIND_LABEL.get(kind, ""), "title": node.get("t"),
                 "t0": node.get("t0"), "t1": None, "status": "done", "text": text, "blocks": []}
+    if node.get("h") == "tick":
+        return _wake_check_details(builder, node, info)
     if st == "run":
         status_text, status_color = "in progress", "run"
     elif st == "fail":
@@ -3533,6 +4012,35 @@ def describe(builder: MapBuilder, node: dict[str, Any], info: dict[str, Any]) ->
         task = info.get("task")
         blocks.append({"type": "quote", "label": "Task from the parent", "text": task} if task else
                       {"type": "partial", "text": "The task its parent gave it is not recorded by this Bello version."})
+    if kind == "batch":
+        members = [member for member in info.get("members") or [] if member in builder.nodes]
+        items = []
+        for member in members:
+            row = builder.nodes[member]
+            took = (row["t1"] - row["t0"]) if row.get("t1") is not None and row.get("t0") is not None else None
+            parts = [row.get("t") or ""]
+            waited = builder.details.get(member, {}).get("queued_ms")
+            if waited:
+                parts.append(f"waited {waited / 1000:.1f} s for a slot")
+            if took is not None:
+                parts.append(f"ran {_duration(took)}")
+            pills = [pill[0] for pill in row.get("p", []) if pill[1] in {"ok", "fail"}]
+            if pills:
+                parts.append(pills[0])
+            items.append({"title": " · ".join(parts), "ts": row.get("t0"),
+                          "clock": _clock(row.get("t0"), builder.run.get("started"))})
+        if items:
+            blocks.append({"type": "members", "label": f"Side by side ({len(items)})", "items": items})
+        facts = []
+        if info.get("parallel"):
+            facts.append(["Most at once", info["parallel"]])
+        if info.get("queued") is not None:
+            facts.append(["Waited for a slot", info["queued"]])
+        if facts:
+            blocks.append({"type": "kv", "label": "Bello's batch record", "items": facts})
+        elif not info.get("recorded"):
+            blocks.append({"type": "partial", "text": "Seen from the commands' own start and end times; this Bello "
+                                                      "version wrote no batch record with the waits for a slot."})
     if kind == "spawn":
         items = []
         for child in (info.get("spawned") or []):
@@ -3778,6 +4286,26 @@ def describe(builder: MapBuilder, node: dict[str, Any], info: dict[str, Any]) ->
         "status": "running" if st == "run" else "done", "statusText": status_text, "statusColor": status_color,
         "text": text, "blocks": blocks,
     }
+
+
+def _wake_check_details(builder: MapBuilder, node: dict[str, Any], info: dict[str, Any]) -> dict[str, Any]:
+    """A wake check: Bello's trace of one coder action against the runtime's wake triggers (runtime_trace.jsonl)."""
+
+    trace = info.get("trace") or {}
+    rows = [["Coder action", builder.nodes.get(info.get("of") or "", {}).get("t") or "not on the map"]]
+    if trace.get("validation_type"):
+        rows.append(["Bello counted it as", str(trace["validation_type"]).replace("_", " ") + " check"])
+    if trace.get("changed_lines") is not None:
+        rows.append(["Workspace diff", f"{trace.get('changed_files_count') or 0} files, {trace.get('changed_lines')} lines"])
+    rows.append(["Trigger", ", ".join(trace.get("trigger_reasons") or []) or "none fired"])
+    blocks: list[dict[str, Any]] = [{"type": "kv", "label": "Bello's record (runtime_trace.jsonl)", "items": rows}]
+    if info.get("of") in builder.nodes:
+        action = builder.nodes[info["of"]]
+        blocks.append({"type": "links", "items": [{"dir": "from", "node": info["of"], "title": action.get("t"),
+                                                   "agent": action.get("a")}]})
+    return {"id": node["id"], "agentName": builder.agent_name("runtime"), "kindLabel": "wake check", "title": node.get("t"),
+            "titleSource": "template:wake-check", "t0": node.get("t0"), "t1": None, "status": "done",
+            "statusText": "no wake", "statusColor": "muted", "text": info.get("text") or "", "blocks": blocks}
 
 
 def _plain_text(text: Any) -> str:
