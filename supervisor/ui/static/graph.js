@@ -1031,7 +1031,8 @@ export class GraphView {
     const scene = this.scene, L = this.L;
     const box = this.ghostEls || (this.ghostEls = el('div', { class: 'gGhosts', 'aria-hidden': 'true' }));
     if (box.parentNode !== this.canvas) this.canvas.appendChild(box);
-    if (!this.show().ghosts || scene.ended || !this.handlers.moving()) { box.replaceChildren(); return; }
+    // What comes next, until the run ends: live, and in a replay at any moment (paused or playing) as it looked live.
+    if (!this.show().ghosts || scene.ended) { box.replaceChildren(); return; }
     const out = [];
     let k = 0;
     for (const ghost of scene.ghosts) {

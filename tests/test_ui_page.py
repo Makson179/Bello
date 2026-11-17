@@ -369,6 +369,27 @@ def test_the_stepper_marks_the_stages_and_what_comes_next_waits_ahead_of_now(bro
         page.wait_equal("(document.querySelector('#stepper .stepNote') || {}).textContent", "returned 1×", message="returned 1×")
 
 
+def test_a_paused_replay_shows_what_comes_next_like_the_live_run(browser: Browser, tmp_path: Path) -> None:
+    """Before the review: the dashed circles of the stages to come, staggered, without pressing Play."""
+    project, sample = _project("activity-story", tmp_path)
+    with serving(project, sample=sample, until=20) as url, opened(browser, url) as page:
+        page.wait_equal("document.getElementById('statusText').textContent", "Paused", message="a paused replay")
+        page.wait_for("document.querySelectorAll('#gCanvas .gGhost').length >= 4", message="what comes next")
+        ghosts = page.eval("""[...document.querySelectorAll('#gCanvas .gGhost')].map((e) => [e.querySelector('.gGhostText').textContent,
+            parseFloat(e.style.left)])""")
+        names = [name for name, _x in ghosts]
+        assert names[:3] == ["Review starts when the coder says ready", "Adversary runs after the review accepts",
+                             "Checker reads the adversary's report"] and "Finish" in names, names
+        xs = [x for _name, x in ghosts[:3]]
+        assert xs == sorted(xs) and len(set(xs)) == 3, "staggered left to right in stage order"
+        now = page.eval("window.__belloMap.graph.L.X(window.__belloMap.graph.handlers.nowSeconds())")
+        assert all(x > now for _name, x in ghosts), "ahead of now"
+    # After the end nothing comes next.
+    with serving(project, sample=sample) as url, opened(browser, url) as page:
+        page.wait_for("window.__belloMap.graph.scene.ended", message="the end")
+        assert page.eval("document.querySelectorAll('#gCanvas .gGhost').length") == 0
+
+
 def test_smart_execution_strands_and_the_log_distillers_taper(browser: Browser, tmp_path: Path) -> None:
     project, sample = _project("activity-story", tmp_path)
     with serving(project, sample=sample) as url, opened(browser, url) as page:
