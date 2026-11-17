@@ -272,7 +272,7 @@ function buildLegend() {
       legendRow(sampleEdge(EDGE.ready.c, null, false), 'Ready signal and accepts; red when the work is returned'),
       legendRow(sampleEdge(EDGE.deliver.c), 'What the findings checker passes on to the coder'),
       legendRow(sampleEdge(EDGE.intervene.c, '6 5'), 'The runtime steps in; amber from triage when it wakes the runtime'),
-      legendRow(s('nnfc'), 'Context compression (NNFC): the step glows, the ring in its corner counts the seconds'),
+      legendRow(s('nnfc'), 'Context compression (NNFC): the step glows, an arc spins in its corner and the seconds it has run count next to it'),
       legendRow(s('taper'), 'Log distiller: the band narrows from the raw log to what the coder reads'),
       legendRow(s('strands'), 'Smart Execution: commands branch off and run side by side; a dotted start waited for a slot'),
       legendRow(s('ticks'), 'Cheap triage: one tick per check, amber when it wakes the runtime; faint ticks: Bello\'s wake checks'),

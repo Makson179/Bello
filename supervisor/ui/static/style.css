@@ -36,6 +36,7 @@ button { font: inherit; color: inherit; }
 @keyframes gPop { 0% { transform: scale(.2); opacity: 0 } 70% { transform: scale(1.15); opacity: 1 } 100% { transform: scale(1); opacity: 1 } }
 @keyframes gFade { from { opacity: 0 } to { opacity: 1 } }
 @keyframes gPulse { 0% { transform: scale(.8); opacity: .75 } 100% { transform: scale(2.3); opacity: 0 } }
+@keyframes gSpin { to { transform: rotate(360deg) } }
 @keyframes gGlow { 0%, 100% { transform: scale(.85); opacity: .55 } 50% { transform: scale(1.2); opacity: 1 } }
 @keyframes gBreath { 0%, 100% { opacity: .5 } 50% { opacity: 1 } }
 @keyframes gFlow { from { stroke-dashoffset: 22 } to { stroke-dashoffset: 0 } }
@@ -177,9 +178,11 @@ div.gHead { cursor: default; }
 .gNode.diamond-sm .gIcon { width: 9px; height: 9px; }
 .gGlow { position: absolute; inset: -20px; border-radius: 50%; animation: gGlow 1.3s ease-in-out infinite;
   background: radial-gradient(circle, rgba(94, 200, 255, .85) 0%, rgba(94, 200, 255, .35) 40%, rgba(94, 200, 255, 0) 70%); pointer-events: none; }
-.gRing { position: absolute; right: -5px; bottom: 0; width: 18px; height: 18px; border-radius: 50%; box-shadow: 0 0 8px rgba(94, 200, 255, .6);
-  background: conic-gradient(#5EC8FF 0deg, #26303A 0deg); pointer-events: none; }
-.gRingHole { position: absolute; inset: 3.5px; border-radius: 50%; background: var(--bg); }
+.gRing { position: absolute; right: -5px; bottom: 0; width: 18px; height: 18px; border-radius: 50%; box-sizing: border-box;
+  border: 3.5px solid #26303A; border-top-color: #5EC8FF; background: var(--bg); box-shadow: 0 0 8px rgba(94, 200, 255, .6);
+  animation: gSpin .9s linear infinite; pointer-events: none; }
+.gRingText { position: absolute; left: calc(100% + 8px); bottom: 2px; padding: 0 3px; border-radius: 3px; background: rgba(13, 15, 18, .85);
+  font-family: var(--mono); font-size: 10px; line-height: 14px; color: #5EC8FF; white-space: nowrap; pointer-events: none; }
 .gBadge { position: absolute; right: -4px; bottom: 1px; width: 15px; height: 15px; border-radius: 50%; display: flex; align-items: center; justify-content: center;
   background: #5EC8FF; color: #0D0F12; pointer-events: none; }
 .gBadge svg { stroke-width: 4; }
@@ -413,7 +416,8 @@ body[data-time="clock"] .tlTime { width: 64px; }
 .lg.wake { width: 10px; height: 10px; border-radius: 50%; border: 2px solid #63DB98; box-sizing: border-box; }
 .lg.nnfc { width: 22px; height: 22px; border-radius: 50%; border: 2px solid #5EC8FF; box-sizing: border-box; background: var(--bg);
   box-shadow: 0 0 12px 4px rgba(94, 200, 255, .45); }
-.lg.nnfc::after { content: ""; position: absolute; right: -7px; bottom: -7px; width: 12px; height: 12px; border-radius: 50%; background: conic-gradient(#5EC8FF 220deg, #26303A 0); }
+.lg.nnfc::after { content: ""; position: absolute; right: -7px; bottom: -7px; width: 12px; height: 12px; border-radius: 50%; box-sizing: border-box;
+  border: 2.5px solid #26303A; border-top-color: #5EC8FF; background: var(--bg); }
 .lg.taper { width: 56px; height: 18px; background: linear-gradient(90deg, rgba(115, 217, 203, .55), rgba(115, 217, 203, .25)); clip-path: polygon(0 0, 100% 45%, 100% 55%, 0 100%); }
 .lg.strands { width: 56px; height: 20px; background: linear-gradient(#5EC8FF, #5EC8FF) 12px 3px / 40px 1.6px no-repeat,
   linear-gradient(#5EC8FF, #5EC8FF) 12px 9px / 30px 1.6px no-repeat, linear-gradient(#5EC8FF, #5EC8FF) 12px 15px / 20px 1.6px no-repeat,

@@ -16,7 +16,6 @@ const SVG_NS = 'http://www.w3.org/2000/svg';
 const HEAD_W = 196;
 const HEAD_W_PHONE = 64;
 const LIVE_MS = 110;
-const NNFC_USUAL = 12;  // seconds after which the compaction ring is full (neither engine reports progress)
 
 function svg(tag, attrs) {
   const node = document.createElementNS(SVG_NS, tag);
@@ -25,6 +24,9 @@ function svg(tag, attrs) {
 }
 
 const f1 = (v) => (Math.round(v * 10) / 10).toFixed(1);
+
+// The seconds a compaction has run, as shown next to its spinning arc.
+const ringSeconds = (now, started) => Math.max(0, Math.floor(now - started)) + ' s';
 
 // The color of a key step: its result for commands, verdicts and the end; else its lane's.
 function nodeColor(scene, n) {
@@ -831,7 +833,10 @@ export class GraphView {
       if (row.st === 'run' && row.t1 == null && !this.scene.ended) {
         button.classList.add('compressing');
         button.prepend(el('span', { class: 'gGlow', 'aria-hidden': 'true' }));
-        button.appendChild(el('span', { class: 'gRing', 'aria-hidden': 'true', 'data-started': String(row.t0) }, el('span', { class: 'gRingHole' })));
+        // Neither engine reports progress: an arc that spins, and the seconds it has run next to it.
+        const seconds = el('span', { class: 'gRingText', 'aria-hidden': 'true', 'data-started': String(row.t0) });
+        seconds.textContent = ringSeconds(this.handlers.nowSeconds(), row.t0);
+        button.append(el('span', { class: 'gRing', 'aria-hidden': 'true' }), seconds);
       } else if (row.t1 != null || row.st === 'ok') {
         button.appendChild(el('span', { class: 'gBadge', 'aria-hidden': 'true' }, icon('ok', 9)));
       }
@@ -1014,11 +1019,9 @@ export class GraphView {
       return c;
     }));
     // NNFC rings: the seconds it has run (no engine reports progress).
-    for (const ring of this.layer.querySelectorAll('.gRing')) {
-      const started = parseFloat(ring.dataset.started);
-      const share = Math.max(0, Math.min(1, (now - started) / NNFC_USUAL));
-      ring.style.background = 'conic-gradient(' + C.nnfc + ' ' + Math.round(share * 360) + 'deg, #26303A 0deg)';
-      ring.title = Math.round(now - started) + ' s';
+    for (const seconds of this.layer.querySelectorAll('.gRingText')) {
+      const text = ringSeconds(tNow, parseFloat(seconds.dataset.started));
+      if (seconds.textContent !== text) seconds.textContent = text;
     }
     this.renderGhosts(xNow, tNow);
     this.updateHeads(tNow);

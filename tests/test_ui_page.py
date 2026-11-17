@@ -410,6 +410,40 @@ def test_a_compaction_glows_with_a_seconds_ring_while_it_runs_and_has_a_badge_af
                       message="the label says what it did")
 
 
+def test_the_compaction_ring_spins_and_counts_its_seconds_in_text(browser: Browser, tmp_path: Path) -> None:
+    """No engine reports progress: an arc that spins and the seconds as text, never a fill (GRAPH-DESIGN.md)."""
+    project = tmp_path / "ring"
+    run = RealRun(project, nnfc=True)
+    run.at(2).note("turn/started", {"threadId": CODER, "turn": {"id": run.turn, "status": "inProgress"}}, thread=CODER, turn=run.turn)
+    run.at(4).command("cat big.log", took=0.2)
+    run.at(6)
+    run.activity.client_event("compaction.start", {"engine": "claude-code", "thread": CODER, "turn": run.turn, "before": 15_100,
+                                                   "projected": 15_300, "threshold": 14_000, "trigger": "threshold"})
+    run.at(40).note("thread/contextCompacted", {"threadId": CODER, "previousTokens": 15_100, "freshTokens": 4_200, "summarizedRounds": 3,
+                                                "retainedRounds": 1, "effectiveThresholdTokens": 14_000, "trigger": "threshold"}, thread=CODER)
+    ring = "document.querySelector('#gLayer .gNode.compressing .gRing')"
+    seconds = "document.querySelector('#gLayer .gNode.compressing .gRingText')"
+    counted = f"(() => {{ const t = {seconds}; const m = t && /^(\\d+) s$/.exec(t.textContent); return m ? +m[1] : -1; }})()"
+    with serving(project, until=9, speed=4) as url, opened(browser, url) as page:
+        page.wait_for(f"!!{ring} && !!{seconds}", message="the ring and its seconds")
+        assert page.eval(counted) == 3, page.eval(f"{seconds}.textContent")
+        style = page.eval(f"(() => {{ const s = getComputedStyle({ring}); return [s.backgroundImage, s.animationName]; }})()")
+        assert "conic" not in style[0] and "gradient" not in style[0], style
+        assert style[1] == "gSpin", "the arc spins"
+        assert page.eval(f"{seconds}.getBoundingClientRect().width") > 0, "the seconds are visible text, not a title"
+        page.click("#replayPlay")
+        page.wait_for(f"{counted} >= 6", timeout=10, message="the seconds count while it runs")
+        # Reduced motion: the arc stands still, the seconds still count.
+        page.call("Emulation.setEmulatedMedia", features=[{"name": "prefers-reduced-motion", "value": "reduce"}])
+        try:
+            page.wait_for(f"getComputedStyle({ring}).animationName === 'none'", message="no spin with reduced motion")
+            before = page.eval(counted)
+            page.wait_for(f"{counted} > {before}", timeout=10, message="the seconds still count")
+        finally:
+            page.call("Emulation.setEmulatedMedia", features=[])
+        page.wait_for(f"!{ring} && !!document.querySelector('#gLayer .gBadge')", timeout=20, message="the badge after it")
+
+
 def test_triage_ticks_wake_checks_and_the_switches_that_hide_them(browser: Browser, tmp_path: Path) -> None:
     project = tmp_path / "ticks"
     run = RealRun(project)
