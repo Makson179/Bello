@@ -709,7 +709,7 @@ def test_story_key_steps(story: Built) -> None:
         ("bello", "Done: accepted by completion review"),
     ]
     small = {row["k"] for row in story.rows if not row.get("key") and not row.get("h")}
-    assert small == {"read", "list", "web", "think", "write", "send", "nnfc"}
+    assert small == {"read", "list", "web", "think", "write", "send", "nnfc", "exec"}
     # A supervisor's signal goes to the coder's next key step, never to a small step.
     by_id = {row["id"]: row for row in story.rows}
     for edge in story.snapshot["edges"]:
@@ -731,7 +731,11 @@ def test_story_npm_test_node(story: Built) -> None:
     command = block(details, "command")
     assert command["cmd"] == "npm test", "the /bin/zsh -lc wrapper is removed"
     assert command["result"] == "exit 1 · 7 of 9 pass" and command["resultColor"] == "fail"
-    assert "Smart Execution" in command["label"]
+    assert "Smart Execution" not in command["label"], "native Codex runs its own tools: no queue records"
+    check = one_row(rows, "Run node scripts/edge-matrix.js")
+    queued = block(story.builder.node_details(check["id"]), "command")
+    assert queued["label"] == "Command · Smart Execution"
+    assert "Smart Execution queued it for 1.1 s until a slot was free." in queued["note"]
     bars = block(details, "bars", "Log distiller")
     assert (bars["a"], bars["b"], bars["unit"]) == (31240, 4120, "bytes")
     agent = block(details, "agent")

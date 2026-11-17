@@ -170,6 +170,7 @@ REPORT_DELIVERED = ("Finding: a confirmed defect that requires correction.\n"
                     "Observation: a concern that is not yet confirmed; investigate it and fix it only if confirmed.\n\n" + REPORT)
 CHECK_DIR = "/private/var/folders/x7/T/bello-adv-report-tablefmt"
 FAILING = "# tests 9\n# pass 7\n# fail 2\n"
+EDGE_CHECK = "tool-" + "6f2c" * 16  # Bello's tool host names its items tool-<sha256>
 
 
 def write_run(project: Path) -> Path:  # noqa: PLR0915 - one scripted story
@@ -215,14 +216,20 @@ def write_run(project: Path) -> Path:  # noqa: PLR0915 - one scripted story
     w.item(SUB1, S1, "s1-search", {"type": "webSearch", "query": "Markdown table pipe escaping in renderers"}, start=466, end=470)
     w.item(CODER, T, "c-w3", _files("test/format.test.js"), start=531, end=538)
     w.usage(CODER, T, 19800, 552)
-    # 10:11 npm test, queued by Smart Execution, distilled
-    w.at(611)
-    a.client_event("job", {"state": "queued", "thread": CODER, "turn": T, "item": "c-test1"})
+    # 10:00 Subagent 2 (Claude Code, Bello's tool host) checks its matrix; Smart Execution makes the command wait for
+    # a free slot. Bello writes both job records at once, before the command's own item records, which go through
+    # the controller's queue (runtime/tools.py). Native Codex runs its own tools and writes no job records.
+    w.at(600)
+    a.client_event("job", {"state": "queued", "thread": SUB2, "turn": S2, "item": EDGE_CHECK})
+    w.at(601.1)
+    a.client_event("job", {"state": "slot", "thread": SUB2, "turn": S2, "item": EDGE_CHECK, "waited_ms": 1100})
+    w.item(SUB2, S2, EDGE_CHECK, _command("node scripts/edge-matrix.js notes/edge-cases.md", "11 cases checked", exitCode=0),
+           start=601.1, end=603)
+    # 10:11 npm test, distilled
     w.at(612)
     w.note("item/started", {"threadId": CODER, "turnId": T, "item": {**_command("/bin/zsh -lc 'npm test'"), "id": "c-test1",
                                                                      "status": "inProgress"}},
            thread=CODER, turn=T, item="c-test1")
-    a.client_event("job", {"state": "slot", "thread": CODER, "turn": T, "item": "c-test1", "waited_ms": 1100})
     w.message(SUB2, S2, "s2-final", SUB2_RESULT, 630)
     w.at(676)
     w.store.update_bello_config(lambda cfg: cfg)

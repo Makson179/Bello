@@ -398,3 +398,22 @@ def test_g5_a_preserved_copy_says_why_it_was_kept(tmp_path: Path, reason: str, t
     run.at(6).log({"type": "coder_workspace_preserved", "reason": reason, "workspace": "/p/.supervisor/recovery/run1/workspace"})
     _engine, builder = build(tmp_path / "p")
     assert one(builder, r"copy").get("t") == title
+
+
+# --- G6: Smart Execution queue records come before the command's row -------------------------------------------
+
+def test_g6_a_queued_command_keeps_its_wait_in_bellos_real_record_order(tmp_path: Path) -> None:
+    run = RealRun(tmp_path / "p")  # a Claude Code coder: Bello's own tool host runs its commands
+    item = "tool-" + "ab12" * 16
+    run.at(5)
+    # tools.py: job queued and job slot are written at once; item/started goes through the controller's queue.
+    run.activity.client_event("job", {"state": "queued", "thread": run.coder, "turn": run.turn, "item": item})
+    run.at(6.4)
+    run.activity.client_event("job", {"state": "slot", "thread": run.coder, "turn": run.turn, "item": item, "waited_ms": 1400})
+    run.command("python3 -m unittest", output="Ran 4 tests in 0.1s\n\nOK", item_id=item)
+    _engine, builder = build(tmp_path / "p")
+    test_run = one(builder, r"^Run python3 -m unittest")
+    [command] = blocks(builder, test_run, "command")
+    assert command["label"] == "Command · Smart Execution"
+    assert "Smart Execution queued it for 1.4 s until a slot was free." in command["note"]
+    assert not builder.pending_jobs, "nothing waits for a row that came"

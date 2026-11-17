@@ -323,6 +323,7 @@ class MapBuilder:
         self.unknown_thread_items: dict[str, int] = {}
         self.ready_seq: int | None = None
         self.approvals_by_command: list[tuple[str, ItemRef]] = []
+        self.pending_jobs: dict[tuple[str, str], dict[str, Any]] = {}  # (thread, item) -> Smart Execution wait, before its row
         self.last_failed_review: Review | None = None
         self.preserved_node: str | None = None
         self.denials_drawn: set[tuple[str, str | None]] = set()
@@ -1236,6 +1237,13 @@ class MapBuilder:
         details = self._item_details(agent_id, data, event)
         ts = event["ts"]
         t1 = ts if finished else None
+        job = self.pending_jobs.pop(key, None) if item_id else None
+        if job is not None:
+            # It waited for a Smart Execution slot before it started.
+            waited = job.get("waited_ms")
+            if waited is None and job.get("queued_ts") is not None:
+                waited = int(round(max(0.0, ts - job["queued_ts"]) * 1000))
+            details["queued_ms"] = waited
         node_id = self._add_node(agent_id, kind, label, ts, status=status, icon=icon, pills=pills, details=details, t1=t1,
                                  muted=(data.get("src") in {"events"}), skey=f"item:{thread}:{item_id}" if item_id and thread else None)
         if item_id:
@@ -2484,19 +2492,32 @@ class MapBuilder:
         return running[-1] if len(running) == 1 else None
 
     def _on_coder_job(self, event: dict[str, Any]) -> None:
+        """Smart Execution made a command wait for a free slot (G6).
+
+        Bello writes ``job queued`` and ``job slot`` at once, while the command's own
+        ``item started`` goes through the controller's queue: the job records come first, so
+        they wait here for the command's row (tools.py, controller.py).
+        """
+
         data = event["data"]
         thread = (event.get("actor") or {}).get("thread")
         ref = self._item_ref(thread, data.get("item"))
-        info = self.details.setdefault(ref.node, {}) if ref else None
+        if ref is None:
+            job = self.pending_jobs.setdefault((thread or "", data.get("item") or ""), {})
+            if data.get("state") == "queued":
+                job["queued_ts"] = event["ts"]
+            elif data.get("state") == "slot":
+                job["waited_ms"] = data.get("waited_ms")
+            if len(self.pending_jobs) > 2000:
+                self.pending_jobs.pop(next(iter(self.pending_jobs)))
+            return
+        info = self.details.setdefault(ref.node, {})
+        node = self.nodes[ref.node]
         if data.get("state") == "queued":
-            if ref is not None:
-                node = self.nodes[ref.node]
-                self._update_node(ref.node, p=[p for p in node.get("p", []) if p[0] != "running"] + [["queued", "muted", 1]])
-            else:
-                self.pending_jobs = getattr(self, "pending_jobs", {})
-                self.pending_jobs[data.get("item")] = event["ts"]
-        elif data.get("state") == "slot" and info is not None:
+            self._update_node(ref.node, p=[p for p in node.get("p", []) if p[0] != "running"] + [["queued", "muted", 1]])
+        elif data.get("state") == "slot":
             info["queued_ms"] = data.get("waited_ms")
+            self._update_node(ref.node, p=[p for p in node.get("p", []) if p[0] != "queued"])
 
     # --- errors and controller events
     def _on_run_patch_failed(self, event: dict[str, Any]) -> None:

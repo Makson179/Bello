@@ -1,7 +1,7 @@
 run status=complete generation=0 restarts=0 activity=True notes=0
 agent coder role=coder name='Coder' short='Coder' lane=1 state=done model=openai-codex/gpt-5.6 effort=high ctxLimit=36000 nodes=23 doing='Done: 15 of 15 tests pass'
 agent sub:d4156625-a93 role=subagent name='Subagent 1' short='Sub 1' lane=2 state=closed model=claude-code/claude-sonnet-5-5 effort=medium ctxLimit=36000 nodes=6 doing='Closed after delivering the result' subtitle='Survey how common Markdown renderers treat tables: alignment…'
-agent sub:2d68a704-5a0 role=subagent name='Subagent 2' short='Sub 2' lane=3 state=closed model=claude-code/claude-sonnet-5-5 effort=medium ctxLimit=36000 nodes=4 doing='Closed after delivering the result' subtitle='Independent edge-case review for the table formatter: list…'
+agent sub:2d68a704-5a0 role=subagent name='Subagent 2' short='Sub 2' lane=3 state=closed model=claude-code/claude-sonnet-5-5 effort=medium ctxLimit=36000 nodes=5 doing='Closed after delivering the result' subtitle='Independent edge-case review for the table formatter: list…'
 agent runtime role=runtime name='Runtime' short='Runtime' lane=0 state=closed model=openai-codex/gpt-5.6-mini effort=high ctxLimit=None nodes=1 doing='Watched until the end; woke 1 time'
 agent triage role=triage name='Triage' short='Triage' lane=0 state=closed model=openai-codex/gpt-5.6-mini effort=None ctxLimit=None nodes=4 doing='Done: 4 checks'
 agent completion role=completion name='Completion' short='Completion' lane=0 state=done model=claude-code/claude-sonnet-5-5 effort=high ctxLimit=None nodes=2 doing='Accepted attempt 2'
@@ -24,58 +24,59 @@ agent checker role=checker name='Findings checker' short='Checker' lane=0 state=
   14 06:43 L3 sub:2d68a704 write   write   ok      Write notes/edge-cases.md <template:write>
   15 07:46 L2 sub:d4156625 web     web     ok      Search the web for Markdown table pipe escaping in renderers <template:web-search>
   16 08:51 L1 coder        write   write   ok      Write test/format.test.js <template:write>
-  17 10:12 L1 coder        exec    exec    fail K    Run npm test <command> [exit 1 · 7 of 9 pass|fail] [log 31.2 KB → 4.1 KB|distill]
-  18 10:30 L3 sub:2d68a704 send    send    ok      Send to the coder: Edge-case matrix <template:subagent-send+message>
-  19 11:16 L1 coder        recv    recv    ok K    Result from Subagent 2 <template:subagent-receive>
-  20 13:21 L1 coder        think   think   ok      Two cases fail: a ragged row and an escaped pipe. Reading the distilled output. <message>
-  21 13:26 L2 sub:d4156625 web     web     ok      Fetch renderer.example.com <template:fetch-command>
-  22 13:32 L0 triage       triage  triage  ok KM   Triage: tests failed, no wake <template:triage> [no wake|muted]
-  23 14:28 L1 coder        exec    exec    fail K    Rerun npm test <command> [exit 1 · 7 of 9 pass|fail] [log 30.9 KB → 4.0 KB|distill]
-  24 16:36 L0 triage       triage  triage  ok KM   Triage: repeated failure, wake the runtime <template:triage> [escalate|runtime]
-  25 16:48 L0 runtime      alert   alert   ok K    Runtime steps in (wake #236) <template:runtime-intervene> [sent to the coder|runtime]
-  26 17:43 L1 coder        recv    recv    ok K    Read the runtime intervention <template:deliver>
-  27 17:45 L1 coder        think   think   ok      Going back to the two failing cases instead of rerunning everything. <message>
-  28 18:30 L2 sub:d4156625 write   write   ok      Write notes/renderer-survey.md <template:write>
-  29 19:15 L1 coder        nnfc    nnfc    ok      Compress context with NNFC <template:nnfc> [41.9k → 11.4k tok|nnfc]
-  30 20:14 L2 sub:d4156625 send    send    ok      Send to the coder: Survey summary <template:subagent-send+message>
-  31 21:08 L1 coder        recv    recv    ok K    Result from Subagent 1 <template:subagent-receive>
-  32 21:51 L1 coder        think   think   ok      The padding code was right; both failures came from wrong widths for wide characters in… <message>
-  33 22:00 L1 coder        write   write   ok      Write test/format.test.js <template:write>
-  34 22:25 L1 coder        exec    exec    ok K    Run node test/format.test.js <command> [9 of 9 pass|ok] [log 9.1 KB → 2.3 KB|distill]
-  35 24:26 L1 coder        ready   ready   ok KW   Declare ready <template:ready>
-  36 ---- ph: Completion review
-  37 24:29 L0 completion   review  review  ok K    Completion review: accept, attempt 1 <template:completion> [accept|completion] [1 step|muted]
-  38 ---- ph: Adversary
-  39 24:55 L0 adversary    attack  attack  ok K    Adversary: report ready <template:adversary-report> [possible findings|adversary] [1 step|muted]
-  40 27:51 L0 checker      check   funnel  ok K    Findings checked: 2 findings kept · 1 observation passed on <template:checker> [2 findings|adversary] [2 steps|muted]
-  41 ---- ph: Fixes
-  42 28:07 L1 coder        recv    recv    ok K    Read the adversary's findings <template:deliver>
-  43 ---- gap: 3 min with no new steps
-  44 31:08 L1 coder        write   write   ok      Write src/format.js and bin/tablefmt.js <template:write>
-  45 31:54 L0 triage       triage  triage  ok KM   Triage: large diff, no wake <template:triage> [no wake|muted]
-  46 32:49 L1 coder        exec    exec    ok K    Run node test/run-tests.js <command> [15 of 15 pass|ok] [log 26.4 KB → 3.9 KB|distill]
-  47 34:45 L1 coder        ready   ready   ok KW   Declare ready again <template:ready>
-  48 ---- ph: Completion review
-  49 34:47 L0 completion   review  review  ok K    Completion review: accept, attempt 2 <template:completion> [accept|completion]
-  50 35:02 L1 bello        patch   done    ok K    Patch applied to the workspace <template:patch-applied>
-  51 35:02 L1 bello        end     done    ok K    Done: accepted by completion review <template:end>
+  17 10:01 L3 sub:2d68a704 exec    exec    ok      Run node scripts/edge-matrix.js <command>
+  18 10:12 L1 coder        exec    exec    fail K    Run npm test <command> [exit 1 · 7 of 9 pass|fail] [log 31.2 KB → 4.1 KB|distill]
+  19 10:30 L3 sub:2d68a704 send    send    ok      Send to the coder: Edge-case matrix <template:subagent-send+message>
+  20 11:16 L1 coder        recv    recv    ok K    Result from Subagent 2 <template:subagent-receive>
+  21 13:21 L1 coder        think   think   ok      Two cases fail: a ragged row and an escaped pipe. Reading the distilled output. <message>
+  22 13:26 L2 sub:d4156625 web     web     ok      Fetch renderer.example.com <template:fetch-command>
+  23 13:32 L0 triage       triage  triage  ok KM   Triage: tests failed, no wake <template:triage> [no wake|muted]
+  24 14:28 L1 coder        exec    exec    fail K    Rerun npm test <command> [exit 1 · 7 of 9 pass|fail] [log 30.9 KB → 4.0 KB|distill]
+  25 16:36 L0 triage       triage  triage  ok KM   Triage: repeated failure, wake the runtime <template:triage> [escalate|runtime]
+  26 16:48 L0 runtime      alert   alert   ok K    Runtime steps in (wake #236) <template:runtime-intervene> [sent to the coder|runtime]
+  27 17:43 L1 coder        recv    recv    ok K    Read the runtime intervention <template:deliver>
+  28 17:45 L1 coder        think   think   ok      Going back to the two failing cases instead of rerunning everything. <message>
+  29 18:30 L2 sub:d4156625 write   write   ok      Write notes/renderer-survey.md <template:write>
+  30 19:15 L1 coder        nnfc    nnfc    ok      Compress context with NNFC <template:nnfc> [41.9k → 11.4k tok|nnfc]
+  31 20:14 L2 sub:d4156625 send    send    ok      Send to the coder: Survey summary <template:subagent-send+message>
+  32 21:08 L1 coder        recv    recv    ok K    Result from Subagent 1 <template:subagent-receive>
+  33 21:51 L1 coder        think   think   ok      The padding code was right; both failures came from wrong widths for wide characters in… <message>
+  34 22:00 L1 coder        write   write   ok      Write test/format.test.js <template:write>
+  35 22:25 L1 coder        exec    exec    ok K    Run node test/format.test.js <command> [9 of 9 pass|ok] [log 9.1 KB → 2.3 KB|distill]
+  36 24:26 L1 coder        ready   ready   ok KW   Declare ready <template:ready>
+  37 ---- ph: Completion review
+  38 24:29 L0 completion   review  review  ok K    Completion review: accept, attempt 1 <template:completion> [accept|completion] [1 step|muted]
+  39 ---- ph: Adversary
+  40 24:55 L0 adversary    attack  attack  ok K    Adversary: report ready <template:adversary-report> [possible findings|adversary] [1 step|muted]
+  41 27:51 L0 checker      check   funnel  ok K    Findings checked: 2 findings kept · 1 observation passed on <template:checker> [2 findings|adversary] [2 steps|muted]
+  42 ---- ph: Fixes
+  43 28:07 L1 coder        recv    recv    ok K    Read the adversary's findings <template:deliver>
+  44 ---- gap: 3 min with no new steps
+  45 31:08 L1 coder        write   write   ok      Write src/format.js and bin/tablefmt.js <template:write>
+  46 31:54 L0 triage       triage  triage  ok KM   Triage: large diff, no wake <template:triage> [no wake|muted]
+  47 32:49 L1 coder        exec    exec    ok K    Run node test/run-tests.js <command> [15 of 15 pass|ok] [log 26.4 KB → 3.9 KB|distill]
+  48 34:45 L1 coder        ready   ready   ok KW   Declare ready again <template:ready>
+  49 ---- ph: Completion review
+  50 34:47 L0 completion   review  review  ok K    Completion review: accept, attempt 2 <template:completion> [accept|completion]
+  51 35:02 L1 bello        patch   done    ok K    Patch applied to the workspace <template:patch-applied>
+  52 35:02 L1 bello        end     done    ok K    Done: accepted by completion review <template:end>
 edge 5 -> 6 spawn subagent
 edge 5 -> 7 spawn subagent
 edge 10 -> 11 trigger triage
-edge 18 -> 19 result subagent
-edge 17 -> 22 trigger triage
-edge 23 -> 24 trigger triage
-edge 24 -> 25 signal runtime
+edge 19 -> 20 result subagent
+edge 18 -> 23 trigger triage
+edge 24 -> 25 trigger triage
 edge 25 -> 26 signal runtime
-edge 30 -> 31 result subagent
-edge 35 -> 37 signal completion
-edge 37 -> 39 signal completion
-edge 39 -> 40 join adversary
-edge 40 -> 42 signal adversary
-edge 44 -> 45 trigger triage
-edge 47 -> 49 signal completion
-edge 49 -> 50 signal completion
-now bello -> 51 waiting=False
+edge 26 -> 27 signal runtime
+edge 31 -> 32 result subagent
+edge 36 -> 38 signal completion
+edge 38 -> 40 signal completion
+edge 40 -> 41 join adversary
+edge 41 -> 43 signal adversary
+edge 45 -> 46 trigger triage
+edge 48 -> 50 signal completion
+edge 50 -> 51 signal completion
+now bello -> 52 waiting=False
 savings total=82780
 savings distiller tokens=20850 recorded=True estimate=True formula='tokens ≈ bytes removed ÷ 4'
 savings nnfc tokens=30430 recorded=True estimate=False formula='sum of (tokens before − tokens after)'
