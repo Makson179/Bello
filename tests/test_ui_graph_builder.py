@@ -374,13 +374,77 @@ def test_a_queued_command_whose_record_comes_after_the_batch_record_joins_that_b
     run.note("item/started", {"threadId": CODER, "turnId": run.turn, "item": {
         "type": "commandExecution", "command": "python3 tools/check.py part4", "cwd": "/w", "id": items[4],
         "status": "inProgress"}}, thread=CODER, turn=run.turn, item=items[4])
+    _engine, running = build(run.project)
+    [batch] = the_batches(running)
+    assert batch["st"] == "run" and batch.get("t1") is None, "its batch runs again while it runs"
     run.at(8.5)
-    complete(run, items, (4,))
+    run.note("item/completed", {"threadId": CODER, "turnId": run.turn, "item": {
+        "type": "commandExecution", "command": "python3 tools/check.py part4", "cwd": "/w", "id": items[4], "exitCode": 1,
+        "aggregatedOutput": "size: too big\n", "status": "failed", "durationMs": 300}}, thread=CODER, turn=run.turn, item=items[4])
     _engine, builder = build(run.project)
     [batch] = the_batches(builder)
     fifth = builder.item_nodes[(CODER, items[4])].node
     assert batch["bm"][-1] == fifth and builder.nodes[fifth]["bt"] == batch["id"] and len(batch["bm"]) == 5
-    assert round(batch["t1"] - T0, 1) == 8.5, "the batch lasts until its last command ended"
+    assert batch["st"] == "ok" and round(batch["t1"] - T0, 1) == 8.5, "the batch lasts until its last command ended"
+    assert ["1 failed", "fail"] in batch["p"], batch["p"]
+
+
+def test_a_batch_record_before_its_calls_records_still_ends_its_batch_and_keeps_the_next_group_apart(tmp_path: Path) -> None:
+    run = RealRun(tmp_path / "proj")
+    run.at(2)
+    turn(run, "started")
+    run.at(5)
+    pair, group = [], []
+    for target, count in ((pair, 2), (group, 5)):
+        for _ in range(count):
+            run.items += 1
+            target.append(f"tool-{run.items:064x}")
+    # Bello's record of the pair and the next group's queue record come before the pair's own records.
+    calls = [{"item": item, "tool": "exec_command", "t0": T0 + 5, "t1": T0 + 7, "status": "ok"} for item in pair]
+    run.activity.write("batch", {"thread": CODER, "turn": run.turn, "count": 2, "parallel": 2, "queued": 0, "t0": T0 + 5,
+                                 "t1": T0 + 7, "calls": calls})
+    run.activity.client_event("job", {"state": "queued", "thread": CODER, "turn": run.turn, "item": group[4]})
+    for phase in ("started", "completed"):
+        for item in pair:
+            body = {"type": "commandExecution", "command": "pytest a", "cwd": "/w", "id": item,
+                    "status": "inProgress" if phase == "started" else "completed"}
+            if phase == "completed":
+                body.update({"exitCode": 0, "aggregatedOutput": "ok\n", "durationMs": 2000})
+            run.note(f"item/{phase}", {"threadId": CODER, "turnId": run.turn, "item": body}, thread=CODER, turn=run.turn, item=item)
+    run.at(8)
+    for item in group[:4]:
+        run.note("item/started", {"threadId": CODER, "turnId": run.turn, "item": {
+            "type": "commandExecution", "command": "pytest b", "cwd": "/w", "id": item, "status": "inProgress"}},
+            thread=CODER, turn=run.turn, item=item)
+    _engine, builder = build(run.project)
+    first, second = the_batches(builder)
+    assert first["st"] == "ok" and len(first["bm"]) == 2 and not first.get("bq")
+    assert builder.details[first["id"]].get("recorded")
+    assert len(second["bm"]) == 4 and [item for item, _ts in second["bq"]] == [group[4]]
+
+
+def test_a_turns_end_keeps_the_next_turns_waiting_commands(tmp_path: Path) -> None:
+    """A subagent's next turn can start inside the runtime before its last turn's end record comes."""
+    run = RealRun(tmp_path / "proj")
+    run.at(2)
+    turn(run, "started")
+    run.at(5)
+    nxt = "turn-2"
+    items = []
+    for _ in range(5):
+        run.items += 1
+        items.append(f"tool-{run.items:064x}")
+    run.activity.client_event("job", {"state": "queued", "thread": CODER, "turn": nxt, "item": items[4]})
+    run.at(6)
+    turn(run, "completed")
+    turn(run, "started", turn_id=nxt)
+    for item in items[:4]:
+        run.note("item/started", {"threadId": CODER, "turnId": nxt, "item": {
+            "type": "commandExecution", "command": "pytest c", "cwd": "/w", "id": item, "status": "inProgress"}},
+            thread=CODER, turn=nxt, item=item)
+    _engine, builder = build(run.project)
+    [batch] = the_batches(builder)
+    assert [item for item, _ts in batch["bq"]] == [items[4]]
 
 
 def test_commands_that_run_side_by_side_are_one_batch_with_their_queue_wait(tmp_path: Path) -> None:
