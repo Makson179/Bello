@@ -688,6 +688,24 @@ def runtime_title(decision: str | None, *, wake: int | None = None, command: str
     return Label(f"Runtime: no action needed{tail}", "template:runtime-noop")
 
 
+def policy_deny_title(command: str | None, reason: str | None = None) -> Label:
+    """A request Bello denied by its own rules (approval ``by: policy``): no model decided it.
+
+    Bello's fixed reasons name two cases worth a title of their own: the runtime gave no
+    answer in time (or failed), and runtime supervision is off.
+    """
+
+    target = _lower_first(command_title(command).title) if command else "a request"
+    text = str(reason or "")
+    if text.startswith("supervisor approval fallback failed: TimeoutError"):
+        return Label(f"Bello denies, the runtime did not answer in time: {target}", "template:policy-deny-timeout")
+    if text.startswith("supervisor approval fallback failed"):
+        return Label(f"Bello denies, the runtime's check failed: {target}", "template:policy-deny-error")
+    if "runtime supervision is disabled" in text:
+        return Label(f"Bello denies, runtime supervision is off: {target}", "template:policy-deny-runtime-off")
+    return Label(f"Bello's policy denies: {target}", "template:policy-deny")
+
+
 def completion_title(decision: str | None, attempt: int | None) -> Label:
     tail = f", attempt {attempt}" if attempt else ""
     if decision is None:

@@ -312,6 +312,7 @@ class MapBuilder:
         self.unknown_thread_items: dict[str, int] = {}
         self.ready_seq: int | None = None
         self.approvals_by_command: list[tuple[str, ItemRef]] = []
+        self.denials_drawn: set[tuple[str, str | None]] = set()
         self._fix_phase_pending = False
         # Stable row keys and the describer's texts keyed to them (see the module docstring).
         self.row_key: dict[str, str] = {}
@@ -1702,10 +1703,11 @@ class MapBuilder:
         self._set_agent("triage", state="idle", doing="Waiting for a trigger")
 
     def _kept_pills(self, node_id: str) -> list[list[Any]]:
-        """Pills a review keeps when its outcome changes: NNFC and step counts."""
+        """Pills a review keeps when its outcome changes: NNFC, step counts, sandbox requests, provider trouble."""
         node = self.nodes.get(node_id, {})
         return [pill for pill in node.get("p", []) if str(pill[0]).startswith("NNFC")
-                or str(pill[0]).endswith(" step") or str(pill[0]).endswith(" steps")]
+                or str(pill[0]).endswith(" step") or str(pill[0]).endswith(" steps")
+                or re.match(r"^\d+ requests? (denied|approved)$", str(pill[0]))]
 
     def _gap_before_update(self, ts: float | None, label: str) -> None:
         """A long review that ends without new rows still gets its time-gap marker."""
@@ -2030,6 +2032,8 @@ class MapBuilder:
         ref = self._item_ref(thread, data.get("item"))
         agent_id = self._agent_for_thread(thread, event)
         if agent_id in REVIEWERS:
+            # The adversary asks to leave its disposable copy: part of its attack, never sent to the coder.
+            self._reviewer_approval(agent_id, data, requested=True)
             return
         if ref is None and agent_id is not None:
             # Older runs: the approval request is the only record of this command.
@@ -2079,6 +2083,10 @@ class MapBuilder:
     def _approval_outcome(self, ref: ItemRef | None, thread: str | None, data: dict[str, Any], event: dict[str, Any], *,
                           decision: str | None, by: str | None) -> None:
         denied = decision in {"deny", "decline", "cancel", "abort", "denied"}
+        agent_id = self._agent_for_thread(thread, event) if thread else None
+        if agent_id in REVIEWERS:
+            self._reviewer_approval(agent_id, data, decision=decision, by=by, denied=denied)
+            return
         if ref is not None:
             node = self.nodes[ref.node]
             info = self.details[ref.node]
@@ -2094,16 +2102,58 @@ class MapBuilder:
             if status == "run" and info.get("src") == "approval":
                 status = "fail" if denied else "ok"
             self._update_node(ref.node, p=pills, st="deny" if denied else status)
-        if denied:
-            command = data.get("command") or (self.details[ref.node].get("command") if ref else None)
-            agent = "runtime" if by == "runtime" else "runtime"
-            self._ensure_agent("runtime")
-            node_id = self._add_node(agent, "deny", L.runtime_title("deny", command=command), event["ts"], lane=WATCH, shape="diamond",
-                                     status="deny", icon="deny", denied=True, pills=[["denied", "fail"]],
-                                     details={"decision": "deny", "reason": data.get("reason"), "command": command,
-                                              "by": by, "wake": data.get("wake")})
-            if ref is not None:
-                self._edge(node_id, ref.node, "signal", "runtime")
+        if not denied:
+            return
+        command = data.get("command") or (self.details[ref.node].get("command") if ref else None)
+        once = (data.get("request") or data.get("item") or (ref.node if ref else None) or command or "", by)
+        if once in self.denials_drawn:
+            return  # the wake record and the activity record of the same denial
+        self.denials_drawn.add(once)
+        details = {"decision": "deny", "reason": data.get("reason"), "command": command, "by": by or "policy", "wake": data.get("wake")}
+        if by == "runtime":
+            # The runtime model judged the request.
+            node_id = self._add_node("runtime", "deny", L.runtime_title("deny", command=command), event["ts"], lane=WATCH,
+                                     shape="diamond", status="deny", icon="deny", denied=True, pills=[["denied", "fail"]],
+                                     details=details)
+        else:
+            # Bello's own rules (hard rules, runtime supervision off, no answer in time): no model decided.
+            node_id = self._add_node("system", "deny", L.policy_deny_title(command, data.get("reason")), event["ts"], lane=WATCH,
+                                     shape="diamond-sm", status="deny", icon="deny", denied=True, color="fail",
+                                     pills=[["denied", "fail"]], details=details)
+        if ref is not None:
+            self._edge(node_id, ref.node, "signal", "runtime" if by == "runtime" else "fail")
+
+    def _reviewer_approval(self, agent_id: str, data: dict[str, Any], *, requested: bool = False, decision: str | None = None,
+                           by: str | None = None, denied: bool = False) -> None:
+        """A reviewer's request to leave its sandbox (the adversary's copy): kept on its own check."""
+
+        review = self.active_reviews.get(agent_id) or self.last_review.get(agent_id)
+        if review is None:
+            return
+        info = self.details[review.node]
+        entries = info.setdefault("approvals", [])
+        key = data.get("request") or data.get("item") or data.get("command")
+        entry = next((e for e in entries if key is not None and e.get("key") == key), None)
+        if entry is None and not requested:
+            entry = next((e for e in entries if e.get("decision") is None and data.get("command") in {None, e.get("command")}), None)
+        if entry is None:
+            entry = {"key": key, "command": data.get("command"), "decision": None}
+            entries.append(entry)
+        if data.get("command") and not entry.get("command"):
+            entry["command"] = data["command"]
+        if requested:
+            return
+        if entry.get("decision") is not None:
+            return  # the second record of the same answer
+        entry.update({"decision": "deny" if denied else "approve", "by": by or "policy", "reason": data.get("reason")})
+        denials = sum(1 for e in entries if e.get("decision") == "deny")
+        approvals = sum(1 for e in entries if e.get("decision") == "approve")
+        pills = [pill for pill in self.nodes[review.node].get("p", []) if not re.match(r"^\d+ requests? (denied|approved)$", str(pill[0]))]
+        if denials:
+            pills.append([L.plural(denials, "request") + " denied", "fail"])
+        if approvals:
+            pills.append([L.plural(approvals, "request") + " approved", "muted"])
+        self._update_node(review.node, p=pills)
 
     # --- milestones from the activity log
     def _on_mark_ready(self, event: dict[str, Any]) -> None:
@@ -2899,6 +2949,10 @@ def describe(builder: MapBuilder, node: dict[str, Any], info: dict[str, Any]) ->
                 blocks.append({"type": "kv", "label": "Skipped runtime wake", "items": [
                     ["Packet size", f"{info['packet_chars']:,} characters", True],
                     ["≈ tokens (estimate)", f"{int(info['packet_chars'] / 4):,}", True]]})
+        elif kind == "deny" and info.get("by") not in {None, "runtime"}:
+            text = "Bello denied this request by its own rules; no model was asked."
+            if reason:
+                blocks.append({"type": "quote", "label": "Bello's reason", "text": reason})
         elif reason:
             text = reason if not text or kind in {"alert", "review", "deny"} else text
         if kind == "attack":
@@ -2912,6 +2966,14 @@ def describe(builder: MapBuilder, node: dict[str, Any], info: dict[str, Any]) ->
                                      "restart": "runtime", "escalate": "runtime"}.get(str(decision), "muted"),
                            "reason": reason if kind not in {"alert", "review", "deny"} else None,
                            "message": message, "messageLabel": "Sent to the coder"})
+        requests = [entry for entry in info.get("approvals") or [] if entry.get("command") or entry.get("decision")]
+        if requests:
+            blocks.append({"type": "checklist", "label": "Requests to leave its sandbox", "items": [
+                {"text": L.command_title(entry.get("command")).title if entry.get("command") else "A request",
+                 "status": ("denied" if entry["decision"] == "deny" else "approved") + f" by {entry.get('by') or 'policy'}"
+                 if entry.get("decision") else "waiting",
+                 "color": "fail" if entry.get("decision") == "deny" else ("ok" if entry.get("decision") else "warn")}
+                for entry in requests[:20]]})
         surface = info.get("behavior_surface") or []
         if surface:
             blocks.append({"type": "checklist", "label": "Behavior surface", "items": [

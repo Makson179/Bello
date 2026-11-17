@@ -195,6 +195,34 @@ class RealRun:
             "diff_deletions": deletions, "should_wake_runtime_supervisor": False, "skipped_noop": True,
             "trigger_reasons": [], "deterministic_action": False})
 
+    def escalated_command(self, command: str, *, denied: bool, by: str, reason: str, thread: str | None = None,
+                          deliver: bool = True) -> str:
+        """A command that asks to leave the sandbox (``require_escalated``): item started, then the approval
+        request and its resolution (controller.py:1661-1787), then the item completes (declined when denied)."""
+
+        thread = thread or self.coder
+        self.items += 1
+        item_id = f"tool-{self.items:064x}"
+        item = {"type": "commandExecution", "command": command, "cwd": WORK}
+        self.note("item/started", {"threadId": thread, "turnId": self.turn, "item": {**item, "id": item_id, "status": "inProgress"}},
+                  thread=thread, turn=self.turn, item=item_id)
+        method = "item/commandExecution/requestApproval"
+        request = f"req-{self.items}"
+        seq = self.event(method, source=AppEventSource.APPROVAL, thread=thread, turn=self.turn, item=item_id, reason=command)
+        self.activity.approval(phase="requested", request=request, thread=thread, turn=self.turn, item=item_id, method=method,
+                               command=command, seq=seq)
+        self.clock.now += 0.5
+        self.activity.approval(phase="resolved", request=request, thread=thread, item=item_id,
+                               decision="decline" if denied else "accept", denied=denied, reason=reason, by=by, latency_ms=500)
+        if denied and deliver and thread == self.coder:
+            self.deliver(reason)
+        self.clock.now += 0.2
+        done = {**item, "id": item_id, "status": "declined" if denied else "completed"}
+        if not denied:
+            done.update({"exitCode": 0, "aggregatedOutput": "ok"})
+        self.note("item/completed", {"threadId": thread, "turnId": self.turn, "item": done}, thread=thread, turn=self.turn, item=item_id)
+        return item_id
+
     # --- reviews ---------------------------------------------------------------------------------
     def completion_review(self, decision: str = "accept", *, reason: str = "The work matches the task; tests pass.",
                           message: str | None = None, attempt: int = 1) -> int:
@@ -222,8 +250,12 @@ class RealRun:
             self.event(f"completion/{decision}", decision=decision, reason=reason)
         return wake
 
-    def adversary_report(self, *, wake: int, findings: bool = False, report_chars: int = 1900, steps: int = 1) -> str:
-        """The adversary attacks its copy and writes its report (completion.py:695-847)."""
+    def adversary_report(self, *, wake: int, findings: bool = False, report_chars: int = 1900, steps: int = 1,
+                         requests: tuple[tuple[str, bool, str, str], ...] = ()) -> str:
+        """The adversary attacks its copy and writes its report (completion.py:695-847).
+
+        ``requests``: ``(command, denied, by, reason)`` it makes to leave its sandbox during the attack.
+        """
 
         thread = "adad0000-0000-4000-8000-000000000003"
         self.config(adversary_run_count=1, completion_returns_since_adversary=0)
@@ -233,6 +265,8 @@ class RealRun:
         self.thread(thread, model=ADVERSARY_MODEL, effort="low", role="adversary")
         for number in range(steps):
             self.command(f"python3 -c 'probe {number}'", output="ok", thread=thread, took=3)
+        for command, denied, by, reason in requests:
+            self.escalated_command(command, denied=denied, by=by, reason=reason, thread=thread)
         self.activity.review("finished", "adversary", status="decision", thread=thread, findings=findings,
                              report_chars=report_chars, run=1, max_runs=1, wake=wake, latency_ms=20000)
         self.checkpoint("adversary_report", state="stable")
