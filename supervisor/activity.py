@@ -695,6 +695,10 @@ class ActivityLog:
                 self._call_job(payload)
         elif kind == "call":
             self._call(payload)
+        elif kind == "wait":
+            # An agent waits for its subagents' results (wait_agent), which no item records on these engines.
+            self.write("wait", {"phase": label(payload.get("phase")), "thread": ident(payload.get("thread")),
+                                "turn": ident(payload.get("turn")), "item": ident(payload.get("item"))})
         elif kind == "context":
             self.write("context", {
                 "engine": label(payload.get("engine")),

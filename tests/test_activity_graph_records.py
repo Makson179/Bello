@@ -298,3 +298,38 @@ async def test_distilled_output_of_a_polled_command_names_the_command(tmp_path):
     finally:
         await host.close()
         journal.close()
+
+
+@pytest.mark.asyncio
+async def test_a_wait_for_subagents_is_marked_when_it_starts_and_ends(tmp_path):
+    """wait_agent leaves no item on Claude Code and Pi: the activity log marks the wait itself."""
+
+    root = tmp_path / "workspace"
+    root.mkdir()
+    journal = RuntimeJournal(tmp_path / "state")
+    log = _log(tmp_path)
+    release = asyncio.Event()
+
+    async def allow(*_args):
+        return True
+
+    async def delegate(name, args, thread, turn):
+        await release.wait()
+        return {"content": [{"type": "text", "text": "Subagent 1: done"}], "details": {}, "isError": False}
+
+    host = ToolHost(journal, lambda *_: ToolScope(root, "workspace-write", async_tools=True), allow, allow, delegate)
+    host.observer = log.client_event
+    try:
+        waiting = asyncio.create_task(host.call({"threadId": THREAD, "turnId": TURN, "callId": "w", "name": "wait_agent",
+                                                 "arguments": {"agent_id": "child-1"}}))
+        await _until(lambda: len(_records(tmp_path, "wait")) == 1)
+        release.set()
+        result = await asyncio.wait_for(waiting, 5)
+        assert result["content"][0]["text"] == "Subagent 1: done"
+        start, end = _records(tmp_path, "wait")
+        assert (start["phase"], end["phase"]) == ("started", "ended")
+        assert start["item"] == end["item"] == _item_id(TURN, "w") and start["thread"] == THREAD
+        assert not _records(tmp_path, "batch")
+    finally:
+        await host.close()
+        journal.close()

@@ -391,6 +391,9 @@ class Normalizer:
                                data={"turn": record.get("turn"), "count": record.get("count"), "parallel": record.get("parallel"),
                                      "queued": record.get("queued"), "t0": record.get("t0"), "t1": record.get("t1"),
                                      "calls": calls})]
+        if kind == "wait":
+            return [self.event(raw, "subagent.wait", thread=thread, severity="debug", summary=f"wait for subagents {record.get('phase')}",
+                               data={"phase": record.get("phase"), "turn": record.get("turn"), "item": record.get("item")})]
         if kind == "context":
             return [self.event(raw, "usage.context", thread=thread, severity="debug", summary="context size",
                                data={key: record.get(key) for key in ("engine", "turn", "prompt", "input", "cache_read",

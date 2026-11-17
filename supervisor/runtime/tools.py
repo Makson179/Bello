@@ -186,6 +186,8 @@ class ToolHost:
         ended = False
         if timed:
             self._observe("call", {"phase": "start", "thread": thread_id, "turn": turn_id, "item": call_id, "tool": name})
+        elif name == "wait_agent":
+            self._observe("wait", {"phase": "started", "thread": thread_id, "turn": turn_id, "item": call_id})
         try:
             execution_arguments = {k: v for k, v in arguments.items() if k != "focus"}
             if name in _CHILD_TOOLS:
@@ -248,6 +250,8 @@ class ToolHost:
             if timed and not ended:
                 self._observe("call", {"phase": "end", "thread": thread_id, "turn": turn_id, "item": call_id,
                                        "status": "error"})
+            if name == "wait_agent":
+                self._observe("wait", {"phase": "ended", "thread": thread_id, "turn": turn_id, "item": call_id})
             self._active.pop((thread_id, call_id), None)
             self._active_turns.pop((thread_id, call_id), None)
 
