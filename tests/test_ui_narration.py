@@ -133,7 +133,9 @@ def test_the_map_server_tails_narration_like_its_other_sources(tmp_path):
     # A description written long after the run never stretches its clock or a replay.
     assert engine.builder.run["lastTs"] < 2_000_000_000.0
     replay = ReplayReader(files, speed=0)
-    assert replay.end_ts < 2_000_000_000.0 and replay.narration and all(r.source != "narration" for r in replay.records)
+    assert replay.end_ts < 2_000_000_000.0 and all(r.source != "narration" for r in replay._docs_for_replay())
+    late = [r for r in replay.records if r.source == "narration"]
+    assert late and all(r.ts == replay.end_ts for r in late)  # comes with the replay's end
     replayed = Engine(files, replay=ReplayReader(files, speed=0))
     for _ in range(4):
         replayed.step()

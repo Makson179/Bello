@@ -200,11 +200,17 @@ class ReplayReader:
         everything.sort()
         self.wake_reader = loader
         self.docs = docs
-        # Descriptions are released with the documents: each waits in the map for its step.
-        self.narration = sorted(narration)
-        self.records = everything
         self.start_ts = everything[0].ts if everything else time.time()
         self.end_ts = everything[-1].ts if everything else self.start_ts
+        # The describer's texts are released at the time they were written, like every other record: a
+        # replay shows a step's description only from the moment the live run showed it. Texts written
+        # after the run's last record come with the replay's end (and all at once at speed 0).
+        for record in narration:
+            ts = record.ts if isinstance(record.ts, (int, float)) else self.end_ts
+            everything.append(RawRecord(min(max(ts, self.start_ts), self.end_ts), record.rank, record.offset, record.source,
+                                        record.data))
+        everything.sort()
+        self.records = everything
         self.until = (self.start_ts + until) if until is not None else None
         self.index = 0
         self.playing = True
@@ -286,8 +292,6 @@ class ReplayReader:
             elif record.name in {"checkpoint", "final_report", "handoff", "health", "metrics"}:
                 continue
             out.append(RawRecord(self.start_ts - 1, SOURCE_RANK["doc"], record.offset, "doc", data, record.name))
-        out.extend(RawRecord(self.start_ts - 1, record.rank, record.offset, record.source, record.data)
-                   for record in self.narration)
         return out
 
     def final_docs(self) -> list[RawRecord]:

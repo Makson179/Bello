@@ -1475,6 +1475,37 @@ def test_a_description_that_arrives_live_changes_the_label_and_the_open_panel(br
         assert page.eval("document.getElementById('taskTitle').textContent") == "Markdown table formatter"
 
 
+def test_a_replay_shows_a_description_only_from_the_time_it_was_written(browser: Browser, tmp_path: Path) -> None:
+    project = tmp_path / "timed"
+    write_run(project)
+    keys = NS.keys(project)
+    files = RunFiles.for_project(project)
+    replay = ReplayReader(files, speed=0)
+    start, end = replay.start_ts, replay.end_ts
+    # The npm test step runs from 612 s to 735 s; its description is written at 800 s, the task's long after the run.
+    NS.write(project, NS.record(steps=[{"key": keys["Run npm test"]["key"], "title": "First test run fails two checks",
+                                        "summary": "Two of eight checks failed."}], ts=start + 800),
+             NS.record(task="Markdown table formatter", ts=end + 600))
+    labels = "[...document.querySelectorAll('#gLayer .gLabel')].map((e) => e.textContent)"
+    task = "document.getElementById('taskTitle').textContent"
+    for until, title in ((780, "Run npm test"), (830, "First test run fails two checks")):
+        with serving(project, until=until) as url, opened(browser, url) as page:
+            page.wait_equal("document.getElementById('statusText').textContent", "Paused", message=f"paused at {until} s")
+            page.eval("window.__belloMap.graph.setZoom(1); 0")
+            _show(page, title)
+            page.wait_for(f"{labels}.includes({_js(title)})", message=f"the step's title at {until} s")
+            assert page.eval(f"{labels}.includes({_js('First test run fails two checks' if until < 800 else 'Run npm test')})") is False
+            assert page.eval(task) == "Build a Markdown table formatter", "the task's description waits for the end"
+    # The whole run at once, and a replay played to its end, show every description.
+    with serving(project) as url, opened(browser, url) as page:
+        page.wait_equal(task, "Markdown table formatter", message="the late description at speed 0")
+    with serving(project, until=2090, speed=100) as url, opened(browser, url) as page:
+        page.wait_equal("document.getElementById('statusText').textContent", "Paused", message="paused near the end")
+        assert page.eval(task) == "Build a Markdown table formatter"
+        page.click("#replayPlay")
+        page.wait_equal(task, "Markdown table formatter", timeout=10, message="the late description at the replay's end")
+
+
 def test_names_that_arrive_while_a_step_is_open_change_its_text_in_place(browser: Browser, tmp_path: Path) -> None:
     project = tmp_path / "names"
     write_run(project)
