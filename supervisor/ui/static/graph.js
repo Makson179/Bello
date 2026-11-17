@@ -1185,8 +1185,8 @@ export class GraphView {
       const level = L.levels.get(k.id) || 0;
       const from = k.batch ? L.pos.get(k.batch) : null;
       const geo = strandGeometry(k, L, level, from, k.to ? L.pos.get(k.to) : null, !!k.taper);
-      strands.push({ id: k.id, y: geo.yk, x0: geo.xs0, x1: geo.xe != null ? geo.xe : L.X(this.handlers.nowSeconds()),
-        boxes: strandBoxes(k, geo, L.withLabels && this.show().labels) });
+      strands.push({ id: k.id, lane: k.lane, y: geo.yk, x0: geo.xs0, x1: geo.xe != null ? geo.xe : L.X(this.handlers.nowSeconds()),
+        rise: [geo.xf, geo.yk, geo.yL - 12], boxes: strandBoxes(k, geo, L.withLabels && this.show().labels) });
     }
     return { zoom: L.zoom, withLabels: L.withLabels, T: Array.from(L.T), xs: Array.from(L.xs), nodes, labels, strands,
       laneY: L.laneY, lanesFit: L.lanesFit, lanes: scene.lanes.map((lane) => ({ id: lane.id, name: lane.name, off: !!lane.off, collapsed: !!lane.collapsed })) };

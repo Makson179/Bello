@@ -364,11 +364,14 @@ export function layout(scene, { zoom = 1, labels = true, measure, room = 0 }) {
         } else bump = Math.max(bump, best);
       }
       for (const k of strandAt.get(i) || []) {
-        // A strand starts right of any label already in its band.
+        // A strand starts right of any label already in its band, and its rise does not cross the words or
+        // the chip of a strand that ended before it.
         const yL = laneY[k.lane];
         const level = levels.get(k.id) || 0;
         const y0 = yL - STRAND_RISE - level * STRAND_STEP - 13, y1 = yL - 12;
-        for (const o of active) if (o.label && isFinite(o.x1) && o.y0 < y1 && y0 < o.y1 && o.x1 + 12 > bump) bump = o.x1 + 12;
+        for (const o of active) {
+          if ((o.label || (o.strand && o.strand !== k.id)) && isFinite(o.x1) && o.y0 < y1 && y0 < o.y1 && o.x1 + 12 > bump) bump = o.x1 + 12;
+        }
       }
       return { bump, choices, placed };
     };
