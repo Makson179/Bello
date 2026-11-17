@@ -522,6 +522,48 @@ def test_scrolling_near_the_end_of_a_run_keeps_what_is_drawn(browser: Browser, t
         assert kept, "a small scroll at the end redrew the whole graph"
 
 
+def test_follow_stays_on_when_the_pages_own_scroll_arrives_late(browser: Browser, tmp_path: Path) -> None:
+    """A slow frame (a big redraw, a busy or recorded browser) delivers the page's own scroll event late: that is
+    no person's scroll, so Follow stays on. A scroll to another place from outside turns it off."""
+    project, sample = _project("activity-story", tmp_path)
+    with serving(project, sample=sample, until=240) as url, opened(browser, url) as page:
+        page.wait_for(f"{FOLLOW}", message="following on open")
+        page.eval("window.__belloMap.graph.setZoom(1.7); 0")
+        page.wait_for(f"{FOLLOW} && document.getElementById('gScroll').scrollLeft > 150", message="following a run wider than the view")
+        page.wait_for(NEXT_FRAMES)
+        # The page scrolls itself, then the main thread is blocked for 400 ms before the next frame.
+        moved = page.eval("""(() => { const g = window.__belloMap.graph, box = document.getElementById('gScroll'), before = box.scrollLeft;
+            g.setScroll(before - 120);
+            const until = performance.now() + 400; while (performance.now() < until) { /* the main thread is blocked */ }
+            return box.scrollLeft !== before; })()""")
+        assert moved
+        for _ in range(4):
+            page.wait_for(NEXT_FRAMES)
+        page.wait_for("new Promise((d) => setTimeout(() => d(true), 300))")
+        page.wait_for(NEXT_FRAMES)
+        assert page.eval(FOLLOW), "Follow turned itself off after the page's own scroll"
+        assert page.eval("document.getElementById('gFollow').getAttribute('aria-pressed')") == "true"
+        # The canvas gets narrower: the browser pulls the scroll back, which is no person's scroll either.
+        clamped = page.eval("""(() => { const box = document.getElementById('gScroll'), canvas = document.getElementById('gCanvas');
+            const ghosts = canvas.querySelector('.gGhosts'); if (ghosts) ghosts.replaceChildren();
+            const before = box.scrollLeft, width = parseFloat(canvas.style.width) - (before + 50), svg = document.getElementById('gSvg');
+            canvas.style.width = width + 'px';
+            svg.setAttribute('width', Math.max(0, width - parseFloat(svg.style.left || '0')));
+            return box.scrollLeft < before; })()""")
+        assert clamped
+        page.wait_for(NEXT_FRAMES)
+        page.wait_for(NEXT_FRAMES)
+        assert page.eval(FOLLOW), "Follow turned itself off when the canvas got narrower"
+        # Someone else moves the view to another place: Follow is off.
+        page.eval("window.__belloMap.graph.render(true); 0")
+        page.wait_for(f"{FOLLOW} && document.getElementById('gScroll').scrollLeft > 100", message="following again at full width")
+        page.wait_for(NEXT_FRAMES)
+        page.eval("(() => { const box = document.getElementById('gScroll'); box.scrollLeft = Math.max(0, box.scrollLeft - 80); })(); 0")
+        page.wait_for(NEXT_FRAMES)
+        page.wait_for(f"!{FOLLOW} && document.getElementById('gFollow').getAttribute('aria-pressed') === 'false'",
+                      message="a scroll from outside turns Follow off")
+
+
 def test_follow_keeps_now_in_view_until_a_manual_pan_and_the_button_brings_it_back(browser: Browser, tmp_path: Path) -> None:
     project, sample = _project("fanout", tmp_path)
     with serving(project, sample=sample, until=60, speed=1) as url, opened(browser, url) as page:

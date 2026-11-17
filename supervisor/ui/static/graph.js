@@ -74,7 +74,7 @@ export class GraphView {
     this.version = -1;
     this.window = null;
     this.els = new Map();        // drawn node id -> {node, label}
-    this.programmaticUntil = 0;
+    this.own = { left: 0, top: 0 };  // where the page itself last put the scroll (not a person)
     this.frame = 0;
     this.measureCtx = null;
     this.layouts = new Map();
@@ -145,7 +145,7 @@ export class GraphView {
     box.addEventListener('pointerup', up);
     box.addEventListener('pointercancel', up);
     box.addEventListener('scroll', () => {
-      if (performance.now() > this.programmaticUntil && !this.drag) this.setFollow(false);
+      if (!this.drag && !this.ownScroll()) this.setFollow(false);
       this.schedule(false);
     }, { passive: true });
     box.addEventListener('keydown', (event) => this.onKey(event));
@@ -180,7 +180,6 @@ export class GraphView {
     if (typeof ResizeObserver === 'function') {
       new ResizeObserver(() => {
         this.window = null; this.fitDirty = true; this.resized = true;
-        this.programmaticUntil = Math.max(this.programmaticUntil || 0, performance.now() + 250);
         this.schedule(true);
       }).observe(box);
     }
@@ -282,8 +281,28 @@ export class GraphView {
   }
 
   setScroll(left) {
-    this.programmaticUntil = performance.now() + 150;
-    this.scroll.scrollLeft = Math.max(0, left);
+    const box = this.scroll;
+    box.scrollLeft = Math.max(0, left);
+    this.own.left = box.scrollLeft;  // as the browser kept it (it clamps to the canvas)
+  }
+
+  // Whether the scroll is where the page itself put it, or where the browser moved it because the
+  // canvas got narrower (or the box wider) than that place allows: either way not a person's scroll.
+  // Told by position, not by time: a slow frame can deliver the page's own scroll event late.
+  ownScroll() {
+    const box = this.scroll;
+    const maxLeft = Math.max(0, box.scrollWidth - box.clientWidth);
+    const maxTop = Math.max(0, box.scrollHeight - box.clientHeight);
+    const left = box.scrollLeft, top = box.scrollTop;
+    const leftOwn = Math.abs(left - this.own.left) <= 1 || (left >= maxLeft - 1 && this.own.left >= maxLeft - 1);
+    const topOwn = Math.abs(top - this.own.top) <= 1 || (top >= maxTop - 1 && this.own.top >= maxTop - 1);
+    if (leftOwn && topOwn) {
+      // A clamp moved it: that is now the page's place.
+      this.own.left = left;
+      this.own.top = top;
+      return true;
+    }
+    return false;
   }
 
   select(rowId) {
@@ -338,8 +357,8 @@ export class GraphView {
     }
     const top = p.y - 60, bottom = p.y + 60;
     if (top < box.scrollTop || bottom > box.scrollTop + box.clientHeight) {
-      this.programmaticUntil = performance.now() + 150;
       box.scrollTop = Math.max(0, p.y - box.clientHeight / 2);
+      this.own.top = box.scrollTop;
     }
   }
 
@@ -507,7 +526,8 @@ export class GraphView {
     const view = box.clientWidth - this.headWidth();
     // "Now" at 62 % of the view while the run moves; after its end, the end and its words at the right edge.
     const target = this.scene.ended ? Math.max(0, L.xRight + 48 - view) : Math.max(0, L.X(this.handlers.nowSeconds()) - view * 0.62);
-    if (Math.abs(box.scrollLeft - target) > 1) this.setScroll(target);
+    const reach = Math.min(target, Math.max(0, box.scrollWidth - box.clientWidth));  // no scroll it cannot make
+    if (Math.abs(box.scrollLeft - reach) > 1) this.setScroll(reach);
   }
 
   inView(a, b) { return b >= this.window.x0 && a <= this.window.x1; }
