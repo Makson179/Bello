@@ -273,12 +273,43 @@ class Engine:
         with self.cond:
             detail = self.builder.node_details(node_id)
             node = self.builder.nodes.get(node_id.partition("#")[0])
-        if detail is not None and node is not None and node.get("k") == "end":
+            restarts = [row for row in self.builder.rows if self.builder.nodes[row].get("k") == "restart"
+                        and self.builder.nodes[row].get("ts") == "template:restart"]
+            latest_restart = restarts[-1] if restarts else None
+        if detail is None or node is None:
+            return detail
+        if node.get("k") == "end":
             # The end vertex: Bello's own report of the run, rendered.
-            report = self.run_file("final_report") or {}
-            if report.get("text"):
-                detail["blocks"].append({"type": "quote", "label": "Final report (FINAL_REPORT.md)", "text": report["text"][:20000]})
+            block = self._document_block("final_report", "Final report (FINAL_REPORT.md)")
+            if block:
+                detail["blocks"].append(block)
+        elif node.get("k") == "task":
+            # The run's own notes, as Bello keeps them while the run goes on.
+            for name, label, empty in (("progress", "Progress notes (PROGRESS.md)", "No progress notes yet."),
+                                       ("decisions", "Decisions (DECISIONS.md)", "No decisions recorded in this run.")):
+                block = self._document_block(name, label)
+                detail["blocks"].append(block or {"type": "partial", "text": f"{label.split(' (')[1].rstrip(')')}: {empty}"})
+        elif node.get("k") == "restart" and node_id == latest_restart:
+            # Bello keeps only the latest handoff: it belongs to the latest restart.
+            block = self._document_block("handoff", "Handoff to the new coder (HANDOFF.md)", mono=True)
+            if block:
+                detail["blocks"].append(block)
         return detail
+
+    _TEMPLATES = {"progress": "# Progress\n\n- Current step: not started\n- Completed steps: none\n- Known issues: none",
+                  "decisions": "# Decisions"}
+
+    def _document_block(self, name: str, label: str, *, mono: bool = False, limit: int = 20000) -> dict[str, Any] | None:
+        """A run document for a panel: None when it is missing or still Bello's empty template."""
+
+        document = self.run_file(name) or {}
+        text = (document.get("text") or "").strip()
+        if not text or text == self._TEMPLATES.get(name):
+            return None
+        block: dict[str, Any] = {"type": "output" if mono else "quote", "label": label, "text": text[-limit:]}
+        if len(text) > limit:
+            block["note"] = f"The last {limit:,} of {len(text):,} characters."
+        return block
 
     def agent_details(self, agent_id: str) -> dict[str, Any] | None:
         with self.cond:

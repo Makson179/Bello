@@ -133,7 +133,8 @@ export class Panel {
     const key = 'node|' + this.model.epoch + '|' + node.id + '|' + (node._v || 0) + '|' + this.model.timeMode + '|' + facts;
     if (!force && key === this.renderedKey) { this.patchLive(node); return; }
     this.renderedKey = key;
-    const cacheKey = 'node|' + this.model.epoch + '|' + node.id + '|' + (node._v || 0) + '|' + facts;
+    // The task's panel also shows PROGRESS.md and DECISIONS.md, which grow: opening it again reads them again.
+    const cacheKey = 'node|' + this.model.epoch + '|' + node.id + '|' + (node._v || 0) + '|' + facts + (node.k === 'task' ? '|' + (run.lastTs || '') : '');
     let detail = this.cache.get(cacheKey);
     if (!detail) {
       try {
@@ -264,7 +265,7 @@ export class Panel {
   block(b, title = '') {
     const h = (text) => el('h3', { class: 'h3', text });
     if (b.type === 'quote') {
-      const note = b.more ? 'The first ' + num((b.text || '').length) + ' of ' + num(b.more) + ' characters: Bello keeps a preview.' : '';
+      const note = b.note || (b.more ? 'The first ' + num((b.text || '').length) + ' of ' + num(b.more) + ' characters: Bello keeps a preview.' : '');
       return this.textBlock(b.label, b.text, { note, title });
     }
     if (b.type === 'partial') return el('p', { class: 'partialNote', text: b.text });
@@ -295,7 +296,7 @@ export class Panel {
       if (b.note) job.appendChild(el('span', { class: 'jobNote', text: b.note }));
       return el('div', { class: 'block' }, h(b.label || 'Command'), job);
     }
-    if (b.type === 'output') return this.textBlock(b.label || 'Output, last lines', b.text, { mono: true });
+    if (b.type === 'output') return this.textBlock(b.label || 'Output, last lines', b.text, { mono: true, note: b.note || '' });
     if (b.type === 'bars') {
       const top = b.a || 0, bottom = b.b || 0;
       const pct = top > 0 ? clamp(bottom / top * 100, 0, 100) : 0;

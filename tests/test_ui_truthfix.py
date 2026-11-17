@@ -299,3 +299,28 @@ def test_g8_a_resumed_run_gets_its_own_end(tmp_path: Path) -> None:
     _engine, builder = build(project)
     ends = [row["t"] for row in rows(builder) if row["k"] == "end"]
     assert ends == ["Stopped by you (/quit)"], ends
+
+
+# --- G9: the run's own files in the panels where they belong ---------------------------------------------
+
+def test_g9_the_run_files_are_shown_where_they_belong(tmp_path: Path) -> None:
+    run, wake = reviewed_run(tmp_path / "p")
+    run.at(42)
+    run.checker_starts(wake=wake)
+    run.at(50)
+    run.checker_decides(wake=wake, forward=True, reason="0 findings; 3 observations carried verbatim.", report=OBSERVATIONS)
+    run.at(60).ready("Done. BELLO_READY_FOR_REVIEW")
+    run.at(61).budget_finalize()
+    run.at(62).patch_applied("textkit/slug.py")
+    run.store.append_text_locked("DECISIONS.md", "- Human input (original): keep the public API unchanged.\n")
+    run.finish("complete", "completed normally", files=["textkit/slug.py"])
+    engine, builder = build(tmp_path / "p")
+    task = engine.node_details(one(builder, r"^Task:")["id"])
+    quotes = {b["label"]: b["text"] for b in task["blocks"] if b["type"] == "quote"}
+    assert "Adversary report controller returned: 0 findings" in quotes["Progress notes (PROGRESS.md)"]
+    assert "- Human input (original): keep the public API unchanged." in quotes["Decisions (DECISIONS.md)"]
+    end = engine.node_details(one(builder, r"^Done")["id"])
+    assert any(b["type"] == "quote" and b["label"] == "Final report (FINAL_REPORT.md)" and "- Result: completed normally" in b["text"]
+               for b in end["blocks"])
+    patch = engine.node_details(one(builder, r"^Patch applied")["id"])
+    assert not any("FINAL_REPORT" in str(b.get("label")) for b in patch["blocks"]), "the report belongs to the end"
