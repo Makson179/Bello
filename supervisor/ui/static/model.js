@@ -271,6 +271,14 @@ export class MapModel {
     return root ? root.id : '';
   }
 
+  // The run's end vertex, if it ended (the latest one: a resumed run ends again).
+  endRow() {
+    for (let i = this.rows.length - 1; i >= Math.max(0, this.rows.length - 400); i--) {
+      if (this.rows[i].k === 'end') return this.rows[i];
+    }
+    return null;
+  }
+
   // Map rows with positions, the key step that stands for every row, lane segments and
   // edges; recomputed only when the structure or the settings changed.
   view() {

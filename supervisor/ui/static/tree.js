@@ -15,7 +15,12 @@ function endedWell(model) { return !model.run.status || model.run.status === 'co
 
 export function agentColor(model, agentId) {
   if (agentId === 'task') return COLORS.task;
-  if (agentId === 'bello') return endedWell(model) ? COLORS.bello : PILL.fail;
+  if (agentId === 'bello') {
+    // Bello's own color is the color of the run's end (gray when it stopped or you stopped it, amber when escalated).
+    const end = model.endRow();
+    if (end && end.c) return PILL[end.c] || COLORS[end.c] || COLORS.bello;
+    return endedWell(model) ? COLORS.bello : PILL.fail;
+  }
   const agent = model.agents.get(agentId);
   return agent ? (COLORS[agent.role] || COLORS.system) : COLORS.system;
 }

@@ -723,6 +723,30 @@ def test_hidden_triage_stands_where_its_trigger_stands(browser: Browser, tmp_pat
         page.wait_for(f"{SELECTED} === {_js(npm)}", message="the triage line lights up the test run that triggered it")
 
 
+def test_the_findings_checker_has_its_own_small_diamond_under_the_adversarys(browser: Browser, tmp_path: Path) -> None:
+    project, sample = _project("activity-story", tmp_path)
+    # While the checker works (the story's 27:51-28:06), the map says so, and its marker is on the watch lane.
+    with serving(project, sample=sample, until=27 * 60 + 58) as url, opened(browser, url) as page:
+        page.wait_for("window.__belloMap.model.now.checker !== undefined", message="the checker checking")
+        facts = page.eval("""(() => { const m = window.__belloMap.model, items = m.view().items;
+            const at = (title) => items.findIndex((i) => m.title(i.n) === title);
+            return {adversary: at('Adversary: report ready'), checker: at("Checking the adversary's report"),
+                    tags: [...document.querySelectorAll('#treeInner .tag')].map((t) => t.textContent)}; })()""")
+        assert facts["checker"] == facts["adversary"] + 1, facts
+        assert "CHECKER" in facts["tags"], facts
+    with serving(project, sample=sample) as url, opened(browser, url) as page:
+        page.eval("window.__belloMap.tree.scrollToNode(window.__belloMap.findNode('Findings checked')); 0")
+        page.wait_for("!!document.querySelector('#treeInner .row[aria-label^=\"Findings checked: 2 findings kept\"]')",
+                      message="the checker's row")
+        # The join line is solid, in the adversary's color; the arrow to the coder starts at the checker.
+        joins = page.eval("""[...document.querySelectorAll('#treeInner svg path')]
+            .filter((p) => p.getAttribute('stroke') === '#FF7A8C').map((p) => p.getAttribute('stroke-dasharray'))""")
+        assert "none" in joins and "5 5" in joins, joins
+        page.click("#laneHeads .laneHead[data-group='watch']")
+        page.wait_for("!document.getElementById('pop').hidden", message="the watch lane's agents")
+        assert "Findings checker" in page.eval("document.getElementById('pop').textContent")
+
+
 def test_search_results_follow_new_lines(browser: Browser, tmp_path: Path) -> None:
     project, sample = _project("fanout", tmp_path)
     with serving(project, sample=sample, until=30, speed=10) as url, opened(browser, url) as page:
