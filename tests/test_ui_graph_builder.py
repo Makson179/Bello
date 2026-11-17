@@ -14,7 +14,7 @@ from supervisor.ui.engine import Engine
 from supervisor.ui.sources import ReplayReader
 from supervisor.ui.safe_files import RunFiles
 from tests.support import scripted_runs
-from tests.support.real_run import CODER, T0, RealRun
+from tests.support.real_run import CODER, REVIEW_MODEL, T0, RealRun
 from tests.test_ui_truthfix import build, one
 
 SUB1 = "5b10000a-0000-4000-8000-0000000000a1"
@@ -274,6 +274,44 @@ def test_a_compaction_runs_from_its_start_mark_to_its_receipt(tmp_path: Path) ->
     assert [value for _t, value in points] == [9_000, 15_100, 15_100, 4_200]
     assert [round(t - T0) for t, _v in points][2:] == [8, 14]
     assert builder.savings["nnfc_tokens"] == 15_100 - 4_200
+
+
+def test_a_reviewers_compaction_is_a_step_on_its_own_lane_and_counts_once(tmp_path: Path) -> None:
+    run = RealRun(tmp_path / "proj", nnfc=True)
+    run.at(2).write("textkit/slug.py")
+    run.at(4).ready()
+    run.at(5)
+    run.wakes += 10
+    wake = run.seq + run.wakes
+    thread = f"c0c0{wake:04d}-0000-4000-8000-000000000002"
+    summary = "Coder provided exact readiness marker; running configured final reviews."
+    run.activity.review("started", "completion", wake=wake, seq=run.seq, model=REVIEW_MODEL, attempt=1, summary=summary)
+    run.activity.bind("completion_review", thread)
+    run.thread(thread, model=REVIEW_MODEL, effort="low", role="completion_review")
+    run.at(7)
+    run.activity.client_event("compaction.start", {"engine": "claude-code", "thread": thread, "turn": "review-turn",
+                                                   "before": 26_500, "projected": 26_500, "threshold": 14_000,
+                                                   "trigger": "threshold", "summarized_rounds": 1, "retained_rounds": 1})
+    _engine, live = build(run.project)
+    [row] = [r for r in live.snapshot()["rows"] if r.get("k") == "nnfc"]
+    assert (row["a"], row["st"], row.get("key")) == ("completion", "run", 1), "it glows on the reviewer's lane while it runs"
+    assert segs(live, "completion")[-1][2:] == ("nnfc", "compressing its context")
+    run.at(15).note("thread/contextCompacted", {"threadId": thread, "previousTokens": 26_500, "freshTokens": 13_400,
+                                                "summarizedRounds": 1, "retainedRounds": 1, "effectiveThresholdTokens": 14_000,
+                                                "trigger": "threshold"}, thread=thread)
+    run.at(18).wake("completion_review", thread, {"decision": "accept", "reason": "The work matches the task."},
+                    {"current_summary": summary, "completion_attempt_count": 0}, wake=wake)
+    run.activity.review("finished", "completion", wake=wake, seq=run.seq, model=REVIEW_MODEL, attempt=1, summary=summary,
+                        decision="accept", reason="The work matches the task.", status="decision", latency_ms=13000)
+    _engine, builder = build(run.project)
+    [row] = [r for r in builder.snapshot()["rows"] if r.get("k") == "nnfc"]
+    assert (row["a"], row["st"], row["nb"], row["na"]) == ("completion", "ok", 26_500, 13_400)
+    assert (round(row["t0"] - T0), round(row["t1"] - T0)) == (7, 15)
+    [review] = [r for r in builder.snapshot()["rows"] if r.get("k") == "review" and r.get("a") == "completion"]
+    assert any(pill[0].startswith("NNFC") for pill in review.get("p", [])), "the review still lists it"
+    kinds = [segment[2] for segment in segs(builder, "completion")]
+    assert kinds[kinds.index("work"):kinds.index("work") + 3] == ["work", "nnfc", "work"]
+    assert builder.savings["nnfc_tokens"] == 26_500 - 13_400 and builder.savings["nnfc_events"] == 1
 
 
 def test_claude_codes_own_compaction_is_not_nnfc(tmp_path: Path) -> None:

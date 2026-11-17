@@ -1671,13 +1671,13 @@ class MapBuilder:
         self.details.setdefault(node_id, {})["signal_in"] = True
         self._refresh_key(node_id)
 
-    def _reviewer_compaction(self, agent_id: str, data: dict[str, Any], *, failed: bool) -> None:
-        """A supervision agent's own context compression: shown on its review node."""
+    def _reviewer_compaction(self, agent_id: str, data: dict[str, Any], *, failed: bool) -> bool:
+        """A supervision agent's own context compression, listed on its review node; whether the review took it."""
 
         use_case = agent_id if agent_id in REVIEWERS else None
         review = self._review_of(use_case, data.get("thread")) if use_case else None
         if review is None:
-            return
+            return False
         info = self.details[review.node]
         entries = info.setdefault("compactions", [])
         entries.append({"before": data.get("before"), "after": data.get("after"), "failed": failed,
@@ -1692,6 +1692,7 @@ class MapBuilder:
             self.savings["nnfc_tokens"] += data["before"] - data["after"]
             self.savings["nnfc_events"] += 1
             self._push_savings()
+        return True
 
     def _on_item_plan(self, event: dict[str, Any]) -> None:
         agent_id = self._agent_for_thread((event.get("actor") or {}).get("thread"), event)
@@ -1772,7 +1773,7 @@ class MapBuilder:
                 node = self.nodes[review.node]
                 if not any(pill[0] == "compressing" for pill in node.get("p", [])):
                     self._update_node(review.node, p=node.get("p", []) + [["compressing", "nnfc", 1]])
-            return
+            # A supervision agent's compaction is also a row of its own: the graph draws it on the agent's lane.
         if thread in self.compacting:
             return
         before = data.get("before")
@@ -1802,10 +1803,13 @@ class MapBuilder:
             return
         data = event["data"]
         before, after = data.get("before"), data.get("after")
-        lane_agent = agent_id if agent_id in self.agents and self.agents[agent_id].lane != WATCH else None
-        if lane_agent is None:
-            self._reviewer_compaction(agent_id, data, failed=failed)
+        if agent_id not in self.agents:
             return
+        count = True  # whether this row counts what the compaction saved
+        if self.agents[agent_id].lane == WATCH:
+            # A supervision agent: its review lists the compaction (and counts what it saved) ...
+            count = not self._reviewer_compaction(agent_id, data, failed=failed)
+            # ... and its own row puts it on the agent's lane in the graph.
         thread = (event.get("actor") or {}).get("thread") or ""
         open_row = self.compacting.pop(thread, None)
         if open_row is None and isinstance(data.get("started"), (int, float)) and data["started"] < event["ts"]:
@@ -1813,7 +1817,7 @@ class MapBuilder:
             open_row = self._add_node(agent_id, "nnfc", L.compaction_title(before, None), data["started"], status="run",
                                       icon="nnfc", details={"before": before, "engine": data.get("engine"), "started": data["started"]})
         if open_row is not None:
-            self._end_compaction(open_row, agent_id, data, event, failed=failed)
+            self._end_compaction(open_row, agent_id, data, event, failed=failed, count=count)
             return
         if failed:
             category = data.get("category") or data.get("failure") or data.get("stage")
@@ -1843,12 +1847,13 @@ class MapBuilder:
             self._update_node(node_id, cx=after)
         if data.get("threshold") and not self.agents[agent_id].ctx_limit:
             self._set_agent(agent_id, ctx_limit=data["threshold"])
-        if not own and before is not None and after is not None and before > after:
+        if count and not own and before is not None and after is not None and before > after:
             self.savings["nnfc_tokens"] += before - after
             self.savings["nnfc_events"] += 1
             self._push_savings()
 
-    def _end_compaction(self, node_id: str, agent_id: str, data: dict[str, Any], event: dict[str, Any], *, failed: bool) -> None:
+    def _end_compaction(self, node_id: str, agent_id: str, data: dict[str, Any], event: dict[str, Any], *, failed: bool,
+                        count: bool = True) -> None:
         """The receipt of a compaction whose row is under way (it started with Bello's start mark)."""
 
         agent = self.agents[agent_id]
@@ -1886,7 +1891,7 @@ class MapBuilder:
                 self._ctx_point(agent_id, ts, after)
             if data.get("threshold") and not agent.ctx_limit:
                 self._set_agent(agent_id, ctx_limit=data["threshold"])
-            if not own and before is not None and after is not None and before > after:
+            if count and not own and before is not None and after is not None and before > after:
                 self.savings["nnfc_tokens"] += before - after
                 self.savings["nnfc_events"] += 1
                 self._push_savings()

@@ -508,7 +508,7 @@ class Timeline:
         for index, (t0, t1, outcome, _key) in enumerate(spans.checks):
             if t0 > cursor + EPS:
                 out.append([cursor, t0, kind, caption])
-            out.append([t0, t1, "work", None])
+            out.extend(_work_with_compactions(spans, t0, t1))
             if t1 is None:
                 return out
             cursor = max(cursor, t1)
@@ -522,6 +522,27 @@ class Timeline:
         if self.end is None or self.end > cursor + EPS:
             out.append([cursor, self.end, kind, caption])
         return out
+
+
+def _work_with_compactions(spans: Spans, t0: float, t1: float | None) -> list[list[Any]]:
+    """A supervision agent's working time from t0 to t1, with the compactions that ran in it."""
+
+    out: list[list[Any]] = []
+    cursor = t0
+    for c0, c1 in sorted(spans.compactions.values(), key=lambda span: span[0]):
+        if (t1 is not None and c0 >= t1) or (c1 is not None and c1 <= cursor):
+            continue
+        c0 = max(c0, cursor)
+        end = c1 if t1 is None else (t1 if c1 is None else min(c1, t1))
+        if c0 > cursor + EPS:
+            out.append([cursor, c0, "work", None])
+        out.append([c0, end, "nnfc", "compressing its context"])
+        if end is None:
+            return out
+        cursor = max(cursor, end)
+    if t1 is None or t1 > cursor + EPS:
+        out.append([cursor, t1, "work", None])
+    return out
 
 
 def _after_check(role: str, outcome: str | None) -> tuple[str, str | None]:
