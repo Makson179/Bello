@@ -57,6 +57,7 @@ KIND_LABEL = {
     "exec": "command", "tool": "tool", "plan": "plan", "think": "message", "spawn": "spawn", "spawned": "start",
     "send": "message out", "recv": "message in", "nnfc": "context", "ready": "ready", "done": "done",
     "patch": "patch", "finish": "finish", "end": "end of the run",
+    "user": "your input", "pause": "pause",
     "transport": "engine connection",
     "triage": "triage", "alert": "runtime", "review": "review", "attack": "attack", "check": "findings check",
     "approval": "approval",
@@ -324,9 +325,12 @@ class MapBuilder:
         self.unknown_thread_items: dict[str, int] = {}
         self.ready_seq: int | None = None
         self.approvals_by_command: list[tuple[str, ItemRef]] = []
-        self.pending_jobs: dict[tuple[str, str], dict[str, Any]] = {}
+        self.pending_jobs: dict[tuple[str, str], dict[str, Any]] = {}  # (thread, item) -> Smart Execution wait, before its row
         self.transport_node: str | None = None
-        self.thread_nnfc: dict[str, bool] = {}  # (thread, item) -> Smart Execution wait, before its row
+        self.thread_nnfc: dict[str, bool] = {}
+        self.pending_user_text: str | None = None  # typed text Bello hands to the coder (runtime supervision off)
+        self.user_messages: list[tuple[str, str]] = []  # (text, row) of messages you sent the runtime
+        self.paused_by: str | None = None
         self.last_failed_review: Review | None = None
         self.preserved_node: str | None = None
         self.denials_drawn: set[tuple[str, str | None]] = set()
@@ -732,6 +736,8 @@ class MapBuilder:
             return bool(info.get("result_from") or info.get("from_user") or info.get("source") in KEY_DELIVERY_SOURCES)
         if kind == "plan":
             return bool(info.get("first_plan"))
+        if kind == "user":
+            return not info.get("quiet")
         if kind == "exec":
             return _is_test_run(info)
         return False
@@ -1727,7 +1733,12 @@ class MapBuilder:
             self._edge(self._trigger_source(data), node_id, "trigger", "triage")
         elif use_case == "runtime":
             triage = self.reviews.get(("triage", review.wake)) if review.wake is not None else None
-            if triage is not None:
+            message = str(data.get("summary") or "")
+            asked = next((node for text, node in reversed(self.user_messages)
+                          if message.startswith("Human message to supervisor:") and text[:60] in message), None)
+            if asked is not None:
+                self._edge(asked, node_id, "trigger", "runtime")  # it reads your message
+            elif triage is not None:
                 self._edge(triage.node, node_id, "signal", "runtime")
             else:
                 self._edge(self._trigger_source(data), node_id, "trigger", "runtime")
@@ -1920,6 +1931,8 @@ class MapBuilder:
         if decision in {"intervene", "restart", "pause"}:
             if decision == "intervene":
                 self.pending_signal.append((review.node, "runtime", "signal", event["ts"]))
+            if decision == "pause":
+                self.paused_by = "runtime"
         message = data.get("message")
         if decision == "intervene" and message:
             self._set_agent("runtime", state="idle", doing=f"Last: steps in ({L._clip(message, 60)})")
@@ -2330,18 +2343,41 @@ class MapBuilder:
         coder = "revision" if "revision" in self.agents and self.agents["revision"].threads else "coder"
         self._ready_node(coder, event)
 
+    def _goal_row(self, ts: float | None) -> str | None:
+        """The coder's latest row when it is a Goal continuation not yet paired with its other record."""
+
+        coder = self.agents.get("revision") if "revision" in self.agents and self.agents["revision"].threads else self.agents.get("coder")
+        last = coder.last_node if coder else None
+        info = self.details.get(last or "", {})
+        node = self.nodes.get(last or "", {})
+        if not last or not info.get("goal") or info.get("paired"):
+            return None
+        if ts is not None and node.get("t0") is not None and abs(ts - node["t0"]) > 30:
+            return None
+        return last
+
     def _on_mark_deliver(self, event: dict[str, Any]) -> None:
         data = event["data"]
         text = str(data.get("text") or "")
         source, title, color = self._delivery_source(text)
+        if source == "goal":
+            last = self._goal_row(event["ts"])
+            if last is not None:
+                # The goal/auto_next event came first: the same continuation.
+                self.details[last].update({"message": text, "message_chars": data.get("chars"), "paired": True})
+                return
+        if source == "user":
+            self.pending_user_text = None
         coder = "revision" if "revision" in self.agents and self.agents["revision"].threads and self.agents["revision"].state != "sleeping" else "coder"
         if getattr(self, "_fix_phase_pending", False) and source in {"completion", "adversary"}:
             self._fix_phase_pending = False
             self._set_phase(getattr(self, "_fix_phase_label", "Fixes"), event["ts"])
         node_id = self._add_node(coder, "recv", L.Label(title, "template:deliver"), event["ts"], shape="ring", status="ok", icon="recv",
                                  details={"message": text, "message_chars": data.get("chars"), "source": source,
-                                          "new_turn": data.get("new_turn"),
-                                          "text": "Bello delivered this message to the coder."})
+                                          "new_turn": data.get("new_turn"), "goal": source == "goal" or None,
+                                          "from_user": source == "user" or None,
+                                          "text": "Bello passed your message on to the coder (runtime supervision is off)."
+                                          if source == "user" else "Bello delivered this message to the coder."})
         self._take_signals(node_id)
         self._set_agent(coder, state="working", doing=_ing(title))
         if source == "runtime" and "runtime" in self.agents:
@@ -2371,10 +2407,15 @@ class MapBuilder:
             return "completion", "Read the review's notes", "completion"
         if runtime and matches(runtime.node, "message"):
             return "runtime", "Read the runtime intervention", "runtime"
+        pending = self.pending_user_text
+        if pending is not None and text.strip() == pending:
+            # Runtime supervision is off: Bello hands what you typed straight to the coder (controller.py).
+            return "user", "Read your message", "coder"
         lowered = text.lower()
         if "denied" in lowered and "approval" in lowered:
             return "approval", "Read why an action was denied", "runtime"
-        if "goal" in lowered and ("continue" in lowered or "next" in lowered):
+        if text.startswith(("Continue toward the original Goal", "Goal mode: maintain a concise GOAL_MAP.md")) \
+                or ("goal" in lowered and ("continue" in lowered or "next" in lowered)):
             return "goal", "Goal: keep going", "coder"
         return "bello", "Get a message from Bello", "coder"
 
@@ -2748,8 +2789,14 @@ class MapBuilder:
             if decision == "readiness_validation_waived":
                 return
         if event_type == "goal/auto_next":
+            # Bello writes the delivery (mark deliver) and this event for one continuation (completion.py): one row.
+            last = self._goal_row(ts)
+            if last is not None:
+                self.details[last]["reason"] = reason
+                self.details[last]["paired"] = True
+                return
             self._add_node("coder", "goal", L.Label("Goal: keep going", "template:goal-auto-next"), ts, status="ok", icon="goal",
-                           details={"reason": reason, "text": "Goal mode continued the coder after a turn that ended without the readiness marker."})
+                           details={"reason": reason, "goal": True, "text": "Goal mode continued the coder after a turn that ended without the readiness marker."})
             return
         if event_type == "coder/profile_switch":
             return
@@ -2805,8 +2852,7 @@ class MapBuilder:
                            status="ok", icon="goal", details={"reason": reason})
             return
         if event_type in {"user/input"}:
-            self._add_node("coder", "recv", L.Label("Message from you", "template:user-input"), ts, shape="ring", status="ok",
-                           icon="recv", details={"message": reason, "from_user": True})
+            self._user_input(reason or "", ts)
             return
         if event_type in {"completion/deferred_for_subagents"}:
             return
@@ -2814,6 +2860,48 @@ class MapBuilder:
         self._add_node("system", "unknown", L.Label(L._clip(event.get("summary") or event_type, 90), "template:unknown-event"), ts,
                        lane=WATCH, shape="diamond-sm", status="info", icon="unknown", muted=True,
                        details={"event_type": event_type, "reason": reason, "text": "Bello recorded this event; the map does not know this kind yet."})
+
+    def _user_input(self, text: str, ts: float | None) -> None:
+        """A line you typed (``user/input``), drawn where Bello sends it (controller.py, G13).
+
+        Commands are Bello's: /pause (or Ctrl+C in the input), /resume, /restart, /status
+        and /quit. Other text goes to the runtime; with runtime supervision off Bello hands
+        it to the coder, and the delivery is its row.
+        """
+
+        command = text.strip()
+        if command in {"/pause", "\x03"}:
+            self.paused_by = "you"
+            node = self._add_node("system", "pause", L.Label("You paused the run", "template:user-pause"), ts, lane=CODER,
+                                  status="info", icon="pause", details={"command": "/pause", "text": "The coder and the reviews "
+                                  "stop until you type /resume."})
+            self._update_node(node, h="div")
+        elif command == "/resume":
+            if self.paused_by is not None or self.run.get("status") == "paused":
+                self.paused_by = None
+                node = self._add_node("system", "pause", L.Label("You resumed the run", "template:user-resume"), ts, lane=CODER,
+                                      status="info", icon="play", details={"command": "/resume", "text": "The run goes on."})
+                self._update_node(node, h="div")
+            else:
+                self._add_node("system", "user", L.Label("You typed /resume (the run was not paused)", "template:user-command"), ts,
+                               lane=CODER, status="info", icon="recv", muted=True, details={"command": command, "quiet": True})
+        elif command in {"/status", "/quit"}:
+            # /status only prints in the terminal; /quit ends the run, which the end of the map says.
+            self._add_node("system", "user", L.Label(f"You typed {command}", "template:user-command"), ts, lane=CODER, status="info",
+                           icon="recv", muted=True, details={"command": command, "quiet": True})
+        elif command == "/restart":
+            self._add_node("system", "user", L.Label("You asked Bello to restart the coder", "template:user-restart"), ts, lane=CODER,
+                           status="info", icon="restart", details={"command": command,
+                                                                    "text": "Bello restarts the coder with a fresh context, if the restart limit allows it."})
+        elif self.config.get("runtime_enabled") is False:
+            self.pending_user_text = command  # Bello delivers it to the coder: that row is its row
+        else:
+            node = self._add_node("system", "user", L.Label("Your message to the runtime", "template:user-message"), ts, lane=WATCH,
+                                  shape="ring", status="ok", icon="recv",
+                                  details={"message": text, "from_user": True,
+                                           "text": "You wrote to the runtime supervisor. It reads your message on its next check "
+                                                   "and may pass it on to the coder."})
+            self.user_messages.append((command, node))
 
     def _on_log(self, event: dict[str, Any]) -> None:
         kind = event["kind"].removeprefix("log.")

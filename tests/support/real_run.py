@@ -306,6 +306,52 @@ class RealRun:
         self.event("adversary/report_ready", decision="normalize", reason="pre-complete adversarial report is ready for normalization")
         return thread
 
+    def typed(self, text: str) -> None:
+        """A line you type: ``user/input`` first, whatever it is (controller.py:1613-1660)."""
+
+        self.event("user/input", source=AppEventSource.USER, reason=text.strip())
+        if text.strip() in {"/pause", "\x03"}:
+            self.config(status="paused")
+        elif text.strip() == "/resume":
+            self.config(status="running")
+
+    def runtime_review(self, summary: str, *, decision: str = "noop", message: str | None = None,
+                       triggers: tuple[str, ...] = ()) -> int:
+        """A runtime check (runtime_review.py:1086-1098) with its wake record."""
+
+        self.wakes += 10
+        wake = self.seq + self.wakes
+        thread = f"7e7e{wake:04d}-0000-4000-8000-000000000005"
+        self.activity.review("started", "runtime", wake=wake, seq=self.seq, model=RUNTIME_MODEL, summary=summary,
+                             triggers=list(triggers))
+        self.activity.bind("runtime", thread)
+        self.clock.now += 4
+        body = {"decision": decision, "reason": "Checked."}
+        if message:
+            body["message_to_coder"] = message
+        self.wake("runtime_monitor", thread, body, {"current_summary": summary}, wake=wake)
+        self.activity.review("finished", "runtime", wake=wake, seq=self.seq, model=RUNTIME_MODEL, summary=summary,
+                             decision=decision, reason="Checked.", message=message, status="decision", latency_ms=4000)
+        if decision == "intervene" and message:
+            self.deliver(message)
+        return wake
+
+    def restart(self, reason: str, *, happens: bool = True) -> None:
+        """A restart (coder_lifecycle.py:1038-1220). On the runtime's path the event and the mark come first and
+        the cap is checked after them; ``happens=False`` stops there, as the cap does."""
+
+        self.event("controller/restart", reason=reason)
+        self.activity.mark("restart", reason=reason, generation=self.generation, restarts=0)
+        if not happens:
+            return
+        self.store.write_handoff('{"objective": "Make slugify keep every letter", "restart_reason": "' + reason + '"}')
+        self.generation += 1
+        self.config(generation=self.generation, restart_count=1, status="running")
+        self.coder = f"c0de0000-0000-4000-8000-0000000000{self.generation:02d}"
+        self.turn = f"turn-coder-gen{self.generation}"
+        self.thread(self.coder, model=CODER_MODEL, effort="high", role="coder")
+        self.activity.bind("coder", self.coder, generation=self.generation)
+
     def adversary_fails(self, *, wake: int, error: str) -> None:
         """The adversary's attempts fail (completion.py:752-776); an optional adversary lets the accept stand
         (completion.py:1282-1291)."""

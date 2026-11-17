@@ -482,3 +482,57 @@ def test_g10_codex_compaction_with_nnfc_off_is_codexs_own(tmp_path: Path) -> Non
     builder = _codex_compaction_run(tmp_path / "on", nnfc=True)
     assert one(builder, r"compress|compact")["t"] == "Compress context with NNFC"
     assert builder.savings["nnfc_tokens"] == 180000 - 30000
+
+
+# --- G13: what you type goes where Bello sends it --------------------------------------------------------------
+
+def test_g13_commands_are_bellos_and_messages_go_to_the_runtime(tmp_path: Path) -> None:
+    run = RealRun(tmp_path / "p")
+    run.at(5).write("textkit/slug.py")
+    run.at(6).typed("/status")
+    run.at(7).typed("/pause")
+    run.at(60).typed("/resume")
+    run.at(61).typed("Please keep the public API unchanged.")
+    # controller.py: the text becomes a runtime check about a human message.
+    run.at(62).runtime_review("Human message to supervisor: Please keep the public API unchanged.", decision="intervene",
+                              message="The person asks you to keep the public API unchanged.", triggers=("human_message",))
+    run.at(70).command("python3 -m unittest", output="Ran 4 tests in 0.1s\n\nOK")
+    _engine, builder = build(tmp_path / "p")
+    assert not titled(builder, r"^Message from you"), [row["t"] for row in rows(builder)]
+    assert one(builder, r"^You paused the run$")["h"] == "div"
+    assert one(builder, r"^You resumed the run$")["h"] == "div"
+    status = one(builder, r"/status")
+    assert status["t"] == "You typed /status" and not status.get("key"), "a command that only prints stays in the terminal"
+    asked = one(builder, r"^Your message to the runtime$")
+    assert asked["l"] == 0 and asked["a"] == "system"
+    check = one(builder, r"^Runtime steps in")
+    assert edge(builder, asked, check, "trigger")
+    assert not [row for row in rows(builder) if row["a"] == "coder" and "Please keep" in str(builder.details[row["id"]].get("message"))]
+
+
+def test_g13_with_runtime_off_your_message_is_one_row_on_the_coders_lane(tmp_path: Path) -> None:
+    run = RealRun(tmp_path / "p", runtime=False, completion_review=False, adversary=False)
+    run.at(5).write("textkit/slug.py")
+    run.at(6).typed("Use tabs, not spaces.")
+    run.deliver("Use tabs, not spaces.")  # controller.py: runtime off, Bello hands it to the coder
+    run.at(9).command("python3 -m unittest", output="Ran 4 tests in 0.1s\n\nOK")
+    _engine, builder = build(tmp_path / "p")
+    mine = [row for row in rows(builder) if "Use tabs" in str(builder.details[row["id"]].get("message"))]
+    assert [(row["t"], row["a"]) for row in mine] == [("Read your message", "coder")]
+    assert mine[0].get("key") == 1
+
+
+# --- G14: one row per Goal continuation --------------------------------------------------------------------------
+
+def test_g14_a_goal_continuation_is_one_row(tmp_path: Path) -> None:
+    run = RealRun(tmp_path / "p", goal=True)
+    run.at(5).write("textkit/slug.py")
+    run.at(8).note("turn/completed", {"threadId": run.coder, "turnId": run.turn, "turn": {"id": run.turn, "status": "completed"}},
+                   thread=run.coder, turn=run.turn)
+    # completion.py:292-306: the delivery, then the event, for one continuation.
+    run.at(9).deliver("Continue toward the original Goal. Check any pending work or external results and choose your next "
+                      "step. Submit for review only when you actually judge the work ready.")
+    run.event("goal/auto_next", reason="successful coder turn continued without a readiness marker")
+    run.at(12).write("textkit/counts.py")
+    _engine, builder = build(tmp_path / "p")
+    assert [row["t"] for row in titled(builder, r"^Goal: keep going$")] == ["Goal: keep going"]
