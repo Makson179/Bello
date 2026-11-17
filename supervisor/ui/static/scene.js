@@ -200,7 +200,7 @@ export function buildScene(model, { now, show, collapseClosed = false }) {
       if (row.t1 != null) {
         if (key) {
           // The coder reads the result after the strand came back: an anchor of its own, right of the strand's end.
-          const n = add(Object.assign(base, { id: row.id, t: strand.back, r: 13, shape: 'circle', afterT: row.t1,
+          const n = add(Object.assign(base, { id: row.id, t: strand.back, r: 13, shape: 'circle', result: true, afterT: row.t1,
             afterGap: row.ds ? 56 : 30 }));
           strand.to = n.id;
           nodeOf.set(row.id, n.id);
@@ -220,7 +220,7 @@ export function buildScene(model, { now, show, collapseClosed = false }) {
         to: null, taper: row.ds ? row.ds.slice(0, 2) : null, label: shortCommand(row), st: row.st, ...resultTime(row) };
       strands.push(strand);
       if (row.t1 != null) {
-        const n = add(Object.assign(base, { id: row.id, t: strand.back, r: key ? 13 : 5, shape: key ? 'circle' : 'dot', afterT: row.t1,
+        const n = add(Object.assign(base, { id: row.id, t: strand.back, r: key ? 13 : 5, shape: key ? 'circle' : 'dot', result: key, afterT: row.t1,
           afterGap: row.ds ? 56 : 30 }));
         strand.to = n.id;
         nodeOf.set(row.id, n.id);
@@ -290,7 +290,16 @@ export function buildScene(model, { now, show, collapseClosed = false }) {
   for (const n of nodes) {
     // A compression of the coder or a subagent says only what it did.
     if (n.tier === 'i' && n.k === 'nnfc') n.words = compressionWords(n.row);
+    // Minor steps take no time of their own on the axis: a supervision agent's compactions, the checks' ticks.
+    if (!n.tier && ((n.k === 'nnfc' && SUPERVISION.has(n.lane)) || (n.tick && n.tick !== 'esc'))) n.minor = true;
+    // A strand ends in a result dot (GRAPH-DESIGN.md); a result with words keeps its circle and icon.
+    if (n.result && !n.tier) {
+      n.shape = 'dot';
+      n.r = 6;
+      if (!(n.row || {}).ds) n.afterGap = 16;  // the strand's way back to a dot is short (a taper keeps its room)
+    }
   }
+  for (const k of strands) if (k.to && byId.has(k.to)) k.toR = byId.get(k.to).r;
 
   // Lane room: strands above a lane need levels; ticks-only lanes are low.
   const levels = new Map();
@@ -321,8 +330,8 @@ export function buildScene(model, { now, show, collapseClosed = false }) {
     if (laneIds.has('coder') && run.started != null) ghosts.push({ lane: 'coder', label: 'Finish', end: true });
   }
 
+  // Anchors beyond the steps: the start, the stages, restarts, the end (a track's turns fall between anchors).
   const times = [start];
-  for (const lane of lanes) for (const seg of (model.segs.get(lane.id) || [])) { times.push(seg[0]); if (seg[1] != null) times.push(seg[1]); }
   for (const v of visits) { times.push(v.a); if (v.b != null) times.push(v.b); }
   for (const d of dividers) times.push(d.t);
   if (end != null) times.push(end);
@@ -363,7 +372,7 @@ const SUPERVISION = new Set(['runtime', 'triage', 'completion', 'adversary', 'ch
 const STEPPING_IN = new Set(['sent to the coder', 'restart', 'paused the run']);
 const MILESTONE_KINDS = new Set(['task', 'spawn', 'revision', 'ready', 'review', 'attack', 'check', 'finish', 'deny', 'restart',
   'pause', 'end']);
-const failedRow = (row) => row.st === 'fail' || (row.p || []).some((p) => p[1] === 'fail');
+export const failedRow = (row) => row.st === 'fail' || (row.p || []).some((p) => p[1] === 'fail');
 
 export function assignTiers(nodes, edges, lanes, visits) {
   const laneById = new Map(lanes.map((lane) => [lane.id, lane]));

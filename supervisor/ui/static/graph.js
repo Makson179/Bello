@@ -10,7 +10,7 @@ import { BG, PILL, clock, el, hexA, kTok, num, timeText, wallTime } from './fmt.
 import { icon } from './icons.js';
 import { LABEL_MIN_ZOOM, ZOOMS, arrowHead, bezierD, bezierPoint, chipText, edgePath, fitZoom, layout, strandBoxes, strandGeometry,
   strandWords } from './layout.js';
-import { C, EDGE, buildScene, laneColor, relations, segmentAt } from './scene.js';
+import { C, EDGE, buildScene, failedRow, laneColor, relations, segmentAt } from './scene.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const HEAD_W = 196;
@@ -464,7 +464,10 @@ export class GraphView {
     const headW = this.headWidth();
     const now = this.handlers.nowSeconds();
     const xNow = L.X(scene.ended ? scene.end : now);
-    const width = Math.ceil(Math.max(xNow, L.xEnd) + 340);
+    // The canvas ends after the run's last words; while it runs, room for now and what comes next.
+    const ghosts = !scene.ended && this.show().ghosts ? scene.ghosts.length : 0;
+    const width = Math.ceil(scene.ended ? L.xRight + 60
+      : Math.max(xNow + 340, L.xRight + 60, ghosts ? xNow + 70 + (ghosts - 1) * 130 + 300 : 0));
     const height = Math.max(L.height, (box.clientHeight || 600));
     if (this.canvas.style.width !== width + 'px') this.canvas.style.width = width + 'px';
     if (this.canvas.style.height !== height + 'px') this.canvas.style.height = height + 'px';
@@ -480,7 +483,7 @@ export class GraphView {
       this.live();
       return;
     }
-    const x0 = Math.max(0, left - view * 1.5), x1 = left + view * 2.5;
+    const x0 = Math.max(0, left - view * 1.5), x1 = Math.min(width, left + view * 2.5);
     this.window = { x0, x1, L };
     this.drawStatic(x0, x1, height);
     this.renderHeads();
@@ -831,7 +834,7 @@ export class GraphView {
       shape.style.background = esc ? C.runtime : (wc ? hexA(C.runtime, 0.5) : C.triage);
       button.classList.add('tick', n.tick);
     } else if (n.shape === 'dot' || n.shape === 'free') {
-      const c = n.shape === 'free' ? (row.st === 'fail' ? C.fail : (row.st === 'ok' ? C.ok : col)) : (n.muted ? '#5A636E' : col);
+      const c = n.shape === 'free' || n.result ? (failedRow(row) ? C.fail : (row.st === 'ok' ? C.ok : col)) : (n.muted ? '#5A636E' : col);
       shape.style.background = c;
       if (n.muted) button.classList.add('muted');
     } else if (n.shape === 'wake') {
@@ -1030,7 +1033,7 @@ export class GraphView {
       const lane = scene.laneById.get(k.lane);
       const col = lane ? lane.color : C.coder;
       if (k.t0 == null) {
-        const xw = Math.max(geo.xs0, xNow);
+        const xw = Math.max(geo.xs0 + 12, xNow);  // visible at once, then growing with now
         if (xw > geo.xs0 + 0.5) {
           g.appendChild(svg('path', { d: 'M' + f1(geo.xs0) + ' ' + geo.yk + ' L' + f1(xw) + ' ' + geo.yk, stroke: hexA(col, 0.6),
             'stroke-width': 1.6, 'stroke-dasharray': '1.5 4', fill: 'none', class: 'queued', 'data-strand': k.id }));
@@ -1164,7 +1167,8 @@ export class GraphView {
     for (const n of scene.nodes) {
       const p = L.pos.get(n.id);
       if (!p) continue;
-      nodes.push({ id: n.id, lane: n.lane, t: n.t, x: p.x, y: p.y, r: n.r, key: !!n.key, free: !!n.free,
+      // The end vertex as its ring (its faint glow may lie under a name's background).
+      nodes.push({ id: n.id, lane: n.lane, t: n.t, x: p.x, y: p.y, r: n.shape === 'end' ? 16 : n.r, key: !!n.key, free: !!n.free,
         tick: n.tick || null, tier: n.tier || null });
     }
     for (const [id, box] of L.labs) labels.push({ id, x0: box.x0, x1: box.x1, y0: box.y0, y1: box.y1, side: box.side });

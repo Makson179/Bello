@@ -422,10 +422,36 @@ def test_only_important_steps_carry_names_and_below_80_only_the_milestones(brows
                       message="the tooltip of a step without a name")
 
 
+def test_a_wait_of_minutes_takes_the_room_of_seconds_and_the_ruler_keeps_true_times(browser: Browser, tmp_path: Path) -> None:
+    run = RealRun(tmp_path / "pause")
+    run.at(2).note("turn/started", {"threadId": CODER, "turn": {"id": run.turn, "status": "inProgress"}}, thread=CODER, turn=run.turn)
+    for second in (4, 12, 312, 320):
+        run.at(second).command(f"ls part{second}", took=0.1)
+    run.at(330).message("Done.")
+    with serving(run.project) as url, opened(browser, url) as page:
+        page.wait_for("window.__belloMap.graph.scene.nodes.length > 4", message="the steps")
+        page.eval("window.__belloMap.graph.setZoom(1); 0")
+        widths = page.eval("""(() => { const g = window.__belloMap.graph, L = g.L, t0 = g.scene.start;
+            const x = (s) => L.X(t0 + s); return {linear: x(12) - x(4), wait: x(312) - x(12), after: x(320) - x(312)}; })()""")
+        # Up to 10 s as it is (6 px per second at 100 %); 5 minutes about as much as 20 s of it.
+        assert abs(widths["linear"] - 8 * 6) <= 2, widths
+        assert widths["wait"] <= 20.5 * 6 + 2 and widths["wait"] < 3 * widths["linear"], widths
+        assert abs(widths["after"] - 8 * 6) <= 2, widths
+        # The ruler's times stay true: each tick stands where its time is.
+        page.eval("(() => { const g = window.__belloMap.graph; g.setFollow(false); g.setScroll(0); g.render(true); })(); 0")
+        ticks = page.eval("""(() => { const g = window.__belloMap.graph, t0 = g.scene.start;
+            return [...document.querySelectorAll('#gRuler .gTick')].map((e) => { const [m, sec] = e.textContent.split(':').map(Number);
+              return [m * 60 + sec, parseFloat(e.style.left), g.L.X(t0 + m * 60 + sec)]; }); })()""")
+        assert len(ticks) >= 3, ticks
+        assert all(abs(left - x) < 1 for _t, left, x in ticks), ticks
+        assert [t for t, _l, _x in ticks] == sorted(t for t, _l, _x in ticks) and all(b[1] - a[1] >= 69 for a, b in zip(ticks, ticks[1:])), ticks
+
+
 def test_follow_keeps_now_in_view_until_a_manual_pan_and_the_button_brings_it_back(browser: Browser, tmp_path: Path) -> None:
     project, sample = _project("fanout", tmp_path)
     with serving(project, sample=sample, until=60, speed=1) as url, opened(browser, url) as page:
         page.wait_for(f"{FOLLOW} && document.getElementById('gFollow').getAttribute('aria-pressed') === 'true'", message="following on open")
+        page.eval("window.__belloMap.graph.setZoom(1.7); 0")  # wider than the view, so there is something to follow
         page.click("#replayPlay")
         page.wait_for("document.getElementById('statusText').textContent === 'Running'", message="playing")
         at_now = """(() => { const g = window.__belloMap.graph, box = document.getElementById('gScroll');

@@ -1,8 +1,8 @@
 // The run graph's geometry: time runs left to right, one lane per agent.
 //
-// X is piecewise linear over the distinct times of everything drawn: a gap of up to 2.5 s is
-// linear at 24 px per second (zoom 1), a longer one is compressed to 2.5 + (gap - 2.5) * 0.3 s.
-// A pass in time order then applies constraints, each by moving that time's anchor (and so
+// X is piecewise linear over the distinct times of what is drawn: a gap of up to 10 s is linear at
+// 6 px per second (zoom 1), a longer one is compressed logarithmically (compress()); minor steps
+// take no time of their own. A pass in time order then applies constraints, each by moving that time's anchor (and so
 // everything after it) to the right: room between a lane's steps, an edge's target right of its
 // source, a command's result right of its strand, labels that do not overlap labels, nodes or
 // strands. Only anchors move, so time stays monotonic and work at the same moment stays aligned.
@@ -13,16 +13,17 @@
 // No DOM here: the page passes a ``measure(text)`` function; tests call the same code.
 
 export const ZOOMS = [0.3, 0.45, 0.6, 0.8, 1, 1.3, 1.7];
-export const BASE_PPS = 24;
+export const BASE_PPS = 6;
 export const LABEL_W = 130;
 export const LABEL_LINES = 3;
 export const LABEL_LINE = 15;
 export const LABEL_MIN_ZOOM = 0.8;
 const LEFT = 40;            // the first anchor, right of the lane heads
 const TOP = 64;             // the first lane's line (the ruler and stage names are above it)
-const LINEAR = 2.5;         // seconds drawn at full width
-const SQUEEZE = 0.3;        // what is left of a longer gap
-const KEY_GAP = 30, SMALL_GAP = 15, TICK_GAP = 10, EDGE_GAP = 26;
+const LINEAR = 10;          // seconds drawn as they are
+const LOG_SCALE = 2;        // beyond them, LINEAR + LOG_SCALE · ln(1 + (gap − LINEAR) / LOG_SCALE) seconds
+const KEY_GAP = 30, SMALL_GAP = 15, TICK_GAP = 10, EDGE_GAP = 18;
+const QUEUED_MIN = 30;      // a queued command's rise (16 px) and at least 12 px of its dotted wait
 const STRAND_RISE = 24, STRAND_STEP = 13;
 export const GAP_STRETCH = 1.4;    // how much the gaps between lanes may grow to fill the graph's area
 const PAD_X = 6, PAD_Y = 2;
@@ -30,7 +31,12 @@ const MONO = 0.61;          // the advance of the page's monospace font, per pix
 const WORDS_FONT = 9.5, CHIP_FONT = 10.5, CHIP_EXTRA = 36;   // .gTiny, .gChipText; the chip's ring, gap and padding
 const CHIP_AT = 0.42;       // where on the taper the chip sits
 
-export function compress(gap) { return gap <= LINEAR ? gap : LINEAR + (gap - LINEAR) * SQUEEZE; }
+// Time on the axis: a gap of up to LINEAR seconds as it is; beyond, logarithmic, so a wait of minutes takes
+// about as much room as a few seconds of work (1 min: 17 s, 5 min: 20 s). The slope is 1 on both sides of
+// the knee, so nothing jumps there.
+export function compress(gap) {
+  return gap <= LINEAR ? gap : LINEAR + LOG_SCALE * Math.log(1 + (gap - LINEAR) / LOG_SCALE);
+}
 
 const r3 = (t) => Math.round(t * 1000) / 1000;
 
@@ -179,7 +185,23 @@ export function layout(scene, { zoom = 1, labels = true, measure, room = 0 }) {
   const index = new Map(T.map((t, i) => [t, i]));
   const base = new Float64Array(T.length);
   base[0] = LEFT;
-  for (let i = 1; i < T.length; i++) base[i] = base[i - 1] + compress(T[i] - T[i - 1]) * pps;
+  // The time between "major" anchors is compressed; minor steps (a supervision agent's compactions, the
+  // checks' ticks) take no time of their own: they stand where they fall inside that compressed gap (the
+  // spacing rules below still keep them apart). A review of minutes with a dozen compactions stays short.
+  const major = new Set([T[0]]);
+  for (const n of scene.nodes) if (!n.minor) { major.add(r3(n.t)); if (n.afterT != null) major.add(r3(n.afterT)); }
+  for (const k of scene.strands) { for (const t of [k.s, k.t0, k.t1]) if (t != null && isFinite(t)) major.add(r3(t)); }
+  for (const t of scene.times || []) if (t != null && isFinite(t)) major.add(r3(t));
+  let lastMajor = 0;
+  for (let i = 1; i < T.length; i++) {
+    if (!major.has(T[i])) continue;
+    base[i] = base[lastMajor] + compress(T[i] - T[lastMajor]) * pps;
+    for (let j = lastMajor + 1; j < i; j++) {
+      base[j] = base[lastMajor] + (T[j] - T[lastMajor]) / (T[i] - T[lastMajor]) * (base[i] - base[lastMajor]);
+    }
+    lastMajor = i;
+  }
+  for (let j = lastMajor + 1; j < T.length; j++) base[j] = base[j - 1] + compress(T[j] - T[j - 1]) * pps;
 
   const groups = new Map();
   for (const n of scene.nodes) {
@@ -191,12 +213,18 @@ export function layout(scene, { zoom = 1, labels = true, measure, room = 0 }) {
   }
   const levels = strandLevels(scene.strands);
   const strandAt = new Map();
+  const queuedRun = new Map();  // a command's start anchor -> the anchors where it was queued
   for (const k of scene.strands) {
     const i = index.get(r3(k.s));
     if (i == null) continue;
     let list = strandAt.get(i);
     if (!list) { list = []; strandAt.set(i, list); }
     list.push(k);
+    const j = k.q != null && k.t0 != null ? index.get(r3(k.t0)) : null;
+    if (j != null && j > i) {
+      if (!queuedRun.has(j)) queuedRun.set(j, []);
+      queuedRun.get(j).push(i);
+    }
   }
   // Which way a node's edges to other lanes go: its label faces away from them.
   const dir = new Map();
@@ -232,7 +260,9 @@ export function layout(scene, { zoom = 1, labels = true, measure, room = 0 }) {
   const open = [];          // strands still running: their right end follows them
   const nodeBox = (n, x, y) => {
     if (n.tick) return { x0: x - 4, x1: x + 4, y0: y - n.r, y1: y + n.r, node: n.id };
-    return { x0: x - n.r, x1: x + n.r, y0: y - n.r, y1: y + n.r, node: n.id };
+    // The end vertex collides as its ring (its glow may touch a name's padding).
+    const r = n.shape === 'end' ? Math.min(n.r, 15) : n.r;
+    return { x0: x - r, x1: x + r, y0: y - r, y1: y + r, node: n.id };
   };
   const yOf = (n) => n.free ? laneY[n.lane] - (STRAND_RISE + (n.level || 0) * STRAND_STEP) : laneY[n.lane];
   const sizes = new Map();
@@ -254,7 +284,7 @@ export function layout(scene, { zoom = 1, labels = true, measure, room = 0 }) {
     let x1 = Math.max(o.minX1, xe + 14);
     if (o.chip) {
       const to = o.to ? pos.get(o.to) : null;
-      const xn = to ? to.x - 13 : xe + 40;
+      const xn = to ? to.x - (o.toR || 13) : xe + 40;
       // The taper is a Bezier from (xe, run) to (xn, lane) with both handles at the middle.
       const at = xe + (xn - xe) * (1.5 * CHIP_AT * (1 - CHIP_AT) + CHIP_AT ** 3);
       x1 = Math.max(x1, at - 10 + o.chip + 4);
@@ -271,12 +301,14 @@ export function layout(scene, { zoom = 1, labels = true, measure, room = 0 }) {
       }
     }
     let need = i === 0 ? base[0] : Math.max(xs[i - 1], xs[i - 1] + (base[i] - base[i - 1]));
+    // A command that waited for a slot starts after its rise and a visible stretch of dotted wait.
+    for (const q of queuedRun.get(i) || []) need = Math.max(need, xs[q] + QUEUED_MIN * spacing);
     prune(need);
     const ns = groups.get(i) || [];
     for (const n of ns) {
       if (n.free) continue;
       const lx = lastX.get(n.lane);
-      if (lx != null) need = Math.max(need, lx + (n.key ? KEY_GAP : (n.tick ? TICK_GAP : SMALL_GAP)) * spacing);
+      if (lx != null) need = Math.max(need, lx + (n.key && n.shape !== 'dot' ? KEY_GAP : (n.tick ? TICK_GAP : SMALL_GAP)) * spacing);
       if (n.after && pos.has(n.after)) need = Math.max(need, pos.get(n.after).x + (n.afterGap || EDGE_GAP) * spacing);
       if (n.afterT != null) {
         const j = index.get(r3(n.afterT));
@@ -370,7 +402,7 @@ export function layout(scene, { zoom = 1, labels = true, measure, room = 0 }) {
       const o = { x0: Math.min(xf, need) - 4, x1: Infinity, y0: yL - STRAND_RISE - level * STRAND_STEP - 13,
         y1: k.taper ? yL - 2 : yL - 12, until: (k.t1 == null ? Infinity : (k.back != null ? k.back : k.t1) + (k.to ? 0.5 : 0.25)), end: k.t1,
         strand: k.id, xs0: xf + 16, minX1: xf + 20 + words, chip: k.taper ? CHIP_EXTRA + chipText(k).length * CHIP_FONT * MONO : 0,
-        to: k.to };
+        to: k.to, toR: k.toR };
       active.push(o);
       open.push(o);
     }
@@ -455,7 +487,7 @@ export function strandGeometry(k, L, level, from, to, taper) {
   const out = { yL, yk, xf, xs0, xRun, xq, xe, rise };
   if (xe == null) return out;
   if (taper && to) {
-    const xn = to.x - 13, mid = (xe + xn) / 2;
+    const xn = to.x - (k.toR || 13), mid = (xe + xn) / 2;
     const P = [[xe, yk], [mid, yk], [mid, yL], [xn, yL]];
     const left = [], right = [];
     for (let s = 0; s <= 20; s++) {
@@ -471,7 +503,7 @@ export function strandGeometry(k, L, level, from, to, taper) {
     out.taper = left.concat(right.reverse());
     out.chip = bezierPoint(P, 0.42);
   } else if (to) {
-    out.ret = [[xe, yk], [xe + 10, yk], [to.x - 24, yL], [to.x - 13, yL]];
+    out.ret = [[xe, yk], [xe + 10, yk], [to.x - 11 - (k.toR || 13), yL], [to.x - (k.toR || 13), yL]];
   } else {
     out.ret = [[xe, yk], [xe + 8, yk], [xe + 8, yL], [xe + 18, yL]];
   }
