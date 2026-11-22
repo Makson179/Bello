@@ -643,7 +643,7 @@ class MapBuilder:
         self.details[node_id] = {"text": text}
         self.row_index[node_id] = len(self.rows)
         self.rows.append(node_id)
-        self._op(["row", wire])
+        self._op(["row", dict(wire)])
         return node_id
 
     def _set_phase(self, phase: str, ts: float | None) -> None:
@@ -700,7 +700,10 @@ class MapBuilder:
             wire["key"] = 1
         self.row_index[node_id] = len(self.rows)
         self.rows.append(node_id)
-        self._op(["row", wire])
+        # A copy: the row changes in place later (``_update_node``), and the log must keep it as it was now.
+        # A client that reads the log late (a slow stream, a replay at speed) would otherwise see a check's
+        # outcome in the operation that started it.
+        self._op(["row", dict(wire)])
         key = self._register_key(node_id, skey)
         if key in self.narr_steps:
             self._op(["narr", {"rows": {node_id: self.narr_steps[key]}}])
@@ -3136,7 +3139,7 @@ class MapBuilder:
                                  "text": "Bello checked this coder action against the runtime's wake triggers. Nothing fired, "
                                          "so no runtime model was called."}
         self.ticks.append(tick_id)
-        self._op(["tick", wire])
+        self._op(["tick", dict(wire)])
 
     # --- context over time, for the band around an agent's line
     def _ctx_point(self, agent_id: str | None, ts: float | None, tokens: Any) -> None:

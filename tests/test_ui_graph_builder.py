@@ -798,3 +798,24 @@ def test_a_returned_review_sends_the_stage_back_to_coding(tmp_path: Path) -> Non
     assert len(returned) == 1
     completion = segs(builder, "completion")
     assert ("sleep", "sleeping until the coder says ready again") in [s[2:] for s in completion]
+
+
+def test_an_operation_keeps_a_row_as_it_was_when_it_was_made(tmp_path: Path) -> None:
+    """The log of operations must not change after the fact: a row op made when a check starts says the
+    check runs, even after the check's verdict arrived (the row itself changes in place)."""
+
+    _engine, builder = build(team_run(tmp_path / "proj").project)
+    review = one(builder, "^Completion review: accept")
+    made = [op[1] for _cursor, ops in builder.ops for op in ops if op[0] == "row" and op[1]["id"] == review["id"]]
+    assert len(made) == 1
+    assert "accept" not in made[0]["t"] and made[0].get("t1") is None
+    assert any(pill[0] == "reviewing" for pill in made[0]["p"]), made[0]["p"]
+    # Applied in order, as the page applies them, the operations still give the final rows.
+    rebuilt: dict[str, dict[str, Any]] = {}
+    for _cursor, ops in builder.ops:
+        for op in ops:
+            if op[0] == "row":
+                rebuilt[op[1]["id"]] = dict(op[1])
+            elif op[0] == "upd" and op[1] in rebuilt:
+                rebuilt[op[1]].update(op[2])
+    assert rebuilt == {row["id"]: row for row in builder.snapshot()["rows"]}
