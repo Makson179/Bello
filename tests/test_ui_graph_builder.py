@@ -819,3 +819,90 @@ def test_an_operation_keeps_a_row_as_it_was_when_it_was_made(tmp_path: Path) -> 
             elif op[0] == "upd" and op[1] in rebuilt:
                 rebuilt[op[1]].update(op[2])
     assert rebuilt == {row["id"]: row for row in builder.snapshot()["rows"]}
+
+
+def test_a_reviewers_own_actions_are_terminal_rows_and_stay_folded_in_its_check(tmp_path: Path) -> None:
+    """The terminal lists the reviewers' reads and commands under their names (rows marked ``rv`` with the
+    check they belong to, never key steps); the check's row keeps them folded in its details."""
+
+    _engine, builder = build(team_run(tmp_path / "proj").project)
+    review = one(builder, "^Completion review: accept")
+    adversary = one(builder, "^Adversary: report ready")
+    checker = one(builder, "^Findings checked")
+    own = {kind: [row for row in builder.snapshot()["rows"] if row.get("rv") == check["id"]]
+           for kind, check in (("completion", review), ("adversary", adversary), ("checker", checker))}
+    assert [(row["a"], row["k"], row["t"]) for row in own["completion"]] == [("completion", "exec", "Run python3 -m unittest")]
+    # Its title is made once per command: the second probe reads "Rerun", as in the check's folded steps.
+    assert [row["t"] for row in own["adversary"]] == ["Run a python3 snippet", "Rerun a python3 snippet"]
+    assert [(row["a"], row["k"]) for row in own["checker"]] == [("checker", "read"), ("checker", "read")]
+    for row in sum(own.values(), []):
+        assert not row.get("key") and row["st"] == "ok" and row["t1"] is not None and row["s"] == "dot"
+    # The checks themselves are unchanged: their steps folded in their details, counted on their pills.
+    assert [step["title"] for step in builder.details[adversary["id"]]["steps"]] == [row["t"] for row in own["adversary"]]
+    assert ["2 steps", "muted"] in adversary["p"] and ["1 step", "muted"] in review["p"]
+
+
+def _review_with_messages(run: RealRun, messages: tuple[str, ...], last: str) -> str:
+    """A completion review whose reviewer writes messages around its command (runtime_review.py), as
+    ``RealRun.completion_review`` writes one, with its thread's messages in between."""
+
+    run.wakes += 10
+    wake = run.seq + run.wakes
+    thread = f"c0c0{wake:04d}-0000-4000-8000-000000000002"
+    summary = "Coder provided exact readiness marker; running configured final reviews."
+    run.activity.review("started", "completion", wake=wake, seq=run.seq, model=REVIEW_MODEL, attempt=1, summary=summary)
+    run.activity.bind("completion_review", thread)
+    run.thread(thread, model=REVIEW_MODEL, effort="low", role="completion_review")
+    for text in messages:
+        run.message(text, thread=thread)
+    run.command("python3 -m unittest", output="Ran 4 tests in 0.1s\n\nOK", thread=thread, took=2)
+    run.message(last, thread=thread)
+    run.wake("completion_review", thread, {"decision": "accept", "reason": "Tests pass."}, {"current_summary": summary}, wake=wake)
+    run.activity.review("finished", "completion", wake=wake, seq=run.seq, model=REVIEW_MODEL, attempt=1, summary=summary,
+                        decision="accept", reason="Tests pass.", status="decision", latency_ms=4000)
+    run.log({"type": "completion_review_anchor", "decision": "accept", "wake_sequence": wake, "reason": "Tests pass.",
+             "packet_mode": "full", "changed_files": [], "validation_ids": []})
+    return thread
+
+
+def test_a_reviewers_messages_are_rows_but_its_answer_is_its_checks_row(tmp_path: Path) -> None:
+    run = RealRun(tmp_path / "proj")
+    run.at(2)
+    turn(run, "started")
+    run.at(5).command("python3 -m unittest", output="Ran 4 tests in 0.1s\n\nOK", took=0.2)
+    run.at(8).ready()
+    turn(run, "completed")
+    run.at(9)
+    _review_with_messages(run, ("I'll run the suite first.", '{"decision": "accept", "reason": "draft"}'),
+                          last="Accepting: the suite passes and the task is done.")
+    run.at(20).finish("complete", "completed normally", accepted=True)
+    _engine, builder = build(run.project)
+    review = one(builder, "^Completion review: accept")
+    own = [row for row in builder.snapshot()["rows"] if row.get("rv") == review["id"]]
+    assert [(row["k"], row["t"], bool(row.get("ans"))) for row in own] == [
+        ("think", "I'll run the suite first.", False),
+        ("exec", "Run python3 -m unittest", False),
+        ("think", "Accepting: the suite passes and the task is done.", True),
+    ], "a structured answer is no row; the last message is the check's answer, folded into its row"
+    assert builder.details[review["id"]]["last_message"].startswith("Accepting")
+
+
+def test_a_reviewers_command_is_a_running_row_until_it_ends(tmp_path: Path) -> None:
+    run = RealRun(tmp_path / "proj")
+    run.at(2)
+    turn(run, "started")
+    run.at(4).ready()
+    turn(run, "completed")
+    run.at(5)
+    run.activity.review("started", "completion", wake=50, seq=run.seq, model=REVIEW_MODEL, attempt=1, summary="Ready.")
+    thread = "c0c00050-0000-4000-8000-000000000002"
+    run.activity.bind("completion_review", thread)
+    run.thread(thread, model=REVIEW_MODEL, effort="low", role="completion_review")
+    run.at(6)
+    run.note("item/started", {"threadId": thread, "turnId": "turn-review", "item": {
+        "type": "commandExecution", "command": "python3 -m unittest", "id": "tool-review-1", "status": "inProgress"}},
+        thread=thread, turn="turn-review", item="tool-review-1")
+    _engine, builder = build(run.project)
+    rows = [row for row in builder.snapshot()["rows"] if row.get("rv")]
+    assert [(row["t"], row["st"], row["t1"], [pill[0] for pill in row["p"]]) for row in rows] == [
+        ("Run python3 -m unittest", "run", None, ["running"])]

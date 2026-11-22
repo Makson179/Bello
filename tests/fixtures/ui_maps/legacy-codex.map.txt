@@ -4,7 +4,7 @@ agent sub:d254c5de-6a3 role=subagent name='Subagent 1' short='Sub 1' lane=2 stat
 agent sub:5c8a48eb-35c role=subagent name='Subagent 2' short='Sub 2' lane=3 state=closed model=claude-code/claude-haiku-5 effort=low ctxLimit=None nodes=2 doing='Closed'
 agent runtime role=runtime name='Runtime' short='Runtime' lane=0 state=closed model=openai-codex/gpt-5.5-mini effort=medium ctxLimit=None nodes=4 doing='Watched until the end; woke 3 times'
 agent triage role=triage name='Triage' short='Triage' lane=0 state=closed model=openai-codex/gpt-5.5-mini effort=None ctxLimit=None nodes=6 doing='Done: 6 checks'
-agent completion role=completion name='Completion' short='Completion' lane=0 state=done model=claude-code/claude-opus-5 effort=high ctxLimit=None nodes=2 doing='Accepted attempt 2'
+agent completion role=completion name='Completion' short='Completion' lane=0 state=done model=claude-code/claude-opus-5 effort=high ctxLimit=None nodes=3 doing='Accepted attempt 2'
 agent adversary role=adversary name='Adversary' short='Adversary' lane=0 state=done model=openai-codex/gpt-5.5-codex-max effort=high ctxLimit=None nodes=1 doing='Done, 1 of 1 runs used'
 agent checker role=checker name='Findings checker' short='Checker' lane=0 state=done model=claude-code/claude-opus-5 effort=high ctxLimit=None nodes=1 doing='2 findings kept'
    0 00:00 L1 task         task    task    ok K    Task: tally: count words from the command line <task>
@@ -60,34 +60,35 @@ agent checker role=checker name='Findings checker' short='Checker' lane=0 state=
   50 08:51 L0 completion   review  review  ok K    Completion review: accept, attempt 1 <template:completion> [accept|completion]
   51 ---- ph: Adversary
   52 08:51 L0 adversary    attack  attack  ok K    Adversary: report ready <template:adversary-report> [possible findings|adversary]
-  53 11:40 L0 checker      check   funnel  ok K    Findings checked: 2 findings kept <template:checker> [2 findings|adversary]
-  54 ---- ph: Fixes
-  55 12:10 L1 coder        read    read    ok K    Read src/tally/cli.py <template:read-command>
-  56 12:11 L1 coder        read    read    ok      Read src/tally/formats.py <template:read-command>
-  57 12:12 L1 coder        search  search  ok      Search for read_stdin|format_csv|format_json|format_table|… <template:search-command>
-  58 12:13 L1 coder        read    read    ok      Read stopwords.txt <template:read-command>
-  59 12:16 L1 coder        write   write   ok      Write tests/fixtures/commas.txt <template:write-command>
-  60 13:11 L1 coder        write   write   ok      Edit files <template:write-unknown>
-  61 13:23 L1 coder        write   write   ok      Edit files <template:write-unknown>
-  62 13:36 L1 coder        write   write   ok      Edit files <template:write-unknown> [woke the runtime|runtime]
-  63 13:44 L0 triage       triage  triage  ok KM   Triage: large diff, no wake <template:triage> [no wake|muted]
-  64 13:50 L1 coder        exec    exec    ok      Rerun python3 -m py_compile <command>
-  65 13:53 L1 coder        exec    exec    ok K    Rerun python3 -m pytest <command> [checks pass|ok]
-  66 14:07 L1 coder        exec    exec    fail K    Rerun python3 -m pytest <command> [exit 1|fail] [woke the runtime|runtime]
-  67 14:18 L0 triage       triage  triage  ok KM   Triage: repeated failure, wake the runtime <template:triage> [escalate|runtime]
-  68 14:18 L0 runtime      alert   watch   ok KM   Runtime: no action needed (wake #180) <template:runtime-noop> [no action|muted]
-  69 14:22 L1 coder        search  search  ok      Search for isatty <template:search-command>
-  70 ---- gap: 5 min waiting for the runtime check
-  71 19:19 L1 coder        write   write   ok      Edit files <template:write-unknown> [woke the runtime|runtime]
-  72 19:24 L1 coder        exec    exec    ok K    Rerun python3 -m pytest <command> [checks pass|ok]
-  73 19:26 L0 triage       triage  triage  ok KM   Triage: large diff, no wake <template:triage> [no wake|muted]
-  74 19:32 L1 coder        exec    exec    ok      Rerun git status <command>
-  75 19:40 L1 coder        ready   ready   ok KW   Declare ready again <template:ready>
-  76 ---- ph: Completion review
-  77 21:02 L0 completion   review  review  ok K    Completion review: accept, attempt 2 <template:completion> [accept|completion]
-  78 21:03 L1 bello        patch   done    ok K    Patch applied to the workspace <template:patch-applied>
-  79 21:03 L0 system       cleanup unknown info M    Cleanup error: completion review subagent <template:cleanup-error>
-  80 21:03 L1 bello        end     done    ok K    Done: completion accepted <template:end>
+  53 08:52 L0 completion   think   think   ok      Accepting: the behaviour matches the task. <message>
+  54 11:40 L0 checker      check   funnel  ok K    Findings checked: 2 findings kept <template:checker> [2 findings|adversary]
+  55 ---- ph: Fixes
+  56 12:10 L1 coder        read    read    ok K    Read src/tally/cli.py <template:read-command>
+  57 12:11 L1 coder        read    read    ok      Read src/tally/formats.py <template:read-command>
+  58 12:12 L1 coder        search  search  ok      Search for read_stdin|format_csv|format_json|format_table|… <template:search-command>
+  59 12:13 L1 coder        read    read    ok      Read stopwords.txt <template:read-command>
+  60 12:16 L1 coder        write   write   ok      Write tests/fixtures/commas.txt <template:write-command>
+  61 13:11 L1 coder        write   write   ok      Edit files <template:write-unknown>
+  62 13:23 L1 coder        write   write   ok      Edit files <template:write-unknown>
+  63 13:36 L1 coder        write   write   ok      Edit files <template:write-unknown> [woke the runtime|runtime]
+  64 13:44 L0 triage       triage  triage  ok KM   Triage: large diff, no wake <template:triage> [no wake|muted]
+  65 13:50 L1 coder        exec    exec    ok      Rerun python3 -m py_compile <command>
+  66 13:53 L1 coder        exec    exec    ok K    Rerun python3 -m pytest <command> [checks pass|ok]
+  67 14:07 L1 coder        exec    exec    fail K    Rerun python3 -m pytest <command> [exit 1|fail] [woke the runtime|runtime]
+  68 14:18 L0 triage       triage  triage  ok KM   Triage: repeated failure, wake the runtime <template:triage> [escalate|runtime]
+  69 14:18 L0 runtime      alert   watch   ok KM   Runtime: no action needed (wake #180) <template:runtime-noop> [no action|muted]
+  70 14:22 L1 coder        search  search  ok      Search for isatty <template:search-command>
+  71 ---- gap: 5 min waiting for the runtime check
+  72 19:19 L1 coder        write   write   ok      Edit files <template:write-unknown> [woke the runtime|runtime]
+  73 19:24 L1 coder        exec    exec    ok K    Rerun python3 -m pytest <command> [checks pass|ok]
+  74 19:26 L0 triage       triage  triage  ok KM   Triage: large diff, no wake <template:triage> [no wake|muted]
+  75 19:32 L1 coder        exec    exec    ok      Rerun git status <command>
+  76 19:40 L1 coder        ready   ready   ok KW   Declare ready again <template:ready>
+  77 ---- ph: Completion review
+  78 21:02 L0 completion   review  review  ok K    Completion review: accept, attempt 2 <template:completion> [accept|completion]
+  79 21:03 L1 bello        patch   done    ok K    Patch applied to the workspace <template:patch-applied>
+  80 21:03 L0 system       cleanup unknown info M    Cleanup error: completion review subagent <template:cleanup-error>
+  81 21:03 L1 bello        end     done    ok K    Done: completion accepted <template:end>
 edge 6 -> 7 spawn subagent
 edge 6 -> 8 spawn subagent
 edge 18 -> 19 trigger triage
@@ -98,15 +99,15 @@ edge 33 -> 35 trigger triage
 edge 35 -> 36 signal runtime
 edge 48 -> 50 signal completion
 edge 50 -> 52 signal completion
-edge 52 -> 53 join adversary
-edge 53 -> 55 signal adversary
-edge 62 -> 63 trigger triage
-edge 66 -> 67 trigger triage
-edge 67 -> 68 signal runtime
-edge 71 -> 73 trigger triage
-edge 75 -> 77 signal completion
-edge 77 -> 78 signal completion
-now bello -> 80 waiting=False
+edge 52 -> 54 join adversary
+edge 54 -> 56 signal adversary
+edge 63 -> 64 trigger triage
+edge 67 -> 68 trigger triage
+edge 68 -> 69 signal runtime
+edge 72 -> 74 trigger triage
+edge 76 -> 78 signal completion
+edge 78 -> 79 signal completion
+now bello -> 81 waiting=False
 savings total=0
 savings distiller tokens=0 recorded=False estimate=False formula=None
 savings nnfc tokens=0 recorded=True estimate=False formula=None

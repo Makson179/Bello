@@ -4,9 +4,9 @@ agent sub:d4156625-a93 role=subagent name='Subagent 1' short='Sub 1' lane=2 stat
 agent sub:2d68a704-5a0 role=subagent name='Subagent 2' short='Sub 2' lane=3 state=closed model=claude-code/claude-sonnet-5-5 effort=medium ctxLimit=36000 nodes=5 doing='Closed after delivering the result' subtitle='Independent edge-case review for the table formatter: list…'
 agent runtime role=runtime name='Runtime' short='Runtime' lane=0 state=closed model=openai-codex/gpt-5.6-mini effort=high ctxLimit=None nodes=1 doing='Watched until the end; woke 1 time'
 agent triage role=triage name='Triage' short='Triage' lane=0 state=closed model=openai-codex/gpt-5.6-mini effort=None ctxLimit=None nodes=4 doing='Done: 4 checks'
-agent completion role=completion name='Completion' short='Completion' lane=0 state=done model=claude-code/claude-sonnet-5-5 effort=high ctxLimit=None nodes=2 doing='Accepted attempt 2'
-agent adversary role=adversary name='Adversary' short='Adversary' lane=0 state=done model=openai-codex/gpt-5.6 effort=high ctxLimit=None nodes=1 doing='Wrote its report (run 1 of 1)'
-agent checker role=checker name='Findings checker' short='Checker' lane=0 state=done model=claude-code/claude-sonnet-5-5 effort=high ctxLimit=None nodes=1 doing='2 findings kept · 1 observation passed on'
+agent completion role=completion name='Completion' short='Completion' lane=0 state=done model=claude-code/claude-sonnet-5-5 effort=high ctxLimit=None nodes=3 doing='Accepted attempt 2'
+agent adversary role=adversary name='Adversary' short='Adversary' lane=0 state=done model=openai-codex/gpt-5.6 effort=high ctxLimit=None nodes=2 doing='Wrote its report (run 1 of 1)'
+agent checker role=checker name='Findings checker' short='Checker' lane=0 state=done model=claude-code/claude-sonnet-5-5 effort=high ctxLimit=None nodes=3 doing='2 findings kept · 1 observation passed on'
    0 00:01 L1 task         task    task    ok K    Task: build a Markdown table formatter <task>
    1 ---- ph: Coding
    2 00:03 L1 coder        think   think   ok      I'll read TASK.md and look around, then hand the renderer survey and the edge-case… <message>
@@ -46,20 +46,24 @@ agent checker role=checker name='Findings checker' short='Checker' lane=0 state=
   36 24:26 L1 coder        ready   ready   ok KW   Declare ready <template:ready>
   37 ---- ph: Completion review
   38 24:29 L0 completion   review  review  ok K    Completion review: accept, attempt 1 <template:completion> [accept|completion] [1 step|muted]
-  39 ---- ph: Adversary
-  40 24:55 L0 adversary    attack  attack  ok K    Adversary: report ready <template:adversary-report> [possible findings|adversary] [1 step|muted]
-  41 27:51 L0 checker      check   funnel  ok K    Findings checked: 2 findings kept · 1 observation passed on <template:checker> [2 findings|adversary] [2 steps|muted]
-  42 ---- ph: Fixes
-  43 28:07 L1 coder        recv    recv    ok K    Read the adversary's findings <template:deliver>
-  44 ---- gap: 3 min with no new steps
-  45 31:08 L1 coder        write   write   ok      Write src/format.js and bin/tablefmt.js <template:write>
-  46 31:54 L0 triage       triage  triage  ok KM   Triage: large diff, no wake <template:triage> [no wake|muted]
-  47 32:49 L1 coder        exec    exec    ok K    Run node test/run-tests.js <command> [15 of 15 pass|ok] [log 26.4 KB → 3.9 KB|distill]
-  48 34:45 L1 coder        ready   ready   ok KW   Declare ready again <template:ready>
-  49 ---- ph: Completion review
-  50 34:47 L0 completion   review  review  ok K    Completion review: accept, attempt 2 <template:completion> [accept|completion]
-  51 35:02 L1 bello        patch   done    ok K    Patch applied to the workspace <template:patch-applied>
-  52 35:02 L1 bello        end     done    ok K    Done: accepted by completion review <template:end>
+  39 24:38 L0 completion   exec    exec    ok      Run node --test test/format.test.js <command> [12 of 12 pass|ok]
+  40 ---- ph: Adversary
+  41 24:55 L0 adversary    attack  attack  ok K    Adversary: report ready <template:adversary-report> [possible findings|adversary] [1 step|muted]
+  42 26:20 L0 adversary    exec    exec    fail      Run node probes/header-only.js <command> [exit 1|fail]
+  43 27:51 L0 checker      check   funnel  ok K    Findings checked: 2 findings kept · 1 observation passed on <template:checker> [2 findings|adversary] [2 steps|muted]
+  44 27:55 L0 checker      read    read    ok      Read bello-adv-report-tablefmt/TASK.md <template:read>
+  45 27:55 L0 checker      read    read    ok      Read raw_adversary_report.md <template:read>
+  46 ---- ph: Fixes
+  47 28:07 L1 coder        recv    recv    ok K    Read the adversary's findings <template:deliver>
+  48 ---- gap: 3 min with no new steps
+  49 31:08 L1 coder        write   write   ok      Write src/format.js and bin/tablefmt.js <template:write>
+  50 31:54 L0 triage       triage  triage  ok KM   Triage: large diff, no wake <template:triage> [no wake|muted]
+  51 32:49 L1 coder        exec    exec    ok K    Run node test/run-tests.js <command> [15 of 15 pass|ok] [log 26.4 KB → 3.9 KB|distill]
+  52 34:45 L1 coder        ready   ready   ok KW   Declare ready again <template:ready>
+  53 ---- ph: Completion review
+  54 34:47 L0 completion   review  review  ok K    Completion review: accept, attempt 2 <template:completion> [accept|completion]
+  55 35:02 L1 bello        patch   done    ok K    Patch applied to the workspace <template:patch-applied>
+  56 35:02 L1 bello        end     done    ok K    Done: accepted by completion review <template:end>
 edge 5 -> 6 spawn subagent
 edge 5 -> 7 spawn subagent
 edge 10 -> 11 trigger triage
@@ -70,13 +74,13 @@ edge 25 -> 26 signal runtime
 edge 26 -> 27 signal runtime
 edge 31 -> 32 result subagent
 edge 36 -> 38 signal completion
-edge 38 -> 40 signal completion
-edge 40 -> 41 join adversary
-edge 41 -> 43 signal adversary
-edge 45 -> 46 trigger triage
-edge 48 -> 50 signal completion
-edge 50 -> 51 signal completion
-now bello -> 52 waiting=False
+edge 38 -> 41 signal completion
+edge 41 -> 43 join adversary
+edge 43 -> 47 signal adversary
+edge 49 -> 50 trigger triage
+edge 52 -> 54 signal completion
+edge 54 -> 55 signal completion
+now bello -> 56 waiting=False
 savings total=82780
 savings distiller tokens=20850 recorded=True estimate=True formula='tokens ≈ bytes removed ÷ 4'
 savings nnfc tokens=30430 recorded=True estimate=False formula='sum of (tokens before − tokens after)'

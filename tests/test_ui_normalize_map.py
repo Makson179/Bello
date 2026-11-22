@@ -815,7 +815,10 @@ def test_story_milestones_in_order(story: Built) -> None:
     assert ready["a"] == ready2["a"] == "coder"
     assert review1["a"] == review2["a"] == "completion" and review1["l"] == 0
     assert adversary["a"] == "adversary" and adversary["l"] == 0
-    assert checker["a"] == "checker" and checker["l"] == 0 and positions[3] == positions[2] + 1
+    assert checker["a"] == "checker" and checker["l"] == 0
+    # Between the adversary's row and the checker's: only the adversary's own actions (terminal rows).
+    between = rows[positions[2] + 1:positions[3]]
+    assert all(row.get("rv") == adversary["id"] for row in between), [(row["t"], row.get("rv")) for row in between]
     end = one_row(rows, "Done: accepted by completion review")
     assert rows[-2]["id"] == patch["id"] and rows[-1]["id"] == end["id"] and end["k"] == "end"
     assert has_edge(snapshot, ready, review1, "signal")

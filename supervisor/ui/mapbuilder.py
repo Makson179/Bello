@@ -391,6 +391,10 @@ class MapBuilder:
         self.batch_items: dict[tuple[str, str], str] = {}  # (thread, item) -> batch row (from Bello's batch record)
         self.compacting: dict[str, str] = {}  # thread -> the compaction row under way (from its start mark)
         self.running_tools: dict[str, set[str]] = {}  # agent -> its tool rows still running
+        # A reviewer's own actions (reads, commands, messages) are rows of their own for the terminal, while its
+        # check keeps them folded in its details: (thread, item) -> (row, kind, label), check row -> its last row
+        self.reviewer_items: dict[tuple[str, str], tuple[str, str | None, L.Label]] = {}
+        self.reviewer_last: dict[str, str] = {}
         self.phase_rows: list[tuple[str, float | None]] = []
         self.visits_sent: list[list[Any]] | None = None
         self.roles_sent: dict[str, Any] | None = None
@@ -657,7 +661,8 @@ class MapBuilder:
                   shape: str | None = None, status: str = "ok", icon: str | None = None, pills: list[Any] | None = None,
                   details: dict[str, Any] | None = None, t1: float | None = None, muted: bool = False,
                   denied: bool = False, color: str | None = None, partial: bool = False, wait_after: bool = False,
-                  skey: str | None = None, names: str | None = None, graph: str | None = None) -> str:
+                  skey: str | None = None, names: str | None = None, graph: str | None = None,
+                  rv: str | None = None) -> str:
         agent = self.agents.get(agent_id) if agent_id not in {"task", "bello", "system"} else None
         if agent is not None and lane is None:
             self._rehome(agent)
@@ -690,6 +695,8 @@ class MapBuilder:
             wire["ra"] = names  # the title names this agent ("Subagent 2 starts"): the page may use its new name
         if graph:
             wire["ga"] = graph  # the agent whose lane the run graph draws this row on (Bello's own rows)
+        if rv:
+            wire["rv"] = rv  # a reviewer's own action: the check it belongs to (its row id), or "-" for none
         self.nodes[node_id] = wire
         info = dict(details or {})
         info.setdefault("agent_model", agent.model if agent else None)
@@ -797,6 +804,8 @@ class MapBuilder:
         """
 
         kind = node.get("k")
+        if node.get("rv"):
+            return False  # a reviewer's own read, command or message: its check is the key step
         if node.get("h") == "div" or kind in KEY_KINDS:
             return True
         if kind == "nnfc":
@@ -856,7 +865,12 @@ class MapBuilder:
             if handler is None and event["kind"].startswith("log."):
                 handler = self._on_log
             if handler is not None:
+                active = dict(self.active_reviews) if self.active_reviews else None
                 handler(event)
+                if active:
+                    for agent_id, review in active.items():
+                        if self.active_reviews.get(agent_id) is not review:
+                            self._fold_answer(review)
         self._event = None
         if self.end_node is not None and events:
             # What the end says can depend on records read after it (a document read before the history).
@@ -2500,24 +2514,63 @@ class MapBuilder:
         return None
 
     def _reviewer_step(self, agent_id: str, data: dict[str, Any], event: dict[str, Any], finished: bool) -> None:
-        use_case = agent_id
-        review = self._review_of(agent_id, (event.get("actor") or {}).get("thread"))
-        if review is None:
+        """A reviewer's own item: one row of its own for the terminal (``rv``: never a key step), and, once it
+        finished, a step folded into its check's details, as before.
+
+        A tool step's row comes when it starts and is completed when it ends; its title is made once, so a
+        command the reviewer runs again still reads "Rerun". A message is a row when it is complete, except a
+        structured answer (the check's own row says it) and the last message of a check, folded into the check
+        when the check ends (``_fold_answer``).
+        """
+
+        thread = (event.get("actor") or {}).get("thread")
+        review = self._review_of(agent_id, thread)
+        item_type = data.get("type")
+        if item_type in {"reasoning", "userMessage", "hookPrompt"}:
             return
+        rv = review.node if review is not None else "-"
+        ts = event.get("ts")
+        if item_type == "agentMessage":
+            text = str(data.get("text") or "")
+            if not finished or not text.strip():
+                return
+            if review is not None:
+                self.details[review.node]["last_message"] = text[:600]
+            label = L.message_title(text)
+            if label.source == "template:message-structured":
+                return
+            node_id = self._add_node(agent_id, "think", label, ts, shape="ring", status="ok", icon="think",
+                                     details={"message": text, "message_chars": data.get("text_chars"), "item": data.get("item"),
+                                              "seq": event.get("seq")},
+                                     skey=f"item:{thread}:{data.get('item')}" if thread and data.get("item") else None, rv=rv)
+            if review is not None:
+                self.reviewer_last[review.node] = node_id
+            return
+        key = (str(thread or ""), str(data.get("item") or ""))
+        known = self.reviewer_items.get(key) if key[1] else None
+        if known is None:
+            kind, label, icon = self._item_kind_and_title(agent_id, data)
+            if kind is None:
+                return
+            node_id = self._add_node(agent_id, kind, label, ts, shape="dot", status="run" if not finished else self._item_status(data),
+                                     icon=icon, pills=self._item_pills(data, finished), t1=ts if finished else None,
+                                     details=self._item_details(agent_id, data, event),
+                                     skey=f"item:{key[0]}:{key[1]}" if key[0] and key[1] else None, rv=rv)
+            if key[1]:
+                self.reviewer_items[key] = (node_id, kind, label)
+        else:
+            node_id, kind, label = known
+            if finished:
+                info = self.details.setdefault(node_id, {})
+                info.update({name: value for name, value in self._item_details(agent_id, data, event).items() if value is not None})
+                self._update_node(node_id, st=self._item_status(data), t1=ts, p=self._item_pills(data, True))
+        if review is not None:
+            self.reviewer_last[review.node] = node_id
+        if not finished or review is None:
+            return
+        self.reviewer_items.pop(key, None)
         info = self.details[review.node]
         steps = info.setdefault("steps", [])
-        item_type = data.get("type")
-        if item_type in {"reasoning", "userMessage"}:
-            return
-        if item_type == "agentMessage":
-            if finished and data.get("text"):
-                info["last_message"] = str(data["text"])[:600]
-            return
-        if not finished:
-            return
-        kind, label, _icon = self._item_kind_and_title(agent_id, data)
-        if kind is None:
-            return
         steps.append({"title": label.title, "status": self._item_status(data), "ts": event["ts"],
                       "command": data.get("command"), "exit": data.get("exit"), "output_tail": data.get("output_tail")})
         if len(steps) > 200:
@@ -2528,6 +2581,14 @@ class MapBuilder:
                  and not pill[0].endswith(" step")]
         pills.append([L.plural(review.steps, "step"), "muted"])
         self._update_node(review.node, p=pills)
+
+    def _fold_answer(self, review: Review) -> None:
+        """A check ended: when its reviewer's last row is a message, that message is its answer (the report the
+        check's row stands for). It stays in the log, marked ``ans``, and the terminal shows the check instead."""
+
+        last = self.reviewer_last.pop(review.node, None)
+        if last and self.nodes.get(last, {}).get("k") == "think":
+            self._update_node(last, ans=1)
 
     # --- approvals
     def _item_ref(self, thread: str | None, item: str | None) -> ItemRef | None:
