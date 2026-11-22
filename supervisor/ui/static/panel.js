@@ -10,7 +10,8 @@
 import { COLORS, PILL, clamp, doingText, dur, el, isBusy, kTok, num, savingsRecorded, timeText } from './fmt.js';
 import { icon } from './icons.js';
 import { hasMarkup, renderMarkdown } from './markdown.js';
-import { agentColor, agentName } from './scene.js';
+import { agentColor, agentName, displayName, roleColor, subagentOf } from './palette.js';
+import { CHECK_KINDS, kTokShort, secs } from './story.js';
 
 export class Panel {
   constructor(model, root, handlers) {
@@ -36,7 +37,89 @@ export class Panel {
     if (this.mode === 'node') return this.renderNode(force);
     if (this.mode === 'agent') return this.renderAgent(force);
     if (this.mode === 'savings') return this.renderSavings(force);
+    if (this.mode === 'mark') return this.renderMark(force);
     return undefined;
+  }
+
+  // The graph's story for this panel: the step that stands for a row, or a mark by its id.
+  storyStep(id) {
+    const story = this.handlers.story ? this.handlers.story() : null;
+    if (!story) return null;
+    return story.stepById.get(id) || story.stepForRow(id);
+  }
+
+  // A check that is still running: it says only that it checks, whatever its record holds.
+  runningCheck(node, d) {
+    const run = this.model.run;
+    const t1 = d && d.t1 != null ? d.t1 : node.t1;
+    return CHECK_KINDS.has(node.k) && t1 == null && !run.ended && !(run.alive === false) && !(run.replay && run.replay.finished);
+  }
+
+  // The lists the graph folds into one step: a batch's commands, a compaction series, results that came together.
+  storyLists(node) {
+    const step = this.storyStep(node.id);
+    const out = [];
+    if (!step) return out;
+    const time = (sec) => (this.handlers.timeLabel ? this.handlers.timeLabel(sec) : '');
+    const list = (label, items, kind) => el('div', { class: 'block', 'data-list': kind || null }, el('h3', { class: 'h3', text: label }),
+      el('ul', { class: 'plist' }, ...items));
+    if (step.kind === 'batch' && step.row === node.id) {
+      // the batch's commands, each with its result, how long it ran and any wait for a free slot (this list
+      // stands in for the record's own "Side by side" list, which says less)
+      out.push(list('Ran at the same time (' + step.members.length + ')', step.members.map((x) => el('li', { class: 'plistItem' },
+        el('span', { class: 'plistTime', text: time(x.t) }),
+        el('button', { type: 'button', class: 'plistText linkish', onclick: () => this.handlers.onJump(x.row) }, el('span', { text: x.title })),
+        x.t1 != null && x.t1 - x.t >= 0.05 ? el('span', { class: 'plistNote', text: 'ran ' + secs(x.t1 - x.t) }) : '',
+        x.waited ? el('span', { class: 'plistNote warn', text: 'waited ' + secs(x.waited) }) : '',
+        el('span', { class: 'plistNote ' + (x.t1 == null ? 'warn' : x.ok ? 'ok' : 'bad'), text: x.result || (x.t1 == null ? 'running' : x.ok ? 'ok' : 'failed') }))), 'batch'));
+    }
+    if (step.kind === 'compress') {
+      out.push(list(step.members.length > 1 ? 'Each compression: tokens before → after' : 'Tokens before → after', step.members.map((x) => el('li', { class: 'plistItem' },
+        el('span', { class: 'plistTime', text: time(x.t) }),
+        el('button', { type: 'button', class: 'plistText linkish', onclick: () => this.handlers.onJump(x.row) },
+          el('span', { text: x.skipped ? 'Skipped: it would not have made the context smaller' : x.after == null ? 'Compressing…' : kTokShort(x.before) + ' → ' + kTokShort(x.after) })),
+        x.t1 != null && x.t1 - x.t >= 1 ? el('span', { class: 'plistNote', text: secs(x.t1 - x.t) }) : ''))));
+    }
+    if (step.group && step.group.length > 1 && step.row === node.id) {
+      const story = this.handlers.story();
+      out.push(list('Results that came together', step.group.map((id) => story.stepById.get(id)).filter(Boolean).map((x) => el('li', { class: 'plistItem' },
+        el('span', { class: 'plistTime', text: time(x.t) }),
+        el('button', { type: 'button', class: 'plistText linkish', onclick: () => this.handlers.onJump(x.row) }, el('span', { text: x.title })),
+        x.result ? el('span', { class: 'plistNote ok', text: x.result }) : ''))));
+    }
+    return out;
+  }
+
+  // ---- An activity mark: an agent's actions between two of its steps --------------------------
+  renderMark(force) {
+    const step = this.storyStep(this.target);
+    const key = 'mark|' + this.target + '|' + (step ? step.count : '') + '|' + this.model.timeMode;
+    if (!force && key === this.renderedKey) return;
+    this.renderedKey = key;
+    if (!step || step.kind !== 'activity') {
+      this.mount(el('div', { class: 'stack' }, el('div', { class: 'panelHead' }, el('span'), this.closeButton()),
+        el('p', { class: 'hint', text: 'These actions are not part of the current graph.' })));
+      return;
+    }
+    const model = this.model;
+    const agent = model.agents.get(step.agent);
+    const time = (sec) => (this.handlers.timeLabel ? this.handlers.timeLabel(sec) : '');
+    const stack = el('div', { class: 'stack node' });
+    const kind = [subagentOf(model, agent), 'Activity'].filter(Boolean).join(' · ');
+    stack.appendChild(el('div', { class: 'panelHead' }, el('span', { class: 'headLine' },
+      this.head(agent ? displayName(model, agent) : step.agentName, agent ? roleColor(agent.role) : COLORS.system, agent ? () => this.handlers.onAgent(agent.id) : null),
+      el('span', { class: 'kindLabel', text: kind })), this.closeButton()));
+    stack.appendChild(el('h2', { class: 'ptitle', text: step.title }));
+    stack.appendChild(el('div', { class: 'pmeta' }, el('span', { text: time(step.t) + (step.t1 != null && step.t1 - step.t >= 1 ? ' → ' + time(step.t1) : '') }),
+      step.t1 != null && step.t1 - step.t >= 1 ? el('span', { text: dur(step.t1 - step.t) }) : ''));
+    stack.appendChild(el('p', { class: 'pexplain', text: step.explain }));
+    stack.appendChild(el('div', { class: 'block' }, el('h3', { class: 'h3', text: 'What it did here' }),
+      el('ul', { class: 'plist' }, ...step.list.map((x) => el('li', { class: 'plistItem' },
+        el('span', { class: 'plistTime', text: time(x.t) }),
+        el('button', { type: 'button', class: 'plistText linkish', onclick: () => this.handlers.onJump(x.row), title: x.bello && x.bello !== x.title ? x.bello : null },
+          el('span', { text: x.title })),
+        x.fail ? el('span', { class: 'plistNote bad', text: 'failed' }) : '')))));
+    this.mount(stack);
   }
 
   head(label, color, onLabel) {
@@ -190,7 +273,7 @@ export class Panel {
     this.narrStamp = stamp;
     const set = (element, text) => { if (element && element.textContent !== text) element.textContent = text; };
     const h2 = this.root.querySelector('.ptitle');
-    if (h2) {
+    if (h2 && !this.runningCheck(node, this.shownDetail)) {
       set(h2, this.nodeTitle(node, this.shownDetail));
       const tip = this.titleTip(node, this.shownDetail);
       if (tip) h2.title = tip; else h2.removeAttribute('title');
@@ -219,15 +302,19 @@ export class Panel {
     const agent = model.agents.get(node.a);
     const label = this.head(agent ? model.agentLabel(agent) : (d.agentName || agentName(model, node.a)), color,
       agent ? () => this.handlers.onAgent(agent.id) : null);
-    stack.appendChild(el('div', { class: 'panelHead' }, el('span', { class: 'headLine' }, label, el('span', { class: 'kindLabel', text: d.kindLabel || '' })),
+    const kind = [subagentOf(model, agent), d.kindLabel || ''].filter(Boolean).join(' · ');
+    stack.appendChild(el('div', { class: 'panelHead' }, el('span', { class: 'headLine' }, label, el('span', { class: 'kindLabel', text: kind })),
       this.closeButton()));
-    const title = this.nodeTitle(node, d);
+    const checking = this.runningCheck(node, d);
+    const step = this.storyStep(node.id);
+    const title = checking ? (agent ? displayName(model, agent) : 'The check') + ': checking…' : this.nodeTitle(node, d);
     this.shownId = node.id;
     this.shownDetail = d;
     this.narrStamp = model.showNarr + '|' + model.narr.v;
     // Where the title came from (a template, the agent's words, the command line, the describer) is a tooltip.
-    stack.appendChild(el('h2', { class: 'ptitle', text: title, title: this.titleTip(node, d) || null }));
-    stack.appendChild(this.narrParts(node, d));
+    stack.appendChild(el('h2', { class: 'ptitle', text: title, title: checking ? null : this.titleTip(node, d) || null }));
+    if (!checking) stack.appendChild(this.narrParts(node, d));
+    if (step && step.explain && step.row === node.id) stack.appendChild(el('p', { class: 'pexplain', text: step.explain }));
     if (node.sub && node.k !== 'spawned') stack.appendChild(el('p', { class: 'psub', text: node.sub }));
     const meta = el('div', { class: 'pmeta' });
     const t0 = d.t0 != null ? d.t0 : node.t0;
@@ -241,7 +328,7 @@ export class Panel {
       else if (lasted) meta.appendChild(el('span', { text: dur(t1 - t0) }));
     }
     // "done" says nothing about a moment (a start, a message, a result arriving); progress and trouble do.
-    const statusText = d.statusText || (running ? 'in progress' : 'done');
+    const statusText = checking ? 'running' : d.statusText || (running ? 'in progress' : 'done');
     if (running || lasted || (statusText !== 'done' && statusText !== 'noted')) {
       const statusColor = d.statusColor ? (PILL[d.statusColor] || d.statusColor) : (running ? '#FFD08A' : '#7BE3AA');
       meta.appendChild(el('span', { style: { color: statusColor }, text: statusText }));
@@ -255,7 +342,13 @@ export class Panel {
       if (node.ra) block.dataset.role = 'named';
       stack.appendChild(block);
     }
+    const lists = checking ? [] : this.storyLists(node);
+    for (const view of lists) stack.appendChild(view);
+    const batchListed = lists.some((view) => view.dataset.list === 'batch');
     for (const block of d.blocks || []) {
+      // A running check's record may already hold its outcome: only its steps so far are shown.
+      if (checking && !['members', 'partial', 'kv', 'packet', 'output'].includes(block.type)) continue;
+      if (batchListed && block.type === 'members') continue;
       const view = this.block(block, title);
       if (view) stack.appendChild(view);
     }
@@ -411,10 +504,10 @@ export class Panel {
       this.cache.set('a|' + agent.id + '|' + agent.taskVersion, detail);
       if (this.renderedKey !== key) return;
     }
-    const color = COLORS[agent.role] || COLORS.system;
+    const color = roleColor(agent.role);
     const busy = isBusy(run, agent);
     const stack = el('div', { class: 'stack node' });
-    stack.appendChild(el('div', { class: 'panelHead' }, this.head('Agent', color), this.closeButton()));
+    stack.appendChild(el('div', { class: 'panelHead' }, this.head(agent.role === 'subagent' ? 'Agent · ' + subagentOf(this.model, agent) : 'Agent', color), this.closeButton()));
     // A subagent named by the describer keeps its start-order tag ("Sub 2") next to the name.
     const h2 = el('h2', { class: 'ptitle' }, el('span', { class: 'pname', 'data-live': 'name', text: this.model.agentLabel(agent) }),
       el('span', { class: 'ptag', 'data-live': 'tag', text: this.agentTag(agent) }));

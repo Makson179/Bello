@@ -274,12 +274,13 @@ div.gHead { cursor: default; }
 .tl.note { padding-left: 12px; font-style: italic; overflow: hidden; text-overflow: ellipsis; display: block; line-height: 22px; }
 .tlTime { flex: none; width: 40px; font-family: var(--mono); font-size: 11.5px; color: #646D79; }
 body[data-time="clock"] .tlTime { width: 64px; }
-.tlAgent { flex: none; width: 74px; font-size: 10.5px; letter-spacing: .04em; font-weight: 600; overflow: hidden; text-overflow: ellipsis; text-transform: uppercase; }
+.tlAgent { flex: none; width: 128px; font-size: 11.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
 .tlIcon { flex: none; display: inline-flex; }
 .tlTitle { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 12px; color: var(--body); }
 .tl.key .tlTitle { color: var(--text); }
 .tlTitle.muted { color: var(--sec); }
 .tlPill { flex: none; font-family: var(--mono); font-size: 10.5px; }
+.tlDur { flex: none; width: 44px; text-align: right; font-family: var(--mono); font-size: 10.5px; color: #646D79; }
 .latestBtn { flex: none; display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 10px; border: 1px solid #232932; border-radius: 7px;
   background: transparent; color: #AEB6C1; font-size: 11.5px; cursor: pointer; }
 .latestBtn:hover { color: var(--strong); border-color: rgba(94, 200, 255, .5); }
@@ -308,6 +309,19 @@ body[data-time="clock"] .tlTime { width: 64px; }
 .pmeta { display: flex; flex-wrap: wrap; gap: 4px 14px; font-family: var(--mono); font-size: 12px; color: var(--muted); }
 .ptext { margin: 0; font-size: 13.5px; line-height: 1.55; color: var(--body); overflow-wrap: anywhere; }
 .block { display: flex; flex-direction: column; gap: 8px; }
+/* the graph step's lists: a batch's commands, each compression, an activity mark's actions */
+.pexplain { margin: 0; font-size: 13px; line-height: 1.5; color: var(--sec); }
+.plist { list-style: none; margin: 0; padding: 0; }
+.plistItem { display: flex; gap: 10px; align-items: baseline; padding: 5px 0; border-bottom: 1px solid var(--b1); font-size: 12.5px; color: var(--body); }
+.plistTime { flex: none; width: 40px; font-family: var(--mono); font-size: 11px; color: #69727E; }
+body[data-time="clock"] .plistTime { width: 64px; }
+.plistText { flex: 1 1 auto; min-width: 0; padding: 0; margin: 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: left;
+  cursor: pointer; overflow-wrap: anywhere; }
+.plistText:hover span, .plistText:focus-visible span { text-decoration: underline; text-decoration-color: #3A424C; text-underline-offset: 3px; }
+.plistNote { flex: none; font-family: var(--mono); font-size: 11px; color: var(--sec); }
+.plistNote.ok { color: #63DB98; }
+.plistNote.bad { color: #FF8E9C; }
+.plistNote.warn { color: #FFC266; }
 .block.wide { gap: 10px; }
 .cardBtn { display: flex; flex-direction: column; gap: 4px; padding: 9px 12px; border-radius: 10px; border: 1px solid var(--b2); background-color: var(--card); text-align: left; cursor: pointer; }
 .cardName { display: inline-flex; align-items: center; gap: 8px; font-size: 12.5px; font-weight: 600; color: #A99BFF; }
@@ -496,7 +510,8 @@ fieldset.setRow .setSeg { grid-column: 2; grid-row: 1 / span 2; }
   .panelHead { top: -12px; margin: -12px -14px 0; padding: 4px 14px; }
   .termSearch { width: 96px; }
   .termTotal { display: none; }
-  .tlAgent { width: 48px; }
+  .tlAgent { width: 70px; }
+  .tlDur { display: none; }
   .tlPill { display: none; }
 }
 /* The describer's texts in the details panel and agent cards */

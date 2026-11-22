@@ -5,11 +5,14 @@
 
 import { COLORS, PILL, el, timeText } from './fmt.js';
 import { icon } from './icons.js';
-import { agentColor, agentName } from './scene.js';
+import { agentColor, agentName } from './palette.js';
+import { CHECK_KINDS, secs } from './story.js';
 
 export const LINE_H = 22;
 const OVERSCAN = 12;
 const isThin = (node) => node.h === 'ph' || node.h === 'gap';
+// A check's last message is its answer: the check's own line stands for it (the builder marks it ``ans``).
+const shown = (node) => !isThin(node) && !node.ans;
 
 export class TerminalView {
   constructor(model, parts, handlers) {
@@ -88,8 +91,9 @@ export class TerminalView {
       + '|' + (this.query ? model.narr.v + ':' + model.showNarr : '');
     if (this.cache && this.cache.key === key) return this.cache.list;
     const q = this.query.trim().toLowerCase();
-    let list = model.rows.filter((node) => !isThin(node));
-    if (q) list = list.filter((node) => model.searchText(node).includes(q));
+    let list = model.rows.filter(shown);
+    // A running check is found by what it shows ("checking…"), not by an outcome its record may already hold.
+    if (q) list = list.filter((node) => (this.checking(node) ? this.titleOf(node).toLowerCase() : model.searchText(node)).includes(q));
     const head = q ? [] : notes.start.map((text, i) => ({ id: '#note-start-' + i, note: text }));
     const tail = q ? [] : notes.end.map((text, i) => ({ id: '#note-end-' + i, note: text }));
     list = head.concat(list, tail);
@@ -238,8 +242,8 @@ export class TerminalView {
       let entry = this.lineEls.get(node.id);
       const owned = !!(this.owned && !node.note && this.handlers.standsFor(node.id) === this.owned);
       const agent = model.agents.get(node.a);
-      const stamp = [node._v || 0, model.timeMode, model.run.started || 0, this.query, model.title(node),
-        agent ? model.agentLabel(agent) : ''].join('|');
+      const stamp = [node._v || 0, model.timeMode, model.run.started || 0, this.query, this.titleOf(node),
+        agent ? model.agentLabel(agent) : '', this.checking(node)].join('|');
       if (!entry || entry.stamp !== stamp) {
         const elNew = this.buildLine(node);
         // A rebuilt line keeps the keyboard focus it had.
@@ -267,20 +271,35 @@ export class TerminalView {
     }
   }
 
+  // A check that is still running says only that it checks (its record may already hold the outcome).
+  checking(node) {
+    const run = this.model.run;
+    return CHECK_KINDS.has(node.k) && node.t1 == null && !run.ended && run.alive !== false && !(run.replay && run.replay.finished);
+  }
+
+  titleOf(node) {
+    if (!this.checking(node)) return this.model.title(node);
+    const agent = this.model.agents.get(node.a);
+    return (agent ? agentName(this.model, agent.id) : 'The check') + ': checking…';
+  }
+
   lineParts(node) {
     const model = this.model;
     const agent = model.agents.get(node.a);
     const color = agentColor(model, node.a);
-    const muted = node.muted || (agent && agent.role === 'triage');
+    const checking = this.checking(node);
+    const muted = node.muted || (agent && agent.role === 'triage') || !!node.rv;
     const iconColor = muted ? '#8C95A2' : (node.c ? (PILL[node.c] || COLORS[node.c] || color) : color);
     const parts = [
       el('span', { class: 'tlTime', text: timeText(model, node.t0) }),
-      el('span', { class: 'tlAgent', style: { color }, text: agent ? (agent.short || agent.name) : agentName(model, node.a) }),
+      el('span', { class: 'tlAgent', style: { color }, text: agentName(model, node.a) }),
       el('span', { class: 'tlIcon', style: { color: iconColor } }, icon(node.i || node.k, 13)),
-      el('span', { class: 'tlTitle' + (muted ? ' muted' : ''), text: model.title(node) }),
+      el('span', { class: 'tlTitle' + (muted ? ' muted' : ''), text: this.titleOf(node) }),
     ];
-    const pill = model.shownPills(node)[0];
+    const pill = checking ? ['running', 'run'] : model.shownPills(node)[0];
     if (pill) parts.push(el('span', { class: 'tlPill', style: { color: PILL[pill[1]] || COLORS[pill[1]] || '#9AA3B2' }, text: pill[0] }));
+    const took = !checking && node.t1 != null && node.t0 != null ? node.t1 - node.t0 : 0;
+    parts.push(el('span', { class: 'tlDur', text: took >= 60 ? Math.floor(took / 60) + ' min' : took >= 1 ? secs(took) : '' }));
     return parts;
   }
 
@@ -296,8 +315,9 @@ export class TerminalView {
     const agent = model.agents.get(node.a);
     const who = agent ? model.agentLabel(agent) + (model.agentNamed(agent) ? ' (' + (agent.short || agent.name) + ')' : '') : agentName(model, node.a);
     const time = timeText(model, node.t0);
-    const pill = model.shownPills(node)[0];
-    const shown = model.title(node);
+    const checking = this.checking(node);
+    const pill = checking ? ['running'] : model.shownPills(node)[0];
+    const shown = this.titleOf(node);
     const label = [time, who, shown, pill ? pill[0] : ''].filter(Boolean).join(', ');
     // The tooltip names the agent in full, with the first words of a subagent's task.
     const tip = who + (agent && agent.subtitle ? ' (' + agent.subtitle + ')' : '') + ': ' + shown + (node.sub ? ' · ' + node.sub : '');
