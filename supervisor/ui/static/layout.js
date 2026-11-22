@@ -276,6 +276,8 @@ function layoutAt(story, opts, hover, fitAll, level) {
     for (const s of col.steps) {
       const row = rowStep.get(s.id), r = radius(s);
       x = Math.max(x, endOf('row:' + row) + GAP + r);
+      // a ring larger than the gap above a small step's words (the end) stays clear of the words beside its row
+      if (r > r0 + 6 * k) for (const b of [row - 0.5, row + 0.5]) x = Math.max(x, endOf('band:' + b) + 4 * k + r);
       const sp = vspan.get(s.id);
       if (sp) {
         for (let b = sp[0] + 0.5; b < sp[1]; b += 1) x = Math.max(x, endOf('band:' + b) + VGAP);
