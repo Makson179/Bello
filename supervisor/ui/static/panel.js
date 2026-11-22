@@ -66,12 +66,15 @@ export class Panel {
     if (step.kind === 'batch' && step.row === node.id) {
       // the batch's commands, each with its result, how long it ran and any wait for a free slot (this list
       // stands in for the record's own "Side by side" list, which says less)
+      const story = this.handlers.story();
+      const over = !!story && (story.ended || story.stopped);
+      const result = (x) => x.result || (x.t1 == null ? (over ? 'no result' : 'running') : x.ok ? 'ok' : 'failed');
       out.push(list('Ran at the same time (' + step.members.length + ')', step.members.map((x) => el('li', { class: 'plistItem' },
         el('span', { class: 'plistTime', text: time(x.t) }),
         el('button', { type: 'button', class: 'plistText linkish', onclick: () => this.handlers.onJump(x.row) }, el('span', { text: x.title })),
         x.t1 != null && x.t1 - x.t >= 0.05 ? el('span', { class: 'plistNote', text: 'ran ' + secs(x.t1 - x.t) }) : '',
         x.waited ? el('span', { class: 'plistNote warn', text: 'waited ' + secs(x.waited) }) : '',
-        el('span', { class: 'plistNote ' + (x.t1 == null ? 'warn' : x.ok ? 'ok' : 'bad'), text: x.result || (x.t1 == null ? 'running' : x.ok ? 'ok' : 'failed') }))), 'batch'));
+        el('span', { class: 'plistNote ' + (x.t1 == null ? 'warn' : x.ok ? 'ok' : 'bad'), text: result(x) }))), 'batch'));
     }
     if (step.kind === 'compress') {
       out.push(list(step.members.length > 1 ? 'Each compression: tokens before → after' : 'Tokens before → after', step.members.map((x) => el('li', { class: 'plistItem' },

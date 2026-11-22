@@ -170,7 +170,10 @@ export function storyOf(model, nowAbs) {
       const waited = members.filter((x) => x.q).map((x) => x.q / 1000);
       const short = reads ? `${n} files read at once` : `${n} ${noun} in parallel`;
       const parts = [];
+      // a command that has no result when the run is over (stopped, or the recording ends) is said so, never "passed"
+      const unfinished = members.filter((x) => x.t1 == null).length;
       if (running && !ended && !stopped) parts.push(`${running} running`);
+      else if (unfinished) parts.push(...(failed ? [`${failed} failed`] : []), `${unfinished} without a result`);
       else if (!reads) parts.push(failed ? `${failed} failed` : 'all passed');
       if (waited.length) parts.push(waited.length === 1 ? `one waited ${secs(waited[0])}` : `${waited.length} waited up to ${secs(Math.max(...waited))}`);
       add({ ...base, kind: 'batch', icon: 'batch', color: failed ? 'fail' : 'node', caption: [short].concat(parts).join(' · '), short, minor: reads,
