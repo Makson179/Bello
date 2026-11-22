@@ -6,18 +6,25 @@ JavaScript exception, unhandled rejection, console error or CSP violation fails 
 Without an installed Chrome, Chromium or Edge, or when it cannot start, the tests are skipped
 (``BELLO_TEST_CHROME`` points at a browser explicitly).
 
+The graph is variant D: a row per agent that has acted, named in a column on the left (a
+subagent indented under the agent that started it, with a "Subagent 1" tag), its steps evenly
+spaced left to right with story captions ("Story") or none ("On hover"). ``geometry()`` hands the
+tests what the page laid out; the checks read the drawn page where it matters.
+
 The page draws asynchronously: every check of what it shows waits for it.
 """
 from __future__ import annotations
 
 import contextlib
 import json
+import math
 import os
+import re
 import socket
 import subprocess
 import sys
 import threading
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import pytest
@@ -38,13 +45,18 @@ pytestmark = pytest.mark.skipif(CHROME is None, reason="no Chrome, Chromium or E
 
 PANEL_OPEN = "!document.getElementById('panel').hidden"
 PANEL_TITLE = "((document.querySelector('#panel:not([hidden]) h2') || {}).textContent || '')"
+PANEL_TEXT = "((document.querySelector('#panel:not([hidden])') || {}).textContent || '')"
 SELECTED = "window.__belloMap.graph.sel"
 FOLLOW = "window.__belloMap.graph.follow"
 NEXT_FRAMES = "new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))"
 # The panel keeps what it shows until the next view has loaded: mark it, then wait for the mark to go.
 MARK_PANEL = "document.querySelectorAll('#panel > *').forEach((e) => { e.dataset.stale = '1'; }); 0"
 PANEL_REDRAWN = "!document.querySelector('#panel > [data-stale]')"
-LANES = "window.__belloMap.graph.scene.lanes.map((l) => l.name + (l.off ? ' (off)' : ''))"
+GEO = "window.__belloMap.geometry()"
+ROW_NAMES = "window.__belloMap.geometry().rows.map((r) => r.name)"
+CAPTIONS = "window.__belloMap.geometry().captions.map((c) => c.lines.join(' '))"
+ENDED = "!!(window.__belloMap.graph.story && window.__belloMap.graph.story.ended)"
+TIP = "(document.getElementById('gTip').hidden ? null : document.getElementById('gTip').textContent)"
 # Recorded runs live beside the repository on the maintainer's machine; their layout tests skip elsewhere.
 RUNS_ROOT = Path(os.environ.get("BELLO_UI_RUNS", str(Path.home() / "cc-bridge/work/bello-ui")))
 
@@ -99,26 +111,34 @@ def _project(kind: str, tmp_path: Path) -> tuple[Path, bool]:
     return write(kind, tmp_path)
 
 
-READY = ("!window.__belloStale && window.__belloMap && window.__belloMap.graph.scene"
-         " && window.__belloMap.graph.scene.nodes.length > 0")
+READY = ("!window.__belloStale && window.__belloMap && window.__belloMap.graph.geo"
+         " && window.__belloMap.graph.geo.nodes.length > 0")
 
 
 def _goto(browser: Browser, url: str) -> None:
     # Until the new page has replaced the old one, every check would read the old one.
     browser.eval("window.__belloStale = true; 0")
     browser.goto(url)
-    browser.wait_for(READY, timeout=20, message="the first graph nodes")
+    browser.wait_for(READY, timeout=20, message="the first steps on the graph")
     browser.wait_for(NEXT_FRAMES)
 
 
 @contextlib.contextmanager
-def opened(browser: Browser, url: str, *, width: int = 1440, height: int = 900, keep_cookies: bool = False) -> Iterator[Browser]:
+def opened(browser: Browser, url: str, *, width: int = 1440, height: int = 900, keep_cookies: bool = False,
+           keep_storage: bool = False) -> Iterator[Browser]:
     browser.errors.clear()
     browser.size(width, height)
     if not keep_cookies:
         # The settings cookie is shared by every port on 127.0.0.1: each test starts from the defaults.
         browser.call("Network.clearBrowserCookies")
+    if not keep_storage:
+        # The captions choice is kept per viewer in localStorage (per address): start from the default too.
+        with contextlib.suppress(Exception):
+            browser.eval("try { localStorage.removeItem('bello.runMap.captions.v1'); } catch (e) {} 0")
     _goto(browser, url)
+    if not keep_storage:
+        browser.eval("try { localStorage.removeItem('bello.runMap.captions.v1'); } catch (e) {} "
+                     "window.__belloMap.settings.set('captions', 'story'); 0")
     yield browser
     browser.pump()
     assert browser.errors == [], "the page reported errors"
@@ -129,20 +149,35 @@ def _reload(page: Browser) -> None:
     page.wait_for(READY, timeout=20, message="the reloaded page")
 
 
+def _step_sel(step: str) -> str:
+    return f"#gSvg g[role=button][data-step={_js(step)}]"
+
+
 def _node_id(page: Browser, title: str) -> str:
+    """The graph step that stands for the row titled ``title`` (the row's own step, its batch, its mark ...)."""
+
     row = page.wait_for(f"window.__belloMap.findNode({_js(title)})", message=f"the row {title!r}")
-    return page.wait_for(f"window.__belloMap.graph.nodeForRow({_js(row)})", message=f"the node of {title!r}")
+    return page.wait_for(f"window.__belloMap.graph.nodeForRow({_js(row)})", message=f"the step of {title!r}")
+
+
+def _reveal(page: Browser, step: str) -> str:
+    page.eval(f"(() => {{ const g = window.__belloMap.graph; g.setFollow(false); g.reveal({_js(step)}); g.render(true); }})(); 0")
+    selector = _step_sel(step)
+    page.wait_for(f"!!document.querySelector({_js(selector)})", message=f"the step {step!r} drawn")
+    page.wait_for(NEXT_FRAMES)
+    return selector
 
 
 def _show(page: Browser, title: str) -> str:
-    """Bring the graph node of the row titled ``title`` into view; returns the node's selector."""
+    """Bring the graph step of the row titled ``title`` into view; returns the step's selector."""
 
-    node = _node_id(page, title)
-    page.eval(f"(() => {{ const g = window.__belloMap.graph; g.setFollow(false); g.reveal({_js(node)}); g.render(true); }})(); 0")
-    selector = f"#gLayer .gNode[data-nid={_js(node)}]"
-    page.wait_for(f"!!document.querySelector({_js(selector)})", message=f"the node {title!r} drawn")
-    page.wait_for(NEXT_FRAMES)
-    return selector
+    return _reveal(page, _node_id(page, title))
+
+
+def _hover_step(page: Browser, selector: str) -> None:
+    box = page.eval(f"(() => {{ const r = document.querySelector({_js(selector)} + ' circle, ' + {_js(selector)} + ' rect')"
+                    ".getBoundingClientRect(); return {x: r.left + r.width / 2, y: r.top + r.height / 2}; })()")
+    page.hover(box["x"], box["y"])
 
 
 def _line_for(page: Browser, title: str) -> str:
@@ -156,6 +191,15 @@ def _line_for(page: Browser, title: str) -> str:
     selector = f"#termInner .tl[data-id={_js(node_id)}]"
     page.wait_for(f"!!document.querySelector({_js(selector)})", message=f"the terminal line {title!r}")
     return selector
+
+
+def _clock(seconds: float) -> str:
+    """The page's elapsed time (fmt.clock): rounded seconds, mm:ss or h:mm:ss."""
+
+    total = max(0, math.floor(seconds + 0.5))  # Math.round, not Python's round half to even
+    hours, rest = divmod(total, 3600)
+    minutes, secs = divmod(rest, 60)
+    return f"{hours}:{minutes:02d}:{secs:02d}" if hours else f"{minutes:02d}:{secs:02d}"
 
 
 # --------------------------------------------------------------------------------------------- harness
@@ -181,354 +225,580 @@ def test_the_harness_fails_on_page_errors_and_unhandled_rejections(browser: Brow
 
 # --------------------------------------------------------------------------------------------- the graph
 
+ROLE_ORDER = ["runtime", "triage", "completion", "adversary", "checker", "coder", "revision", "subagent"]
+
+
 @pytest.mark.parametrize("kind", ["activity-story", "legacy-codex"])
-def test_the_graph_draws_a_lane_per_agent_and_the_terminal_lists_every_action(browser: Browser, tmp_path: Path, kind: str) -> None:
+def test_the_graph_draws_a_row_per_agent_that_acted_and_the_terminal_lists_every_action(browser: Browser, tmp_path: Path, kind: str) -> None:
     project, sample = _project(kind, tmp_path)
     with serving(project, sample=sample) as url, opened(browser, url) as page:
         page.wait_for("document.getElementById('statusText').textContent === 'Finished'", message="the finished run")
         assert page.eval(f"!({PANEL_OPEN})"), "nothing selected: no panel"
-        lanes = page.eval(LANES)
-        assert lanes[:6] == ["Runtime supervisor", "Cheap triage", "Completion review", "Adversary", "Findings checker", "Coder"], lanes
-        assert all(name.startswith("Subagent") for name in lanes[6:]) and len(lanes) >= 7, lanes
-        facts = page.eval("""(() => { const m = window.__belloMap, g = m.graph, s = g.scene;
-            return {keys: s.nodes.filter((n) => n.key).length, small: s.nodes.filter((n) => !n.key && !n.tick && n.shape === 'dot').length,
-              edges: s.edges.length, rows: m.model.rows.filter((n) => !['ph', 'gap'].includes(n.h)).length,
-              terminal: m.term.lines().filter((n) => !n.note).length, heads: document.querySelectorAll('#gHeads .gHead').length,
-              tracks: document.querySelectorAll('#gSvg .gSeg').length, arrows: document.querySelectorAll('#gSvg .gEdge path').length}; })()""")
-        assert facts["keys"] > 8 and facts["small"] > 5 and facts["edges"] > 5, facts
+        geo = page.eval(GEO)
+        rows = geo["rows"]
+        # Every agent that acted has a row, in a fixed order; the subagents under the coder.
+        names = [r["name"] for r in rows]
+        assert names[:6] == ["Runtime supervisor", "Cheap triage", "Completion review", "Adversary", "Findings checker", "Coder"], names
+        assert [ROLE_ORDER.index(r["role"]) for r in rows] == sorted(ROLE_ORDER.index(r["role"]) for r in rows), names
+        subs = [r for r in rows if r["role"] == "subagent"]
+        assert len(subs) >= 2 and all(r["depth"] == 1 and r["name"].startswith("Subagent") for r in subs), rows
+        heads = page.eval("[...document.querySelectorAll('#gHeads .gHead')].map((h) => [h.dataset.agent,"
+                          " h.querySelector('.gHeadText').textContent, h.querySelector('.gHeadState').textContent])")
+        assert [h[0] for h in heads] == [r["id"] for r in rows] and all(h[2] for h in heads), heads
+        # The rows' lines, the steps and the connectors are drawn.
+        facts = page.eval("""(() => ({nodes: document.querySelectorAll('#gSvg .dNode').length, lines: document.querySelectorAll('#gSvg .dLines path').length,
+            links: document.querySelectorAll('#gSvg .dLinks path').length, rows: window.__belloMap.model.rows.filter((n) => !['ph', 'gap'].includes(n.h)).length,
+            terminal: window.__belloMap.term.lines().filter((n) => !n.note).length}))()""")
+        assert facts["nodes"] > 10 and facts["lines"] >= len(rows) and facts["links"] >= 5, facts
         assert facts["terminal"] == facts["rows"], "every row is a line in the terminal"
-        assert facts["heads"] == len(lanes) and facts["tracks"] > 5, facts
         # The terminal shows the three latest lines; Show all opens it.
         assert page.eval("document.querySelectorAll('#termInner .tl').length") >= 3
         assert page.eval("document.getElementById('termBody').clientHeight") == 72
         assert page.eval("document.getElementById('termTotal').textContent") == f"{facts['terminal']} actions"
 
-        # A node opens the details panel on the right; the close button and Escape close it again.
+        # A step opens the details panel on the right; the close button and Escape close it again.
         end = _show(page, page.eval("window.__belloMap.model.endRow().t"))
+        end_id = page.eval(f"document.querySelector({_js(end)}).dataset.step")
         width_before = page.eval("document.getElementById('gScroll').clientWidth")
         page.eval(MARK_PANEL)
         page.click(end)
         page.wait_for(f"{PANEL_OPEN} && {PANEL_REDRAWN} && !!document.querySelector('#panel .pmeta')", message="the end's details")
-        page.wait_for(f"document.querySelector({_js(end)}).classList.contains('sel')", message="the end drawn as selected")
+        page.wait_for(f"{SELECTED} === {_js(end_id)} && !!document.querySelector('#gSvg .dSel')", message="the end ringed as selected")
         panel = page.eval("(() => { const b = document.getElementById('panel').getBoundingClientRect(); return {w: b.width, right: innerWidth - b.right}; })()")
         assert 380 <= panel["w"] <= 420 and panel["right"] == 0, panel
         page.wait_for(f"document.getElementById('gScroll').clientWidth < {width_before} - 300", message="the graph to make room")
         page.click("#panel .closeBtn")
         page.wait_for(f"!({PANEL_OPEN}) && {SELECTED} === ''", message="the close button to close the panel")
         page.wait_for(f"document.getElementById('gScroll').clientWidth === {width_before}", message="the graph back to full width")
-        label = page.eval("""(() => { const l = [...document.querySelectorAll('#gLayer .gLabel')].find((e) => {
-            const b = e.getBoundingClientRect(); return b.left > 260 && b.right < innerWidth - 60 && b.top > 70 && b.bottom < innerHeight - 200; });
-            return l && l.dataset.nid; })()""")
-        assert label, "a label in view"
-        page.click(f"#gLayer .gLabel[data-nid={_js(label)}]")
-        page.wait_for(PANEL_OPEN, message="a click on a label opens its step")
+        # A caption opens its step too.
+        caption = page.eval("""(() => { const c = [...document.querySelectorAll('#gSvg .dCap')].find((e) => {
+            const b = e.getBoundingClientRect(); return b.width > 20 && b.left > 300 && b.right < innerWidth - 60 && b.top > 70 && b.bottom < innerHeight - 200; });
+            return c && c.dataset.step; })()""")
+        assert caption, "a caption in view"
+        page.click(f"#gSvg .dCap[data-step={_js(caption)}] text")
+        page.wait_for(f"{PANEL_OPEN} && {SELECTED} === {_js(caption)}", message="a click on a caption opens its step")
         page.key("Escape")
         page.wait_for(f"!({PANEL_OPEN}) && {SELECTED} === ''", message="Escape to close the panel")
 
-        # The keyboard: one node takes Tab, the arrows move along time, Enter opens it.
-        assert page.eval("document.querySelectorAll('#gLayer .gNode[tabindex=\"0\"]').length") == 1
-        page.eval("document.querySelector('#gLayer .gNode[tabindex=\"0\"]').focus(); 0")
-        first = page.eval("document.activeElement.dataset.nid")
-        # Along time to a neighbour (forward when the focused step is the run's first).
-        earlier = page.eval(f"""(() => {{ const g = window.__belloMap.graph, x = g.L.pos.get({_js(first)}).x;
-            return g.scene.nodes.some((n) => g.drawable(n) && g.L.pos.get(n.id) && g.L.pos.get(n.id).x < x - 0.5); }})()""")
+        # The keyboard: one step takes Tab, the arrows move to a neighbour, Enter opens it.
+        assert page.eval("document.querySelectorAll('#gSvg g[role=button][tabindex=\"0\"]').length") == 1
+        page.eval("document.querySelector('#gSvg g[role=button][tabindex=\"0\"]').focus(); 0")
+        first = page.eval("document.activeElement.dataset.step")
+        earlier = page.eval(f"(() => {{ const g = {GEO}, me = g.nodes.find((n) => n.id === {_js(first)}); return g.nodes.some((n) => n.x < me.x - 0.5); }})()")
         arrow = "ArrowLeft" if earlier else "ArrowRight"
         page.key(arrow)
-        page.wait_for(f"document.activeElement.classList.contains('gNode') && document.activeElement.dataset.nid !== {_js(first)}",
-                      message=f"{arrow} moves to a neighbouring node")
+        page.wait_for(f"!!document.activeElement.dataset.step && document.activeElement.dataset.step !== {_js(first)}",
+                      message=f"{arrow} moves to a neighbouring step")
         assert not page.eval(PANEL_OPEN), "moving the focus selects nothing"
         page.key("Enter")
-        page.wait_for(PANEL_OPEN, message="Enter opens the focused node")
+        page.wait_for(PANEL_OPEN, message="Enter opens the focused step")
         page.key("Escape")
         page.wait_for(f"!({PANEL_OPEN})", message="Escape")
 
-        # A lane head opens the agent's card.
-        page.click("#gHeads .gHead[data-lane='coder']")
+        # A name in the left column opens the agent's card.
+        page.click("#gHeads .gHead[data-agent='coder']")
         page.wait_for(f"{PANEL_TITLE} === 'Coder' && !!document.querySelector('#panel .grid2')", message="the coder's card")
         page.key("Escape")
         page.wait_for(f"!({PANEL_OPEN})", message="Escape to close the card")
 
 
-def test_hover_keeps_a_node_and_what_it_connects_bright_and_dims_the_rest(browser: Browser, tmp_path: Path) -> None:
+def test_rows_appear_when_their_agent_first_acts(browser: Browser, tmp_path: Path) -> None:
+    project, sample = _project("activity-story", tmp_path)
+    # Before the review: no reviewer rows yet (the runtime and triage acted already).
+    with serving(project, sample=sample, until=1200) as url, opened(browser, url) as page:
+        page.wait_equal("document.getElementById('statusText').textContent", "Paused", message="paused before the review")
+        names = page.eval(ROW_NAMES)
+        assert names[:3] == ["Runtime supervisor", "Cheap triage", "Coder"] and not {"Completion review", "Adversary", "Findings checker"} & set(names), names
+    # Before the runtime steps in: no runtime or triage rows either.
+    with serving(project, sample=sample, until=400) as url, opened(browser, url) as page:
+        page.wait_equal("document.getElementById('statusText').textContent", "Paused", message="paused early")
+        assert page.eval(ROW_NAMES)[0] == "Coder"
+
+
+def test_hover_shows_a_short_card_title_sentence_agent_and_time(browser: Browser, tmp_path: Path) -> None:
     project, sample = _project("activity-story", tmp_path)
     with serving(project, sample=sample) as url, opened(browser, url) as page:
-        node = _show(page, "Spawn 2 subagents")
-        spawn = page.eval(f"document.querySelector({_js(node)}).dataset.nid")
-        related = page.eval(f"[...window.__belloMap.graph.rel.get({_js(spawn)})]")
-        assert len(related) >= 3, "the spawn and the two subagent starts"
-        box = page.rect(node)
-        page.hover(box["x"], box["y"])
-        page.wait_for("document.getElementById('gCanvas').classList.contains('hovering')", message="hovering")
-        facts = page.eval(f"""(() => {{ const rel = new Set({_js(related)});
-            const nodes = [...document.querySelectorAll('#gLayer .gNode')];
-            return {{ lit: nodes.filter((n) => rel.has(n.dataset.nid)).every((n) => !n.classList.contains('dim')),
-              dim: nodes.filter((n) => !rel.has(n.dataset.nid)).every((n) => n.classList.contains('dim')),
-              others: nodes.filter((n) => !rel.has(n.dataset.nid)).length,
-              edgesLit: [...document.querySelectorAll('#gSvg .gEdge')].filter((e) => e.dataset.from === {_js(spawn)}).every((e) => !e.classList.contains('dim')),
-              edgesDim: [...document.querySelectorAll('#gSvg .gEdge')].filter((e) => !rel.has(e.dataset.from) || !rel.has(e.dataset.to)).every((e) => e.classList.contains('dim')),
-              opacity: getComputedStyle(nodes.find((n) => !rel.has(n.dataset.nid))).opacity }}; }})()""")
-        assert facts["lit"] and facts["dim"] and facts["others"] > 3 and facts["edgesLit"] and facts["edgesDim"], facts
-        page.wait_for("getComputedStyle([...document.querySelectorAll('#gLayer .gNode.dim')][0]).opacity === '0.2'", message="dimmed to 20 %")
+        split = _show(page, "Spawn 2 subagents")
+        step = page.eval(f"document.querySelector({_js(split)}).dataset.step")
+        t = page.eval(f"window.__belloMap.story().stepById.get({_js(step)}).t")
+        _hover_step(page, split)
+        page.wait_for(f"{TIP} !== null", message="the hover card")
+        card = page.eval("[...document.querySelectorAll('#gTip > div')].map((d) => [d.className, d.textContent])")
+        assert [c[0] for c in card] == ["gTipTitle", "gTipText", "gTipMeta"], card
+        assert card[0][1] == "Spawn 2 subagents"
+        assert card[1][1].startswith("The coder split the work into two parts") and card[1][1].count(".") == 1, card
+        assert card[2][1] == f"Coder · {_clock(t)}", card
+        assert not page.eval(PANEL_OPEN), "a hover opens nothing"
         page.hover(5, 5)
-        page.wait_for("!document.getElementById('gCanvas').classList.contains('hovering') && !document.querySelector('#gLayer .gNode.dim')",
-                      message="nothing dimmed once the mouse leaves")
+        page.wait_for(f"{TIP} === null", message="the card goes when the mouse leaves")
+        # In "On hover" mode the card is how a step is read.
+        page.eval("window.__belloMap.settings.set('captions', 'hover'); 0")
+        page.wait_for(f"{GEO}.hover && document.querySelectorAll('#gSvg .dCap').length === 0", message="no words on the graph")
+        test = _show(page, "Run node test/format.test.js")
+        _hover_step(page, test)
+        page.wait_for(f"({TIP} || '').startsWith('Run node test/format.test.js')", message="the card of an unnamed step")
 
 
-LABEL_TIERS = "[...document.querySelectorAll('#gLayer .gLabel')].map((e) => window.__belloMap.graph.scene.byId.get(e.dataset.nid).tier)"
+def test_subagents_sit_under_the_agent_that_started_them_with_a_subagent_tag(browser: Browser, tmp_path: Path) -> None:
+    project, sample = _project("activity-story", tmp_path)
+    _describe_story(project, sample=sample)
+    with serving(project, sample=sample) as url, opened(browser, url) as page:
+        heads = "[...document.querySelectorAll('#gHeads .gHead')].map((h) => [h.querySelector('.gHeadText').textContent, (h.querySelector('.gHeadTag') || {}).textContent || '', parseFloat(h.style.paddingLeft), h.classList.contains('sub')])"
+        page.wait_for(f"{heads}.some((h) => h[0] === 'Renderer survey')", message="the describer's names")
+        shown = {h[0]: h for h in page.eval(heads)}
+        # The describer's name, and beside it the word itself: "Subagent 1".
+        assert shown["Renderer survey"][1] == "Subagent 1" and shown["Width rules"][1] == "Subagent 2", shown
+        assert shown["Coder"][1] == "" and not shown["Coder"][3]
+        # Indented under the coder; each level of nesting further.
+        assert shown["Renderer survey"][2] == shown["Width rules"][2] == shown["Coder"][2] + 10, shown
+        tag_box = page.eval("""(() => { const h = [...document.querySelectorAll('#gHeads .gHead.sub')][0];
+            const n = h.querySelector('.gHeadText').getBoundingClientRect(), t = h.querySelector('.gHeadTag').getBoundingClientRect();
+            return {beside: t.left > n.left && Math.abs((t.top + t.bottom) / 2 - (n.top + n.top + 18) / 2) < 12, right: t.right,
+                    column: document.getElementById('gHeads').getBoundingClientRect().right}; })()""")
+        assert tag_box["beside"] and tag_box["right"] <= tag_box["column"], tag_box
+        # The hover card and the panel say whose subagent it is.
+        start = _show(page, "Width rules starts")
+        _hover_step(page, start)
+        page.wait_for(f"({TIP} || '').includes('Width rules · subagent of the coder · ')", message="the card says subagent of the coder")
+        page.hover(5, 5)
+        page.eval(MARK_PANEL)
+        page.click(start)
+        page.wait_for(f"{PANEL_OPEN} && {PANEL_REDRAWN} && document.querySelector('#panel .kindLabel').textContent.startsWith('subagent of the coder')",
+                      message="the panel says subagent of the coder")
+        agent = page.eval(f"window.__belloMap.story().stepById.get(document.querySelector({_js(start)}).dataset.step).agent")
+        page.eval(MARK_PANEL)
+        page.click(f"#gHeads .gHead[data-agent={_js(agent)}]")
+        page.wait_for(f"{PANEL_REDRAWN} && !!document.querySelector('#panel h2 .ptag') && {PANEL_TITLE}.startsWith('Width rules')", message="the agent card")
+        assert page.eval("document.querySelector('#panel h2 .ptag').textContent") == "Subagent 2", "the card's tag says the word"
+        assert "Agent · subagent of the coder" in page.eval("document.querySelector('#panel .panelHead').textContent"), "the agent card says whose"
+        # Before a subagent has its name, its name is "Subagent 1" already: no tag repeats it.
+        page.eval("window.__belloMap.settings.set('narration', false); 0")
+        page.wait_for(f"{heads}.filter((h) => h[3]).every((h) => /^Subagent \\d$/.test(h[0]) && h[1] === '')", message="Bello's names, no doubled tag")
+        # Nested subagents nest further, and say whose they are (the layout and the names on a made-up run).
+        nested = page.wait_for("""Promise.all([import('/static/layout.js'), import('/static/palette.js')]).then(([L, P]) => {
+            const a = (id, role, parent, first) => ({id, role, parent, first, acted: true, name: id});
+            const agents = [a('coder', 'coder', null, 0), a('s1', 'subagent', 'coder', 1), a('s2', 'subagent', 's1', 2), a('s3', 'subagent', 'coder', 3),
+              a('completion', 'completion', null, 5)];
+            const rows = L.rowsOf({agents, steps: [], links: [], stepById: new Map()}).map((r) => r.agent.id + ':' + r.depth);
+            const model = {agents: new Map(agents.map((x) => [x.id, x])), agentLabel: (x) => ({s1: 'Parser', s2: 'Lexer', s3: 'Printer'})[x.id] || x.id};
+            return JSON.stringify({rows, of: ['s1', 's2'].map((id) => P.subagentOf(model, model.agents.get(id))),
+              depth: ['s1', 's2'].map((id) => P.depthOf(model, model.agents.get(id)))}); })""", message="the nested layout")
+        assert json.loads(nested) == {"rows": ["completion:0", "coder:0", "s1:1", "s2:2", "s3:1"],
+                                      "of": ["subagent of the coder", "subagent of Parser"], "depth": [1, 2]}
 
 
-def test_zoom_opens_at_two_screens_names_by_tier_and_fit_shows_the_whole_run(browser: Browser, tmp_path: Path) -> None:
+def test_the_captions_switch_writes_the_story_or_nothing_and_is_kept_per_viewer(browser: Browser, tmp_path: Path) -> None:
     project, sample = _project("activity-story", tmp_path)
     with serving(project, sample=sample) as url, opened(browser, url) as page:
-        zoom = "window.__belloMap.graph.zoomValue()"
-        page.wait_for("window.__belloMap.graph.scene.ended", message="the run")
-        # It opens at the largest level at which the whole run fits in about two screen widths.
-        fits = page.eval("""(() => { const g = window.__belloMap.graph, box = document.getElementById('gScroll'), z = g.zoomValue();
-            const up = [0.3, 0.45, 0.6, 0.8, 1].find((v) => v > z + 1e-6);
-            return {zoom: z, width: g.layoutAt(z).xRight + 40, up: up ? g.layoutAt(up).xRight + 40 : null, two: 2 * box.clientWidth}; })()""")
-        assert fits["width"] <= fits["two"] and (fits["zoom"] == 1 or fits["up"] > fits["two"]), fits
-        assert page.eval("window.__belloMap.graph.zoomFitting(50)") == 0.3, "never below the smallest level on open"
-        page.eval("window.__belloMap.graph.setZoom(1); 0")
-        page.wait_for(f"{zoom} === 1 && document.getElementById('gZoomFit').textContent === '100%'", message="100 %")
-        page.click("#gZoomIn")
-        page.wait_for(f"{zoom} === 1.3 && document.getElementById('gZoomFit').textContent === '130%'", message="130 %")
-        page.click("#gZoomOut")
-        page.click("#gZoomOut")
-        page.wait_for(f"{zoom} === 0.8 && {LABEL_TIERS}.includes('i')", message="80 %: important steps keep their names")
-        page.click("#gZoomOut")
-        page.wait_for(f"{zoom} === 0.6 && {LABEL_TIERS}.length > 0 && {LABEL_TIERS}.every((t) => t === 'm')",
-                      message="60 %: only the milestones' names")
-        # Without labels a hover shows the step's name.
-        node = page.eval("""(() => { const n = [...document.querySelectorAll('#gLayer .gNode.key')].find((e) => {
-            const b = e.getBoundingClientRect(); return b.left > 270 && b.right < innerWidth - 300 && b.top > 90 && b.bottom < innerHeight - 220; });
-            return n && n.dataset.nid; })()""")
-        box = page.rect(f"#gLayer .gNode[data-nid={_js(node)}]")
-        page.hover(box["x"], box["y"])
-        page.wait_for("!document.getElementById('gTip').hidden && document.querySelector('#gTip .gTipTitle').textContent.length > 3",
-                      message="the tooltip")
-        page.hover(5, 5)
-        page.click("#gZoomFit")
-        page.wait_for("window.__belloMap.graph.zoom === 'fit' && document.getElementById('gZoomFit').textContent === 'fit'"
-                      " && document.getElementById('gZoomFit').getAttribute('aria-pressed') === 'true'", message="fit")
-        fits = page.eval("""(() => { const g = window.__belloMap.graph, box = document.getElementById('gScroll');
-            return {end: g.L.xRight, available: box.clientWidth - g.headWidth() - 30, zoom: g.fitZ}; })()""")
-        assert fits["end"] + 40 <= fits["available"], fits
-        bigger = page.eval(f"window.__belloMap.graph.layoutAt({fits['zoom']} === 0.3 ? 0.45 : {fits['zoom']} / 0.75).xRight")
-        assert bigger + 40 > fits["available"] or fits["zoom"] >= 1.7, "fit picks the largest level that fits"
-        page.click("#gZoomFit")
-        page.wait_for(f"{zoom} === 1", message="fit again: back to 100 %")
+        caps = "document.querySelectorAll('#gSvg .dCap').length"
+        pressed = "[...document.querySelectorAll('#gCaps [data-captions]')].map((b) => b.dataset.captions + '=' + b.getAttribute('aria-pressed'))"
+        # "Story" by default: the story steps' words and their small times on the graph.
+        page.wait_for(f"{caps} > 5", message="captions by default")
+        assert page.eval(pressed) == ["story=true", "hover=false"]
+        times = page.eval(f"{GEO}.captions.filter((c) => c.time).map((c) => c.time)")
+        assert times and all(":" in t for t in times), times
+        assert page.eval("document.querySelector('#gCaps .gCapsLabel').textContent") == "Captions"
+        # "On hover": no words on the canvas at all.
+        page.click("#gCaps [data-captions='hover']")
+        page.wait_for(f"{caps} === 0 && {GEO}.hover && {pressed}.join() === 'story=false,hover=true'", message="no words on the graph")
+        assert page.eval("[...document.querySelectorAll('#gSvg text')].filter((t) => !t.classList.contains('dRuler')).every((t) => /^(×\\d+|\\d+)$/.test(t.textContent))"), \
+            "only the marks' counts and the ruler are text"
+        assert page.eval("localStorage.getItem('bello.runMap.captions.v1')") == "hover"
+        # Kept for this viewer: after a reload, and in the settings, which offer the same choice.
+        _reload(page)
+        page.wait_for(f"{caps} === 0 && {pressed}.join() === 'story=false,hover=true'", message="still on hover after a reload")
+        page.click("#railSettings")
+        page.wait_for("!document.getElementById('settingsPop').hidden", message="the settings")
+        assert page.eval("document.querySelector('#settingsPop [data-key=\"captions\"] input[value=\"hover\"]').checked")
+        page.click("#settingsPop [data-key='captions'] input[value='story']")
+        page.wait_for(f"{caps} > 5 && {pressed}.join() === 'story=true,hover=false'", message="the story again from the settings")
+        assert page.eval("localStorage.getItem('bello.runMap.captions.v1')") == "story"
+        page.key("Escape")
+        # Never in the shared cookie: another viewer of the same address keeps their own.
+        cookie = page.eval(SETTINGS_COOKIE)
+        assert cookie is None or "captions" not in json.loads(cookie), cookie
+        # A stored value that is not one of the two falls back to the story.
+        page.eval("localStorage.setItem('bello.runMap.captions.v1', '<b>x</b>'); 0")
+        _reload(page)
+        page.wait_for(f"{caps} > 5 && window.__belloMap.settings.get('captions') === 'story'", message="an unknown value is the default")
 
 
-def test_a_new_step_pops_in_at_its_own_place_on_the_graph(browser: Browser, tmp_path: Path) -> None:
-    """Its entry animation must not take it out of the graph (a class shared with the popovers once did)."""
+def test_the_rows_fill_the_height_grow_up_to_1_35_and_a_low_window_scrolls(browser: Browser, tmp_path: Path) -> None:
+    project, sample = _project("legacy-pi", tmp_path)
+    rows_and_heads = f"""(() => {{ const g = {GEO}, box = document.getElementById('gScroll');
+        return {{k: g.k, ys: g.rows.map((r) => r.y), totalH: g.totalH, area: box.clientHeight, scrolls: box.scrollHeight > box.clientHeight + 1,
+          heads: g.rows.map((r) => parseFloat(document.querySelector('#gHeads .gHead[data-agent="' + r.id + '"]').style.top) - r.y)}}; }})()"""
+    with serving(project, sample=sample) as url, opened(browser, url) as page:
+        page.wait_for(ENDED, message="the run")
+        big = page.eval(rows_and_heads)
+        gaps = [b - a for a, b in zip(big["ys"], big["ys"][1:])]
+        # Few agents and a tall area: the rows spread evenly (at most 150 px apart) and everything grows 1.35 times.
+        assert big["k"] == pytest.approx(1.35) and all(abs(g - gaps[0]) < 0.01 for g in gaps) and gaps[0] <= 150 + 0.01, big
+        assert all(abs(offset) < 0.06 for offset in big["heads"]), "each name stands at its row"
+        assert not big["scrolls"]
+        # A lower window: laid out again for its height, rows closer, nothing below the normal size.
+        page.size(1440, 640)
+        page.wait_for(f"{GEO}.rows[{GEO}.rows.length - 1].y < {big['ys'][-1]} - 40", message="a layout for the new height")
+        low = page.eval(rows_and_heads)
+        assert 1 <= low["k"] < big["k"], low
+        assert all(abs(offset) < 0.06 for offset in low["heads"]), low["heads"]
+    # A window too low for the rows: the normal size, the smallest gaps, and the area scrolls down.
+    with serving(project, sample=sample) as url, opened(browser, url, width=1440, height=430) as page:
+        page.wait_for(ENDED, message="the run")
+        tight = page.eval(rows_and_heads)
+        assert tight["k"] == pytest.approx(1) and tight["scrolls"] and tight["totalH"] > tight["area"], tight
+        assert page.eval("document.getElementById('gHeads').classList.contains('tight') || "
+                         f"{GEO}.rows.length < 2 || ({GEO}.rows[1].y - {GEO}.rows[0].y) >= 54"), "close rows drop the status lines"
+
+
+def test_many_agents_take_the_smallest_rows_and_the_area_scrolls_down(browser: Browser, tmp_path: Path) -> None:
     project, sample = _project("fanout", tmp_path)
-    with serving(project, sample=sample, until=5, speed=10) as url, opened(browser, url) as page:
-        page.wait_for(FOLLOW, message="the graph")
-        # Every frame, every step on the graph: positioned in the graph's layer, not against the window.
-        page.eval("""(() => { window.__offGraph = []; window.__newSteps = 0;
-            const seen = new Set([...document.querySelectorAll('#gLayer .gNode')].map((b) => b.dataset.nid));
-            const tick = () => {
-              for (const b of document.querySelectorAll('#gLayer .gNode')) {
-                if (!seen.has(b.dataset.nid)) { seen.add(b.dataset.nid); window.__newSteps += 1; }
-                if (getComputedStyle(b).position !== 'absolute') window.__offGraph.push(b.dataset.nid);
-              }
-              requestAnimationFrame(tick);
-            };
-            requestAnimationFrame(tick); })(); 0""")
-        page.click("#replayPlay")
-        page.wait_for("window.__newSteps >= 3", timeout=30, message="new steps")
-        assert page.eval("window.__offGraph.slice(0, 5)") == []
+    with serving(project, sample=sample) as url, opened(browser, url, height=700) as page:
+        page.wait_for(ENDED, message="the run")
+        facts = page.eval(f"""(() => {{ const g = {GEO}, box = document.getElementById('gScroll');
+            return {{rows: g.rows.length, k: g.k, scrolls: box.scrollHeight > box.clientHeight + 1, gap: g.rows[1].y - g.rows[0].y}}; }})()""")
+        assert facts["rows"] == 14 and facts["k"] == pytest.approx(1) and facts["scrolls"], facts
+        # Scrolling down moves the names with their rows.
+        page.eval("document.getElementById('gScroll').scrollTop = 400; 0")
+        page.wait_for(NEXT_FRAMES)
+        offsets = page.eval("""(() => { const g = window.__belloMap.geometry(), top = document.getElementById('gRow').getBoundingClientRect().top;
+            return g.rows.map((r) => { const h = document.querySelector('#gHeads .gHead[data-agent="' + r.id + '"]').getBoundingClientRect();
+              return Math.round((h.top + h.bottom) / 2 - top - r.y); }); })()""")
+        assert all(abs(o) <= 1 for o in offsets), offsets
 
 
-LANE_LINES = """(() => { const g = window.__belloMap.graph, L = g.L, lanes = g.scene.lanes, box = document.getElementById('gScroll');
-    const ys = lanes.map((l) => L.laneY[l.id]);
-    return {ys, natural: lanes.slice(1).map((l, i) => l.top + lanes[i].bottom), fit: L.lanesFit, tail: lanes[lanes.length - 1].bottom + 30,
-            heads: lanes.map((l, i) => parseFloat(document.querySelector('#gHeads .gHead[data-lane="' + l.id + '"]').style.top) - ys[i]),
-            scrolls: box.scrollHeight > box.clientHeight + 1}; })()"""
+def test_the_stepper_and_what_comes_next_while_the_run_goes(browser: Browser, tmp_path: Path) -> None:
+    project, sample = _project("activity-story", tmp_path)
+    steps = "[...document.querySelectorAll('#stepper .step')].map((s) => s.querySelector('.stepLabel').textContent + (s.classList.contains('cur') ? '*' : s.classList.contains('done') ? '+' : ''))"
+    with serving(project, sample=sample, until=6 * 60) as url, opened(browser, url) as page:
+        page.wait_equal(steps, ["Coding*", "Review", "Adversary", "Follow-up", "Done"], message="coding is the current stage")
+        page.wait_equal("document.getElementById('statusText').textContent", "Paused", message="a paused replay")
+        # A paused replay draws like the live run: one thin now line with its clock, and a muted "next: …".
+        now = page.eval(f"{GEO}.now")
+        assert now and now["next"] == "next: Review", now
+        drawn = page.eval("""(() => ({line: document.querySelectorAll('#gSvg .dNow').length, clock: (document.querySelector('#gSvg .dNowClock') || {}).textContent,
+            next: (document.querySelector('#gSvg .dNext') || {}).textContent}))()""")
+        assert drawn == {"line": 1, "clock": "06:00", "next": "next: Review"}, drawn
+        # Nothing of what is not there yet: no circles for the stages to come, no stage bands, no moving dots.
+        assert page.eval("document.querySelectorAll('#gSvg circle[stroke-dasharray]').length") == 0
+        assert page.eval("[...document.querySelectorAll('#gSvg *')].every((e) => !e.getAnimations || e.getAnimations().length === 0)")
+    with serving(project, sample=sample, until=27 * 60 + 58) as url, opened(browser, url) as page:
+        page.wait_equal("document.getElementById('statusText').textContent", "Paused", message="paused while the checker works")
+        assert page.eval(f"{GEO}.now.next") == "next: Follow-up"
+    with serving(project, sample=sample, until=30 * 60) as url, opened(browser, url) as page:
+        page.wait_equal("document.getElementById('statusText').textContent", "Paused", message="paused in the follow-up")
+        assert page.eval(f"{GEO}.now.next") is None and page.eval("document.querySelectorAll('#gSvg .dNext').length") == 0, \
+            "only Done is left: nothing next"
+    with serving(project, sample=sample) as url, opened(browser, url) as page:
+        page.wait_equal(steps, ["Coding+", "Review+", "Adversary+", "Follow-up+", "Done+"], message="every stage done")
+        assert page.eval(f"{GEO}.now") is None and page.eval("document.querySelectorAll('#gSvg .dNow, #gSvg .dNext').length") == 0
+    # A review that returned the work says so on the stepper.
+    project, sample = _project("legacy-pi", tmp_path / "pi")
+    with serving(project, sample=sample) as url, opened(browser, url) as page:
+        page.wait_equal("(document.querySelector('#stepper .stepNote') || {}).textContent", "returned 1×", message="returned 1×")
 
 
-def test_a_short_graph_sits_in_the_middle_of_its_area_and_a_tall_one_scrolls(browser: Browser, tmp_path: Path) -> None:
+# --------------------------------------------------------------------------------------------- repetition collapsed
+
+def test_a_compaction_series_is_one_mark_with_its_count_and_the_panel_lists_each(browser: Browser, tmp_path: Path) -> None:
+    project, sample = _project("legacy-goal", tmp_path)
+    with serving(project, sample=sample) as url, opened(browser, url) as page:
+        page.wait_for(ENDED, message="the run")
+        marks = page.eval(f"{GEO}.nodes.filter((n) => n.kind === 'compress').map((n) => [n.id, n.count, n.inline && n.inline.text])")
+        series = [m for m in marks if m[1] == 5]
+        assert len(series) == 1, marks
+        mark = series[0][0]
+        assert page.eval(f"{GEO}.captions.find((c) => c.id === {_js(mark)}).tag") == "context compressed ×5"
+        # The panel: each compression with its tokens before -> after.
+        page.eval(MARK_PANEL)
+        page.click(_reveal(page, mark))
+        page.wait_for(f"{PANEL_OPEN} && {PANEL_REDRAWN} && !!document.querySelector('#panel [data-list], #panel .plist')", message="the series' panel")
+        items = page.eval("[...document.querySelectorAll('#panel .plist .plistItem .plistText')].map((e) => e.textContent)")
+        done = [text for text in items if "→" in text]
+        assert len(done) == 5 and all(" → " in text and text.endswith("k") for text in done), items
+        assert page.eval("[...document.querySelectorAll('#panel .h3')].map((h) => h.textContent)")[0] == "Each compression: tokens before → after"
+        # On hover: the count is all the mark says.
+        page.eval("window.__belloMap.closePanel(); window.__belloMap.settings.set('captions', 'hover'); 0")
+        page.wait_for(f"{GEO}.nodes.find((n) => n.id === {_js(mark)}).inline.text === '×5'", message="×5 beside the mark")
+        assert page.eval(f"[...document.querySelectorAll({_js(_step_sel(mark))} + ' text')].map((t) => t.textContent)") == ["×5"]
+
+
+def test_a_smart_execution_batch_is_one_step_and_its_commands_are_listed(browser: Browser, tmp_path: Path) -> None:
+    run, items = queued_run(tmp_path / "queued")
+    finish_queued_run(run, items)
+    # The command that waited for a slot finishes too.
+    run.at(12).note("item/completed", {"threadId": CODER, "turnId": run.turn, "item": {
+        "type": "commandExecution", "command": "python3 tools/check.py part4", "cwd": "/w", "id": items[4],
+        "exitCode": 0, "aggregatedOutput": "ok\n", "status": "completed", "durationMs": 3000}}, thread=CODER, turn=run.turn, item=items[4])
+    run.at(13)
+    with serving(run.project) as url, opened(browser, url) as page:
+        page.wait_for(f"{GEO}.nodes.some((n) => n.kind === 'batch')", message="the batch")
+        geo = page.eval(GEO)
+        batches = [n for n in geo["nodes"] if n["kind"] == "batch"]
+        assert len(batches) == 1, batches
+        batch = batches[0]["id"]
+        caption = next(c for c in geo["captions"] if c["id"] == batch)
+        assert " ".join(caption["lines"]) == "5 commands in parallel · all passed · one waited 3 s", caption
+        # Its commands are not steps of their own: each one's row stands for the batch.
+        members = page.eval(f"window.__belloMap.story().stepById.get({_js(batch)}).members.map((m) => m.row)")
+        assert len(members) == 5
+        assert page.eval(f"{_js(members)}.every((id) => window.__belloMap.graph.nodeForRow(id) === {_js(batch)})")
+        assert len([n for n in geo["nodes"] if n["agent"] == "coder"]) == 2, "the task and the batch"
+        page.eval(MARK_PANEL)
+        page.click(_reveal(page, batch))
+        page.wait_for(f"{PANEL_OPEN} && {PANEL_REDRAWN} && !!document.querySelector('#panel [data-list=\"batch\"]')", message="the batch's panel")
+        listed = page.eval("[...document.querySelectorAll('#panel [data-list=\"batch\"] .plistItem')].map((li) => li.textContent)")
+        assert len(listed) == 5 and sum("waited 3 s" in text for text in listed) == 1 and all(text.endswith("ok") for text in listed), listed
+        assert page.eval("[...document.querySelectorAll('#panel .h3')].map((h) => h.textContent)").count("Ran at the same time (5)") == 1
+        assert "Side by side" not in page.eval(PANEL_TEXT), "one list of the commands, not two"
+        # A command in the list opens its own row.
+        page.eval(MARK_PANEL)
+        page.click("#panel [data-list='batch'] .plistItem:nth-child(2) .plistText")
+        page.wait_for(f"{PANEL_REDRAWN} && /^(Re)?run python3 tools\\/check\\.py/i.test({PANEL_TITLE})", message="the command's own details")
+    # A recording that ends while one command still runs: that one has no result, and nothing says "all passed".
+    unfinished, items = queued_run(tmp_path / "unfinished")
+    finish_queued_run(unfinished, items)
+    unfinished.at(12)
+    with serving(unfinished.project) as url, opened(browser, url) as page:
+        page.wait_for("document.getElementById('statusText').textContent === 'Recording ends'", message="the end of the recording")
+        batch = page.eval(f"{GEO}.nodes.find((n) => n.kind === 'batch').id")
+        assert " ".join(page.eval(f"{GEO}.captions.find((c) => c.id === {_js(batch)}).lines")) == \
+            "5 commands in parallel · 1 without a result · one waited 3 s"
+        page.eval(MARK_PANEL)
+        page.click(_reveal(page, batch))
+        page.wait_for(f"{PANEL_REDRAWN} && !!document.querySelector('#panel [data-list=\"batch\"]')", message="the batch's panel")
+        notes = page.eval("[...document.querySelectorAll('#panel [data-list=\"batch\"] .plistItem')].map((li) => li.lastChild.textContent)")
+        assert notes == ["ok", "ok", "ok", "ok", "no result"], notes
+
+
+def test_a_distilled_log_is_a_tag_on_its_command_and_activity_marks_open_to_their_actions(browser: Browser, tmp_path: Path) -> None:
+    project, sample = _project("activity-story", tmp_path)
+    with serving(project, sample=sample) as url, opened(browser, url) as page:
+        page.wait_for(ENDED, message="the run")
+        command = _node_id(page, "Run npm test")
+        tag = page.eval(f"({GEO}.captions.find((c) => c.id === {_js(command)}) || {{}}).tag")
+        assert tag == "log 31.2 KB → 4.1 KB", tag
+        assert page.eval(f"{GEO}.nodes.filter((n) => n.kind === 'distill').length") == 0, "a tag, not a step"
+    project, sample = _project("legacy-codex", tmp_path / "codex")
+    with serving(project, sample=sample) as url, opened(browser, url) as page:
+        page.wait_for(ENDED, message="the run")
+        marks = page.eval(f"{GEO}.nodes.filter((n) => n.kind === 'activity').map((n) => [n.id, n.count, n.inline.text])")
+        assert marks and all(str(count) == text for _id, count, text in marks), marks
+        mark, count, _text = max(marks, key=lambda m: m[1])
+        selector = _reveal(page, mark)
+        _hover_step(page, selector)
+        page.wait_for(f"({TIP} || '').startsWith('{count} actions')", message="the mark's card")
+        page.hover(5, 5)
+        page.eval(MARK_PANEL)
+        page.click(selector)
+        page.wait_for(f"{PANEL_OPEN} && {PANEL_REDRAWN} && {PANEL_TITLE} === '{count} actions'", message="the mark's actions")
+        items = page.eval("[...document.querySelectorAll('#panel .plist .plistItem')].length")
+        assert items == count
+        assert page.eval("document.querySelector('#panel .h3').textContent") == "What it did here"
+        page.eval(MARK_PANEL)
+        page.click("#panel .plist .plistItem:first-child .plistText")
+        page.wait_for(f"{PANEL_REDRAWN} && {PANEL_TITLE} !== '{count} actions'", message="an action opens its own row")
+        # Its terminal line belongs to the mark on the graph.
+        row = page.eval("window.__belloMap.state.sel.id")
+        assert page.eval(f"window.__belloMap.graph.nodeForRow({_js(row)})") == mark
+
+
+def test_a_skipped_review_is_a_dashed_amber_node_with_dashed_links(browser: Browser, tmp_path: Path) -> None:
     project, sample = _project("legacy-pi", tmp_path)
     with serving(project, sample=sample) as url, opened(browser, url) as page:
-        page.wait_for("window.__belloMap.graph.scene.ended", message="the run")
-        lanes = page.eval(LANE_LINES)
-        fit = lanes["fit"]
-        assert fit["natural"] < fit["room"], lanes
-        gaps = [b - a for a, b in zip(lanes["ys"], lanes["ys"][1:])]
-        ratios = [gap / natural for gap, natural in zip(gaps, lanes["natural"])]
-        # Every gap between lanes grows by the same share, at most 1.4 times ...
-        assert all(abs(r - ratios[0]) < 0.03 for r in ratios) and 1.0 < ratios[0] <= 1.4 + 0.01, ratios
-        # ... and what is left is shared above and below: the lanes sit in the middle of the area.
-        above = lanes["ys"][0] - 64
-        below = fit["room"] - (lanes["ys"][-1] + lanes["tail"])
-        assert above >= 0 and abs(above - below) <= 2, (above, below)
-        # The lane heads follow their lines; nothing scrolls.
-        assert all(offset in (-25, -29, -8) for offset in lanes["heads"]), lanes["heads"]
-        assert not lanes["scrolls"]
-        assert _layout_problems(page.eval("window.__belloMap.geometry(1)")) == []
-        # A lower window: the same scene, laid out again for the new height.
-        page.eval("window.__sceneBefore = window.__belloMap.graph.scene; 0")
-        page.size(1440, 760)
-        page.wait_for(f"window.__belloMap.graph.L.lanesFit.room < {fit['room']} - 100", message="a layout for the new height")
-        assert page.eval("window.__belloMap.graph.scene === window.__sceneBefore"), "a resize does not rebuild the scene"
-        lower = page.eval(LANE_LINES)
-        assert lower["ys"][-1] < lanes["ys"][-1] and all(offset in (-25, -29, -8) for offset in lower["heads"])
-        # In fit mode a new height is fitted again.
-        page.eval("window.__belloMap.graph.setZoom('fit'); 0")
-        page.wait_for("window.__belloMap.graph.zoom === 'fit'", message="fit")
-        page.size(1440, 820)
-        page.wait_for(f"window.__belloMap.graph.L.lanesFit.room > {lower['fit']['room']} + 30 && window.__belloMap.graph.zoom === 'fit'"
-                      " && window.__belloMap.graph.L.zoom === window.__belloMap.graph.fitZ", message="the fit for the new height")
-    # The same graph in a low window needs more than its area: as before, and it scrolls.
-    with serving(project, sample=sample) as url, opened(browser, url, width=1440, height=430) as page:
-        page.wait_for("window.__belloMap.graph.scene.ended", message="the run")
-        lanes = page.eval(LANE_LINES)
-        assert lanes["fit"]["natural"] > lanes["fit"]["room"], lanes
-        assert [b - a for a, b in zip(lanes["ys"], lanes["ys"][1:])] == lanes["natural"] and lanes["ys"][0] == 64
-        assert lanes["scrolls"]
+        page.wait_for(ENDED, message="the run")
+        skip = page.eval(f"{GEO}.nodes.find((n) => n.kind === 'skip').id")
+        ring = page.eval(f"(() => {{ const c = document.querySelector({_js(_step_sel(skip))} + ' circle'); return [c.getAttribute('stroke'), c.getAttribute('stroke-dasharray')]; }})()")
+        assert ring[0] == "#FFC266" and ring[1], ring
+        links = page.eval(f"{GEO}.connectors.filter((c) => c.from === {_js(skip)} || c.to === {_js(skip)}).map((c) => c.d)")
+        assert links, "the skipped review has its links"
+        dashed = page.eval(f"""[...document.querySelectorAll('#gSvg .dLinks path')].filter((p) => {_js(links)}.includes(p.getAttribute('d')))
+            .map((p) => !!p.getAttribute('stroke-dasharray'))""")
+        assert dashed and all(dashed), dashed
+        # The end: a ring with a check, green when the run completed.
+        end = page.eval(f"{GEO}.nodes.find((n) => n.kind === 'end').id")
+        assert page.eval(f"document.querySelector({_js(_step_sel(end))} + ' circle').getAttribute('stroke')") == "#63DB98"
 
 
-def test_only_important_steps_carry_names_and_below_80_only_the_milestones(browser: Browser, tmp_path: Path) -> None:
+def test_none_of_the_old_decorations_are_drawn(browser: Browser, tmp_path: Path) -> None:
+    """No glow, pulse, stripes, strands with command words, travelling dots, context bands, NNFC rings,
+    triage ticks, wake checks, coming-next circles or stage bands."""
     project, sample = _project("activity-story", tmp_path)
-    with serving(project, sample=sample) as url, opened(browser, url) as page:
-        page.wait_for("window.__belloMap.graph.scene.ended", message="the run")
-        named = page.eval("""(() => { const g = window.__belloMap.graph, L = g.layoutAt(1);
-            return g.scene.nodes.filter((n) => L.labs.has(n.id)).map((n) => ({k: n.row && n.row.k, tier: n.tier, lane: n.lane,
-              title: n.row ? window.__belloMap.model.title(n.row) : '', words: n.words || n.label})); })()""")
-        kinds = {n["k"] for n in named}
-        # Milestones: the task, the spawn, the ready signals, every verdict, the runtime stepping in, the triage
-        # escalation, the end; important: the first failure, a compaction (its numbers only), the coder receiving
-        # the runtime's message and the adversary's findings.
-        assert {"task", "spawn", "ready", "review", "attack", "check", "alert", "triage", "end", "exec", "nnfc", "recv"} <= kinds, kinds
-        # No names: subagent starts, reads and writes, the patch, a rerun whose result did not change.
-        assert not kinds & {"spawned", "read", "write", "patch", "think", "send"}, kinds
-        titles = [n["title"] for n in named]
-        assert "Run npm test" in titles and "Rerun npm test" not in titles, titles
-        assert [n["words"] for n in named if n["k"] == "nnfc"] == ["41.9k → 11.4k"]
-        # Each subagent's outcome once (here where its result reaches the coder: no step of its own on its lane).
-        assert sum(1 for n in named if n["k"] == "recv" and n["tier"] == "m") == 2, named
-        assert 12 <= len(named) <= 20, len(named)
-        # Not too few: every lane that did something, and every stage, keeps a name.
-        bare = page.eval("""(() => { const g = window.__belloMap.graph, L = g.layoutAt(1), named = new Set(L.labs.keys());
-            const step = (n) => n.key && !n.free && !n.tick && n.shape !== 'wake' && (n.row || {}).k !== 'spawned';
-            const lanes = g.scene.lanes.filter((lane) => g.scene.nodes.some((n) => n.lane === lane.id && step(n))
-              && !g.scene.nodes.some((n) => n.lane === lane.id && named.has(n.id))).map((lane) => lane.id);
-            const stages = g.scene.visits.filter((v) => !g.scene.nodes.some((n) => named.has(n.id) && n.t >= v.a - 1e-6
-              && (v.b == null || n.t <= v.b + 1e-6))).map((v) => v.stage);
-            return {lanes, stages}; })()""")
-        assert bare == {"lanes": [], "stages": []}, bare
-        # Below 80 % only the milestones keep their names.
-        low = page.eval("""(() => { const g = window.__belloMap.graph, L = g.layoutAt(0.6);
-            return [...L.labs.keys()].map((id) => g.scene.byId.get(id).tier); })()""")
-        assert low and all(tier == "m" for tier in low), low
-        # An unnamed step keeps its tooltip.
-        page.eval("window.__belloMap.graph.setZoom(1); 0")
-        node = _show(page, "Rerun npm test")
-        box = page.rect(node)
-        page.hover(box["x"], box["y"])
-        page.wait_for("!document.getElementById('gTip').hidden && document.querySelector('#gTip .gTipTitle').textContent === 'Rerun npm test'",
-                      message="the tooltip of a step without a name")
+    with serving(project, sample=sample, until=1160, speed=4) as url, opened(browser, url) as page:
+        page.click("#replayPlay")
+        page.wait_for("document.getElementById('statusText').textContent === 'Running'", message="playing")
+        page.wait_for("new Promise((d) => setTimeout(() => d(true), 600))")
+        facts = page.eval("""(() => ({filters: document.querySelectorAll('#gSvg filter, #gSvg [filter], #gSvg linearGradient, #gSvg pattern, #gSvg animate, #gSvg animateMotion').length,
+            animated: [...document.querySelectorAll('#gCanvas *')].filter((e) => e.getAnimations && e.getAnimations().length).length,
+            old: document.querySelectorAll('.gBandsLayer, .gRuler, .gGhost, .gStrand, .gTaper, .gGlow, .gRing, .gPulse, .gFlow, .gTick, .gStage, .gLayer').length,
+            triage: window.__belloMap.geometry().nodes.filter((n) => n.agent === 'triage').length,
+            escalations: window.__belloMap.story().steps.filter((s) => s.agent === 'triage' && !s.hidden).length}))()""")
+        assert facts["filters"] == 0 and facts["animated"] == 0 and facts["old"] == 0, facts
+        assert facts["triage"] == facts["escalations"] == 1, "triage draws only when it wakes the runtime"
 
 
-def test_names_follow_results_returns_and_leave_a_reviewers_compactions_quiet(browser: Browser, tmp_path: Path) -> None:
-    run = RealRun(tmp_path / "names", nnfc=True)
+# --------------------------------------------------------------------------------------------- reviewers and running checks
+
+def _reviewed_run(project: Path, *, finish: bool = True) -> tuple[RealRun, Callable[[], None]]:
+    """A coder that says ready, then a completion review whose reviewer reads, runs commands and writes messages
+    in its own thread. Returns the run and what writes the review's answer, verdict (accept) and the run's end;
+    with ``finish`` that is written at once."""
+    run = RealRun(project)
     run.at(2).note("turn/started", {"threadId": CODER, "turn": {"id": run.turn, "status": "inProgress"}}, thread=CODER, turn=run.turn)
-    run.at(4).command("pytest", output="1 failed, 3 passed in 0.2s", exit_code=1)
-    run.at(6).item({"type": "commandExecution", "command": "pytest", "cwd": WORK, "status": "interrupted", "aggregatedOutput": ""})
-    run.at(8).command("pytest", output="4 passed in 0.2s", took=0.3)
-    run.at(9).command("pytest", output="4 passed in 0.2s", took=0.3)
-    run.at(10).ready()
-    run.at(11).log({"type": "completion_accept_gate_rejection", "reason": "One more check is missing"})
-    run.at(13)
+    run.at(4).command("python3 -m unittest", output="Ran 4 tests in 0.1s\n\nOK", took=0.2)
+    run.at(8).ready()
+    run.at(9)
     run.wakes += 10
-    thread = f"c0c0{run.seq + run.wakes:04d}-0000-4000-8000-000000000002"
-    run.activity.review("started", "completion", wake=run.seq + run.wakes, seq=run.seq, model=REVIEW_MODEL, attempt=1, summary="review")
+    wake = run.seq + run.wakes
+    thread = f"c0c0{wake:04d}-0000-4000-8000-000000000002"
+    summary = "Coder provided exact readiness marker; running configured final reviews."
+    run.activity.review("started", "completion", wake=wake, seq=run.seq, model=REVIEW_MODEL, attempt=1, summary=summary)
     run.activity.bind("completion_review", thread)
     run.thread(thread, model=REVIEW_MODEL, effort="low", role="completion_review")
-    run.at(14).activity.client_event("compaction.start", {"engine": "claude-code", "thread": thread, "turn": "review-turn",
-                                                          "before": 26_500, "threshold": 14_000, "trigger": "threshold"})
-    run.at(16).note("thread/contextCompacted", {"threadId": thread, "previousTokens": 26_500, "freshTokens": 13_400,
-                                                "effectiveThresholdTokens": 14_000, "trigger": "threshold"}, thread=thread)
-    run.at(17)
-    with serving(run.project, until=17) as url, opened(browser, url) as page:
-        page.wait_for("window.__belloMap.graph.scene.nodes.some((n) => n.k === 'nnfc')", message="the review's compaction")
-        named = page.eval("""(() => { const g = window.__belloMap.graph, L = g.layoutAt(1), t0 = g.scene.start;
-            return g.scene.nodes.filter((n) => L.labs.has(n.id)).map((n) => [Math.round(n.row.t0 - t0), n.row.k, n.lane, n.words || n.label]); })()""")
-        # The first failure (4 s), the first pass after it (8 s) and the last check before ready (9 s); never the
-        # interrupted run (6 s), which is neither a pass nor a failure.
-        assert sorted(e[0] for e in named if e[1] == "exec") == [4, 8, 9], named
-        assert ["Accept gate: the coder must address one more check"] == [e[3] for e in named if e[1] == "review"], named
-        assert not [e for e in named if e[1] == "nnfc"], "a reviewer's compaction has no words, even as its lane's only step"
+    run.at(10).message("I'll read the spec, then run the suite.", thread=thread)
+    run.at(11).item({"type": "fileRead", "tool": "read", "paths": [f"{WORK}/SPEC.md"], "status": "completed"}, thread=thread)
+    run.at(12).command("git status --short", output="", thread=thread, took=0.4)
+    run.at(14).command("python3 -m unittest", output="Ran 4 tests in 0.1s\n\nOK", thread=thread, took=2)
+
+    def answer() -> None:
+        run.at(20).message("Accepting: the suite passes and the task is done.", thread=thread)
+        run.wake("completion_review", thread, {"decision": "accept", "reason": "Tests pass."}, {"current_summary": summary}, wake=wake)
+        run.activity.review("finished", "completion", wake=wake, seq=run.seq, model=REVIEW_MODEL, attempt=1, summary=summary,
+                            decision="accept", reason="Tests pass.", status="decision", latency_ms=11000)
+        run.log({"type": "completion_review_anchor", "decision": "accept", "wake_sequence": wake, "reason": "Tests pass.",
+                 "packet_mode": "full", "changed_files": [], "validation_ids": []})
+        run.at(22).finish("complete", "accepted by completion_review: done", accepted=True)
+
+    if finish:
+        answer()
+    return run, answer
 
 
-def test_a_wait_of_minutes_takes_the_room_of_seconds_and_the_ruler_keeps_true_times(browser: Browser, tmp_path: Path) -> None:
-    run = RealRun(tmp_path / "pause")
-    run.at(2).note("turn/started", {"threadId": CODER, "turn": {"id": run.turn, "status": "inProgress"}}, thread=CODER, turn=run.turn)
-    for second in (4, 12, 312, 320):
-        run.at(second).command(f"ls part{second}", took=0.1)
-    run.at(330).message("Done.")
+TERMINAL = "window.__belloMap.term.lines().filter((n) => !n.note).map((n) => [window.__belloMap.term.titleOf(n), n.a, n.rv || ''])"
+
+
+def test_the_terminal_lists_the_reviewers_own_reads_commands_and_messages(browser: Browser, tmp_path: Path) -> None:
+    run, _answer = _reviewed_run(tmp_path / "reviewed")
     with serving(run.project) as url, opened(browser, url) as page:
-        page.wait_for("window.__belloMap.graph.scene.nodes.length > 4", message="the steps")
-        page.eval("window.__belloMap.graph.setZoom(1); 0")
-        widths = page.eval("""(() => { const g = window.__belloMap.graph, L = g.L, t0 = g.scene.start;
-            const x = (s) => L.X(t0 + s); return {linear: x(12) - x(4), wait: x(312) - x(12), after: x(320) - x(312)}; })()""")
-        # Up to 10 s as it is (6 px per second at 100 %); 5 minutes about as much as 20 s of it.
-        assert abs(widths["linear"] - 8 * 6) <= 2, widths
-        assert widths["wait"] <= 20.5 * 6 + 2 and widths["wait"] < 3 * widths["linear"], widths
-        assert abs(widths["after"] - 8 * 6) <= 2, widths
-        # The ruler's times stay true: each tick stands where its time is.
-        page.eval("(() => { const g = window.__belloMap.graph; g.setFollow(false); g.setScroll(0); g.render(true); })(); 0")
-        ticks = page.eval("""(() => { const g = window.__belloMap.graph, t0 = g.scene.start;
-            return [...document.querySelectorAll('#gRuler .gTick')].map((e) => { const [m, sec] = e.textContent.split(':').map(Number);
-              return [m * 60 + sec, parseFloat(e.style.left), g.L.X(t0 + m * 60 + sec)]; }); })()""")
-        assert len(ticks) >= 3, ticks
-        assert all(abs(left - x) < 1 for _t, left, x in ticks), ticks
-        assert [t for t, _l, _x in ticks] == sorted(t for t, _l, _x in ticks) and all(b[1] - a[1] >= 69 for a, b in zip(ticks, ticks[1:])), ticks
+        page.wait_for("document.getElementById('statusText').textContent === 'Finished'", message="the finished run")
+        lines = page.eval(TERMINAL)
+        review = page.eval("window.__belloMap.findNode('Completion review: accept')")
+        own = [title for title, _agent, rv in lines if rv == review]
+        # Under the reviewer's name, between its check's start and its verdict: what it read, ran and said.
+        assert own == ["I'll read the spec, then run the suite.", "Read SPEC.md", "Run git status", "Run python3 -m unittest"], lines
+        line = _line_for(page, "Run git status")
+        assert page.eval(f"document.querySelector({_js(line)} + ' .tlAgent').textContent") == "Completion review"
+        assert page.eval(f"document.querySelector({_js(line)} + ' .tlTitle').classList.contains('muted')"), "a reviewer's own action is quieter"
+        # Its last message is its answer: the check's own line says it, so it is not a line of its own.
+        assert "Accepting: the suite passes and the task is done." not in [title for title, _a, _rv in lines]
+        assert any(title.startswith("Completion review: accept") for title, _a, _rv in lines)
+        # Search finds them, and a click goes to the review on the graph.
+        page.click("#termSearch")
+        page.type("git status")
+        page.wait_for("document.getElementById('termCount').textContent === '1 line'", message="the reviewer's command found")
+        page.key("Enter")
+        page.wait_for(f"{PANEL_TITLE} === 'Run git status' && {SELECTED} === window.__belloMap.graph.nodeForRow({_js(review)})",
+                      message="its details, and the review selected on the graph")
+        # The review keeps them in its own details too.
+        page.eval(MARK_PANEL)
+        page.click(_reveal(page, page.eval(f"window.__belloMap.graph.nodeForRow({_js(review)})")))
+        page.wait_for(f"{PANEL_REDRAWN} && {PANEL_TITLE}.startsWith('Completion review')", message="the review's details")
+        assert "git status" in page.eval(PANEL_TEXT)
 
 
-LAYOUT_OF = """((scene, opts) => window.__belloMap.layout.layout(Object.assign({lanes: [{id: 'a', top: 30, bottom: 34},
-    {id: 'b', top: 30, bottom: 34}], edges: [], strands: [], times: [0], start: 0, end: null}, scene),
-    Object.assign({zoom: 1, labels: true, measure: (text) => text.length * 6 + 8}, opts || {})))"""
+def _assert_only_checking(page: Browser) -> None:
+    """The completion review runs: the graph, the terminal, the card and the panel say only that it checks."""
+    page.wait_for(f"{GEO}.rows.some((r) => r.role === 'completion')", message="the review's row")
+    review_row = page.eval("window.__belloMap.model.rows.find((r) => r.k === 'review').id")
+    step = page.eval(f"window.__belloMap.graph.nodeForRow({_js(review_row)})")
+    graph_words = page.eval(f"[{CAPTIONS}.join(' | '), [...document.querySelectorAll('#gHeads .gHead')].map((h) => h.textContent).join(' | ')]")
+    assert "The completion review is checking…" in graph_words[0] and "Completion reviewchecking" in graph_words[1], graph_words
+    assert not any(word in " ".join(graph_words).lower() for word in ("accept", "sent back", "passed")), graph_words
+    # The step is a hollow ring: no outcome icon, no outcome colour.
+    assert page.eval(f"document.querySelectorAll({_js(_step_sel(step))} + ' svg').length") == 0
+    line = _line_for(page, page.eval(f"window.__belloMap.model.title(window.__belloMap.model.byId.get({_js(review_row)}))"))
+    assert page.eval(f"[...document.querySelectorAll({_js(line)} + ' .tlTitle, ' + {_js(line)} + ' .tlPill')].map((e) => e.textContent)") == \
+        ["Completion review: checking…", "running"]
+    selector = _reveal(page, step)
+    _hover_step(page, selector)
+    page.wait_for(f"({TIP} || '').startsWith('The completion review is checking…')", message="the card says it checks")
+    assert "accept" not in page.eval(TIP).lower()
+    page.hover(5, 5)
+    page.eval(MARK_PANEL)
+    page.click(selector)
+    page.wait_for(f"{PANEL_OPEN} && {PANEL_REDRAWN} && {PANEL_TITLE} === 'Completion review: checking…'", message="the panel says it checks")
+    text = page.eval(PANEL_TEXT)
+    assert "running" in text and "accept" not in text.lower() and "Tests pass" not in text, text
+    page.key("Escape")
 
 
-def test_minor_steps_after_the_last_step_keep_their_place_and_a_queued_wait_stays_visible(browser: Browser, tmp_path: Path) -> None:
-    """The layout on made-up scenes: minor steps (ticks) after the last major one are measured from it, so
-    nothing jumps when the next one comes; a queued command keeps a visible dotted wait at every zoom."""
-    project, sample = _project("legacy-pi", tmp_path)
+def test_a_running_check_never_shows_its_outcome_early_in_a_replay(browser: Browser, tmp_path: Path) -> None:
+    run, _answer = _reviewed_run(tmp_path / "replayed")
+    with serving(run.project, until=16) as url, opened(browser, url) as page:
+        page.wait_equal("document.getElementById('statusText').textContent", "Paused", message="paused inside the review")
+        _assert_only_checking(page)
+        # Played on, the verdict arrives with its record.
+        page.click("#replayPlay")
+        page.wait_for(f"{CAPTIONS}.some((c) => c.startsWith('The completion review accepts'))", timeout=20, message="the verdict, once recorded")
+    # The whole recording at once: the review accepted.
+    with serving(run.project) as url, opened(browser, url) as page:
+        page.wait_for(f"{CAPTIONS}.some((c) => c.startsWith('The completion review accepts'))", message="the verdict")
+
+
+def test_a_running_check_never_shows_its_outcome_early_in_a_live_run(browser: Browser, tmp_path: Path) -> None:
+    project = tmp_path / "live"
+    _run, answer = _reviewed_run(project, finish=False)
+    with serving(project, live=True) as url, opened(browser, url) as page:
+        page.wait_equal("document.getElementById('statusText').textContent", "Running", message="a live run")
+        _assert_only_checking(page)
+        answer()
+        page.wait_for(f"{CAPTIONS}.some((c) => c.startsWith('The completion review accepts'))", timeout=15, message="the verdict, once recorded")
+        page.wait_for("document.getElementById('statusText').textContent === 'Finished'", timeout=15, message="the end")
+
+
+# --------------------------------------------------------------------------------------------- long runs: Follow and Fit
+
+def _view(page: Browser) -> dict:
+    return page.eval(f"""(() => {{ const g = {GEO}, box = document.getElementById('gScroll');
+        return {{left: box.scrollLeft, view: box.clientWidth - g.headWidth, svgW: g.svgW, k: g.k, now: g.now && g.now.x,
+          end: (g.nodes.find((n) => n.kind === 'end') || {{}}).x, follow: window.__belloMap.graph.follow}}; }})()""")
+
+
+def test_follow_keeps_now_in_view_on_a_run_wider_than_the_screen_until_a_pan(browser: Browser, tmp_path: Path) -> None:
+    project, sample = _project("fanout", tmp_path)
+    # The finished run: wider than the screen at the normal size, it opens on its end.
     with serving(project, sample=sample) as url, opened(browser, url) as page:
-        page.wait_for("!!(window.__belloMap && window.__belloMap.layout)", message="the page")
-        ticks = page.eval(f"""(() => {{ const L = {LAYOUT_OF}({{nodes: [{{id: 'm', lane: 'a', t: 0, key: true, r: 13, label: 'start', tier: 'm'}},
-            {{id: 't1', lane: 'b', t: 20, minor: true, tick: 'wcheck', r: 5}}, {{id: 't2', lane: 'b', t: 40, minor: true, tick: 'wcheck', r: 5}}]}});
-            const c = window.__belloMap.layout.compress;
-            return {{t1: L.pos.get('t1').x - L.pos.get('m').x, t2: L.pos.get('t2').x - L.pos.get('m').x, want1: c(20) * 6, want2: c(40) * 6}}; }})()""")
-        assert abs(ticks["t1"] - ticks["want1"]) < 0.5 and abs(ticks["t2"] - ticks["want2"]) < 0.5, ticks
-        for zoom in (1, 0.6, 0.3):
-            gap = page.eval(f"""(() => {{ const L = {LAYOUT_OF}({{nodes: [{{id: 'b0', lane: 'a', t: 0, key: true, r: 13}}],
-                strands: [{{id: 's', lane: 'a', level: 0, s: 0, q: 0, t0: 0.5, t1: 3, batch: 'b0', to: null, label: 'pytest', row: {{p: []}}}}]}},
-                {{zoom: {zoom}}}); return L.X(0.5) - L.X(0); }})()""")
-            assert gap >= 16 + 8, (zoom, gap)  # the strand's rise and some dotted wait
-
-
-def test_scrolling_near_the_end_of_a_run_keeps_what_is_drawn(browser: Browser, tmp_path: Path) -> None:
-    """The drawn window reaches the canvas's end: a small scroll there redraws nothing."""
-    project, sample = _project("activity-story", tmp_path)
-    with serving(project, sample=sample) as url, opened(browser, url) as page:
-        page.wait_for("window.__belloMap.graph.scene.ended", message="the run")
-        page.eval("(() => { const g = window.__belloMap.graph; g.setZoom(1); g.setFollow(true, {scroll: true}); g.render(true); })(); 0")
-        page.wait_for(NEXT_FRAMES)
-        kept = page.eval("""(() => { const g = window.__belloMap.graph, root = document.getElementById('gSvg');
-            root.firstChild.dataset.kept = '1'; g.setScroll(g.scroll.scrollLeft - 20); g.render(false);
-            return root.firstChild && root.firstChild.dataset.kept === '1'; })()""")
-        assert kept, "a small scroll at the end redrew the whole graph"
+        page.wait_for(ENDED, message="the run")
+        page.wait_for(f"{FOLLOW} && document.getElementById('gScroll').scrollLeft > 100", message="following to the end")
+        view = _view(page)
+        assert view["svgW"] > view["view"] + 200 and view["k"] == pytest.approx(1), "wider than the screen, nothing smaller than normal"
+        _assert_end_in_view(page)
+    # Played: now stays in view while it moves (the run gets wider than the screen from about 3 minutes on).
+    with serving(project, sample=sample, until=150, speed=3) as url, opened(browser, url) as page:
+        page.wait_for(f"{FOLLOW} && document.getElementById('gFollow').getAttribute('aria-pressed') === 'true'", message="following on open")
+        page.click("#replayPlay")
+        page.wait_for("document.getElementById('statusText').textContent === 'Running'", message="playing")
+        in_view = f"""(() => {{ const g = {GEO}, box = document.getElementById('gScroll'), view = box.clientWidth - g.headWidth;
+            return !!g.now && g.now.x >= box.scrollLeft && g.now.x <= box.scrollLeft + view; }})()"""
+        page.wait_for(f"{in_view} && document.getElementById('gScroll').scrollLeft > 0", timeout=30, message="now in view, the view moved on")
+        box = page.rect("#gScroll")
+        page.wheel(box["x"], box["y"], -400)
+        page.wait_for(f"!{FOLLOW} && document.getElementById('gFollow').getAttribute('aria-pressed') === 'false'", message="a wheel turns Follow off")
+        parked = page.wait_still("document.getElementById('gScroll').scrollLeft", message="the view to stay where it was put")
+        page.wait_for("new Promise((d) => setTimeout(() => d(true), 1500))")
+        assert abs(page.eval("document.getElementById('gScroll').scrollLeft") - parked) < 2, "it no longer follows"
+        page.click("#gFollow")
+        page.wait_for(f"{FOLLOW} && {in_view}", timeout=10, message="Follow brings now back")
+        # Dragging pans, and turns Follow off too.
+        page.drag_to(box["x"] + 200, box["y"] - 100, box["x"] + 500, box["y"] - 100)
+        page.wait_for(f"!{FOLLOW}", message="a drag turns Follow off")
 
 
 def test_follow_stays_on_when_the_pages_own_scroll_arrives_late(browser: Browser, tmp_path: Path) -> None:
     """A slow frame (a big redraw, a busy or recorded browser) delivers the page's own scroll event late: that is
     no person's scroll, so Follow stays on. A scroll to another place from outside turns it off."""
-    project, sample = _project("activity-story", tmp_path)
+    project, sample = _project("fanout", tmp_path)
     with serving(project, sample=sample, until=240) as url, opened(browser, url) as page:
-        page.wait_for(f"{FOLLOW}", message="following on open")
-        page.eval("window.__belloMap.graph.setZoom(1.7); 0")
         page.wait_for(f"{FOLLOW} && document.getElementById('gScroll').scrollLeft > 150", message="following a run wider than the view")
         page.wait_for(NEXT_FRAMES)
         # The page scrolls itself, then the main thread is blocked for 400 ms before the next frame.
@@ -544,11 +814,10 @@ def test_follow_stays_on_when_the_pages_own_scroll_arrives_late(browser: Browser
         assert page.eval(FOLLOW), "Follow turned itself off after the page's own scroll"
         assert page.eval("document.getElementById('gFollow').getAttribute('aria-pressed')") == "true"
         # The canvas gets narrower: the browser pulls the scroll back, which is no person's scroll either.
-        clamped = page.eval("""(() => { const box = document.getElementById('gScroll'), canvas = document.getElementById('gCanvas');
-            const ghosts = canvas.querySelector('.gGhosts'); if (ghosts) ghosts.replaceChildren();
-            const before = box.scrollLeft, width = parseFloat(canvas.style.width) - (before + 50), svg = document.getElementById('gSvg');
-            canvas.style.width = width + 'px';
-            svg.setAttribute('width', Math.max(0, width - parseFloat(svg.style.left || '0')));
+        clamped = page.eval("""(() => { const box = document.getElementById('gScroll'), row = document.getElementById('gRow'), canvas = document.getElementById('gCanvas');
+            const before = box.scrollLeft, width = parseFloat(canvas.style.width) - (before + 50);
+            canvas.style.width = width + 'px'; row.style.width = (parseFloat(row.style.width) - (before + 50)) + 'px';
+            document.getElementById('gSvg').setAttribute('width', Math.max(0, width));
             return box.scrollLeft < before; })()""")
         assert clamped
         page.wait_for(NEXT_FRAMES)
@@ -564,213 +833,22 @@ def test_follow_stays_on_when_the_pages_own_scroll_arrives_late(browser: Browser
                       message="a scroll from outside turns Follow off")
 
 
-def test_follow_keeps_now_in_view_until_a_manual_pan_and_the_button_brings_it_back(browser: Browser, tmp_path: Path) -> None:
+def test_fit_lays_the_whole_run_into_the_width_and_0_switches_it(browser: Browser, tmp_path: Path) -> None:
     project, sample = _project("fanout", tmp_path)
-    with serving(project, sample=sample, until=60, speed=1) as url, opened(browser, url) as page:
-        page.wait_for(f"{FOLLOW} && document.getElementById('gFollow').getAttribute('aria-pressed') === 'true'", message="following on open")
-        page.eval("window.__belloMap.graph.setZoom(1.7); 0")  # wider than the view, so there is something to follow
-        page.click("#replayPlay")
-        page.wait_for("document.getElementById('statusText').textContent === 'Running'", message="playing")
-        at_now = """(() => { const g = window.__belloMap.graph, box = document.getElementById('gScroll');
-            const x = g.L.X(window.__belloMap.graph.handlers.nowSeconds()); const view = box.clientWidth - g.headWidth();
-            return Math.abs(x - box.scrollLeft - view * 0.62) < 40; })()"""
-        page.wait_for(at_now, timeout=15, message="now at 62 % of the view")
-        box = page.rect("#gScroll")
-        page.wheel(box["x"], box["y"], -400)
-        page.wait_for(f"!{FOLLOW} && document.getElementById('gFollow').getAttribute('aria-pressed') === 'false'", message="a wheel turns Follow off")
-        parked = page.wait_still("document.getElementById('gScroll').scrollLeft", message="the view to stay where it was put")
-        page.wait_for("new Promise((d) => setTimeout(() => d(true), 1200))")
-        assert abs(page.eval("document.getElementById('gScroll').scrollLeft") - parked) < 2, "it no longer follows"
-        page.click("#gFollow")
-        page.wait_for(f"{FOLLOW} && {at_now}", timeout=10, message="Follow brings now back")
-        # Dragging pans, and turns Follow off too.
-        page.drag_to(box["x"] + 200, box["y"] - 100, box["x"] + 500, box["y"] - 100)
-        page.wait_for(f"!{FOLLOW}", message="a drag turns Follow off")
-
-
-def test_the_stepper_marks_the_stages_and_what_comes_next_waits_ahead_of_now(browser: Browser, tmp_path: Path) -> None:
-    project, sample = _project("activity-story", tmp_path)
-    with serving(project, sample=sample, until=6 * 60, speed=10) as url, opened(browser, url) as page:
-        steps = "[...document.querySelectorAll('#stepper .step')].map((s) => s.querySelector('.stepLabel').textContent + (s.classList.contains('cur') ? '*' : s.classList.contains('done') ? '+' : ''))"
-        page.wait_equal(steps, ["Coding*", "Review", "Adversary", "Follow-up", "Done"], message="coding is the current stage")
-        page.click("#replayPlay")
-        page.wait_for("document.querySelectorAll('#gCanvas .gGhost').length >= 3", message="what comes next")
-        ghosts = page.eval("[...document.querySelectorAll('#gCanvas .gGhostText')].map((e) => e.textContent)")
-        assert ghosts[:3] == ["Review starts when the coder says ready", "Adversary runs after the review accepts",
-                              "Checker reads the adversary's report"], ghosts
-        assert "Finish" in ghosts
-        page.eval("document.querySelector('#replayBar [data-action=\"speed100\"]').click(); 0")
-        page.wait_for("document.getElementById('statusText').textContent === 'Finished'", timeout=40, message="the end")
-        page.wait_equal(steps, ["Coding+", "Review+", "Adversary+", "Follow-up+", "Done+"], message="every stage done")
-        page.wait_for("document.querySelectorAll('#gCanvas .gGhost').length === 0", message="nothing comes next any more")
-        stages = page.eval("[...document.querySelectorAll('#gBands .gStageName')].map((e) => e.textContent)")
-        assert stages and all(stage.split(" · ")[0] in {"CODING", "REVIEW", "ADVERSARY", "FOLLOW-UP", "DONE"} for stage in stages), stages
-    # A review that returned the work says so on the stepper.
-    project, sample = _project("legacy-pi", tmp_path / "pi")
     with serving(project, sample=sample) as url, opened(browser, url) as page:
-        page.wait_equal("(document.querySelector('#stepper .stepNote') || {}).textContent", "returned 1×", message="returned 1×")
-
-
-def test_a_paused_replay_shows_what_comes_next_like_the_live_run(browser: Browser, tmp_path: Path) -> None:
-    """Before the review: the dashed circles of the stages to come, staggered, without pressing Play."""
-    project, sample = _project("activity-story", tmp_path)
-    with serving(project, sample=sample, until=20) as url, opened(browser, url) as page:
-        page.wait_equal("document.getElementById('statusText').textContent", "Paused", message="a paused replay")
-        page.wait_for("document.querySelectorAll('#gCanvas .gGhost').length >= 4", message="what comes next")
-        ghosts = page.eval("""[...document.querySelectorAll('#gCanvas .gGhost')].map((e) => [e.querySelector('.gGhostText').textContent,
-            parseFloat(e.style.left)])""")
-        names = [name for name, _x in ghosts]
-        assert names[:3] == ["Review starts when the coder says ready", "Adversary runs after the review accepts",
-                             "Checker reads the adversary's report"] and "Finish" in names, names
-        xs = [x for _name, x in ghosts[:3]]
-        assert xs == sorted(xs) and len(set(xs)) == 3, "staggered left to right in stage order"
-        now = page.eval("window.__belloMap.graph.L.X(window.__belloMap.graph.handlers.nowSeconds())")
-        assert all(x > now for _name, x in ghosts), "ahead of now"
-    # After the end nothing comes next.
-    with serving(project, sample=sample) as url, opened(browser, url) as page:
-        page.wait_for("window.__belloMap.graph.scene.ended", message="the end")
-        assert page.eval("document.querySelectorAll('#gCanvas .gGhost').length") == 0
-
-
-def test_smart_execution_strands_and_the_log_distillers_taper(browser: Browser, tmp_path: Path) -> None:
-    project, sample = _project("activity-story", tmp_path)
-    with serving(project, sample=sample) as url, opened(browser, url) as page:
-        page.eval("window.__belloMap.graph.setZoom(1); 0")  # a strand's words show from 80 %
-        strands = page.eval("window.__belloMap.graph.scene.strands.map((k) => [k.id, k.taper, k.q != null, k.batch])")
-        assert any(k[1] for k in strands), "a distilled log has a taper"
-        assert any(k[2] for k in strands), "a command that waited for a slot has a dotted start"
-        page.eval("""(() => { const g = window.__belloMap.graph, k = g.scene.strands.find((s) => s.taper);
-            g.setFollow(false); g.setScroll(g.L.X(k.t1) - 400); g.render(true); })(); 0""")
-        page.wait_for("!!document.querySelector('#gSvg .gTaper') && !!document.querySelector('#gLayer .gChip')", message="the taper and its chip")
-        chips = page.eval("[...document.querySelectorAll('#gLayer .gChipText')].map((e) => e.textContent)")
-        assert any(text.startswith("log ") and " KB → " in text for text in chips), chips
-        page.eval("""(() => { const g = window.__belloMap.graph, k = g.scene.strands.find((s) => s.q != null);
-            g.setScroll(g.L.X(k.s) - 300); g.render(true); })(); 0""")
-        page.wait_for("!!document.querySelector('#gSvg .gStrand .queued') && [...document.querySelectorAll('#gLayer .gTiny')].some((e) => / waited \\d/.test(e.textContent))",
-                      message="the dotted wait and its words")
-
-
-def test_a_command_waiting_for_a_slot_is_a_dotted_strand_from_its_queue_record(browser: Browser, tmp_path: Path) -> None:
-    run, items = queued_run(tmp_path / "queued")
-    finish_queued_run(run, items)
-    run.at(12)
-    waiting = "!!document.querySelector('#gSvg .gLive path.queued') && [...document.querySelectorAll('#gLayer .gTiny.queued')].some((e) => e.textContent === 'queued')"
-    # While it waits (before its own row exists): dotted from the batch to now, with "queued".
-    with serving(run.project, until=7) as url, opened(browser, url) as page:
-        page.wait_for(waiting, message="the waiting command")
-        strand = page.eval("window.__belloMap.graph.scene.strands.filter((k) => k.waiting).map((k) => [k.level, k.batch === k.row.id])")
-        assert strand == [[4, True]], strand
-    # Once it ran: a strand of its batch like the others, its wait dotted and in its words.
-    with serving(run.project) as url, opened(browser, url) as page:
-        page.wait_for("window.__belloMap.graph.scene.ended || window.__belloMap.graph.scene.strands.length >= 5", message="the batch")
-        page.wait_for("!document.querySelector('#gSvg .gLive path.queued') && !!document.querySelector('#gSvg .gStrand .queued')"
-                      " && [...document.querySelectorAll('#gLayer .gTiny')].some((e) => / waited 3\\.0 s/.test(e.textContent))",
-                      message="the wait, after it ran")
-
-
-def test_a_compaction_glows_with_a_seconds_ring_while_it_runs_and_has_a_badge_after(browser: Browser, tmp_path: Path) -> None:
-    project = tmp_path / "nnfc"
-    run = RealRun(project, nnfc=True)
-    run.at(2).note("turn/started", {"threadId": CODER, "turn": {"id": run.turn, "status": "inProgress"}}, thread=CODER, turn=run.turn)
-    run.activity.client_event("context", {"engine": "claude-code", "thread": CODER, "turn": run.turn, "prompt": 15_000})
-    run.at(4).command("cat big.log", took=0.2)
-    run.at(6)
-    run.activity.client_event("compaction.start", {"engine": "claude-code", "thread": CODER, "turn": run.turn, "before": 15_100,
-                                                   "projected": 15_300, "threshold": 14_000, "trigger": "threshold"})
-    with serving(project, live=True) as url, opened(browser, url) as page:
-        node = _show(page, "Compress context with NNFC")
-        page.wait_for(f"document.querySelector({_js(node)}).classList.contains('compressing')"
-                      f" && !!document.querySelector({_js(node)} + ' .gGlow') && !!document.querySelector({_js(node)} + ' .gRing')",
-                      message="the glow and the ring")
-        assert "compressing its context" in page.eval("document.querySelector(\"#gHeads .gHead[data-lane='coder']\").textContent")
-        assert page.eval("document.querySelector(\"#gHeads .gHead[data-lane='coder'] .gGauge\").classList.contains('compressing')")
-        run.at(14).note("thread/contextCompacted", {"threadId": CODER, "previousTokens": 15_100, "freshTokens": 4_200, "summarizedRounds": 3,
-                                                    "retainedRounds": 1, "effectiveThresholdTokens": 14_000, "trigger": "threshold"}, thread=CODER)
-        page.wait_for(f"!!document.querySelector({_js(node)} + ' .gBadge') && !document.querySelector({_js(node)} + ' .gGlow')",
-                      timeout=10, message="the badge after it")
-        page.wait_for("[...document.querySelectorAll('#gLayer .gLabel')].some((e) => e.textContent === '15.1k → 4.2k')",
-                      message="the label says what it did, short")
-
-
-def test_the_compaction_ring_spins_and_counts_its_seconds_in_text(browser: Browser, tmp_path: Path) -> None:
-    """No engine reports progress: an arc that spins and the seconds as text, never a fill (GRAPH-DESIGN.md)."""
-    project = tmp_path / "ring"
-    run = RealRun(project, nnfc=True)
-    run.at(2).note("turn/started", {"threadId": CODER, "turn": {"id": run.turn, "status": "inProgress"}}, thread=CODER, turn=run.turn)
-    run.at(4).command("cat big.log", took=0.2)
-    run.at(6)
-    run.activity.client_event("compaction.start", {"engine": "claude-code", "thread": CODER, "turn": run.turn, "before": 15_100,
-                                                   "projected": 15_300, "threshold": 14_000, "trigger": "threshold"})
-    run.at(40).note("thread/contextCompacted", {"threadId": CODER, "previousTokens": 15_100, "freshTokens": 4_200, "summarizedRounds": 3,
-                                                "retainedRounds": 1, "effectiveThresholdTokens": 14_000, "trigger": "threshold"}, thread=CODER)
-    ring = "document.querySelector('#gLayer .gNode.compressing .gRing')"
-    seconds = "document.querySelector('#gLayer .gNode.compressing .gRingText')"
-    counted = f"(() => {{ const t = {seconds}; const m = t && /^(\\d+) s$/.exec(t.textContent); return m ? +m[1] : -1; }})()"
-    with serving(project, until=9, speed=4) as url, opened(browser, url) as page:
-        page.wait_for(f"!!{ring} && !!{seconds}", message="the ring and its seconds")
-        assert page.eval(counted) == 3, page.eval(f"{seconds}.textContent")
-        style = page.eval(f"(() => {{ const s = getComputedStyle({ring}); return [s.backgroundImage, s.animationName]; }})()")
-        assert "conic" not in style[0] and "gradient" not in style[0], style
-        assert style[1] == "gSpin", "the arc spins"
-        assert page.eval(f"{seconds}.getBoundingClientRect().width") > 0, "the seconds are visible text, not a title"
-        page.click("#replayPlay")
-        page.wait_for(f"{counted} >= 6", timeout=10, message="the seconds count while it runs")
-        # Reduced motion: the arc stands still, the seconds still count.
-        page.call("Emulation.setEmulatedMedia", features=[{"name": "prefers-reduced-motion", "value": "reduce"}])
-        try:
-            page.wait_for(f"getComputedStyle({ring}).animationName === 'none'", message="no spin with reduced motion")
-            before = page.eval(counted)
-            page.wait_for(f"{counted} > {before}", timeout=10, message="the seconds still count")
-        finally:
-            page.call("Emulation.setEmulatedMedia", features=[])
-        page.wait_for(f"!{ring} && !!document.querySelector('#gLayer .gBadge')", timeout=20, message="the badge after it")
-
-
-def test_triage_ticks_wake_checks_and_the_switches_that_hide_them(browser: Browser, tmp_path: Path) -> None:
-    project = tmp_path / "ticks"
-    run = RealRun(project)
-    run.at(2).note("turn/started", {"threadId": CODER, "turn": {"id": run.turn, "status": "inProgress"}}, thread=CODER, turn=run.turn)
-    run.at(4).command("python3 -m unittest", output="Ran 4 tests in 0.1s\n\nOK", took=0.2)
-    run.trace(run.seq, command="python3 -m unittest", files=[], lines=0, additions=0, deletions=0)
-    run.at(6).command("ls", took=0.1)
-    run.trace(run.seq, command="ls", files=[], lines=0, additions=0, deletions=0)
-    run.at(8).ready()
-    run.at(9)
-    run.completion_review("accept")
-    run.at(12).finish("complete", "accepted by completion_review: done", accepted=True)
-    with serving(project) as url, opened(browser, url) as page:
-        ticks = "document.querySelectorAll('#gLayer .gNode.tick.wcheck').length"
-        page.eval("(() => { const g = window.__belloMap.graph; g.setZoom('fit'); })(); 0")
-        page.wait_for(f"{ticks} === 2", message="two wake checks on the runtime lane")
-        page.click("#railSettings")
-        page.wait_for("!document.getElementById('settingsPop').hidden", message="the settings")
-        page.click("#settingsPop [data-key='ticks'] input")
-        page.wait_for(f"{ticks} === 0", message="the switch hides the wake checks")
-        page.click("#settingsPop [data-key='small'] input")
-        page.wait_for("document.querySelectorAll('#gLayer .gNode.dot').length === 0", message="no small actions")
-        page.click("#settingsPop [data-key='labels'] input")
-        page.wait_for("document.querySelectorAll('#gLayer .gLabel').length === 0", message="no step names")
-    project, sample = _project("activity-story", tmp_path / "story")
-    with serving(project, sample=sample) as url, opened(browser, url) as page:
-        facts = page.eval("""(() => { const s = window.__belloMap.graph.scene; const t = s.nodes.filter((n) => n.lane === 'triage');
-            return {ticks: t.filter((n) => n.tick).length, esc: t.filter((n) => n.tick === 'esc').length,
-              escLabel: t.filter((n) => n.tick === 'esc' && n.key && n.label).length,
-              edge: s.edges.some((e) => e.kind === 'escalate')}; })()""")
-        assert facts == {"ticks": 4, "esc": 1, "escLabel": 1, "edge": True}, facts
-        page.wait_for("document.querySelector(\"#gHeads .gHead[data-lane='triage']\").textContent.includes('4 checks · 1 wake')",
-                      message="the triage head counts its checks")
-
-
-def test_a_closed_subagents_lane_folds_when_many_agents_do_not_fit(browser: Browser, tmp_path: Path) -> None:
-    project, sample = _project("fanout", tmp_path)
-    with serving(project, sample=sample) as url, opened(browser, url, height=700) as page:
-        page.wait_for("window.__belloMap.graph.scene.lanes.filter((l) => l.collapsed).length >= 5", message="folded lanes")
-        lane = page.eval("window.__belloMap.graph.scene.lanes.find((l) => l.collapsed).id")
-        page.eval(f"(() => {{ const g = window.__belloMap.graph; document.getElementById('gScroll').scrollTop = g.L.laneY[{_js(lane)}] - 200; }})(); 0")
-        page.click(f"#gHeads .gHead[data-lane={_js(lane)}]")
-        page.wait_for(f"!window.__belloMap.graph.scene.laneById.get({_js(lane)}).collapsed", message="a click opens the lane")
-        page.click(f"#gHeads .gHead[data-lane={_js(lane)}]")
-        page.wait_for(f"window.__belloMap.graph.scene.laneById.get({_js(lane)}).collapsed", message="a second click folds it")
+        page.wait_for(ENDED, message="the run")
+        normal = _view(page)
+        assert normal["svgW"] > normal["view"]
+        page.click("#gFit")
+        page.wait_for(f"{GEO}.fit && document.getElementById('gFit').getAttribute('aria-pressed') === 'true'", message="fit")
+        fit = page.eval(f"(() => {{ const g = {GEO}, box = document.getElementById('gScroll'); return {{svgW: g.svgW, view: box.clientWidth - g.headWidth,"
+                        " left: box.scrollLeft, captions: g.captions.length, last: Math.max(...g.nodes.map((n) => n.x + n.r))}; })()")
+        assert fit["svgW"] <= fit["view"] + 1 and fit["left"] == 0 and fit["captions"] == 0 and fit["last"] <= fit["view"], fit
+        # The 0 key switches back to the normal size, and Follow puts the end in view again.
+        page.eval("document.getElementById('gScroll').focus(); 0")
+        page.key("0")
+        page.wait_for(f"!{GEO}.fit && {GEO}.captions.length > 0", message="the normal size again")
+        _assert_end_in_view(page)
 
 
 # --------------------------------------------------------------------------------------------- the layout on every run
@@ -795,78 +873,102 @@ def _overlap(a: dict, b: dict) -> bool:
     return a["x0"] < b["x1"] - 0.5 and b["x0"] < a["x1"] - 0.5 and a["y0"] < b["y1"] - 0.5 and b["y0"] < a["y1"] - 0.5
 
 
+def _node_box(n: dict) -> dict:
+    right = n["inline"]["x1"] if n["inline"] and n["inline"]["text"] else n["x"] + n["r"]
+    return {"x0": n["x"] - n["r"], "x1": right, "y0": n["y"] - n["r"], "y1": n["y"] + n["r"]}
+
+
+def _connector_boxes(c: dict) -> list[dict]:
+    boxes = []
+    if c["vx"] is not None:
+        boxes.append({"x0": c["vx"] - 1, "x1": c["vx"] + 1, "y0": c["vy0"], "y1": c["vy1"]})
+    if c["hx1"] - c["hx0"] > 0.5:
+        boxes.append({"x0": c["hx0"], "x1": c["hx1"], "y0": c["hy"] - 1, "y1": c["hy"] + 1})
+    return boxes
+
+
 def _layout_problems(geo: dict) -> list:
     problems: list = []
-    xs, times = geo["xs"], geo["T"]
-    if any(xs[i] < xs[i - 1] - 1e-6 for i in range(1, len(xs))) or any(times[i] <= times[i - 1] for i in range(1, len(times))):
-        problems.append("time is not monotonic")
-    nodes = sorted(geo["nodes"], key=lambda n: n["t"])
-    for before, after in zip(nodes, nodes[1:]):
-        if after["t"] > before["t"] and after["x"] < before["x"] - 1e-6:
-            problems.append(("a later step stands left of an earlier one", before["id"], after["id"]))
-    labels = geo["labels"]
-    for a in labels:
-        if a["x1"] - a["x0"] > 130.5 or a["y1"] - a["y0"] > 3 * 15 + 2.5:
-            problems.append(("a name wider than 130 px or longer than 3 lines", a["id"]))
-    for i, a in enumerate(labels):
-        for b in labels[i + 1:]:
+    nodes, captions, connectors = geo["nodes"], geo["captions"], geo["connectors"]
+    if geo["k"] < 1 - 1e-9:
+        problems.append(("smaller than the normal size", geo["k"]))
+    # Captions: never over another caption, a step (its count included) or a connector.
+    for i, a in enumerate(captions):
+        for b in captions[i + 1:]:
             if _overlap(a, b):
-                problems.append(("label over label", a["id"], b["id"]))
-        for n in geo["nodes"]:
-            if n["id"] == a["id"]:
-                continue
-            half = 4 if n["tick"] else n["r"]
-            if _overlap(a, {"x0": n["x"] - half, "x1": n["x"] + half, "y0": n["y"] - n["r"], "y1": n["y"] + n["r"]}):
-                problems.append(("label over node", a["id"], n["id"]))
-        for k in geo["strands"]:
-            if _overlap(a, {"x0": k["x0"], "x1": k["x1"], "y0": k["y"] - 1, "y1": k["y"] + 1}):
-                problems.append(("label over strand", a["id"], k["id"]))
-            # The strand's small words and the log distiller's chip.
-            problems.extend(("label over a strand's words" if box.get("words") else "label over a distiller chip", a["id"], k["id"])
-                            for box in k["boxes"] if _overlap(a, box))
-    # A strand's rise does not cross another strand's words or chip.
-    for k in geo["strands"]:
-        x, top, bottom = k["rise"]
-        for other in geo["strands"]:
-            if other["id"] == k["id"]:
-                continue
-            problems.extend(("a strand's rise through another's words", k["id"], other["id"]) for box in other["boxes"]
-                            if box["x0"] + 0.5 < x < box["x1"] - 0.5 and box["y0"] < bottom and top < box["y1"])
-    # Steps of different agents at the same moment share one x.
-    by_time: dict[float, set] = {}
-    for n in geo["nodes"]:
-        by_time.setdefault(round(n["t"], 3), set()).add(round(n["x"], 3))
-    problems.extend(("same moment, different x", t, sorted(x)) for t, x in by_time.items() if len(x) > 1)
+                problems.append(("caption over caption", a["id"], b["id"]))
+        for n in nodes:
+            if n["id"] != a["id"] and _overlap(a, _node_box(n)):
+                problems.append(("caption over step", a["id"], n["id"]))
+        for c in connectors:
+            if any(_overlap(a, box) for box in _connector_boxes(c)):
+                problems.append(("caption over connector", a["id"], c["from"], c["to"]))
+    # A mark's count never runs into the next step of its row.
+    for i, a in enumerate(nodes):
+        for b in nodes[i + 1:]:
+            if a["row"] == b["row"] and _overlap(_node_box(a), _node_box(b)):
+                problems.append(("step over step", a["id"], b["id"]))
+    # Time runs left to right: columns in time order, a later step never left of an earlier one.
+    cols = geo["cols"]
+    if any(b["t0"] < a["t0"] or b["x"] <= a["x"] for a, b in zip(cols, cols[1:])):
+        problems.append("columns out of time order")
+    ordered = sorted(nodes, key=lambda n: n["t"])
+    problems.extend(("a later step left of an earlier one", a["id"], b["id"]) for a, b in zip(ordered, ordered[1:])
+                    if b["t"] > a["t"] + 1e-6 and b["x"] < a["x"] - 1e-6)
+    # Steps of different agents at the same moment share a column, unless a connector between them or through
+    # one's row keeps them apart.
+    by_id = {n["id"]: n for n in nodes}
+    touching: dict[str, list[dict]] = {}
+    for c in connectors:
+        for end in (c["from"], c["to"]):
+            touching.setdefault(end, []).append(c)
+
+    def kept_apart(a: dict, b: dict) -> bool:
+        for one, other in ((a, b), (b, a)):
+            for c in touching.get(one["id"], []):
+                if {c["from"], c["to"]} == {a["id"], b["id"]} or other["y"] in (c["vy0"], c["vy1"]):
+                    return True
+                if c["vx"] is not None and abs(c["vx"] - one["x"]) < 0.5 and c["vy0"] - 0.5 < other["y"] < c["vy1"] + 0.5:
+                    return True
+        return False
+
+    for i, a in enumerate(nodes):
+        for b in nodes[i + 1:]:
+            if a["row"] != b["row"] and abs(a["t"] - b["t"]) <= 0.005 and abs(a["x"] - b["x"]) > 0.5 and not kept_apart(a, b):
+                problems.append(("same moment, different columns", a["id"], b["id"]))
+    # The time ruler shows true times: the moment its column starts, as the terminal writes it.
+    for mark in geo["ruler"]:
+        col = next((c for c in cols if abs(c["x"] - mark["x"]) < 0.01), None)
+        first = min((by_id[s]["t"] for s in col["steps"] if s in by_id), default=None) if col else None
+        if col is None or first is None or abs(first - mark["t"]) > 1e-6 or mark["text"] != _clock(mark["t"]):
+            problems.append(("ruler", mark))
     return problems
 
 
-def test_the_layout_keeps_time_monotonic_aligned_and_labels_clear_on_every_run(browser: Browser, tmp_path: Path) -> None:
-    """At zoom 1 and 1.3: no label over another label, a node or a strand; time monotonic; parallel work aligned.
-
-    Without labels (60 %), only the compression rules place steps: two steps of different agents a
-    few milliseconds apart stand within 2 px of each other."""
-
+def test_the_layout_keeps_captions_clear_columns_shared_and_times_true_on_every_run(browser: Browser, tmp_path: Path) -> None:
+    """At 1440×900, with story captions and on hover: no caption over a caption, a step or a connector; steps of
+    different agents at the same moment in one column; the ruler at true times; nothing below the normal size."""
     checked = []
     for name, project, sample in _layout_runs(tmp_path):
         with serving(project, sample=sample) as url, opened(browser, url) as page:
-            page.wait_for("window.__belloMap.model.rows.length > 0 && window.__belloMap.graph.scene.nodes.length > 0", timeout=30,
+            page.wait_for(f"window.__belloMap.model.rows.length > 0 && {ENDED} || window.__belloMap.model.run.status", timeout=30,
                           message=f"{name} loaded")
-            for zoom in (1, 1.3):
-                geo = page.eval(f"window.__belloMap.geometry({zoom})")
-                assert geo["withLabels"], name
+            page.wait_for(NEXT_FRAMES)
+            for mode in ("story", "hover"):
+                page.eval(f"window.__belloMap.settings.set('captions', {_js(mode)}); 0")
+                page.wait_for(f"{GEO}.hover === {_js(mode == 'hover')}", message=f"{name} {mode}")
+                geo = page.eval(GEO)
+                if mode == "hover":
+                    assert geo["captions"] == [], (name, "no words on the canvas on hover")
+                else:
+                    assert geo["captions"], (name, "captions in story mode")
                 problems = _layout_problems(geo)
-                assert problems == [], (name, zoom, problems[:8])
-            # Alignment by the compression rules alone: no names at all (the milestones keep theirs below 80 %).
-            plain = page.eval("window.__belloMap.geometry(0.6, {labels: false})")
-            assert not plain["withLabels"] and not plain["labels"]
-            nodes = sorted(plain["nodes"], key=lambda n: n["t"])
-            for a, b in zip(nodes, nodes[1:]):
-                if a["lane"] != b["lane"] and 0 <= b["t"] - a["t"] <= 0.005 and not a["free"] and not b["free"]:
-                    # Only a lane's own spacing (30 px between key steps) or an edge's rule (its target 26 px right of its
-                    # source) may set them apart, both scaled by the zoom.
-                    assert abs(b["x"] - a["x"]) <= 2.0 + 30 * 0.6, (name, a["id"], b["id"], a["x"], b["x"])
+                assert problems == [], (name, mode, problems[:8])
+                # The drawn ruler is the laid-out one.
+                drawn = page.eval("[...document.querySelectorAll('#gSvg text.dRuler')].map((t) => [t.textContent, +t.getAttribute('x')])")
+                assert [d[0] for d in drawn] == [m["text"] for m in geo["ruler"]], (name, mode)
             checked.append(name)
-    assert {"activity-story", "fanout", "legacy-codex"} <= set(checked)
+    assert {"activity-story", "fanout", "legacy-codex", "legacy-goal", "legacy-pi"} <= set(checked)
 
 
 # --------------------------------------------------------------------------------------------- settings
@@ -875,43 +977,40 @@ SETTINGS_COOKIE = ("(() => { const c = document.cookie.split(';').map((s) => s.t
                    " return c ? decodeURIComponent(c.slice(19)) : null; })()")
 COOKIE_NOTE = ("Kept in this browser in a cookie for 127.0.0.1, so every map you open with bello ui finds them again, "
                "whatever its port. The map server ignores it.")
+RULER = "[...document.querySelectorAll('#gSvg text.dRuler')].map((t) => t.textContent)"
 
 
-def test_settings_show_four_graph_switches_change_the_graph_and_persist(browser: Browser, tmp_path: Path) -> None:
+def test_settings_offer_the_captions_and_the_page_options_and_persist(browser: Browser, tmp_path: Path) -> None:
     project, sample = _project("activity-story", tmp_path)
     with serving(project, sample=sample) as url, opened(browser, url) as page:
         page.click("#railSettings")
         page.wait_for("!document.getElementById('settingsPop').hidden && document.getElementById('railSettings').getAttribute('aria-expanded') === 'true'",
                       message="the settings next to the gear")
         names = page.eval("[...document.querySelectorAll('#settingsPop .setName')].map((e) => e.textContent)")
-        assert names == ["Step names", "Small actions", "Wake checks", "Coming next", "Model descriptions", "Terminal", "Time"], names
+        assert names == ["Captions", "Model descriptions", "Terminal", "Time"], names
         assert page.eval("document.querySelector('#settingsPop .setTitle').textContent") == "Show on the graph"
         note = page.eval("document.querySelector('#settingsPop .setNote').textContent")
         assert note == COOKIE_NOTE, note
-        labels = "document.querySelectorAll('#gLayer .gLabel').length"
-        page.wait_for(f"{labels} > 0", message="step names on by default")
-        page.click("#settingsPop [data-key='labels'] input")
-        page.click("#settingsPop [data-key='ghosts'] input")
+        page.wait_for(f"{RULER}.length > 2 && {RULER}.every((t) => /^\\d\\d:\\d\\d$/.test(t))", message="elapsed times on the ruler")
         page.click("#settingsPop [data-key='time'] input[value='clock']")
-        page.wait_for(f"{labels} === 0", message="no step names")
-        page.wait_for("/^\\d\\d:\\d\\d:\\d\\d$/.test(document.querySelector('#gRuler .gTick').textContent)", message="clock times on the ruler")
+        page.wait_for(f"{RULER}.length > 0 && {RULER}.every((t) => /^\\d\\d:\\d\\d:\\d\\d$/.test(t))", message="clock times on the ruler")
+        page.wait_for(f"{GEO}.captions.filter((c) => c.time).every((c) => /^\\d\\d:\\d\\d:\\d\\d$/.test(c.time))", message="and under the captions")
         page.key("Escape")
         page.wait_for("document.getElementById('settingsPop').hidden", message="Escape closes the settings")
         _reload(page)
-        page.wait_for(f"{labels} === 0", message="kept after a reload")
+        page.wait_for(f"{RULER}.length > 0 && {RULER}.every((t) => /^\\d\\d:\\d\\d:\\d\\d$/.test(t))", message="kept after a reload")
         stored = json.loads(page.eval(SETTINGS_COOKIE))
-        assert stored == {"labels": False, "small": True, "ticks": True, "ghosts": False, "terminal": True, "narration": True, "time": "clock"}
+        assert stored == {"terminal": True, "narration": True, "time": "clock"}, stored
         assert page.eval("localStorage.getItem('bello.runMap.settings.v1')") is None
         page.click("#railSettings")
         page.click("#settingsPop [data-key='terminal'] input")
         page.wait_for("document.getElementById('term').hidden", message="the terminal hidden")
-        # Bad stored values fall back to the defaults.
-        page.eval("document.cookie = 'bello_map_settings=' + encodeURIComponent(JSON.stringify({labels: 'yes', time: 'huge',"
+        # Bad stored values fall back to the defaults; the old graph's switches are simply ignored.
+        page.eval("document.cookie = 'bello_map_settings=' + encodeURIComponent(JSON.stringify({labels: false, time: 'huge',"
                   " terminal: false, narration: 'off', evil: '<img>'})) + '; Path=/; SameSite=Strict'; 0")
         _reload(page)
         page.wait_equal("JSON.stringify(window.__belloMap.settings.values)",
-                        json.dumps({"labels": True, "small": True, "ticks": True, "ghosts": True, "terminal": False,
-                                    "narration": True, "time": "elapsed"}, separators=(",", ":")),
+                        json.dumps({"terminal": False, "narration": True, "time": "elapsed"}, separators=(",", ":")),
                         message="known values kept, unknown ones back to the default")
 
 
@@ -922,19 +1021,19 @@ def test_settings_are_found_again_by_a_map_on_another_port(browser: Browser, tmp
     with serving(project, sample=sample) as url, opened(browser, url) as page:
         first_port = page.eval("location.port")
         page.click("#railSettings")
-        page.click("#settingsPop [data-key='labels'] input")
+        page.click("#settingsPop [data-key='time'] input[value='clock']")
         page.click("#settingsPop [data-key='narration'] input")
-        page.wait_for("document.querySelectorAll('#gLayer .gLabel').length === 0", message="no step names")
+        page.wait_for(f"{RULER}.length > 0 && {RULER}.every((t) => t.split(':').length === 3)", message="clock times")
     with serving(project, sample=sample) as url, opened(browser, url, keep_cookies=True) as page:
         assert page.eval("location.port") != first_port
-        page.wait_for("document.querySelectorAll('#gLayer .gLabel').length === 0", message="the other map keeps the setting")
+        page.wait_for(f"{RULER}.length > 0 && {RULER}.every((t) => t.split(':').length === 3)", message="the other map keeps the setting")
         assert page.eval("window.__belloMap.settings.values.narration") is False
         assert page.eval("window.__belloMap.settings.where") == "cookie"
     # An older page kept them in localStorage: they move to the cookie once.
     with serving(project, sample=sample) as url, opened(browser, url) as page:
         page.eval("localStorage.setItem('bello.runMap.settings.v1', JSON.stringify({labels: false, time: 'clock'})); 0")
         _reload(page)
-        page.wait_for("document.querySelectorAll('#gLayer .gLabel').length === 0", message="kept from localStorage")
+        page.wait_for(f"{RULER}.length > 0 && {RULER}.every((t) => t.split(':').length === 3)", message="kept from localStorage")
         assert json.loads(page.eval(SETTINGS_COOKIE))["time"] == "clock"
 
 
@@ -946,11 +1045,11 @@ def test_without_cookies_the_settings_stay_in_local_storage_for_this_address(bro
         with serving(project, sample=sample) as url, opened(browser, url) as page:
             page.click("#railSettings")
             port = page.eval("location.port")
-            page.click("#settingsPop [data-key='labels'] input")
+            page.click("#settingsPop [data-key='narration'] input")
             page.wait_equal("document.querySelector('#settingsPop .setNote').textContent",
                             "Kept in this browser for this address only (cookies are off). bello ui picks a new port on each start: "
                             f"start it with --port {port} to find them again.", message="the localStorage note")
-            assert json.loads(page.eval("localStorage.getItem('bello.runMap.settings.v1')"))["labels"] is False
+            assert json.loads(page.eval("localStorage.getItem('bello.runMap.settings.v1')"))["narration"] is False
     finally:
         browser.call("Page.removeScriptToEvaluateOnNewDocument", identifier=script["identifier"])
 
@@ -961,12 +1060,13 @@ def test_the_page_works_where_the_browser_keeps_no_storage(browser: Browser, tmp
         "Object.defineProperty(window, 'localStorage', {configurable: true, get() { throw new DOMException('denied', 'SecurityError'); }});"
         "Object.defineProperty(Document.prototype, 'cookie', {configurable: true, get() { return ''; }, set(value) {}});"))
     try:
-        with serving(project, sample=sample) as url, opened(browser, url) as page:
+        with serving(project, sample=sample) as url, opened(browser, url, keep_storage=True) as page:
+            page.wait_for("document.querySelectorAll('#gSvg .dCap').length > 0", message="the story by default")
             page.click("#railSettings")
             page.wait_equal("document.querySelector('#settingsPop .setNote').textContent",
                             "This browser does not keep them: they last until the page is closed.", message="the note without storage")
-            page.click("#settingsPop [data-key='labels'] input")
-            page.wait_for("document.querySelectorAll('#gLayer .gLabel').length === 0", message="the setting works for this page")
+            page.click("#settingsPop [data-key='captions'] input[value='hover']")
+            page.wait_for("document.querySelectorAll('#gSvg .dCap').length === 0", message="the captions choice works for this page")
     finally:
         browser.call("Page.removeScriptToEvaluateOnNewDocument", identifier=script["identifier"])
 
@@ -977,37 +1077,37 @@ def test_two_maps_open_at_once_keep_each_others_settings(browser: Browser, tmp_p
         result = page.wait_for("""import('/static/settings.js').then(({ Settings }) => {
             const a = new Settings(), b = new Settings();   // two pages, each with its own copy
             a.set('narration', false);
-            b.set('labels', false);
+            b.set('time', 'clock');
             return JSON.stringify(new Settings().values); })""", message="two pages' settings")
         values = json.loads(result)
-        assert values["narration"] is False and values["labels"] is False
+        assert values["narration"] is False and values["time"] == "clock"
 
 
 # --------------------------------------------------------------------------------------------- the terminal
 
-def test_a_terminal_line_selects_its_step_and_brings_its_node_into_view(browser: Browser, tmp_path: Path) -> None:
+def test_a_terminal_line_selects_its_step_and_brings_it_into_view(browser: Browser, tmp_path: Path) -> None:
     project, sample = _project("activity-story", tmp_path)
-    with serving(project, sample=sample) as url, opened(browser, url, height=760) as page:
+    with serving(project, sample=sample) as url, opened(browser, url, width=1000, height=760) as page:
         page.wait_equal("document.getElementById('termSize').textContent", "Show all", message="three lines first")
         line = _line_for(page, "Fetch spec.example.org")
         page.wait_equal("document.getElementById('termSize').textContent", "Show less", message="Show all opened it")
         fetch = page.eval("window.__belloMap.findNode('Fetch spec.example.org')")
-        line_text = page.eval(f"document.querySelector({_js(line)}).textContent")
-        assert line_text.startswith("02:30") and "Sub 1" in line_text and "Fetch spec.example.org" in line_text, line_text
+        parts = page.eval(f"[...document.querySelector({_js(line)}).children].map((e) => e.textContent)")
+        assert parts[0] == "02:30" and parts[1] == "Subagent 1" and parts[3] == "Fetch spec.example.org", parts
         tip = page.eval(f"document.querySelector({_js(line)}).title")
         assert tip.startswith("Subagent 1 (Survey how common Markdown renderers") and tip.endswith(": Fetch spec.example.org"), tip
         assert page.eval(f"document.querySelector({_js(line)} + ' .tlIcon svg') !== null")
-        page.eval("(() => { const g = window.__belloMap.graph; g.setFollow(false); g.setScroll(0); g.render(true); })(); 0")
+        page.eval("(() => { const g = window.__belloMap.graph; g.setFollow(false); g.setScroll(g.geo.svgW); g.render(true); })(); 0")
         page.eval(MARK_PANEL)
         page.click(line)
         page.wait_for(f"{PANEL_OPEN} && {PANEL_REDRAWN} && {PANEL_TITLE} === 'Fetch spec.example.org'", message="the action's details")
-        node = page.eval(f"window.__belloMap.graph.nodeForRow({_js(fetch)})")
-        page.wait_for(f"{SELECTED} === {_js(fetch)} && !!document.querySelector('#gLayer .gNode.sel[data-nid=' + {_js(json.dumps(node))} + ']')",
-                      message="its node selected on the graph")
-        page.wait_for(f"""(() => {{ const n = document.querySelector('#gLayer .gNode[data-nid=' + {_js(json.dumps(node))} + ']');
+        step = page.eval(f"window.__belloMap.graph.nodeForRow({_js(fetch)})")
+        page.wait_for(f"{SELECTED} === {_js(step)} && !!document.querySelector('#gSvg .dSel')", message="its step ringed on the graph")
+        page.wait_for(f"""(() => {{ const n = document.querySelector({_js(_step_sel(step))} + ' circle, ' + {_js(_step_sel(step))} + ' rect');
             if (!n) return false; const r = n.getBoundingClientRect(), b = document.getElementById('gScroll').getBoundingClientRect();
-            return r.left >= b.left + 190 && r.right <= b.right && r.top >= b.top && r.bottom <= b.bottom; }})()""",
-                      message="the graph scrolled to the node")
+            const heads = document.getElementById('gHeads').getBoundingClientRect().width;
+            return r.left >= b.left + heads && r.right <= b.right && r.top >= b.top && r.bottom <= b.bottom; }})()""",
+                      message="the graph scrolled to the step")
         page.wait_for(f"document.querySelector({_js(line)}).classList.contains('selected')", message="the line selected")
         # The agent's name on a line opens the agent's card; so does the name in the panel.
         page.click(line + " .tlAgent")
@@ -1027,6 +1127,8 @@ def test_a_terminal_line_selects_its_step_and_brings_its_node_into_view(browser:
         page.type("npm test")
         page.wait_for("document.getElementById('termCount').textContent === '2 lines'"
                       " && [...document.querySelectorAll('#termInner .tl')].every((e) => e.textContent.includes('npm test'))", message="two lines")
+        page.wait_for("document.querySelectorAll('#gSvg g[role=button].dim').length > 0 && document.querySelectorAll('#gSvg g[role=button]:not(.dim)').length >= 2",
+                      message="the matching steps stay bright, the rest dims")
         page.key("Enter")
         page.wait_for(f"document.getElementById('termCount').textContent === '1 of 2' && {PANEL_TITLE} === 'Run npm test'", message="the first match")
         page.key("Enter")
@@ -1081,8 +1183,8 @@ def test_markdown_from_run_data_renders_as_text_never_as_html(browser: Browser, 
     project, sample = _project("fanout", tmp_path)
     with serving(project, sample=sample) as url, opened(browser, url) as page:
         page.eval("window.__fanoutXss = undefined; 0")
-        node = _show(page, "Result from Subagent 7")
-        page.click(node)
+        row = page.wait_for("window.__belloMap.findNode('Result from Subagent 7')", message="the result row")
+        page.eval(f"window.__belloMap.select('node', {_js(row)}); 0")
         page.wait_for("!!document.querySelector('#panel .foldBody .mdTable')", message="the rendered message")
         facts = page.eval("""(() => { const body = [...document.querySelectorAll('#panel .foldBody')].find((b) => b.querySelector('.mdTable'));
             return {headings: [...body.querySelectorAll('h4, h5, h6')].map((h) => h.textContent),
@@ -1102,8 +1204,8 @@ def test_markdown_from_run_data_renders_as_text_never_as_html(browser: Browser, 
         raw = page.eval("[...document.querySelectorAll('#panel .foldBody pre.rawText')].map((e) => e.textContent).join('\\n')")
         assert raw.startswith("## Result") and "<script>window.__fanoutXss = 1</script>" in raw
         assert page.eval("document.querySelectorAll('#panel script, #panel img').length === 0 && window.__fanoutXss === undefined")
-        # Nothing of the run's text reaches the graph as markup either.
-        assert page.eval("document.querySelectorAll('#gCanvas script, #gCanvas img, #gCanvas iframe').length") == 0
+        # Nothing of the run's text reaches the graph or the names as markup either.
+        assert page.eval("document.querySelectorAll('#gCanvas script, #gCanvas img, #gCanvas iframe, #gHeads script, #gHeads img').length") == 0
 
 
 def test_long_texts_start_folded_behind_show_more(browser: Browser, tmp_path: Path) -> None:
@@ -1123,14 +1225,19 @@ def test_long_texts_start_folded_behind_show_more(browser: Browser, tmp_path: Pa
                       " && document.querySelector('#panel .moreBtn').textContent === 'Show less'", message="the whole text")
 
 
-def test_the_graph_scrolls_on_a_phone_with_small_lane_heads_and_the_panel_opens_full_screen(browser: Browser, tmp_path: Path) -> None:
+def test_on_a_phone_the_names_shrink_to_a_dot_a_short_name_and_a_tag(browser: Browser, tmp_path: Path) -> None:
     project, sample = _project("activity-story", tmp_path)
+    _describe_story(project, sample=sample)
     with serving(project, sample=sample) as url, opened(browser, url, width=390, height=844) as page:
         page.wait_for("document.documentElement.scrollWidth <= innerWidth", message="no sideways scroll of the page itself")
         rail = page.eval("(() => { const b = document.getElementById('rail').getBoundingClientRect(); return {top: b.top, w: b.width}; })()")
         assert rail["top"] >= 844 - 60 and rail["w"] == 390, "the rail is a bottom bar on a phone"
-        assert page.eval("document.getElementById('gHeads').getBoundingClientRect().width") == 64
-        assert page.eval("[...document.querySelectorAll('#gHeads .gHeadText')].length") == 0, "only a dot and a tag"
+        assert page.eval("document.getElementById('gHeads').getBoundingClientRect().width") == 86
+        heads = page.eval("[...document.querySelectorAll('#gHeads .gHead')].map((h) => [h.querySelector('.gHeadText').textContent,"
+                          " (h.querySelector('.gHeadTag') || {}).textContent || '', !!h.querySelector('.gHeadState')])")
+        assert [h[0] for h in heads[:6]] == ["Runtime", "Triage", "Review", "Adversary", "Checker", "Coder"], heads
+        assert [h[1] for h in heads if h[1]] == ["Subagent 2", "Subagent 1"] and not any(h[2] for h in heads), heads
+        assert page.eval("[...document.querySelectorAll('#gHeads .gHead')].every((h) => h.getBoundingClientRect().right <= 86.5)")
         assert page.eval("document.getElementById('gScroll').scrollWidth > document.getElementById('gScroll').clientWidth"), "the graph scrolls"
         node = _show(page, "Done: accepted by completion review")
         page.click(node)
@@ -1151,9 +1258,13 @@ def test_the_legend_opens_on_demand_and_closes_three_ways(browser: Browser, tmp_
         page.click("#railHelp")
         page.wait_for(f"{legend} && document.getElementById('railHelp').getAttribute('aria-expanded') === 'true'", message="the legend")
         text = page.eval("document.getElementById('legend').textContent")
-        for words in ("How to read the graph", "Working", "Waiting for someone else", "NNFC", "Log distiller", "Smart Execution",
-                      "Cheap triage", "Coming next"):
+        for words in ("How to read the graph", "Working", "Waiting for someone else", "Subagent 1", "A step of the story", "A test run",
+                      "did not happen", "Smart Execution", "log distiller", "No Need For Context", "one mark with their count",
+                      "Now", "next:", "The end of the run", "Captions can be switched off"):
             assert words in text, words
+        for gone in ("Coming next", "Cheap triage: one tick", "glows", "Band around the line"):
+            assert gone not in text, gone
+        assert page.eval("document.querySelectorAll('#legend svg').length") >= 10
         page.click("#railHelp")
         page.wait_for(f"!{legend}", message="? again to close it")
         page.eval("document.activeElement && document.activeElement.blur(); 0")
@@ -1168,16 +1279,25 @@ def test_the_legend_opens_on_demand_and_closes_three_ways(browser: Browser, tmp_
         page.wait_for(f"!{legend}", message="a click outside to close it")
 
 
-def test_long_model_names_and_titles_wrap_inside_the_panel(browser: Browser, tmp_path: Path) -> None:
+def test_long_names_and_titles_wrap_inside_the_names_column_and_the_panel(browser: Browser, tmp_path: Path) -> None:
     project = tmp_path / "long"
     write_run(project)
     keys = NS.keys(project)
     subs = NS.agents(project)
     NS.write(project, NS.record(agents=[{"key": subs["Subagent 1"], "name": "Tableformatteredgecasereviewer"},
-                                        {"key": subs["Subagent 2"], "name": "Columnwidthandalignmentrules"}],
+                                        {"key": subs["Subagent 2"], "name": "Column width alignment rules"}],
                                 steps=[{"key": keys["Subagent 1 starts"]["key"], "title": "Startofthereviewerforedgecasesandotherthings",
                                         "summary": "It starts."}]))
     with serving(project) as url, opened(browser, url) as page:
+        page.wait_for("[...document.querySelectorAll('#gHeads .gHeadText')].some((e) => e.textContent.startsWith('Column width'))", message="the names")
+        column = page.eval("document.getElementById('gHeads').getBoundingClientRect().width")
+        assert 172 <= column <= 236, column
+        right = page.eval("document.getElementById('gHeads').getBoundingClientRect().right")
+        heads = page.eval("""[...document.querySelectorAll('#gHeads .gHead.sub')].map((h) => { const t = h.querySelector('.gHeadText'), g = h.querySelector('.gHeadTag');
+            return {lines: Math.round(t.getBoundingClientRect().height / parseFloat(getComputedStyle(t).lineHeight)), fits: h.scrollWidth <= h.clientWidth + 1,
+              tag: g.textContent, tagRight: g.getBoundingClientRect().right}; })""")
+        assert all(h["lines"] <= 2 and h["fits"] and h["tagRight"] <= right + 0.5 for h in heads), heads
+        assert sorted(h["tag"] for h in heads) == ["Subagent 1", "Subagent 2"]
         page.eval(MARK_PANEL)
         page.click(_show(page, "Spawn 2 subagents"))
         page.wait_for(f"{PANEL_OPEN} && {PANEL_REDRAWN} && !!document.querySelector('#panel .cardLabel')", message="the spawn panel")
@@ -1186,8 +1306,6 @@ def test_long_model_names_and_titles_wrap_inside_the_panel(browser: Browser, tmp
             "nothing widens the panel"
         assert page.eval("[...document.querySelectorAll('#panel .ptag')].every((t) => t.getBoundingClientRect().height < 24)"), \
             "the Sub N tags stay on one line"
-        # A long described name wraps in its lane head instead of pushing the graph.
-        assert page.eval("document.getElementById('gHeads').getBoundingClientRect().width") == 196
 
 
 # --------------------------------------------------------------------------------------------- run states
@@ -1202,6 +1320,9 @@ def _stopped(project: Path, pid: int) -> None:
     (state / "activity.jsonl").write_text(_js({**meta, "pid": pid}) + "\n" + "".join(lines[1:]))
 
 
+NOTHING_MOVES = "document.querySelectorAll('#gSvg .dNow, #gSvg .dNext, #gSvg .dNowClock').length === 0"
+
+
 def test_a_run_whose_controller_is_gone_reads_as_stopped(browser: Browser, tmp_path: Path) -> None:
     project = tmp_path / "stopped"
     write_run(project)
@@ -1212,12 +1333,11 @@ def test_a_run_whose_controller_is_gone_reads_as_stopped(browser: Browser, tmp_p
         page.wait_for("document.getElementById('statusText').textContent === 'Stopped'", message="the stopped status")
 
         def drawn_as_stopped() -> None:
-            assert page.eval("document.querySelectorAll('#gCanvas .gCursor, #gLayer .gPulse, #gSvg .gFlow').length") == 0, "nothing moves"
-            assert page.eval("document.querySelectorAll('#gCanvas .gGhost').length") == 0, "nothing comes next"
+            assert page.eval(NOTHING_MOVES), "no now line, nothing next"
             assert "Stopped: the controller of this run is not running" in page.eval("window.__belloMap.term.lines().map((l) => l.note || '').join(' ')")
 
         page.until(drawn_as_stopped, message="the header, the graph and the terminal drawn as stopped")
-        page.click("#gHeads .gHead[data-lane='coder']")
+        page.click("#gHeads .gHead[data-agent='coder']")
         page.wait_for(f"{PANEL_TITLE} === 'Coder' && document.querySelector('#panel .nowCardText').textContent.startsWith('Stopped')",
                       message="the coder's card says stopped")
 
@@ -1232,44 +1352,52 @@ def test_a_replay_that_ends_before_the_outcome_reads_as_stopped_at_its_end(brows
         page.wait_for("document.getElementById('statusText').textContent === 'Recording ends'", message="the end-of-recording status")
 
         def drawn_as_ended() -> None:
-            assert page.eval("document.querySelectorAll('#gCanvas .gCursor, #gLayer .gPulse').length") == 0
+            assert page.eval(NOTHING_MOVES)
             assert "The recording ends here" in page.eval("window.__belloMap.term.lines().map((l) => l.note || '').join(' ')")
 
         page.until(drawn_as_ended, message="the graph and the terminal drawn as ended")
-        # It ends at its last record: the ruler runs to there and the view opens on it, like a finished run.
-        page.wait_for("window.__belloMap.graph.scene.ended && window.__belloMap.graph.scene.end === window.__belloMap.model.run.replay.t",
-                      message="the scene ends at the recording's end")
-        page.wait_for("document.querySelectorAll('#gRuler .gTick').length > 0", message="a ruler")
-        _assert_end_in_view(page)
+        page.wait_for("document.querySelectorAll('#gSvg text.dRuler').length > 0", message="a ruler")
+        page.wait_for(f"""(() => {{ const g = {GEO}, box = document.getElementById('gScroll'), view = box.clientWidth - g.headWidth;
+            const last = Math.max(...g.nodes.map((n) => n.x)); return last >= box.scrollLeft && last <= box.scrollLeft + view; }})()""",
+                      message="the last step in view")
+
+
+END_IN_VIEW = f"""(() => {{ const g = {GEO}, box = document.getElementById('gScroll'), view = box.clientWidth - g.headWidth;
+    const end = g.nodes.find((n) => n.kind === 'end'); if (!end) return false;
+    const words = g.captions.find((c) => c.id === end.id), right = words ? words.x1 : end.x + end.r;
+    return end.x - end.r >= box.scrollLeft - 0.5 && right <= box.scrollLeft + view + 0.5; }})()"""
 
 
 def _assert_end_in_view(page: Browser) -> None:
-    """The run's last vertex and its words are in the view, and the last stage band reaches past it."""
-    page.wait_for("""(() => { const g = window.__belloMap.graph, box = document.getElementById('gScroll');
-        const view = box.clientWidth - g.headWidth(), x = g.L.xEnd - box.scrollLeft;
-        return x > 0 && x < view && g.L.xRight - box.scrollLeft <= view; })()""", message="the end in view")
-    page.wait_for("""(() => { const g = window.__belloMap.graph, bands = [...document.querySelectorAll('#gBands .gStage')];
-        return bands.length > 0 && bands.some((b) => parseFloat(b.style.left) + parseFloat(b.style.width) >= g.L.xEnd); })()""",
-                  message="the last stage band reaches the end vertex")
+    """The run's end ring and its words are in the view."""
+    try:
+        page.wait_for(END_IN_VIEW, message="the end in view")
+    except AssertionError:
+        raise AssertionError(page.eval(f"""(() => {{ const g = {GEO}, box = document.getElementById('gScroll'), end = g.nodes.find((n) => n.kind === 'end');
+            return {{left: box.scrollLeft, client: box.clientWidth, sw: box.scrollWidth, head: g.headWidth, svgW: g.svgW, end: end && end.x,
+              words: (g.captions.find((c) => end && c.id === end.id) || {{}}).x1, follow: window.__belloMap.graph.follow}}; }})()""")) from None
 
 
-def test_a_finished_run_opens_with_its_end_vertex_and_its_words_in_view(browser: Browser, tmp_path: Path) -> None:
+def test_a_finished_run_opens_with_its_end_and_its_words_in_view(browser: Browser, tmp_path: Path) -> None:
     for kind in ("activity-story", "fanout", "legacy-pi"):
         project, sample = _project(kind, tmp_path / kind)
         with serving(project, sample=sample) as url, opened(browser, url) as page:
-            page.wait_for("window.__belloMap.graph.scene.ended && window.__belloMap.graph.scene.nodes.length > 0", message=f"{kind} ended")
+            page.wait_for(ENDED, message=f"{kind} ended")
             _assert_end_in_view(page)
 
 
 def test_the_end_stays_in_view_when_the_window_changes_size(browser: Browser, tmp_path: Path) -> None:
     project, sample = _project("activity-story", tmp_path)
     with serving(project, sample=sample) as url, opened(browser, url) as page:
-        page.wait_for("window.__belloMap.graph.scene.ended && window.__belloMap.graph.scene.nodes.length > 0", message="ended")
+        page.wait_for(ENDED, message="ended")
         _assert_end_in_view(page)
         following = page.eval(FOLLOW)
         page.size(390, 844)
         _assert_end_in_view(page)
         assert page.eval(FOLLOW) == following, "a resize is not a pan"
+        page.size(900, 700)
+        _assert_end_in_view(page)
+        assert page.eval(FOLLOW) == following
 
 
 def test_a_controller_that_dies_while_the_page_is_open_reads_as_stopped(browser: Browser, tmp_path: Path) -> None:
@@ -1280,13 +1408,12 @@ def test_a_controller_that_dies_while_the_page_is_open_reads_as_stopped(browser:
         _stopped(project, alive.pid)
         with serving(project, live=True) as url, opened(browser, url) as page:
             page.wait_for("document.getElementById('statusText').textContent === 'Running'", message="a live run")
-            page.wait_for("document.querySelectorAll('#gCanvas .gGhost').length > 0", message="what comes next while it runs")
+            page.wait_for("document.querySelectorAll('#gSvg .dNow').length === 1", message="the now line while it runs")
             alive.kill()
             alive.wait()
             page.wait_for("document.getElementById('statusText').textContent === 'Stopped'", timeout=15, message="stopped once the controller is gone")
-            page.wait_for("document.querySelectorAll('#gCanvas .gGhost').length === 0", message="nothing comes next once it stopped")
+            page.wait_for(NOTHING_MOVES, message="no now line once it stopped")
             page.wait_for("window.__belloMap.term.lines().some((l) => (l.note || '').startsWith('Stopped:'))", message="the terminal's stop note")
-            page.wait_for("document.querySelectorAll('#gCanvas .gCursor, #gLayer .gPulse').length === 0", message="nothing moves")
     finally:
         if alive.poll() is None:
             alive.kill()
@@ -1320,33 +1447,31 @@ def test_a_replay_restart_drops_the_selection_and_follows_again(browser: Browser
         page.wait_for(f"!({PANEL_OPEN}) && {SELECTED} === '' && {FOLLOW}", message="no stale selection, following")
 
 
-def test_the_findings_checker_has_a_lane_of_its_own_with_the_report_and_delivery_edges(browser: Browser, tmp_path: Path) -> None:
+def test_the_findings_checker_has_a_row_of_its_own_with_the_report_and_delivery_links(browser: Browser, tmp_path: Path) -> None:
     project, sample = _project("activity-story", tmp_path)
-    # While the checker works (the story's 27:51-28:06), its lane works and the coder waits for it.
+    # While the checker works (the story's 27:51-28:06), its row works and the coder waits for it.
     with serving(project, sample=sample, until=27 * 60 + 58) as url, opened(browser, url) as page:
         page.wait_for("window.__belloMap.model.now.checker !== undefined", message="the checker checking")
-        page.wait_for("document.querySelector(\"#gHeads .gHead[data-lane='checker']\").textContent.includes('working')",
-                      message="the checker's head says it works")
+        page.wait_for("document.querySelector(\"#gHeads .gHead[data-agent='checker']\").textContent.includes('checking')",
+                      message="the checker's name says it checks")
+        page.wait_for("document.querySelector(\"#gHeads .gHead[data-agent='coder']\").textContent.includes('waiting for the reviews')",
+                      message="the coder waits")
     with serving(project, sample=sample) as url, opened(browser, url) as page:
-        facts = page.eval("""(() => { const s = window.__belloMap.graph.scene;
-            const verdict = s.nodes.find((n) => n.lane === 'checker' && n.key);
-            const adversary = s.nodes.find((n) => n.lane === 'adversary' && n.key);
-            return {verdict: !!verdict && verdict.shape, report: s.edges.filter((e) => e.kind === 'report').map((e) => [s.byId.get(e.from).lane, s.byId.get(e.to).lane]),
-              deliver: s.edges.filter((e) => e.kind === 'deliver').map((e) => [s.byId.get(e.from).lane, s.byId.get(e.to).lane]),
-              adversary: !!adversary && adversary.shape}; })()""")
-        assert facts["verdict"] == "diamond-sm" and facts["adversary"] == "diamond", facts
-        assert facts["report"] == [["adversary", "checker"]] and facts["deliver"] == [["checker", "coder"]], facts
-        node = _show(page, "Findings checked: 2 findings kept")
-        page.wait_for("[...document.querySelectorAll('#gSvg .gEdge[data-kind=\"deliver\"] path')].some((p) => p.getAttribute('stroke') === '#F7A6B5')"
-                      " && [...document.querySelectorAll('#gSvg .gEdge[data-kind=\"report\"] path')].some((p) => p.getAttribute('stroke') === '#FF7A8C' && !p.getAttribute('stroke-dasharray'))",
-                      message="the pink delivery and the solid report edge")
-        assert node
+        page.wait_for(ENDED, message="the run")
+        links = page.eval(f"""(() => {{ const g = {GEO}, st = window.__belloMap.story(), agent = (id) => (st.stepById.get(id) || {{}}).agent;
+            return g.connectors.map((c) => [c.kind, agent(c.from), agent(c.to), c.color]); }})()""")
+        assert ["handoff", "adversary", "checker"] in [link[:3] for link in links], links
+        delivery = [link for link in links if link[0] == "deliver"]
+        assert [link[1:3] for link in delivery] == [["checker", "coder"]], links
+        verdict = page.eval(f"{GEO}.nodes.find((n) => n.agent === 'checker' && n.kind === 'verdict')")
+        assert verdict and verdict["r"] > 8, "the checker's verdict is a step of the story"
 
 
-def test_nodes_and_lines_are_one_tab_stop_each_and_keep_the_keyboard(browser: Browser, tmp_path: Path) -> None:
+def test_steps_and_lines_are_one_tab_stop_each_and_keep_the_keyboard(browser: Browser, tmp_path: Path) -> None:
     project, sample = _project("fanout", tmp_path)
     with serving(project, sample=sample) as url, opened(browser, url, height=700) as page:
-        assert page.eval("document.querySelectorAll('#gLayer .gNode[tabindex=\"0\"]').length") == 1
+        assert page.eval("document.querySelectorAll('#gSvg g[role=button][tabindex=\"0\"]').length") == 1
+        assert page.eval("[...document.querySelectorAll('#gSvg g[role=button]')].every((g) => g.getAttribute('aria-label'))"), "every step is named"
         page.click("#termSize")
         assert page.eval("document.querySelectorAll('#termInner .tl[tabindex=\"0\"]').length") == 1
         page.eval("document.querySelector('#termInner .tl[tabindex=\"0\"]').focus(); 0")
@@ -1393,6 +1518,9 @@ def _describe_story(project: Path, *, sample: bool = False) -> dict[str, dict]:
     return keys
 
 
+STEP_TITLE = "((id) => (window.__belloMap.story().stepById.get(id) || {}).title)"
+
+
 def test_descriptions_name_the_steps_the_subagents_and_the_task_and_a_setting_hides_them(browser: Browser, tmp_path: Path) -> None:
     project, sample = _project("activity-story", tmp_path)
     _describe_story(project, sample=sample)
@@ -1402,28 +1530,25 @@ def test_descriptions_name_the_steps_the_subagents_and_the_task_and_a_setting_hi
         assert page.eval("document.getElementById('taskTitle').title") == (
             "The task and this run's settings: Build a Markdown table formatter")
         assert page.eval("document.title") == "Markdown table formatter · Bello run graph"
-        # Names on the graph: the described key step, a subagent's outcome under the describer's name, a dropped
-        # description. A subagent's start carries no name: its lane head says who it is.
-        page.eval("window.__belloMap.graph.setZoom(1); 0")
-        labels = "[...document.querySelectorAll('#gLayer .gLabel')].map((e) => e.textContent)"
-        for title, label in (("First test run fails two checks", "First test run fails two checks"),
-                             ("Renderer survey comes back", "Renderer survey comes back"),
-                             ("Spawn 2 subagents", "Spawn 2 subagents"),
-                             ("Result from Width rules", "Result from Width rules")):
-            _show(page, title)
-            page.wait_for(f"{labels}.includes({_js(label)})", message=f"the label {label!r}")
-        start = _show(page, "Width rules starts")
-        assert not page.eval(f"!!document.querySelector('#gLayer .gLabel[data-nid=' + JSON.stringify(document.querySelector({_js(start)}).dataset.nid) + ']')")
-        assert page.eval(f"{labels}.every((t) => !/Subagent \\d/.test(t))"), "the describer's names on the graph"
+        # On the graph: the described step's title, a subagent's result under the describer's name, a dropped
+        # description; the subagents' names in the left column.
+        for row_title, shown in (("First test run fails two checks", "First test run fails two checks"),
+                                 ("Renderer survey comes back", "Renderer survey comes back"),
+                                 ("Spawn 2 subagents", "Spawn 2 subagents"),
+                                 ("Result from Width rules", "Result from Width rules")):
+            step = _node_id(page, row_title)
+            page.wait_equal(f"{STEP_TITLE}({_js(step)})", shown, message=f"the step's title {shown!r}")
+        captions = " | ".join(page.eval(CAPTIONS))
+        assert "Width rules reports back" in captions and not re.search(r"Subagent \d", captions), captions
         assert page.eval("[...document.querySelectorAll('#gHeads .gHeadText')].map((e) => e.textContent)").count("Renderer survey") == 1
         # Run data is text on the graph: no element came from a description.
-        assert page.eval("document.querySelectorAll('#gCanvas b, #gCanvas img').length === 0 && window.__narrXss === undefined")
+        assert page.eval("document.querySelectorAll('#gCanvas b, #gCanvas img, #gHeads b, #gHeads img').length === 0 && window.__narrXss === undefined")
         # The terminal: the key step's line shows the description's title, a small action keeps Bello's.
         line = _line_for(page, "First test run fails two checks")
         assert "First test run fails two checks" in page.eval(f"document.querySelector({_js(line)}).textContent")
         fetch = _line_for(page, "Fetch spec.example.org")
         text = page.eval(f"document.querySelector({_js(fetch)}).textContent")
-        assert "Fetch spec.example.org" in text and "Spec page fetched" not in text and "Sub 1" in text, text
+        assert "Fetch spec.example.org" in text and "Spec page fetched" not in text and "Renderer survey" in text, text
         # The panel: the summary first, who wrote it and Bello's title; HTML in it is text.
         page.eval(MARK_PANEL)
         page.click(_show(page, "First test run fails two checks"))
@@ -1443,35 +1568,31 @@ def test_descriptions_name_the_steps_the_subagents_and_the_task_and_a_setting_hi
         page.click("#settingsPop [data-key='narration'] input")
         page.key("Escape")
         page.wait_equal("document.getElementById('taskTitle').textContent", "Build a Markdown table formatter", message="Bello's task title")
-        _show(page, "Run npm test")
-        page.wait_for(f"{labels}.includes('Run npm test')", message="Bello's own title again")
-        _show(page, "Result from Subagent 2")
-        page.wait_for(f"{labels}.includes('Result from Subagent 2')", message="Bello's subagent names again")
+        step = _node_id(page, "Run npm test")
+        page.wait_equal(f"{STEP_TITLE}({_js(step)})", "Run npm test", message="Bello's own title again")
+        page.wait_for(f"{CAPTIONS}.some((c) => c.startsWith('Subagent 2 reports back'))", message="Bello's subagent names again")
 
 
-def test_a_description_that_arrives_live_changes_the_label_and_the_open_panel(browser: Browser, tmp_path: Path) -> None:
+def test_a_description_that_arrives_live_changes_the_step_and_the_open_panel(browser: Browser, tmp_path: Path) -> None:
     project = tmp_path / "live"
     write_run(project)
     keys = NS.keys(project)
     with serving(project, live=True) as url, opened(browser, url) as page:
-        page.eval("window.__belloMap.graph.setZoom(1); 0")  # the first failure carries its name from 80 %
-        node = _show(page, "Run npm test")
-        nid = page.eval(f"document.querySelector({_js(node)}).dataset.nid")
+        node = _show(page, "Result from Subagent 1")
+        step = page.eval(f"document.querySelector({_js(node)}).dataset.step")
         page.eval(MARK_PANEL)
         page.click(node)
-        page.wait_for(f"{PANEL_OPEN} && {PANEL_REDRAWN} && {PANEL_TITLE} === 'Run npm test'", message="the panel")
-        page.eval("document.querySelector('#panel .jobCmd').dataset.kept = '1'; 0")
-        lane_and_time = f"(() => {{ const n = window.__belloMap.graph.scene.byId.get({_js(nid)}); return [n.lane, n.t]; }})()"
-        before = page.eval(lane_and_time)
-        NS.write(project, NS.record(steps=[{"key": keys["Run npm test"]["key"], "title": "First test run fails two checks",
-                                            "summary": "The coder ran npm test. Two of eight checks failed."}],
+        page.wait_for(f"{PANEL_OPEN} && {PANEL_REDRAWN} && {PANEL_TITLE} === 'Result from Subagent 1'", message="the panel")
+        page.eval("document.querySelector('#panel .stack').dataset.kept = '1'; 0")
+        place = f"(() => {{ const n = {GEO}.nodes.find((x) => x.id === {_js(step)}); return [n.row, n.t]; }})()"
+        before = page.eval(place)
+        NS.write(project, NS.record(steps=[{"key": keys["Result from Subagent 1"]["key"], "title": "Renderer survey comes back",
+                                            "summary": "The survey of five renderers arrived."}],
                                     task="Markdown table formatter"))
-        page.wait_for(f"!!document.querySelector('#gLayer .gLabel[data-nid=' + {_js(json.dumps(nid))} + ']')"
-                      f" && document.querySelector('#gLayer .gLabel[data-nid=' + {_js(json.dumps(nid))} + ']').textContent === 'First test run fails two checks'",
-                      timeout=10, message="the new label")
-        page.wait_for(f"{PANEL_TITLE} === 'First test run fails two checks'", message="the open panel's title")
-        assert page.eval(lane_and_time) == before, "the step keeps its lane and its moment"
-        assert page.eval("document.querySelector('#panel .jobCmd').dataset.kept === '1'"), "the panel was patched, not redrawn"
+        page.wait_equal(f"{STEP_TITLE}({_js(step)})", "Renderer survey comes back", timeout=10, message="the new title on the graph")
+        page.wait_for(f"{PANEL_TITLE} === 'Renderer survey comes back'", message="the open panel's title")
+        assert page.eval(place) == before, "the step keeps its row and its moment"
+        assert page.eval("document.querySelector('#panel .stack').dataset.kept === '1'"), "the panel was patched, not redrawn"
         assert page.eval("document.getElementById('taskTitle').textContent") == "Markdown table formatter"
 
 
@@ -1486,15 +1607,12 @@ def test_a_replay_shows_a_description_only_from_the_time_it_was_written(browser:
     NS.write(project, NS.record(steps=[{"key": keys["Run npm test"]["key"], "title": "First test run fails two checks",
                                         "summary": "Two of eight checks failed."}], ts=start + 800),
              NS.record(task="Markdown table formatter", ts=end + 600))
-    labels = "[...document.querySelectorAll('#gLayer .gLabel')].map((e) => e.textContent)"
     task = "document.getElementById('taskTitle').textContent"
     for until, title in ((780, "Run npm test"), (830, "First test run fails two checks")):
         with serving(project, until=until) as url, opened(browser, url) as page:
             page.wait_equal("document.getElementById('statusText').textContent", "Paused", message=f"paused at {until} s")
-            page.eval("window.__belloMap.graph.setZoom(1); 0")
-            _show(page, title)
-            page.wait_for(f"{labels}.includes({_js(title)})", message=f"the step's title at {until} s")
-            assert page.eval(f"{labels}.includes({_js('First test run fails two checks' if until < 800 else 'Run npm test')})") is False
+            step = _node_id(page, "Run npm test")
+            page.wait_equal(f"{STEP_TITLE}({_js(step)})", title, message=f"the step's title at {until} s")
             assert page.eval(task) == "Build a Markdown table formatter", "the task's description waits for the end"
     # The whole run at once, and a replay played to its end, show every description.
     with serving(project) as url, opened(browser, url) as page:
@@ -1517,8 +1635,9 @@ def test_names_that_arrive_while_a_step_is_open_change_its_text_in_place(browser
         page.eval("document.querySelector('#panel .stack').dataset.kept = '1'; 0")
         NS.write(project, NS.record(agents=[{"key": subs["Subagent 2"], "name": "Width rules"}]))
         page.wait_for(f"{PANEL_TITLE} === 'Result from Width rules'", message="the new name in the open panel")
-        head = "document.querySelector('#gHeads .gHead[data-lane=\"' + " + _js(subs["Subagent 2"]) + " + '\"]')"
-        page.wait_for(f"{head}.textContent.includes('Width rules')", message="the new name on its lane head")
+        head = "document.querySelector('#gHeads .gHead[data-agent=\"' + " + _js(subs["Subagent 2"]) + " + '\"]')"
+        page.wait_for(f"{head}.querySelector('.gHeadText').textContent === 'Width rules' && {head}.querySelector('.gHeadTag').textContent === 'Subagent 2'",
+                      message="the new name in the left column, with its tag")
         assert page.eval("document.querySelector('#panel .stack').dataset.kept === '1'"), "patched in place"
         page.eval("window.__belloMap.settings.set('narration', false); 0")
         page.wait_for(f"{PANEL_TITLE} === 'Result from Subagent 2'", message="Bello's name again")
