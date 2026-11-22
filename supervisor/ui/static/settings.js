@@ -4,6 +4,9 @@
 // off they go to localStorage (kept per address), and where that is off too they last until
 // the page closes. Every read and write is wrapped, and stored values are checked against a
 // fixed list. They are display settings only: nothing in them is private.
+//
+// The graph's captions ("story" or "hover") are each viewer's own choice: they are kept in
+// localStorage only, never in the shared cookie.
 
 import { el } from './fmt.js';
 
@@ -12,17 +15,32 @@ const STORAGE_KEY = 'bello.runMap.settings.v1';
 const YEAR = 365 * 24 * 3600;
 
 export const DEFAULTS = Object.freeze({
-  labels: true,
-  small: true,
-  ticks: true,
-  ghosts: true,
   terminal: true,
   narration: true,
   time: 'elapsed',
 });
 
-const FLAGS = ['labels', 'small', 'ticks', 'ghosts', 'terminal', 'narration'];
+const FLAGS = ['terminal', 'narration'];
 const CHOICES = { time: ['elapsed', 'clock'] };
+const CAPTIONS_KEY = 'bello.runMap.captions.v1';
+export const CAPTIONS = ['story', 'hover'];
+
+// The viewer's captions choice, from localStorage (wrapped: storage can be off or full).
+function readCaptions() {
+  try {
+    const store = window.localStorage;
+    const value = store ? store.getItem(CAPTIONS_KEY) : null;
+    return CAPTIONS.includes(value) ? value : 'story';
+  } catch (err) { return 'story'; }
+}
+
+function writeCaptions(value) {
+  try {
+    const store = window.localStorage;
+    if (store) store.setItem(CAPTIONS_KEY, value);
+    return !!store;
+  } catch (err) { return false; }
+}
 
 // Only known keys with known values survive; anything else falls back to the default.
 export function clean(raw) {
@@ -95,13 +113,21 @@ export class Settings {
       } else this.where = storage() ? 'local' : '';
     }
     this.values = clean(raw);
+    this.captions = readCaptions();
   }
 
   get stored() { return !!this.where; }
 
-  get(key) { return this.values[key]; }
+  get(key) { return key === 'captions' ? this.captions : this.values[key]; }
 
   set(key, value) {
+    if (key === 'captions') {
+      if (!CAPTIONS.includes(value) || value === this.captions) return;
+      this.captions = value;
+      this.captionsKept = writeCaptions(value);
+      for (const fn of this.listeners) fn(key, value);
+      return;
+    }
     const next = clean(Object.assign({}, this.values, { [key]: value }));
     if (next[key] === this.values[key]) return;
     this.values = next;
@@ -123,10 +149,9 @@ export class Settings {
 }
 
 const GRAPH_OPTIONS = [
-  { key: 'labels', name: 'Step names', hint: 'Short names next to the key steps.' },
-  { key: 'small', name: 'Small actions', hint: 'Reads, file changes and messages as dots.' },
-  { key: 'ticks', name: 'Wake checks', hint: 'Ticks where Bello checked a coder action for a runtime wake.' },
-  { key: 'ghosts', name: 'Coming next', hint: 'Dashed circles for the stages still ahead.' },
+  { key: 'captions', name: 'Captions', choices: [['story', 'Story'], ['hover', 'On hover']],
+    hint: 'Story: the steps that tell the story are written on the graph, with their times. On hover: no words on the graph; '
+      + 'hover a step to read it, click it to open it. Kept for you in this browser.' },
 ];
 const PAGE_OPTIONS = [
   { key: 'narration', name: 'Model descriptions',
@@ -166,7 +191,7 @@ export function renderSettings(root, settings, { onClose, describer }) {
     return group;
   };
   sections.push(el('h2', { class: 'setTitle', text: 'Show on the graph', tabindex: '-1' }));
-  for (const option of GRAPH_OPTIONS) sections.push(switchRow(option));
+  for (const option of GRAPH_OPTIONS) sections.push(option.choices ? choiceRow(option) : switchRow(option));
   sections.push(el('h3', { class: 'setSub', text: 'Page' }));
   for (const option of PAGE_OPTIONS) sections.push(option.choices ? choiceRow(option) : switchRow(option));
   const note = el('p', { class: 'setNote' });
