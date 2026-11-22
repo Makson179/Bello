@@ -297,6 +297,8 @@ export class GraphView {
     if (step) return step.id;
     const row = this.model.byId.get(rowId);
     if (!row) return null;
+    // a reviewer's own read, command or message belongs to its check
+    if (row.rv && row.rv !== '-' && story.stepById.has(row.rv) && !story.stepById.get(row.rv).hidden) return row.rv;
     const t = row.t0 != null ? row.t0 - story.start : null;
     const agent = row.rv && row.rv !== '-' ? (this.model.byId.get(row.rv) || {}).a : row.a;
     let best = null;
@@ -593,7 +595,12 @@ export class GraphView {
 
   // ---- for tests and screenshots ----------------------------------------------------------------------
   geometry() {
-    this.update(false);
+    // laid out again here, it is drawn again (and followed) too: the page never shows another layout than this
+    // one, and a scroll the browser clamps meanwhile is judged against the canvas it clamped to
+    if (this.update(false)) {
+      this.draw();
+      if (this.follow && !this.drag) this.followNow(true);
+    }
     const geo = this.geo;
     if (!geo) return null;
     return {
