@@ -167,7 +167,8 @@ export class GraphView {
     box.addEventListener('scroll', () => { if (!this.drag && !this.ownScroll()) this.setFollow(false); }, { passive: true });
     box.addEventListener('keydown', (event) => this.onKey(event));
     this.canvas.addEventListener('mouseover', (event) => {
-      const target = event.target.closest ? event.target.closest('[data-step]') : null;
+      // the card is for the marks themselves; a caption opens its step with a click, like its node
+      const target = event.target.closest ? event.target.closest('[data-step]:not(.dCap)') : null;
       this.setHover(target ? target.dataset.step : '');
     });
     this.canvas.addEventListener('mouseleave', () => this.setHover(''));
@@ -279,6 +280,13 @@ export class GraphView {
     this.render(true);
   }
 
+  // The terminal's search: the matching steps stay bright, the rest dims.
+  setMatches(query) {
+    if ((query || '') === this.matches) return;
+    this.matches = query || '';
+    this.render(true);
+  }
+
   // The drawn step that stands for a row (or a mark's own id): the row's step, its batch, its compaction
   // series or activity mark, else the agent's latest drawn step before it.
   nodeForRow(rowId) {
@@ -373,6 +381,8 @@ export class GraphView {
 
   draw() {
     const geo = this.geo, story = this.story;
+    // a redraw replaces the steps: the focused one gets the focus back afterwards
+    const hadFocus = !!document.activeElement && this.canvas.contains(document.activeElement);
     const phone = this.phone();
     const headW = this.headWidth();
     this.row.style.width = (headW + geo.svgW) + 'px';
@@ -450,12 +460,10 @@ export class GraphView {
       if (nw.next) over.appendChild(T(nw.next.x, nw.next.y + geo.FS.tag * 0.35, nw.next.text, { class: 'dNext', 'font-size': f1(geo.FS.tag), fill: D.dim }));
     }
     svg.replaceChildren(lines, links, marks, nodes, words, over);
-    if (this.focusId && document.activeElement && this.canvas.contains(document.activeElement)) {
+    if (this.focusId && (hadFocus || this.wantFocus)) {
       const again = this.els.get(this.focusId);
       if (again) again.focus({ preventScroll: true });
-    } else if (this.focusId && this.wantFocus) {
-      const again = this.els.get(this.focusId);
-      if (again) again.focus({ preventScroll: true });
+      this.wantFocus = false;
     }
     this.renderTip();
   }

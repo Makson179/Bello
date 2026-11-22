@@ -127,7 +127,6 @@ button { font: inherit; color: inherit; }
 .dNode, .dMark, .dCap { cursor: pointer; }
 .dNode, .dMark { outline: none; }
 .dNode:focus-visible > :first-child, .dMark:focus-visible > :first-child { stroke: #FFFFFF; stroke-width: 2.5px; }
-.dCap text { pointer-events: none; }
 .dim { opacity: .22; }
 .fresh { animation: gFade .6s ease-out both; }
 .gTip { position: absolute; z-index: 9; pointer-events: none; transform: translate(-50%, calc(-100% - 16px)); width: max-content; max-width: 300px;

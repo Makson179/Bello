@@ -612,7 +612,7 @@ async function boot() {
   }, {
     onSelect: (id, opts) => select('node', id, opts),
     onAgent: (id) => select('agent', id, { from: 'term' }),
-    onQuery: (q) => { graph.matches = q; graph.schedule(false); },
+    onQuery: (q) => graph.setMatches(q),
     onResize: () => { graph.schedule(false); requestAnimationFrame(() => onModel()); },
     standsFor: (id) => graph.nodeForRow(id),
     total: $('termTotal'),
