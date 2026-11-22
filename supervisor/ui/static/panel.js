@@ -378,7 +378,7 @@ export class Panel {
         const card = el('button', { type: 'button', class: 'cardBtn btBtn', onclick: () => this.handlers.onAgent(s.agent) },
           el('span', { class: 'cardName' }, el('span', { class: 'chipDot', style: { background: COLORS.subagent } }),
             el('span', { class: 'cardLabel', 'data-agent': s.agent, text: (agent ? this.model.agentLabel(agent) : s.name) || '' }),
-            agent ? el('span', { class: 'ptag', text: agent.short || '' }) : null,
+            agent && this.model.agentNamed(agent) ? el('span', { class: 'ptag', text: agent.name }) : null,
             el('span', { class: 'cardModel', text: s.model || '' })),
           el('span', { class: 'cardText', text: (agent && agent.subtitle) || s.task || 'Task not recorded by this Bello version.' }));
         wrap.appendChild(card);
@@ -511,7 +511,7 @@ export class Panel {
     const busy = isBusy(run, agent);
     const stack = el('div', { class: 'stack node' });
     stack.appendChild(el('div', { class: 'panelHead' }, this.head(agent.role === 'subagent' ? 'Agent · ' + subagentOf(this.model, agent) : 'Agent', color), this.closeButton()));
-    // A subagent named by the describer keeps its start-order tag ("Sub 2") next to the name.
+    // A subagent named by the describer keeps its start-order name as a tag ("Subagent 2") next to the new name.
     const h2 = el('h2', { class: 'ptitle' }, el('span', { class: 'pname', 'data-live': 'name', text: this.model.agentLabel(agent) }),
       el('span', { class: 'ptag', 'data-live': 'tag', text: this.agentTag(agent) }));
     this.labelHeading(h2, agent);
@@ -541,9 +541,10 @@ export class Panel {
     this.mount(stack);
   }
 
-  agentTag(agent) { return this.model.agentNamed(agent) ? (agent.short || agent.name) : ''; }
+  // A subagent the describer named says what it is beside its name: "Subagent 1", the word itself.
+  agentTag(agent) { return this.model.agentNamed(agent) ? agent.name : ''; }
 
-  // The heading's accessible name keeps the name and the tag apart: "Slug function (Sub 1)".
+  // The heading's accessible name keeps the name and the tag apart: "Slug function (Subagent 1)".
   labelHeading(h2, agent) {
     const tag = this.agentTag(agent);
     if (tag) h2.setAttribute('aria-label', this.model.agentLabel(agent) + ' (' + tag + ')'); else h2.removeAttribute('aria-label');
