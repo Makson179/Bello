@@ -252,9 +252,15 @@ export function storyOf(model, nowAbs) {
     } else if (r.k === 'patch') {
       add({ ...base, agent: 'bello', kind: 'patch', icon: 'done', color: 'ok', caption: null, explain: EXPLAIN.patch });
     } else if (r.k === 'end') {
-      const good = run.status === 'complete';
-      add({ ...base, agent: 'bello', kind: 'end', milestone: true, icon: 'done', color: good ? 'ok' : 'fail',
-        caption: plain(good ? 'The run is complete' : `The run ended: ${run.status || 'stopped'}`), explain: EXPLAIN.end });
+      // The end as Bello's builder judged it: green when the run completed, amber when it was escalated to a
+      // person, red when it got stuck or the provider failed, grey when it stopped before an outcome. The words
+      // are Bello's own end title then ("Bello stopped: the run did not finish").
+      const status = String(run.status || '');
+      const good = status === 'complete';
+      const tone = { completion: 'ok', warn: 'warn', fail: 'fail', muted: 'muted' }[r.c] || (good ? 'ok' : 'muted');
+      add({ ...base, agent: 'bello', kind: 'end', milestone: true, icon: !r.i || r.i === 'done' ? 'ok' : r.i, color: tone,
+        caption: plain(good ? 'The run is complete' : (r.t || `The run ended: ${status || 'stopped'}`)),
+        explain: EXPLAIN.end });
     } else if (r.k === 'restart' || r.k === 'revision') {
       add({ ...base, kind: 'restart', milestone: true, icon: r.k, color: 'warn', caption: plain(belloPlain(r.t)), explain: EXPLAIN.restart });
     } else if (r.k === 'deny' || r.k === 'error') {

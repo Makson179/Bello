@@ -33,7 +33,7 @@ export function rowColor(agent) {
 
 // The colour of a step: its outcome where it has one, else its row's.
 export function stepColor(step, agent) {
-  return { worker: D.worker, ok: D.ok, fail: D.fail, warn: D.warn }[step.color] || (agent ? rowColor(agent) : D.muted);
+  return { worker: D.worker, ok: D.ok, fail: D.fail, warn: D.warn, muted: D.muted }[step.color] || (agent ? rowColor(agent) : D.muted);
 }
 
 export const isMilestone = (s) => !!s.milestone || (s.kind === 'batch' && !s.minor);

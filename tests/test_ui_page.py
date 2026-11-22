@@ -620,6 +620,22 @@ def test_a_skipped_review_is_a_dashed_amber_node_with_dashed_links(browser: Brow
         assert page.eval(f"document.querySelector({_js(_step_sel(end))} + ' circle').getAttribute('stroke')") == "#63DB98"
 
 
+def test_the_end_says_how_the_run_ended(browser: Browser, tmp_path: Path) -> None:
+    """Green with a check when it completed; otherwise the colour, the icon and the words Bello's builder gave the end."""
+    for status, color, icon in (("escalated", "#FFC266", "error"), ("provider_failure", "#FF8E9C", "error")):
+        run = RealRun(tmp_path / status)
+        run.at(2).note("turn/started", {"threadId": CODER, "turn": {"id": run.turn, "status": "inProgress"}}, thread=CODER, turn=run.turn)
+        run.at(4).command("python3 -m unittest", output="Ran 4 tests in 0.1s\n\nFAILED (failures=1)", exit_code=1, took=0.2)
+        run.at(8).finish(status, "the coder could not make the tests pass")
+        with serving(run.project) as url, opened(browser, url) as page:
+            page.wait_for(f"{GEO}.nodes.some((n) => n.kind === 'end')", message=f"the end of the {status} run")
+            facts = page.eval(f"""(() => {{ const g = {GEO}, end = g.nodes.find((n) => n.kind === 'end'), m = window.__belloMap.model;
+                return {{words: g.captions.find((c) => c.id === end.id).lines.join(' '), title: m.title(m.endRow()), icon: window.__belloMap.story().stepById.get(end.id).icon,
+                  stroke: document.querySelector({_js(_step_sel("@"))}.replace('"@"', JSON.stringify(end.id)) + ' circle').getAttribute('stroke')}}; }})()""")
+            assert facts["words"] == facts["title"] and "running" not in facts["words"] and facts["words"] != "The run is complete", facts
+            assert facts["stroke"] == color and facts["icon"] == icon, facts
+
+
 def test_none_of_the_old_decorations_are_drawn(browser: Browser, tmp_path: Path) -> None:
     """No glow, pulse, stripes, strands with command words, travelling dots, context bands, NNFC rings,
     triage ticks, wake checks, coming-next circles or stage bands."""

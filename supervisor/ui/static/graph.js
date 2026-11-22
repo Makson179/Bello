@@ -494,7 +494,7 @@ export class GraphView {
     if (s.kind === 'test') g.appendChild(S('circle', { cx: f1(x), cy: f1(y), r: f1(r), fill: color }));
     else if (s.kind === 'end') {
       g.appendChild(S('circle', { cx: f1(x), cy: f1(y), r: f1(r), fill: D.bg, stroke: color, 'stroke-width': f1(LW * 1.25) }));
-      g.appendChild(placedIcon('ok', 13 * k, color, x - 6.5 * k, y - 6.5 * k));
+      g.appendChild(placedIcon(s.icon && s.icon !== 'done' ? s.icon : 'ok', 13 * k, color, x - 6.5 * k, y - 6.5 * k));
     } else if (isMilestone(s)) {
       g.appendChild(S('circle', { cx: f1(x), cy: f1(y), r: f1(r), fill: D.bg, stroke: color, 'stroke-width': f1(LW),
         'stroke-dasharray': s.kind === 'skip' ? `${f1(3.2 * k)} ${f1(2.4 * k)}` : null }));
