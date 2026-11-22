@@ -459,12 +459,14 @@ function layoutAt(story, opts, hover, fitAll, level) {
 
   // ---- the time ruler: the clock where a column starts, every ~120 px --------------------------------------
   const ruler = [];
-  let lastLabel = -1e9;
+  let lastLabel = -1e9, lastText = '';
   const rulerY = Math.max(11, y0 - (hover ? R + 18 : G.top - 2));
   for (let ci = 0; ci < cols.length; ci++) {
-    if (X[ci] - lastLabel < 120 * Math.min(k, 1.15)) continue;
-    ruler.push({ x: X[ci], y: rulerY, t: cols[ci].t0, text: label(cols[ci].t0) });
+    const text = label(cols[ci].t0);
+    if (X[ci] - lastLabel < 120 * Math.min(k, 1.15) || text === lastText) continue;  // never the same time twice
+    ruler.push({ x: X[ci], y: rulerY, t: cols[ci].t0, text });
     lastLabel = X[ci];
+    lastText = text;
   }
 
   let now = null;
