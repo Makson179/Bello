@@ -180,7 +180,8 @@ button { font: inherit; color: inherit; }
 .termCount:empty { display: none; }
 .termSize { flex: none; height: 26px; padding: 0 10px; border-radius: 7px; border: 1px solid #232932; background: transparent; color: #AEB6C1; font-size: 11.5px; cursor: pointer; }
 .termSize:hover { background: #161B21; }
-.termBody { flex: none; height: 72px; overflow-y: auto; overflow-x: hidden; position: relative; padding: 0 8px; scrollbar-width: thin; scrollbar-color: #2A3038 transparent; }
+/* exactly three lines (22 px each): no sliver of a fourth line above them */
+.termBody { flex: none; height: 66px; margin: 3px 0; overflow-y: auto; overflow-x: hidden; position: relative; padding: 0 8px; scrollbar-width: thin; scrollbar-color: #2A3038 transparent; }
 .term[data-state="expanded"] .termBody { height: min(300px, 40vh); }
 .term[data-state="normal"] .termBody { overflow-y: hidden; }
 .termInner { position: relative; }

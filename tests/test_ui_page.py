@@ -253,7 +253,7 @@ def test_the_graph_draws_a_row_per_agent_that_acted_and_the_terminal_lists_every
         assert facts["terminal"] == facts["rows"], "every row is a line in the terminal"
         # The terminal shows the three latest lines; Show all opens it.
         assert page.eval("document.querySelectorAll('#termInner .tl').length") >= 3
-        assert page.eval("document.getElementById('termBody').clientHeight") == 72
+        assert page.eval("document.getElementById('termBody').clientHeight") == 66, "three lines, no sliver of a fourth"
         assert page.eval("document.getElementById('termTotal').textContent") == f"{facts['terminal']} actions"
 
         # A step opens the details panel on the right; the close button and Escape close it again.
@@ -1153,7 +1153,7 @@ def test_a_terminal_line_selects_its_step_and_brings_it_into_view(browser: Brows
         page.key("Escape")
         page.wait_for("document.getElementById('termSearch').value === ''", message="Escape to clear the search")
         page.click("#termSize")
-        page.wait_for("document.getElementById('term').dataset.state === 'normal' && document.getElementById('termBody').clientHeight === 72",
+        page.wait_for("document.getElementById('term').dataset.state === 'normal' && document.getElementById('termBody').clientHeight === 66",
                       message="Show less: the three latest lines again")
 
 
