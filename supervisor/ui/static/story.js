@@ -43,7 +43,9 @@ export const CHECK_KINDS = new Set(['review', 'attack', 'check', 'triage', 'aler
 // One sentence each: what this step is, said for someone who has never seen Bello.
 export const EXPLAIN = {
   task: 'The task Bello was given. Everything on this graph happened to get it done.',
-  split: (n) => `The coder split the work into ${n} parts and gave each to a helper (a subagent) that works at the same time.`,
+  split: (n) => (n === 'one'
+    ? 'The coder gave part of the work to a helper (a subagent) that works on it with its own model and memory.'
+    : `The coder split the work into ${n} parts and gave each to a helper (a subagent) that works at the same time.`),
   substart: 'A subagent: a helper with its own model and memory that works on one part of the task.',
   merge: 'A subagent handed its finished part back to the coder.',
   test: 'The tests were run here; green means they all pass, red means some fail.',
@@ -136,7 +138,7 @@ export function storyOf(model, nowAbs) {
         caption: shorten(model.taskTitle() || title.replace(/^Task: /, ''), 64), explain: EXPLAIN.task });
     } else if (r.k === 'spawn') {
       const n = model.edges.filter((e) => e.f === r.id && e.g === 'spawn').length || +((/(\d+)/.exec(r.t || '') || [])[1] || 0);
-      add({ ...base, kind: 'split', milestone: true, icon: 'spawn', color: 'worker', caption: plain(`The coder splits the work into ${countWord(n)} subagents`),
+      add({ ...base, kind: 'split', milestone: true, icon: 'spawn', color: 'worker', caption: plain(n === 1 ? 'The coder hands part of the work to a subagent' : `The coder splits the work into ${countWord(n)} subagents`),
         count: n, explain: EXPLAIN.split(countWord(n)) });
     } else if (r.k === 'spawned') {
       const sub = agents.get(a);
@@ -207,8 +209,9 @@ export function storyOf(model, nowAbs) {
         const kept = /no findings kept/.test(r.t || '') || nothing ? 'none' : (/(\d+) findings? kept/.exec(r.t || '') || [])[1];
         verdict = live ? 'checking' : kept === 'none' ? 'no findings kept' : kept ? `${kept} kept` : 'done';
         const obs = (r.p || []).map((p) => /^(\d+) observations?/.exec(String(p[0] || ''))).find(Boolean);
-        if (!live && obs) verdict += `, ${countWord(+obs[1])} observations passed on`;
-        checkWords = kept === 'none' ? (obs ? `The checker keeps no findings, passes ${countWord(+obs[1])} observations on`
+        const observations = obs ? `${countWord(+obs[1])} observation${+obs[1] === 1 ? '' : 's'}` : '';
+        if (!live && obs) verdict += `, ${observations} passed on`;
+        checkWords = kept === 'none' ? (obs ? `The checker keeps no findings, passes ${observations} on`
           : nothing ? 'The checker passes nothing on to the coder' : 'The checker keeps no findings')
           : kept ? `The checker confirms ${kept} finding${kept === '1' ? '' : 's'}` : null;
         color = kept === 'none' ? 'ok' : kept ? 'fail' : 'node';
