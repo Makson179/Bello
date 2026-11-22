@@ -32,29 +32,26 @@
     </header>
     <div class="work" id="work">
       <div class="mapCol">
-        <section class="graphArea" id="graphArea" aria-label="Run graph: one lane per agent, time to the right">
+        <section class="graphArea" id="graphArea" aria-label="Run graph: one row per agent, its steps left to right">
           <div class="gScroll" id="gScroll" tabindex="-1">
-            <div class="gRow">
+            <div class="gRow" id="gRow">
               <div class="gHeads" id="gHeads" aria-label="Agents"></div>
               <div class="gCanvas" id="gCanvas">
-                <div class="gBandsLayer" id="gBands" aria-hidden="true"></div>
-                <div class="gRuler" id="gRuler" aria-hidden="true"></div>
-                <div class="gFuture" id="gFuture" aria-hidden="true" hidden></div>
-                <svg class="gSvg" id="gSvg" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"></svg>
-                <div class="gLayer" id="gLayer"></div>
-                <div class="gNow" id="gNow" aria-hidden="true" hidden></div>
-                <span class="gNowChip" id="gNowChip" aria-hidden="true" hidden></span>
+                <svg class="gSvg" id="gSvg" role="group" aria-label="Steps" xmlns="http://www.w3.org/2000/svg"></svg>
                 <div class="gTip" id="gTip" role="tooltip" hidden></div>
               </div>
             </div>
           </div>
           <p class="gEmpty" id="gEmpty" hidden></p>
+          <div class="gCaps" id="gCaps" role="group" aria-label="Captions on the graph">
+            <span class="gCapsLabel">Captions</span>
+            <button type="button" class="gBtn seg on" data-captions="story" aria-pressed="true" title="Write the steps that tell the story on the graph">Story</button>
+            <button type="button" class="gBtn seg" data-captions="hover" aria-pressed="false" title="No words on the graph: hover a step to read it, click it to open it">On hover</button>
+          </div>
           <div class="gControls" id="gControls" role="toolbar" aria-label="Graph view">
             <span class="replayBar" id="replayBar" hidden></span>
             <button type="button" class="gBtn follow" id="gFollow" aria-pressed="true" title="Keep now in view"><span class="gBtnIcon" id="gFollowIcon"></span>Follow</button>
-            <button type="button" class="gBtn icon" id="gZoomOut" aria-label="Zoom out" title="Zoom out (−)"></button>
-            <button type="button" class="gBtn zoom" id="gZoomFit" aria-pressed="false" title="Fit the whole run (0)">100%</button>
-            <button type="button" class="gBtn icon" id="gZoomIn" aria-label="Zoom in" title="Zoom in (+)"></button>
+            <button type="button" class="gBtn zoom" id="gFit" aria-pressed="false" title="The whole run in the width (0)">Fit</button>
           </div>
         </section>
         <section class="term" id="term" aria-label="Terminal: every action of every agent" data-state="normal">

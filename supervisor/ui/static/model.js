@@ -1,7 +1,7 @@
 // Client copy of the map. The server builds the map; this module applies its operations:
 // rows (every step, key or not), agents, edges, the agents' tracks over time (``segs``), their
 // context (``ctx``), Bello's wake checks (``tick``), now-markers, savings and the describer's texts.
-// The graph (scene.js, layout.js, graph.js) and the terminal draw from it.
+// The graph (story.js, layout.js, graph.js) and the terminal draw from it.
 //
 // The describer's texts (``narr`` operations: plain titles and summaries for key steps,
 // names for subagents, a short task title) are kept apart from the rows. They are shown

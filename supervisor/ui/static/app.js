@@ -2,16 +2,15 @@
 //
 // Layout: a narrow rail on the left (Bello, the graph, "?" and the gear), a one-line header
 // (the task, the stages, what happens now, the status, the clock, tokens saved), the graph in
-// the middle (graph.js), the terminal under it and a details panel on the right that opens only
-// when something is selected.
+// the middle (graph.js: a row per agent, named on the left), the terminal under it and a details
+// panel on the right that opens only when something is selected.
 
-import { COLORS, clock, doingText, el, hexA, humanDur, isBusy, isPausedReplay, isStopped, kTok, num, savingsRecorded } from './fmt.js';
+import { clock, el, hexA, humanDur, isBusy, isPausedReplay, isStopped, kTok, num, savingsRecorded, timeText } from './fmt.js';
 import { GraphView } from './graph.js';
 import { icon } from './icons.js';
-import { compress, layout } from './layout.js';
 import { MapModel } from './model.js';
+import { D } from './palette.js';
 import { Panel } from './panel.js';
-import { C, EDGE, laneColor } from './scene.js';
 import { Settings, renderSettings } from './settings.js';
 import { TerminalView } from './term.js';
 
@@ -236,50 +235,65 @@ function closePop(restore = true) {
 
 function legendRow(sample, text) { return el('div', { class: 'legendRow' }, el('span', { class: 'legendIcon' }, sample), el('span', { text })); }
 
-function sampleLine(cls, color) {
-  const s = el('span', { class: 'lgLine ' + cls });
-  s.style.setProperty('--c', color);
-  return s;
-}
-
-function sampleEdge(color, dash, down = true) {
+// A small drawing for the legend, built like the graph (SVG through DOM calls).
+function sample(draw) {
   const NS = 'http://www.w3.org/2000/svg';
   const svgEl = document.createElementNS(NS, 'svg');
-  svgEl.setAttribute('width', '56'); svgEl.setAttribute('height', '18'); svgEl.setAttribute('viewBox', '0 0 56 18');
-  const path = document.createElementNS(NS, 'path');
-  path.setAttribute('d', down ? 'M2 3C20 3 34 15 54 15' : 'M2 15C20 15 34 3 54 3');
-  path.setAttribute('fill', 'none'); path.setAttribute('stroke', color); path.setAttribute('stroke-width', '1.8');
-  if (dash) path.setAttribute('stroke-dasharray', dash);
-  svgEl.appendChild(path);
+  svgEl.setAttribute('width', '56'); svgEl.setAttribute('height', '20'); svgEl.setAttribute('viewBox', '0 0 56 20');
+  const add = (tag, attrs) => {
+    const node = document.createElementNS(NS, tag);
+    for (const key of Object.keys(attrs)) node.setAttribute(key, attrs[key]);
+    svgEl.appendChild(node);
+    return node;
+  };
+  draw(add);
   return svgEl;
 }
+const sampleLine = (color, dashed) => sample((add) => add('path', Object.assign({ d: 'M4 10H52', stroke: color, 'stroke-width': dashed ? '1.5' : '2', fill: 'none' },
+  dashed ? { 'stroke-dasharray': '4 3.5', 'stroke-opacity': '.55' } : { 'stroke-linecap': 'round' })));
+const sampleNode = (color, { big = false, dashed = false, filled = false } = {}) => sample((add) => add('circle', Object.assign(
+  { cx: '28', cy: '10', r: big ? '8' : (filled ? '4' : '5'), fill: filled ? color : D.bg, stroke: color, 'stroke-width': '2' },
+  dashed ? { 'stroke-dasharray': '3 2.4' } : {})));
+const sampleLink = () => sample((add) => add('path', { d: 'M8 3V11Q8 17 14 17H50', stroke: D.worker, 'stroke-width': '1.6', fill: 'none' }));
+const sampleMark = () => sample((add) => {
+  add('rect', { x: '20', y: '5', width: '16', height: '10', rx: '5', fill: D.bg, stroke: D.reviewer, 'stroke-opacity': '.6', 'stroke-width': '1' });
+  for (const x of [24.5, 28, 31.5]) add('circle', { cx: String(x), cy: '10', r: '1.5', fill: D.reviewer });
+});
+const sampleSkip = () => sample((add) => {
+  add('path', { d: 'M4 17H18V9', stroke: D.link, 'stroke-width': '1.5', 'stroke-dasharray': '2.5 3', fill: 'none' });
+  add('circle', { cx: '28', cy: '9', r: '7', fill: D.bg, stroke: D.warn, 'stroke-width': '2', 'stroke-dasharray': '3 2.4' });
+});
+const sampleEnd = () => sample((add) => {
+  add('circle', { cx: '28', cy: '10', r: '8', fill: D.bg, stroke: D.ok, 'stroke-width': '2.4' });
+  add('path', { d: 'M24.5 10.2l2.4 2.4 4.6-4.8', stroke: D.ok, 'stroke-width': '1.8', fill: 'none', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' });
+});
+const sampleNow = () => sample((add) => add('path', { d: 'M28 1V19', stroke: D.worker, 'stroke-opacity': '.6', 'stroke-width': '1', fill: 'none' }));
+const sampleIcon = (name) => { const box = el('span', { class: 'legendGlyph' }, icon(name, 14)); box.style.color = D.muted; return box; };
+const sampleWords = (text, cls) => el('span', { class: cls, text });
 
 function buildLegend() {
-  const s = (cls) => el('span', { class: 'lg ' + cls });
   return el('div', { class: 'legendCard' },
     el('div', { class: 'legendHead' }, el('h2', { class: 'legendTitle', text: 'How to read the graph' }),
       el('button', { type: 'button', class: 'closeBtn small', 'aria-label': 'Close', onclick: () => toggleLegend(false) }, icon('close', 14))),
-    el('p', { class: 'legendText', text: 'Each row is one agent. Time runs to the right; the white line is now. Long quiet stretches are drawn shorter.' }),
+    el('p', { class: 'legendText', text: 'Each row is one agent, named on the left with what it does or did. A row appears when its agent first acts. '
+      + 'Steps run left to right, evenly spaced, not to scale: the times on top and under the captions say when.' }),
     el('div', { class: 'legendGrid' },
-      legendRow(sampleLine('work', C.coder), 'Working'),
-      legendRow(sampleLine('wait', C.coder), 'Waiting for someone else: its subagents, its commands, a review'),
-      legendRow(sampleLine('sleep', C.completion), 'Sleeping until its turn, or watching'),
-      legendRow(s('band'), 'Band around the line: how full the agent\'s context is'),
-      legendRow(s('key'), 'Key step. Click it to read what happened'),
-      legendRow(s('small'), 'Small action: a read, a file change, a message'),
-      legendRow(s('verdict'), 'Verdict of the review, the adversary or the findings checker; dashed: a review that did not happen'),
-      legendRow(s('wake'), 'A check wakes up'),
-      legendRow(sampleEdge(EDGE.spawn.c), 'Subagent starts and results'),
-      legendRow(sampleEdge(EDGE.ready.c, null, false), 'Ready signal and accepts; red when the work is returned'),
-      legendRow(sampleEdge(EDGE.deliver.c), 'What the findings checker passes on to the coder'),
-      legendRow(sampleEdge(EDGE.intervene.c, '6 5'), 'The runtime steps in; amber from triage when it wakes the runtime'),
-      legendRow(s('nnfc'), 'Context compression (NNFC): the step glows, an arc spins in its corner and the seconds it has run count next to it'),
-      legendRow(s('taper'), 'Log distiller: the band narrows from the raw log to what the coder reads'),
-      legendRow(s('strands'), 'Smart Execution: commands branch off and run side by side; a dotted start waited for a slot'),
-      legendRow(s('ticks'), 'Cheap triage: one tick per check, amber when it wakes the runtime; faint ticks: Bello\'s wake checks'),
-      legendRow(s('ghost'), 'Coming next'),
-      legendRow(s('end'), 'The end of the run: how and why it ended')),
-    el('p', { class: 'legendText', text: 'Every action of every agent is in the terminal below. Hover a step to light up what it is connected to; drag or scroll to move in time.' }));
+      legendRow(sampleLine(D.worker), 'Working (blue: the coder and its subagents; grey: the reviewers; amber: Bello\'s supervision)'),
+      legendRow(sampleLine(D.worker, true), 'Waiting for someone else: its subagents, its commands, the reviews'),
+      legendRow(sampleWords('Subagent 1', 'gHeadTag'), 'A subagent, indented under the agent that started it'),
+      legendRow(sampleNode(D.worker, { big: true }), 'A step of the story: the task, a split into subagents, ready, a verdict'),
+      legendRow(sampleNode(D.worker), 'Another step of its own'),
+      legendRow(sampleNode(D.ok, { filled: true }), 'A test run: green when all pass, red when some fail'),
+      legendRow(sampleLink(), 'Something passes from one agent to another: work to a subagent, a result, a verdict'),
+      legendRow(sampleSkip(), 'A review that did not happen (dashed amber), or Bello stepping in (amber)'),
+      legendRow(sampleNode(D.muted, { big: true }), 'Smart Execution: commands that ran at the same time are one step'),
+      legendRow(sampleWords('log 2.3 → 1.4 KB', 'legendTag'), 'Under a command: the log distiller shortened what the agent read'),
+      legendRow(sampleIcon('nnfc'), 'Context compressed (No Need For Context); "×5": five times in a row'),
+      legendRow(sampleMark(), 'Many actions of one agent (reads, edits, commands, messages) as one mark with their count'),
+      legendRow(sampleNow(), 'Now (while the run goes); "next:" says which stage comes next'),
+      legendRow(sampleEnd(), 'The end of the run: green when it completed')),
+    el('p', { class: 'legendText', text: 'Hover a step for what it is; click it for everything recorded about it. '
+      + 'Captions can be switched off in the corner of the graph or in the settings. Every action of every agent is in the terminal below.' }));
 }
 
 function toggleLegend(open = !state.legend, { focus = false } = {}) {
@@ -348,8 +362,7 @@ function describerLine() {
 }
 
 function graphSettings() {
-  const s = settings.values;
-  return { labels: s.labels, small: s.small, ticks: s.ticks, ghosts: s.ghosts };
+  return { captions: settings.get('captions') };
 }
 
 function applySettings() {
@@ -362,7 +375,7 @@ function applySettings() {
   document.body.dataset.time = s.time;
   term.invalidate();
   graph.schedule(true);
-  if (state.sel && (narrated || timed)) panel.render(true);
+  if (state.sel && (narrated || timed || state.sel.kind === 'mark')) panel.render(true);
   if (term.query) term.setQuery(term.query);
   if (narrated) renderHeader();
   if (refreshSettings) refreshSettings();
@@ -407,9 +420,10 @@ const behindPanel = () => [$('rail'), $('top'), document.querySelector('#work > 
 function syncSelection() {
   const sel = state.sel;
   const id = sel && sel.kind === 'node' ? sel.id : '';
-  graph.select(id);
+  // The graph rings the step that stands for the selection: the row's step, or the mark itself.
+  graph.select(id ? graph.nodeForRow(id) || '' : (sel && sel.kind === 'mark' ? sel.id : ''));
   term.selected = id;
-  term.owned = id ? graph.nodeForRow(id) || '' : '';
+  term.owned = id ? graph.nodeForRow(id) || '' : (sel && sel.kind === 'mark' ? sel.id : '');
   term.schedule();
 }
 
@@ -444,11 +458,17 @@ function select(kind, id, opts = {}) {
   syncSelection();
   if (kind !== 'node') return;
   if (opts.from && opts.from !== 'graph') {
-    // A terminal line or a link: bring its node into view.
+    // A terminal line or a link: bring its step into view.
     const node = graph.nodeForRow(id);
     if (node) requestAnimationFrame(() => graph.reveal(node));
   }
   if (opts.from !== 'term') term.reveal(id);
+}
+
+// A click on the graph: a step opens its row's details; an activity mark (no row of its own) opens its list.
+function selectStep(step, opts) {
+  if (step.row) select('node', step.row, opts);
+  else select('mark', step.id, opts);
 }
 
 function closePanel({ restore = true } = {}) {
@@ -463,9 +483,10 @@ function closePanel({ restore = true } = {}) {
   graph.schedule(false);
   if (!restore) return true;
   let where = sel.opener && sel.opener.isConnected && !sel.opener.closest('#panel') ? sel.opener : null;
-  if (!where && sel.kind === 'node') {
-    where = sel.from === 'term' ? $('termInner').querySelector('.tl[data-id="' + CSS.escape(sel.id) + '"]')
-      : document.querySelector('#gLayer .gNode[data-nid="' + CSS.escape(graph.nodeForRow(sel.id) || '') + '"]');
+  if (!where && (sel.kind === 'node' || sel.kind === 'mark')) {
+    const step = sel.kind === 'mark' ? sel.id : graph.nodeForRow(sel.id) || '';
+    where = sel.from === 'term' && sel.kind === 'node' ? $('termInner').querySelector('.tl[data-id="' + CSS.escape(sel.id) + '"]')
+      : document.querySelector('#gSvg [data-step="' + CSS.escape(step) + '"]');
   }
   if (where) where.focus({ preventScroll: true });
   return true;
@@ -545,7 +566,8 @@ function onModel(change) {
     initialView();
   }
   const sel = state.sel;
-  if ((sel && sel.kind === 'node' && !model.hasNode(sel.id)) || (sel && sel.kind === 'agent' && !model.agents.has(sel.id))) closePanel({ restore: false });
+  if ((sel && sel.kind === 'node' && !model.hasNode(sel.id)) || (sel && sel.kind === 'agent' && !model.agents.has(sel.id))
+      || (sel && sel.kind === 'mark' && graph.story && !graph.story.stepById.has(sel.id))) closePanel({ restore: false });
   renderHeader();
   renderReplay();
   graph.schedule(!change || change.structural || change.narr || change.reset);
@@ -560,20 +582,10 @@ function onModel(change) {
   if (!$('gEmpty').hidden) $('gEmpty').textContent = 'Waiting for the first step of the run…';
 }
 
-// A run that ended (or stopped) opens on the whole graph when that is still readable, else at its end.
-// A run opens at the largest zoom (up to 100 %) at which the whole of it fits in about two screen widths.
-// A run that ended (or stopped) then shows all of it when that fits the view, else its end; a run that
-// still moves follows now.
+// The first view: a run that fits shows all of it; a wider one shows now (or its end), and Follow keeps it there.
 function initialView() {
-  const run = model.run;
-  const over = run.ended || TERMINAL.has(run.status) || run.alive === false || (run.replay && run.replay.finished);
   graph.update(true);
-  const box = $('gScroll');
-  const zoom = graph.zoomFitting(2 * box.clientWidth);
-  graph.setZoom(zoom);
-  if (!over) { graph.setFollow(true); return; }
-  const available = box.clientWidth - graph.headWidth() - 30;
-  if (graph.layoutAt(zoom).xRight + 40 <= available) { graph.setFollow(false); graph.setScroll(0); return; }
+  graph.render(true);
   graph.setFollow(true, { scroll: true });
 }
 
@@ -582,18 +594,17 @@ async function boot() {
   $('railHelp').appendChild(icon('help', 20));
   $('railSettings').appendChild(icon('gear', 20));
   $('gFollowIcon').appendChild(icon('follow', 14));
-  $('gZoomOut').appendChild(icon('minus', 15));
-  $('gZoomIn').appendChild(icon('plus', 15));
   $('termIcon').appendChild(icon('terminal', 14));
   $('latestBtn').prepend(icon('arrowDown', 13));
   graph = new GraphView(model, {
-    scroll: $('gScroll'), heads: $('gHeads'), canvas: $('gCanvas'), layer: $('gLayer'), svg: $('gSvg'), bandsEl: $('gBands'),
-    rulerEl: $('gRuler'), nowEl: $('gNow'), nowChip: $('gNowChip'), future: $('gFuture'), tip: $('gTip'),
-    ctl: { zoomOut: $('gZoomOut'), zoomIn: $('gZoomIn'), zoomFit: $('gZoomFit'), follow: $('gFollow') },
+    scroll: $('gScroll'), row: $('gRow'), heads: $('gHeads'), canvas: $('gCanvas'), svg: $('gSvg'), tip: $('gTip'),
+    ctl: { follow: $('gFollow'), fit: $('gFit') }, caps: $('gCaps'),
   }, {
-    onSelect: (id, opts) => select('node', id, Object.assign({ from: 'graph' }, opts || {})),
+    onSelect: (step, opts) => selectStep(step, Object.assign({ from: 'graph' }, opts || {})),
     onAgent: (id) => select('agent', id, { from: 'lane' }),
     nowSeconds, moving: runCanMove, settings: graphSettings,
+    setCaptions: (mode) => settings.set('captions', mode),
+    timeLabel: (sec) => timeText(model, (model.run.started != null ? model.run.started : 0) + sec),
   });
   term = new TerminalView(model, {
     root: $('term'), body: $('termBody'), inner: $('termInner'), search: $('termSearch'),
@@ -613,6 +624,8 @@ async function boot() {
     onAgent: (id) => select('agent', id, { from: 'panel' }),
     onJump: (id) => jumpTo(id),
     fetchNode: (id) => api('/api/node/' + encodeURIComponent(id)),
+    story: () => graph.story,
+    timeLabel: (sec) => timeText(model, (model.run.started != null ? model.run.started : 0) + sec),
     fetchAgent: (id) => api('/api/agent/' + encodeURIComponent(id)),
     fetchWake: (offset) => api('/api/wake/' + encodeURIComponent(offset)),
   });
@@ -640,11 +653,10 @@ async function boot() {
   window.__belloMap = {
     model, graph, term, panel, settings, select, closePanel, jumpTo, state,
     findNode: (text) => (model.rows.find((n) => (n.t || '').includes(text) || model.title(n).includes(text)) || {}).id,
-    geometry: (zoom, opts) => graph.geometry(zoom, opts),
-    layout: { compress, layout },  // for the layout's tests: the same code on made-up scenes
+    geometry: () => graph.geometry(),
+    story: () => graph.story,
   };
   onModel();
-  graph.update(true);
   graph.render(true);
   term.render();
   connectStream();
