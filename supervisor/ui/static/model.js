@@ -47,7 +47,7 @@ export class MapModel {
     this.rows = [];
     this.byId = new Map();
     this.rowIndex = new Map();
-    for (const node of snapshot.rows || []) this._addRow(node, false);
+    for (const node of snapshot.rows || []) this._addRow(node);
     this.edges = (snapshot.edges || []).slice();
     this.now = snapshot.now || {};
     this.savings = snapshot.savings || {};
@@ -57,18 +57,16 @@ export class MapModel {
     this.ticks = (snapshot.ticks || []).slice();
     this.tickById = new Map(this.ticks.map((tick) => [tick.id, tick]));
     this._namesV = -1;  // the names cache belongs to the previous map
-    this.freshUntil = new Map();
     this.version = (this.version || 0) + 1;
     this.rowsVersion = (this.rowsVersion || 0) + 1;
     this.graphVersion = (this.graphVersion || 0) + 1;
   }
 
-  _addRow(node, fresh) {
+  _addRow(node) {
     node._v = 1;
     this.rowIndex.set(node.id, this.rows.length);
     this.rows.push(node);
     this.byId.set(node.id, node);
-    if (fresh && node.key) this.freshUntil.set(node.id, performance.now() + 1500);
   }
 
   apply(ops) {
@@ -92,7 +90,7 @@ export class MapModel {
         continue;
       }
       if (kind === 'row') {
-        this._addRow(op[1], true);
+        this._addRow(op[1]);
         this.rowsVersion += 1;
         structural = true;
         continue;
@@ -101,7 +99,6 @@ export class MapModel {
         const node = this.byId.get(op[1]);
         if (!node) continue;
         const patch = op[2];
-        if ('key' in patch && !!patch.key !== !!node.key && patch.key) this.freshUntil.set(node.id, performance.now() + 1500);
         Object.assign(node, patch);
         node._v = (node._v || 0) + 1;
         this.rowsVersion += 1;
@@ -222,13 +219,6 @@ export class MapModel {
       if (this.rows[i].k === 'end') return this.rows[i];
     }
     return null;
-  }
-
-  isFresh(id) {
-    const until = this.freshUntil.get(id);
-    if (!until) return false;
-    if (performance.now() > until) { this.freshUntil.delete(id); return false; }
-    return true;
   }
 
   // Now-markers as drawn. With the controller gone and the run not ended, one marker
