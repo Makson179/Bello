@@ -294,6 +294,7 @@ export class GraphView {
     this.refocus = false;
     this.lastT = 0;
     this.syncT = 0;
+    this.frameT = 0;             // the time of the frame a drawing is made in
     this.viewKey = '';
     this.lastNow = null;
     this.lastWall = 0;
@@ -570,7 +571,11 @@ export class GraphView {
     if (structural) this.key = '';
     this.watch();
     if (this.frame) return;
-    this.frame = requestAnimationFrame(() => { this.frame = 0; this.render(false); });
+    this.frame = requestAnimationFrame((time) => {
+      this.frame = 0;
+      this.frameT = time;
+      try { this.render(false); } finally { this.frameT = 0; }
+    });
   }
 
   // While the run can move, its clock is drawn again every second; a run that cannot asks for nothing.
@@ -675,6 +680,7 @@ export class GraphView {
   // ---- what is drawn, and what moves ------------------------------------------------------------------
   // The time things start to move at: the drawing's own, so that all it started move together.
   clock() {
+    if (this.frameT) return this.frameT;
     const t = performance.now();
     return this.syncT && t - this.syncT < 8 ? this.syncT : t;
   }
@@ -735,7 +741,9 @@ export class GraphView {
     }
     const moves = this.shown && !this.instant && !still();
     if (!moves) this.finish();
-    const now = performance.now();
+    // a drawing made in a frame moves things for the frame's own time, as the frames between two drawings do:
+    // the time the story and the layout took is no part of anything's way
+    const now = this.frameT || performance.now();
     this.syncT = now;
     const pace = moves ? this.pace() : 1;
     for (const key of Object.keys(DUR)) this.dur[key] = DUR[key] * pace;
