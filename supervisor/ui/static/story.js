@@ -398,14 +398,34 @@ export function storyOf(model, nowAbs) {
     if (!actions.has(r.a)) actions.set(r.a, []);
     actions.get(r.a).push({ t: at, row: r.id, title: model.title(r), bello: r.t, kind: r.k, fail: r.st === 'fail' });
   }
+  // each agent's steps so far, in order (its own and the ones Bello put in its row)
+  const stepsOf = new Map();
+  const stepFor = (id, x) => { if (!stepsOf.has(id)) stepsOf.set(id, []); stepsOf.get(id).push(x); };
+  for (const x of out) {
+    if (!(x.t <= now + 0.05)) continue;
+    stepFor(x.agent, x);
+    if (x.lane != null && x.lane !== x.agent) stepFor(x.lane, x);
+  }
   for (const ag of agents.values()) {
     const list = actions.get(ag.id);
     if (!list || !ag.acted) continue;
-    const stops = out.filter((x) => (x.agent === ag.id || x.lane === ag.id) && x.t <= now + 0.05)
-      .flatMap((x) => (x.start != null ? [x.start, x.t] : [x.t]));
+    const stops = (stepsOf.get(ag.id) || []).flatMap((x) => (x.start != null ? [x.start, x.t] : [x.t]));
     const cuts = [-Infinity, ...[...new Set(stops)].sort((p, q) => p - q), Infinity];
+    // The actions between two cuts. They are in time order as a rule: then one pass over them is enough.
+    let inOrder = true;
+    for (let i = 0; i < list.length && inOrder; i++) if (typeof list[i].t !== 'number' || (i && !(list[i].t >= list[i - 1].t))) inOrder = false;
+    let at = 0;
     for (let e = 0; e + 1 < cuts.length; e++) {
-      const group = list.filter((x) => x.t > cuts[e] + 0.05 && x.t < cuts[e + 1] - 0.05);
+      let group;
+      if (inOrder) {
+        while (at < list.length && !(list[at].t > cuts[e] + 0.05)) at++;
+        let to = at;
+        while (to < list.length && list[to].t < cuts[e + 1] - 0.05) to++;
+        group = list.slice(at, to);
+        at = to;
+      } else {
+        group = list.filter((x) => x.t > cuts[e] + 0.05 && x.t < cuts[e + 1] - 0.05);
+      }
       if (!group.length) continue;
       const span = group[group.length - 1].t - group[0].t;
       if (!((span >= ACT_SECONDS && group.length >= ACT_MIN) || group.length >= ACT_MANY)) continue;
