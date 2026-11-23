@@ -946,6 +946,7 @@ export class GraphView {
     const q = this.matches ? this.matches.toLowerCase() : '';
     const epoch = this.model.timeMode + '|' + this.model.run.started;
     const marks = [], nodes = [], byRow = this.rowNodes;
+    let fresh = null;
     byRow.length = geo.rows.length;
     for (let i = 0; i < byRow.length; i++) { if (byRow[i]) byRow[i].length = 0; else byRow[i] = []; }
     for (const n of geo.nodes) {
@@ -956,12 +957,16 @@ export class GraphView {
       if (rec && rec.mark !== mark) { live.delete(rec); this.drop(rec.g, false, now, rec.dim); rec = null; }
       if (!rec) {
         const g = S('g', { class: mark ? 'dMark' : 'dNode', 'data-step': n.id, tabindex: '-1', role: 'button' });
-        rec = { id: n.id, g, n, mark, track, dx: null, e: null, ghost: null, dim: false, tf: '', op: '', ox: n.x, oy: n.y, pass: 0 };
+        rec = { id: n.id, g, n, mark, track, dx: null, e: null, ghost: null, dim: false, tf: '', op: '', ox: n.x, oy: n.y, born: this.pass, pass: 0 };
         this.drawNode(g, n, s, k, LW);
         this.keep(rec, n, s, k);
         this.nodeRecs.set(n.id, rec);
         // a new step fades in and grows into its place
-        if (moves && this.inView(n.x)) { rec.e = new Off().set(Math.max(now, track.from), 1, dur.enter, 3); live.add(rec); }
+        if (moves && this.inView(n.x)) {
+          rec.e = new Off().set(Math.max(now, track.from), 1, dur.enter, 3);
+          live.add(rec);
+          (fresh || (fresh = [])).push(rec);
+        }
       } else {
         const g = rec.g, old = rec.n;
         const seen = this.inView(old.x) || this.inView(n.x);
@@ -1012,6 +1017,20 @@ export class GraphView {
     }
     for (const recs of byRow) {
       for (let i = 1; i < recs.length; i++) if (recs[i].n.x < recs[i - 1].n.x) { recs.sort((p, q2) => p.n.x - q2.n.x); break; }
+    }
+    // a new step among steps on their way comes in beside them: it goes with the nearest one on its left that
+    // was there already, and so do its words, its connector and its row's line
+    if (fresh) {
+      for (const rec of fresh) {
+        let by = null;
+        for (let ci = rec.n.col; ci >= 0 && !by; ci--) {
+          for (const id of geo.cols[ci].steps) {
+            const other = this.nodeRecs.get(id);
+            if (other && other.born !== this.pass) { by = other; break; }
+          }
+        }
+        if (by && on(by.dx)) rec.dx = Object.assign(new Off(), by.dx);
+      }
     }
     if (this.nodeRecs.size !== geo.nodes.length) {
       for (const [id, rec] of this.nodeRecs) {
@@ -1295,6 +1314,19 @@ export class GraphView {
     }
   }
 
+  // The way the steps of the column at a place are on, for a new thing there that goes with them.
+  colOff(x) {
+    const cols = this.geo.cols;
+    let lo = 0, hi = cols.length;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (cols[mid].x < x - 0.01) lo = mid + 1; else hi = mid; }
+    if (lo >= cols.length || cols[lo].x > x + 0.01) return null;
+    for (const id of cols[lo].steps) {
+      const rec = this.nodeRecs.get(id);
+      if (rec && on(rec.dx)) return Object.assign(new Off(), rec.dx);
+    }
+    return null;
+  }
+
   // The ruler's times: one element for each time it writes.
   syncRuler(moves, now) {
     const geo = this.geo, dur = this.dur, size = f1(10 * Math.min(geo.k, 1.15));
@@ -1308,7 +1340,7 @@ export class GraphView {
         rec = { text: mark.text, el: T(mark.x, mark.y, mark.text, { class: 'dRuler', 'font-size': size, 'text-anchor': 'middle', fill: '#59616C' }),
           mark, ox: null, e: null, size, x: f1(mark.x), y: f1(mark.y), op: '', pass: 0 };
         this.markRecs.set(mark.text, rec);
-        if (moves && this.inView(mark.x)) rec.e = new Off().set(now, 1, dur.cap, 3);
+        if (moves && this.inView(mark.x)) { rec.e = new Off().set(now, 1, dur.cap, 3); rec.ox = this.colOff(mark.x); }
       } else {
         if (rec.mark.x !== mark.x) {
           if (moves && (this.inView(mark.x) || this.inView(rec.mark.x))) rec.ox = pushed(rec.ox, now, rec.mark.x - mark.x, dur.move);
