@@ -28,6 +28,7 @@ import socket
 import subprocess
 import sys
 import threading
+import warnings
 from collections.abc import Callable, Iterator
 from pathlib import Path
 
@@ -37,6 +38,7 @@ from supervisor.ui.engine import Engine
 from supervisor.ui.safe_files import RunFiles
 from supervisor.ui.server import MapServer
 from supervisor.ui.sources import ReplayReader
+from tests.support import fanout_run
 from tests.support import narration as NS
 from tests.support.activity_story import write_run
 from tests.support.browser import Browser, BrowserUnavailable, find_browser
@@ -2007,6 +2009,60 @@ def test_sizes_change_smoothly_when_a_new_row_makes_the_rows_smaller(browser: Br
         now = [frame["now"] for frame in frames if frame["now"] is not None]
         assert len({round(x, 1) for x in now}) >= 8, now
         assert max(abs(a - b) for a, b in zip(now, now[1:])) <= 0.4 * (max(now) - min(now)), now
+
+
+# Where a row's line ends at a step that is not drawn (a subagent's result leaves from there): how far the end of
+# the line is from the end of the connector, where that end is, and how far from the step at the connector's other end.
+JOINTS = """(() => { const g = window.__belloMap.graph, geo = g.geo, out = {t: performance.now(), joints: {}};
+    for (const rec of g.linkRecs.values()) {
+      const c = rec.c, from = g.nodeRecs.has(c.from), to = g.nodeRecs.has(c.to);
+      if (from === to || (rec.draw && rec.draw.on)) continue;
+      const row = geo.rows[from ? c.rt : c.rf], x = from ? c.xt : c.xf, length = rec.path.getTotalLength();
+      const end = rec.path.getPointAtLength(from ? length : 0).x, other = rec.path.getPointAtLength(from ? 0 : length).x;
+      for (const piece of (row && g.lineRecs.get(row.agent.id)) || []) {
+        const d = /^M(-?[\\d.]+) -?[\\d.]+H(-?[\\d.]+)$/.exec(piece.path.getAttribute('d') || '');
+        if (!d) continue;
+        for (const [laid, shown] of [[piece.seg.x1, +d[1]], [piece.seg.x2, +d[2]]]) {
+          if (Math.abs(laid - x) < 0.01) out.joints[rec.key] = {gap: end - shown, at: end, by: end - other, source: !from};
+        }
+      }
+    }
+    return out; })()"""
+
+
+def test_a_line_that_ends_where_a_connector_leaves_stays_joined_to_it_while_the_steps_shift(browser: Browser, tmp_path: Path) -> None:
+    # Each subagent's turn ends with its result here, so its line ends at the step, not drawn, that its result leaves from.
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")  # the writers emit a harmless pydantic serializer warning
+        project = fanout_run.write_run(tmp_path / "fanout", turn_end=0)
+    # Two more results come in, at 165 s and at 183 s: the results before them move left, and closer to their steps.
+    with serving(project, until=160, speed=10) as url, opened(browser, url) as page:
+        _paused(page)
+        _record(page, JOINTS)
+        frames = _played_until(page, "window.__belloMap.graph.story.now >= 188", message="two more results")
+        seen: dict[str, list[dict]] = {}
+        for frame in frames:
+            for key, joint in frame["joints"].items():
+                seen.setdefault(key, []).append(joint)
+        results = {key: joints for key, joints in seen.items() if joints[0]["source"]}
+        assert len(results) >= 7 and len(frames) > 120, (len(frames), {key: len(joints) for key, joints in seen.items()})
+        # At every frame the line ends where its connector begins.
+        apart = [(key, round(joint["gap"], 1)) for key, joints in seen.items() for joint in joints if abs(joint["gap"]) > 0.5]
+        assert not apart, f"lines and their connectors came apart: {apart[:20]}"
+        # Meanwhile they went a long way together, in many small steps,
+        ways = {key: [joint["at"] for joint in joints] for key, joints in results.items()}
+        far = {key: way for key, way in ways.items() if max(way) - min(way) > 40}
+        assert far, {key: round(max(way) - min(way), 1) for key, way in ways.items()}
+        for key, way in far.items():
+            assert len(_between(way, min(way), max(way))) >= 6, (key, way)
+            assert max(abs(a - b) for a, b in zip(way, way[1:])) <= 0.4 * (max(way) - min(way)), (key, way)
+        # and where the layout put the joint at another distance from the step its result goes to, it glided there.
+        ways = {key: [joint["by"] for joint in joints] for key, joints in results.items()}
+        closer = {key: way for key, way in ways.items() if max(way) - min(way) > 8}
+        assert closer, {key: round(max(way) - min(way), 1) for key, way in ways.items()}
+        for key, way in closer.items():
+            assert len(_between(way, min(way), max(way))) >= 5, (key, way)
+            assert max(abs(a - b) for a, b in zip(way, way[1:])) <= 0.4 * (max(way) - min(way)), (key, way)
 
 
 def _assert_crossfade(pairs: list[tuple[float, float]], what: str, *, whole: bool = True) -> None:

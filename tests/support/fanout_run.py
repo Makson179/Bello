@@ -208,7 +208,7 @@ def _test_head(name: str) -> str:
 
 
 def _subagent(w: Writer, at: Schedule, parent_turn: str, n: int, thread: str, name: str, tests: int,
-              spawned: float, read: float, wrote: float, tested: float, said: float) -> None:
+              spawned: float, read: float, wrote: float, tested: float, said: float, *, turn_end: float = 1) -> None:
     """Schedule one subagent's steps; ``at`` puts the steps of all subagents in time order."""
 
     a, turn = w.activity, f"turn-sub-{n}"
@@ -232,13 +232,16 @@ def _subagent(w: Writer, at: Schedule, parent_turn: str, n: int, thread: str, na
         at(start, partial(w.started, thread, turn, f"s{n}-{step}", item))
         at(end, partial(w.completed, thread, turn, f"s{n}-{step}", item, int((end - start) * 1000)))
     at(said, partial(w.message, thread, turn, f"s{n}-final", result, said))
-    at(said + 1, partial(w.note, "turn/completed", {"threadId": thread, "turnId": turn,
-                                                    "turn": {"id": turn, "status": "completed"}}, thread=thread, turn=turn))
+    at(said + turn_end, partial(w.note, "turn/completed", {"threadId": thread, "turnId": turn,
+                                                           "turn": {"id": turn, "status": "completed"}}, thread=thread, turn=turn))
     # Like the runtime's wait_agent: the parent gets the child's last turn once that turn has completed.
     at(said + 2, partial(a.client_event, "child.result", {"parent": CODER, "child": thread, "findings": [result]}))
 
 
-def write_run(project: Path) -> Path:
+def write_run(project: Path, *, turn_end: float = 1) -> Path:
+    """Write the run. A subagent's turn ends ``turn_end`` seconds after its result: with 0 its line on the map
+    ends where its result leaves it."""
+
     w = Writer(project)
     a = w.activity
     T = "turn-coder-1"
@@ -257,7 +260,7 @@ def write_run(project: Path) -> Path:
         steps.append((seconds, len(steps), step))
 
     for n, row in enumerate(SUBS, start=1):
-        _subagent(w, at, T, n, *row)
+        _subagent(w, at, T, n, *row, turn_end=turn_end)
     for seconds, _, step in sorted(steps):
         w.at(seconds)
         step()

@@ -114,6 +114,15 @@ function nowPath(x, ya, yb, cuts) {
   return d;
 }
 
+// The end of a connector at a step that is not drawn. The layout puts it by the step at the connector's other
+// end, so it goes with that step, and glides the way its place by that step changes. The line that ends there
+// stands by it as by a step: `n.x` is its place, and `dx` how far from it it still is.
+class Post {
+  constructor(first) { this.first = first; this.by = null; this.n = { x: 0 }; this.hx = null; this.dx = this; }
+  at(now) { return at(this.by.dx, now) + at(this.hx, now); }
+  get on() { return on(this.by.dx) || on(this.hx); }
+}
+
 // The step of a row that a place on its line stands by: the last one at or before it, else the first.
 function standBy(recs, x) {
   if (!recs || !recs.length) return null;
@@ -261,6 +270,7 @@ export class GraphView {
     this.linkRecs = new Map();
     this.lineRecs = new Map();   // agent id → the pieces of its line, from left to right
     this.rowNodes = [];          // the steps of each row, from left to right
+    this.posts = new Map();      // row → the ends of connectors at steps of the row that are not drawn
     this.markRecs = new Map();
     this.nowRec = null;
     this.ringEl = null;
@@ -1175,6 +1185,7 @@ export class GraphView {
   syncLinks(moves, now) {
     const geo = this.geo, k = geo.k, sw = f1(2 * Math.min(k, 1.2) * 0.8);
     const keys = new Set(), list = [];
+    this.posts.clear();
     for (const c of geo.connectors) {
       const base = c.id != null ? 'e' + c.id : c.from + '>' + c.to;
       let key = base;
@@ -1184,7 +1195,7 @@ export class GraphView {
       let rec = this.linkRecs.get(key);
       if (!rec) {
         rec = { key, path: S('path', { fill: 'none', 'stroke-linejoin': 'round' }), c, from: null, to: null, tf: null, tt: null, draw: null,
-          d: null, color: null, sw: null, dash: undefined, pass: 0 };
+          post: null, away: 0, d: null, color: null, sw: null, dash: undefined, pass: 0 };
         this.linkRecs.set(key, rec);
         // a new connector is drawn in from its source: when that is there (a new row's comes in a moment later)
         if (moves && (this.inView(c.xf) || this.inView(c.xt))) {
@@ -1200,10 +1211,27 @@ export class GraphView {
         rec.dash = dash;
       }
       rec.c = c;
-      // an end at a step that is not drawn is where the layout puts it by the other end, and goes with that one
-      rec.from = this.nodeRecs.get(c.from) || null;
-      rec.to = this.nodeRecs.get(c.to) || rec.from;
-      if (!rec.from) rec.from = rec.to;
+      // an end at a step that is not drawn has a post: it goes with the step at the other end, and glides the
+      // way its place by that step changes (a post that is one no longer stays where it was last shown)
+      const from = this.nodeRecs.get(c.from) || null, to = this.nodeRecs.get(c.to) || null;
+      const by = from && to ? null : from || to;
+      const away = !by ? 0 : from ? c.xt - by.n.x : c.xf - by.n.x;
+      let post = rec.post;
+      if (post && (!by || post.first !== !from)) { post.n.x = post.by.n.x + rec.away; post = null; }
+      if (by) {
+        if (!post) post = new Post(!from);
+        else if (moves && (this.inView(c.xf) || this.inView(c.xt))) post.hx = this.slid(post.hx, now, rec.away + at(post.hx, now) - away);
+        else if (post.hx) post.hx.snap();
+        post.by = by;
+        post.n.x = from ? c.xt : c.xf;
+        const row = from ? c.rt : c.rf;
+        let posts = this.posts.get(row);
+        if (!posts) this.posts.set(row, posts = []);
+        posts.push(post);
+      }
+      rec.from = from || to;
+      rec.to = to || from;
+      rec.post = post; rec.away = away;
       rec.tf = this.rowTracks[c.rf] || null;
       rec.tt = this.rowTracks[c.rt] || null;
       rec.pass = this.pass;
@@ -1215,6 +1243,7 @@ export class GraphView {
         if (rec.pass === this.pass) continue;
         this.linkRecs.delete(key);
         this.live.links.delete(rec);
+        if (rec.post) rec.post.n.x = rec.post.by.n.x + rec.away;
         this.drop(rec.path, moves && (this.inView(rec.c.xf) || this.inView(rec.c.xt)), now, false);
       }
     }
@@ -1235,6 +1264,13 @@ export class GraphView {
       const count = i1 - i0;
       const track = this.tracks.get(agent) || null;
       const steps = track ? this.rowNodes[track.row] : null;
+      // the end of a line at a step that is not drawn stands by the end of the connector there
+      const posts = track ? this.posts.get(track.row) : null;
+      const stand = (x) => {
+        const own = standBy(steps, x);
+        if (posts && !(own && Math.abs(own.n.x - x) < 0.01)) for (const post of posts) if (Math.abs(post.n.x - x) < 0.01) return post;
+        return own;
+      };
       const born = !!track && track.born === this.pass;
       let recs = this.lineRecs.get(agent);
       if (!recs) { recs = []; this.lineRecs.set(agent, recs); }
@@ -1258,7 +1294,7 @@ export class GraphView {
       for (let j = 0; j < count; j++) {
         const seg = segs[i0 + j];
         const rides = nowX != null && Math.abs(seg.x2 - nowX) < 0.01;
-        const a1 = standBy(steps, seg.x1), a2 = rides ? NOW : standBy(steps, seg.x2);
+        const a1 = stand(seg.x1), a2 = rides ? NOW : stand(seg.x2);
         const r1 = seg.x1 - (a1 ? a1.n.x : 0), r2 = rides ? 0 : seg.x2 - (a2 ? a2.n.x : 0);
         const sw = f1(seg.dashed ? LW * 0.75 : LW), dash = seg.dashed ? `${f1(4 * k)} ${f1(3.5 * k)}` : null;
         const near = seg.x1 < this.viewR && seg.x2 > this.viewL;
@@ -1553,14 +1589,14 @@ export class GraphView {
     }
 
     for (const rec of live.links) {
-      const c = rec.c, from = rec.from, to = rec.to;
-      const fx = from ? at(from.dx, now) : 0, tx = to ? at(to.dx, now) : 0;
+      const c = rec.c, from = rec.from, to = rec.to, post = rec.post;
+      const fx = at(post && post.first ? post : from && from.dx, now), tx = at(post && !post.first ? post : to && to.dx, now);
       const fy = rec.tf ? rec.tf.d : 0, ty = rec.tt ? rec.tt.d : 0;
       const p = rec.draw ? 1 - rec.draw.at(now) : 1;
       const d = fx || tx || fy || ty || kd || p < 1
         ? linkPath(c.xf + fx, c.yf + fy, c.xt + tx, c.yt + ty, c.rf === c.rt, c.atSource, c.rr * kk, p) : c.d;
       if (d !== rec.d) { rec.path.setAttribute('d', d); rec.d = d; }
-      if (!on(rec.draw) && !kOn && !(from && on(from.dx)) && !(to && on(to.dx)) && !(rec.tf && on(rec.tf.off)) && !(rec.tt && on(rec.tt.off))) live.links.delete(rec);
+      if (!on(rec.draw) && !on(post) && !kOn && !(from && on(from.dx)) && !(to && on(to.dx)) && !(rec.tf && on(rec.tf.off)) && !(rec.tt && on(rec.tt.off))) live.links.delete(rec);
     }
 
     for (const rec of live.segs) {
