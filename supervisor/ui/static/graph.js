@@ -3,10 +3,16 @@
 // Captions: "story" writes the story steps' words and times on the graph, "hover" writes none (a step is
 // read on hover and opened with a click). Built with DOM calls only: no innerHTML, no inline style
 // attributes (styles go through the CSSOM, which the page's CSP allows).
+//
+// Drawn once and then kept: one element for each step, connector, caption, piece of a row's line, ruler mark
+// and name, and an update touches only what the layout changed. What is new comes in, what is gone fades, and
+// what moved goes there from where it is (motion.js). An element on its way carries a transform or an opacity
+// and loses it when it arrives: the settled graph is the layout and nothing else.
 
 import { el } from './fmt.js';
 import { icon } from './icons.js';
 import { clockText, f1, isMilestone, layoutGraph, rowsOf } from './layout.js';
+import { Off, run, still, stop } from './motion.js';
 import { D, displayName, subagentOf } from './palette.js';
 import { storyOf } from './story.js';
 
@@ -19,6 +25,11 @@ const INDENT = 10;         // each level of subagent is indented this much under
 const SANS = 'Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif';
 const LIVE_MS = 1000;
 const SHORT = { completion: 'Review', checker: 'Checker', runtime: 'Runtime', triage: 'Triage', revision: 'Revision', coder: 'Coder', adversary: 'Adversary' };
+// How long things take, in milliseconds, when the run goes at its own pace (a fast replay shortens them: pace()).
+const DUR = { enter: 260, draw: 300, cap: 220, move: 300, fade: 200, exit: 140, head: 260, tip: 120 };
+const GROW = 0.3;          // a new step starts this much smaller than it is
+const FAR = 1.5;           // Follow glides to a place up to this many screens away, and jumps to a farther one
+const GONE = ['data-step', 'role', 'tabindex', 'aria-label'];
 
 function S(tag, attrs) {
   const node = document.createElementNS(SVG_NS, tag);
@@ -37,10 +48,94 @@ function placedIcon(name, size, color, x, y) {
   svg.setAttribute('stroke', color);
   return svg;
 }
+function setA(node, name, value) {
+  if (value == null) node.removeAttribute(name);
+  else node.setAttribute(name, value);
+}
+const r2 = (v) => Math.round(v * 100) / 100;
+const r3 = (v) => Math.round(v * 1000) / 1000;
+const on = (off) => !!off && off.on;
+const at = (off, now) => (off ? off.at(now) : 0);
+
+// A thing's offset is made when the thing first moves.
+function pushed(off, now, delta, dur) {
+  if (!delta) return off;
+  return (off || new Off()).push(now, delta, dur);
+}
+
+// Put a layer's elements in the layout's order. What is fading out stays where it is.
+function inOrder(layer, list) {
+  let next = layer.firstChild;
+  for (const node of list) {
+    while (next && next._gone) next = next.nextSibling;
+    if (node === next) next = next.nextSibling;
+    else if (node.parentNode === layer && typeof layer.moveBefore === 'function') layer.moveBefore(node, next);
+    else layer.insertBefore(node, next);
+  }
+}
+
+// A connector between two steps as layout.js draws it, or only its first part (p < 1) while it is drawn in
+// from its source. The corner never gets larger than the way to it, so rows may pass through each other.
+function linkPath(xf, yf, xt, yt, same, atSource, rr, p) {
+  if (same) return `M${f1(xf)} ${f1(yf)}H${f1(xf + (xt - xf) * p)}`;
+  if (Math.abs(xt - xf) < 1) { const x = atSource ? xf : xt; return `M${f1(x)} ${f1(yf)}V${f1(yf + (yt - yf) * p)}`; }
+  const dir = yt > yf ? 1 : -1, sx = xt > xf ? 1 : -1;
+  const r = Math.min(rr, Math.abs(yt - yf), Math.abs(xt - xf));
+  const cx = atSource ? xf : xt, cy = atSource ? yt : yf;                      // the corner
+  const ax = atSource ? xf : xt - r * sx, ay = atSource ? yt - dir * r : yf;   // where the first straight piece ends
+  const bx = atSource ? xf + r * sx : xt, by = atSource ? yt : yf + dir * r;   // where the second begins
+  const l1 = Math.abs(ax - xf) + Math.abs(ay - yf), lc = 1.6 * r, l2 = Math.abs(xt - bx) + Math.abs(yt - by);
+  const first = atSource ? 'V' : 'H', second = atSource ? 'H' : 'V';
+  const start = `M${f1(xf)} ${f1(yf)}`;
+  if (p >= 1) return `${start}${first}${f1(atSource ? ay : ax)}Q${f1(cx)} ${f1(cy)} ${f1(bx)} ${f1(by)}${second}${f1(atSource ? xt : yt)}`;
+  let s = p * (l1 + lc + l2);
+  if (s <= l1) { const u = l1 ? s / l1 : 1; return `${start}${first}${f1(atSource ? yf + (ay - yf) * u : xf + (ax - xf) * u)}`; }
+  s -= l1;
+  const head = `${start}${first}${f1(atSource ? ay : ax)}`;
+  if (s <= lc) {
+    const u = lc ? s / lc : 1, v = 1 - u;
+    return `${head}Q${f1(ax + (cx - ax) * u)} ${f1(ay + (cy - ay) * u)} ${f1(v * v * ax + 2 * u * v * cx + u * u * bx)} ${f1(v * v * ay + 2 * u * v * cy + u * u * by)}`;
+  }
+  const w = l2 ? (s - lc) / l2 : 1;
+  return `${head}Q${f1(cx)} ${f1(cy)} ${f1(bx)} ${f1(by)}${second}${f1(atSource ? bx + (xt - bx) * w : by + (yt - by) * w)}`;
+}
+
+// The now line: from top to bottom, with a gap where a caption stands on it.
+function nowPath(x, ya, yb, cuts) {
+  let y = ya, d = '';
+  for (const [a, b] of cuts) { if (a > y) d += `M${f1(x)} ${f1(y)}V${f1(a)}`; y = Math.max(y, b); }
+  if (y < yb) d += `M${f1(x)} ${f1(y)}V${f1(yb)}`;
+  return d;
+}
+
+// Each agent's drawn steps and its status line, found once for a story.
+const STATUS = new WeakMap();
+function statusMemo(story) {
+  let memo = STATUS.get(story);
+  if (!memo) {
+    memo = { own: new Map(), text: new Map() };
+    for (const s of story.steps) {
+      if (s.hidden) continue;
+      const list = memo.own.get(s.agent);
+      if (list) list.push(s); else memo.own.set(s.agent, [s]);
+    }
+    STATUS.set(story, memo);
+  }
+  return memo;
+}
 
 // One muted line under each name: what the agent does now, or what it did.
 export function statusOf(agent, story) {
-  const own = story.steps.filter((s) => s.agent === agent.id && !s.hidden);
+  const memo = statusMemo(story);
+  let text = memo.text.get(agent.id);
+  if (text == null) {
+    text = statusText(agent, story, memo.own.get(agent.id) || []);
+    memo.text.set(agent.id, text);
+  }
+  return text;
+}
+
+function statusText(agent, story, own) {
   const last = (pred) => { for (let i = own.length - 1; i >= 0; i--) if (pred(own[i])) return own[i]; return null; };
   if (!story.ended && !story.stopped) {
     const t = agent.nowType;
@@ -95,6 +190,7 @@ export class GraphView {
     this.key = '';
     this.own = { left: 0, top: 0 };  // where the page itself last put the scroll (not a person)
     this.frame = 0;
+    this.timer = 0;
     this.measureCtx = document.createElement('canvas').getContext('2d');
     this.measureCache = new Map();
     this.measure = (text, font) => {
@@ -108,8 +204,59 @@ export class GraphView {
       }
       return w;
     };
+    // what is drawn: a record for each thing with its element, kept for as long as the thing is there
+    this.layers = null;
+    this.tracks = new Map();     // agent id → its row: where it belongs and how far from there it still is
+    this.rowTracks = [];         // the same, by row
+    this.headRecs = new Map();
+    this.nodeRecs = new Map();
+    this.capRecs = new Map();
+    this.linkRecs = new Map();
+    this.segRecs = new Map();
+    this.markRecs = new Map();
+    this.nowRec = null;
+    this.ringEl = null;
+    this.ringOf = null;
+    this.ringSig = '';
+    this.tabEl = null;
+    this.sizes = {};
+    this.was = null;             // the sizes all things share, as last drawn
+    this.rulerY = null;
+    this.pass = 0;
+    // what moves: the records not yet where they belong, what fades out, and the offsets many things share
+    this.live = { rows: new Set(), heads: new Set(), nodes: new Set(), caps: new Set(), links: new Set(), segs: new Set(), marks: new Set(), now: false };
+    this.fading = new Set();
+    this.kOff = new Off();       // the size of everything
+    this.nameOff = new Off();    // the size of the names
+    this.headOff = new Off();    // the width of the names' column
+    this.nowOff = new Off();     // the now line
+    this.rulerOff = new Off();   // the ruler's height
+    this.scrollOff = new Off();  // Follow's scroll
+    this.scrollGoal = 0;
+    this.tipOff = new Off();     // the hover card's opacity
+    this.tipTarget = 0;
+    this.tipLive = false;
+    this.tipSig = '';
+    this.dur = Object.assign({}, DUR);
+    this.shown = false;          // a graph with steps is on the page: before that nothing comes in, it is there
+    this.instant = false;        // the next drawing is another view or another moment: shown at once
+    this.jumped = false;
+    this.running = false;
+    this.sized = false;
+    this.refocus = false;
+    this.lastT = 0;
+    this.syncT = 0;
+    this.viewKey = '';
+    this.lastNow = null;
+    this.lastWall = 0;
+    this.viewL = 0;
+    this.viewR = 0;
+    this.nameSize = '';
+    this.canvasTf = '';
+    this.tight = null;
+    this.ctlSig = '';
+    this.tickFn = (now) => { if (this.step(now)) return true; this.running = false; return false; };
     this.wire();
-    this.timer = setInterval(() => { if (this.handlers.moving()) this.schedule(true); }, LIVE_MS);
   }
 
   phone() { return window.matchMedia('(max-width: 640px)').matches; }
@@ -130,6 +277,13 @@ export class GraphView {
     return Math.min(HEAD_W_MAX, Math.ceil(need));
   }
   captions() { return this.fit ? 'hover' : this.handlers.settings().captions; }
+  speed() { return this.handlers.speed ? this.handlers.speed() : 1; }
+
+  // A replay that runs fast leaves less time between its steps: what moves takes less time too.
+  pace() {
+    const speed = this.speed();
+    return speed >= 100 ? 0.4 : speed >= 30 ? 0.55 : speed >= 10 ? 0.7 : 1;
+  }
 
   // ---- input ------------------------------------------------------------------------------------
   wire() {
@@ -153,6 +307,9 @@ export class GraphView {
       if (!d.moved && Math.abs(mx) + Math.abs(my) > 4) {
         d.moved = true;
         this.setFollow(false);
+        // the page's own scroll may have gone on since the press: the pan starts from where the view is
+        if (Math.abs(box.scrollLeft - d.l) > 0.5) d.l = box.scrollLeft + mx;
+        if (Math.abs(box.scrollTop - d.t) > 0.5) d.t = box.scrollTop + my;
         try { box.setPointerCapture(d.id); } catch (err) { /* the pointer left */ }
         box.classList.add('dragging');
       }
@@ -183,13 +340,23 @@ export class GraphView {
     });
     // A new size: the browser may clamp the scroll (not a pan), and Follow puts now (or the end) back in view.
     if (typeof ResizeObserver === 'function') new ResizeObserver(() => { this.resized = true; this.schedule(true); }).observe(box);
-    this.ctl.follow.addEventListener('click', () => this.setFollow(!this.follow, { scroll: true }));
+    this.ctl.follow.addEventListener('click', () => this.setFollow(!this.follow, { scroll: true, glide: true }));
     this.ctl.fit.addEventListener('click', () => this.setFit(!this.fit));
     if (this.caps) {
       this.caps.addEventListener('click', (event) => {
         const button = event.target.closest ? event.target.closest('[data-captions]') : null;
         if (button) this.handlers.setCaptions(button.dataset.captions);
       });
+    }
+    // A tab nobody sees moves nothing, and shows the run as it is when somebody looks again. The same when
+    // the system asks for less motion.
+    document.addEventListener('visibilitychange', () => {
+      this.snap();
+      if (!document.hidden) this.schedule(false);
+    });
+    if (typeof window.matchMedia === 'function') {
+      const query = window.matchMedia('(prefers-reduced-motion: reduce)');
+      if (query.addEventListener) query.addEventListener('change', () => this.finish());
     }
   }
 
@@ -224,7 +391,9 @@ export class GraphView {
     event.preventDefault();
     this.focusId = best.id;
     this.reveal(best.id);
-    this.render(true);
+    this.syncTab();
+    const rec = this.nodeRecs.get(best.id);
+    if (rec) rec.g.focus({ preventScroll: true });
   }
 
   // ---- state ------------------------------------------------------------------------------------
@@ -234,13 +403,14 @@ export class GraphView {
     this.renderTip();
   }
 
-  setFollow(on, { scroll = false } = {}) {
+  setFollow(on, { scroll = false, glide = false } = {}) {
     if (this.follow !== on) {
       this.follow = on;
       this.ctl.follow.setAttribute('aria-pressed', on ? 'true' : 'false');
       this.ctl.follow.classList.toggle('on', on);
     }
-    if (on && scroll) this.followNow(true);
+    if (!on) this.scrollOff.snap();  // the page's own scroll stops where it is
+    if (on && scroll) this.followNow(!glide);
   }
 
   setFit(on) {
@@ -257,6 +427,7 @@ export class GraphView {
 
   setScroll(left) {
     const box = this.scroll;
+    this.scrollOff.snap();
     box.scrollLeft = Math.max(0, left);
     this.own.left = box.scrollLeft;  // as the browser kept it (it clamps to the canvas)
   }
@@ -276,15 +447,31 @@ export class GraphView {
   }
 
   select(id) {
+    if ((id || '') === this.sel) return;
     this.sel = id || '';
-    this.render(true);
+    if (!this.geo || !this.layers) return;
+    this.syncRing();
+    this.syncTab();
   }
 
   // The terminal's search: the matching steps stay bright, the rest dims.
   setMatches(query) {
     if ((query || '') === this.matches) return;
     this.matches = query || '';
-    this.render(true);
+    const q = this.matches.toLowerCase();
+    for (const rec of this.nodeRecs.values()) this.setDim(rec, !!q && !this.matchesQuery(rec.n.step, q));
+    for (const rec of this.capRecs.values()) this.setDim(rec, !!(rec.nrec && rec.nrec.dim));
+  }
+
+  matchesQuery(s, q) {
+    return [s.title, s.caption, s.belloTitle, s.agentName].concat((s.members || s.list || []).map((x) => x.title))
+      .some((text) => text && String(text).toLowerCase().includes(q));
+  }
+
+  setDim(rec, dim) {
+    if (dim === rec.dim) return;
+    rec.dim = dim;
+    rec.g.classList.toggle('dim', dim);
   }
 
   // The drawn step that stands for a row (or a mark's own id): the row's step, its batch, its compaction
@@ -329,8 +516,18 @@ export class GraphView {
   // ---- story and layout ---------------------------------------------------------------------------
   schedule(structural) {
     if (structural) this.key = '';
+    this.watch();
     if (this.frame) return;
     this.frame = requestAnimationFrame(() => { this.frame = 0; this.render(false); });
+  }
+
+  // While the run can move, its clock is drawn again every second; a run that cannot asks for nothing.
+  watch() {
+    if (this.timer || !this.handlers.moving()) return;
+    this.timer = setInterval(() => {
+      if (this.handlers.moving()) this.schedule(true);
+      else { clearInterval(this.timer); this.timer = 0; }
+    }, LIVE_MS);
   }
 
   update(force) {
@@ -342,6 +539,18 @@ export class GraphView {
       this.phone(), model.timeMode, moving ? Math.floor(now) : 'still', model.run.status, model.run.ended, model.run.alive].join('|');
     if (!force && key === this.key && this.geo) return false;
     this.key = key;
+    // another view of the run (its size, its captions, its clock) or another moment of it is shown at once:
+    // only what happens while somebody watches is worth showing as it happens
+    const view = [this.captions(), this.fit, box.clientWidth, box.clientHeight, this.phone(), model.timeMode, model.showNarr].join('|');
+    const wall = performance.now();
+    if (view !== this.viewKey) this.instant = true;
+    else if (this.lastNow != null) {
+      const went = now - this.lastNow;
+      if (went < -3 || went > Math.max(5, 3 * Math.max(1, this.speed()) * (wall - this.lastWall) / 1000 + 2)) this.instant = true;
+    }
+    this.viewKey = view;
+    this.lastNow = now;
+    this.lastWall = wall;
     this.story = storyOf(model, now);
     const lay = () => layoutGraph(this.story, {
       width: box.clientWidth || 1200, height: box.clientHeight || 600, headWidth: this.headWidth(), phone: this.phone(),
@@ -362,112 +571,825 @@ export class GraphView {
     const changed = this.update(false) || force;
     if (!this.geo) return;
     if (changed) this.draw();
-    if (this.follow && !this.drag) this.followNow(this.resized);
+    const instant = this.resized || this.jumped;
+    this.jumped = false;
+    if (this.follow && !this.drag) this.followNow(instant);
     this.resized = false;
     this.renderControls();
   }
 
-  // Follow: now (or the run's end) in view; a run that fits shows all of it.
-  followNow(force) {
+  // Follow: now (or the run's end) in view; a run that fits shows all of it. The view glides there, from
+  // where it is and to wherever now has got to meanwhile; `instant` puts it there at once.
+  followNow(instant) {
     const geo = this.geo;
     if (!geo) return;
     const box = this.scroll;
     if (this.fit) { if (box.scrollLeft) this.setScroll(0); return; }
     const total = this.headWidth() + geo.svgW;
-    if (total <= box.clientWidth + 1) { if (box.scrollLeft || force) this.setScroll(0); return; }
+    if (total <= box.clientWidth + 1) { if (box.scrollLeft || instant) this.setScroll(0); return; }
     const end = geo.now ? geo.now.x + 14 + (geo.now.next ? this.measure(geo.now.next.text, '400 11px sans-serif') + 10 : 0) : geo.contentRight;
     const target = this.headWidth() + end + 24 - box.clientWidth;
     const reach = Math.min(Math.max(0, target), Math.max(0, box.scrollWidth - box.clientWidth));
-    if (Math.abs(box.scrollLeft - reach) > 1) this.setScroll(reach);
+    const left = box.scrollLeft;
+    if (instant || still() || Math.abs(left - reach) > FAR * box.clientWidth) {
+      if (Math.abs(left - reach) > 1) this.setScroll(reach);
+      else this.scrollOff.snap();
+      return;
+    }
+    const from = this.scrollOff.on ? this.scrollGoal : left;
+    if (Math.abs(from - reach) <= 1) return;
+    this.scrollOff.push(this.clock(), from - reach, DUR.move * this.pace());
+    this.scrollGoal = reach;
+    this.start();
   }
 
   draw() {
-    const geo = this.geo, story = this.story;
-    // a redraw replaces the steps: the focused one gets the focus back afterwards
-    const hadFocus = !!document.activeElement && this.canvas.contains(document.activeElement);
-    const phone = this.phone();
-    const headW = this.headWidth();
-    this.row.style.width = (headW + geo.svgW) + 'px';
-    this.row.style.height = geo.totalH + 'px';
-    this.canvas.style.width = geo.svgW + 'px';
-    this.canvas.style.height = geo.totalH + 'px';
-    this.heads.style.width = headW + 'px';
-    this.heads.style.height = geo.totalH + 'px';
-    this.drawHeads(geo, story, phone);
-    const svg = this.svg;
-    svg.setAttribute('width', geo.svgW);
-    svg.setAttribute('height', geo.totalH);
-    svg.setAttribute('viewBox', `0 0 ${geo.svgW} ${geo.totalH}`);
-    const k = geo.k;
-    const lines = S('g', { class: 'dLines' }), links = S('g', { class: 'dLinks' }), marks = S('g', { class: 'dMarks' });
-    const nodes = S('g', { class: 'dNodes' }), words = S('g', { class: 'dWords' }), over = S('g', { class: 'dOver' });
-    const LW = 2 * Math.min(k, 1.2);
-    for (const seg of geo.lineSegs) {
-      lines.appendChild(S('path', { d: `M${f1(seg.x1)} ${f1(seg.y)}H${f1(seg.x2)}`, stroke: seg.color, 'stroke-width': f1(seg.dashed ? LW * 0.75 : LW),
-        'stroke-dasharray': seg.dashed ? `${f1(4 * k)} ${f1(3.5 * k)}` : null, 'stroke-opacity': seg.dashed ? '.55' : null,
-        'stroke-linecap': seg.dashed ? null : 'round', fill: 'none' }));
+    if (!this.geo) return;
+    this.sync();
+    this.renderTip();
+  }
+
+  // ---- what is drawn, and what moves ------------------------------------------------------------------
+  // The time things start to move at: the drawing's own, so that all it started move together.
+  clock() {
+    const t = performance.now();
+    return this.syncT && t - this.syncT < 8 ? this.syncT : t;
+  }
+
+  inView(x) { return x > this.viewL && x < this.viewR; }
+
+  start() {
+    if (this.running) return;
+    this.running = true;
+    run(this.tickFn);
+  }
+
+  // Everything at once where it was going: what moves arrives, what fades is gone.
+  finish() {
+    if (this.geo && this.layers) this.step(Infinity);
+    stop(this.tickFn);
+    this.running = false;
+  }
+
+  // The next drawing shows the run as it is then, with nothing on its way.
+  snap() {
+    this.instant = true;
+    this.finish();
+  }
+
+  // Nothing is on its way and nothing is waiting to be drawn.
+  settled() { return !this.frame && !this.running; }
+
+  // A size written when it changed, or when something else changed it meanwhile.
+  size(node, name, prop, value) {
+    const was = this.sizes[name];
+    if (was && was.set === value && node.style[prop] === was.got) return;
+    node.style[prop] = value;
+    this.sizes[name] = { set: value, got: node.style[prop] };
+  }
+
+  // An element leaves: at once, or it fades where it is, already nothing to the keyboard or to a pointer.
+  drop(node, fade, now, dim) {
+    if (document.activeElement === node) this.refocus = true;
+    if (!fade) { node.remove(); return; }
+    const shown = node.style.opacity !== '' ? parseFloat(node.style.opacity) : (dim ? 0.22 : 1);
+    node._gone = true;
+    for (const name of GONE) node.removeAttribute(name);
+    node.setAttribute('aria-hidden', 'true');
+    node.setAttribute('class', 'dGone');
+    node.style.opacity = String(shown);
+    this.fading.add({ el: node, x: new Off().set(now, 1, this.dur.exit, 3), base: shown, nrec: null, ox: 0, oy: 0 });
+  }
+
+  // Bring what is drawn to the layout: every element that stands for the same thing stays, only what changed
+  // is written, what is new comes in, what is gone fades, and what moved goes on from where it is.
+  sync() {
+    const geo = this.geo, box = this.scroll, svg = this.svg;
+    if (!this.layers) {
+      const layer = (name) => S('g', { class: name });
+      this.layers = { lines: layer('dLines'), links: layer('dLinks'), marks: layer('dMarks'), nodes: layer('dNodes'), words: layer('dWords'), over: layer('dOver') };
+      svg.replaceChildren(this.layers.lines, this.layers.links, this.layers.marks, this.layers.nodes, this.layers.words, this.layers.over);
     }
-    for (const c of geo.connectors) {
-      links.appendChild(S('path', { d: c.d, stroke: c.color, 'stroke-width': f1(LW * 0.8), fill: 'none', 'stroke-linejoin': 'round',
-        'stroke-dasharray': c.dashed ? `${f1(3 * k)} ${f1(4 * k)}` : null, 'stroke-opacity': c.dashed ? null : '.9' }));
+    const moves = this.shown && !this.instant && !still();
+    if (!moves) this.finish();
+    const now = performance.now();
+    this.syncT = now;
+    const pace = moves ? this.pace() : 1;
+    for (const key of Object.keys(DUR)) this.dur[key] = DUR[key] * pace;
+    this.pass += 1;
+    // only what is in view, with a screen to spare on each side, is worth moving: the rest is put in its place
+    this.viewL = box.scrollLeft - box.clientWidth;
+    this.viewR = box.scrollLeft + 2 * box.clientWidth;
+    const headW = this.headWidth(), was = this.was;
+    this.size(this.row, 'rowW', 'width', (headW + geo.svgW) + 'px');
+    this.size(this.row, 'rowH', 'height', geo.totalH + 'px');
+    this.size(this.canvas, 'canvasW', 'width', geo.svgW + 'px');
+    this.size(this.canvas, 'canvasH', 'height', geo.totalH + 'px');
+    this.size(this.heads, 'headsW', 'width', headW + 'px');
+    this.size(this.heads, 'headsH', 'height', geo.totalH + 'px');
+    const w = String(geo.svgW), h = String(geo.totalH), viewBox = `0 0 ${geo.svgW} ${geo.totalH}`;
+    if (svg.getAttribute('width') !== w) svg.setAttribute('width', w);
+    if (svg.getAttribute('height') !== h) svg.setAttribute('height', h);
+    if (svg.getAttribute('viewBox') !== viewBox) svg.setAttribute('viewBox', viewBox);
+
+    this.syncRows(moves, now);
+    if (moves && was) {
+      if (was.k !== geo.k) this.kOff.push(now, was.k - geo.k, this.dur.move);
+      if (was.nameSize !== geo.nameSize) this.nameOff.push(now, was.nameSize - geo.nameSize, this.dur.move);
+      if (was.headW !== headW) this.headOff.push(now, was.headW - headW, this.dur.move);
     }
+    // the lines of the agents at work end at the now line and go with it: where it is before and after its push
+    const nowBefore = this.nowOff.at(now);
+    if (moves && was && was.nowX != null && geo.now) { if (was.nowX !== geo.now.x) this.nowOff.push(now, was.nowX - geo.now.x, this.dur.move); }
+    else this.nowOff.snap();
+    const nowAfter = this.nowOff.at(now);
+    this.sized = true;
+
+    this.syncHeads(moves, now);
+    this.syncNodes(moves, now);
+    this.syncCaps(moves, now);
+    this.syncLinks(moves, now);
+    this.syncSegs(moves, now, nowBefore, nowAfter);
+    const over = this.syncRuler(moves, now).concat(this.syncNow(moves, now));
+    this.syncRing();
+    if (this.ringEl) over.unshift(this.ringEl);
+    inOrder(this.layers.over, over);
+    this.syncTab();
+    if (this.refocus) {
+      this.refocus = false;
+      if (this.tabEl) this.tabEl.focus({ preventScroll: true });
+    }
+
+    this.was = { k: geo.k, nameSize: geo.nameSize, headW, nowX: geo.now ? geo.now.x : null };
+    if (geo.nodes.length) this.shown = true;
+    this.jumped = !moves;
+    this.instant = false;
+    if (this.step(now)) this.start();
+  }
+
+  // The rows: each agent's row goes to its new place, and takes its name, its steps and its line along.
+  syncRows(moves, now) {
+    const list = [];
+    for (const row of this.geo.rows) {
+      const id = row.agent.id;
+      let track = this.tracks.get(id);
+      if (!track) {
+        track = { id, y: row.y, off: null, d: 0, pass: 0 };
+        this.tracks.set(id, track);
+      } else if (track.y !== row.y) {
+        if (moves) {
+          track.off = pushed(track.off, now, track.y - row.y, this.dur.move);
+          if (on(track.off)) this.live.rows.add(track);
+        }
+        track.y = row.y;
+      }
+      track.pass = this.pass;
+      list.push(track);
+    }
+    if (this.tracks.size !== list.length) {
+      for (const [id, track] of this.tracks) {
+        if (track.pass === this.pass) continue;
+        this.tracks.delete(id);
+        this.live.rows.delete(track);
+        if (track.off) track.off.snap();
+        track.d = 0;
+      }
+    }
+    this.rowTracks = list;
+  }
+
+  // The names' column: a name, its tag and its status line for each row.
+  syncHeads(moves, now) {
+    const geo = this.geo, story = this.story, model = this.model, phone = this.phone();
+    const list = [];
+    for (let i = 0; i < geo.rows.length; i++) {
+      const row = geo.rows[i], agent = row.agent, track = this.rowTracks[i];
+      const modelAgent = model.agents.get(agent.id);
+      const sub = agent.role === 'subagent';
+      const cls = 'gHead' + (sub ? ' sub' : '');
+      const title = (sub ? displayName(model, modelAgent) + ', ' + agent.startName + ': ' + subagentOf(model, modelAgent) : agent.name) + '. About this agent';
+      const top = f1(row.y) + 'px';
+      const pad = ((phone ? 8 : 14) + Math.min(4, row.depth) * (phone ? 6 : INDENT)) + 'px';
+      const name = phone ? (sub ? agent.name : (SHORT[agent.role] || agent.name)) : agent.name;
+      // "Subagent 1" beside the describer's name (a subagent not yet named is called that already)
+      const tag = sub && agent.startName && agent.startName !== agent.name ? agent.startName : '';
+      const status = phone ? null : statusOf(agent, story);
+      let rec = this.headRecs.get(agent.id);
+      if (!rec) {
+        const dot = el('span', { class: 'gHeadDot' }), text = el('span', { class: 'gHeadText' });
+        const line = el('span', { class: 'gHeadName' }, dot, text);
+        const head = el('button', { type: 'button', class: cls, 'data-agent': agent.id }, line);
+        rec = { id: agent.id, el: head, dot, text, line, tag: null, state: null, ghost: null, track, e: null, se: null, tf: '', op: '',
+          cls, title: null, top: null, pad: null, color: null, name: null, tagText: '', status: null, pass: 0 };
+        this.headRecs.set(agent.id, rec);
+        if (moves) rec.e = new Off().set(now, 1, this.dur.head, 3);
+      }
+      const head = rec.el;
+      if (rec.cls !== cls) { head.className = cls; rec.cls = cls; }
+      if (rec.title !== title) { head.title = title; rec.title = title; }
+      if (rec.top !== top) { head.style.top = top; rec.top = top; }
+      if (rec.pad !== pad) { head.style.paddingLeft = pad; rec.pad = pad; if (rec.ghost) rec.ghost.style.left = pad; }
+      if (rec.color !== row.color) { rec.dot.style.background = row.color; rec.color = row.color; }
+      if (rec.name !== name) { rec.text.textContent = name; rec.name = name; }
+      if (rec.tagText !== tag) {
+        if (tag && !rec.tag) { rec.tag = el('span', { class: 'gHeadTag' }); rec.line.appendChild(rec.tag); }
+        if (!tag && rec.tag) { rec.tag.remove(); rec.tag = null; }
+        if (rec.tag) rec.tag.textContent = tag;
+        rec.tagText = tag;
+      }
+      if (status == null) {
+        if (rec.state) { rec.state.remove(); rec.state = null; rec.status = null; }
+        if (rec.ghost) { rec.ghost.remove(); rec.ghost = null; }
+      } else if (!rec.state) {
+        rec.state = el('span', { class: 'gHeadState', text: status });
+        head.appendChild(rec.state);
+        rec.status = status;
+      } else if (rec.status !== status) {
+        if (moves && !on(rec.e)) {
+          // the line that was fades out over the line that is, which fades in
+          if (!rec.ghost) {
+            rec.ghost = el('span', { class: 'gHeadGhost', 'aria-hidden': 'true' });
+            rec.ghost.style.left = pad;
+            head.appendChild(rec.ghost);
+          }
+          rec.ghost.textContent = rec.status;
+          rec.se = (rec.se || new Off()).set(now, 1, this.dur.fade, 3);
+        }
+        rec.state.textContent = status;
+        rec.status = status;
+      }
+      rec.track = track;
+      rec.pass = this.pass;
+      if (on(rec.e) || on(rec.se) || rec.ghost || on(track.off)) this.live.heads.add(rec);
+      list.push(head);
+    }
+    if (this.headRecs.size !== list.length) {
+      for (const [id, rec] of this.headRecs) {
+        if (rec.pass === this.pass) continue;
+        this.headRecs.delete(id);
+        this.live.heads.delete(rec);
+        rec.el.remove();
+      }
+    }
+    inOrder(this.heads, list);
+    // rows close together: names on one line, no status lines (the head's title still has them)
+    const tight = geo.rows.length > 1 && geo.pitch < 54;
+    if (tight !== this.tight) { this.heads.classList.toggle('tight', tight); this.tight = tight; }
+  }
+
+  // What a step's mark is drawn from: a mark is drawn again when any of it changes.
+  keep(rec, n, s, k) {
+    rec.kind = s.kind; rec.color = n.color; rec.rowColor = n.rowColor; rec.icon = s.icon;
+    rec.hollow = !!s.live && s.kind === 'verdict'; rec.mile = isMilestone(s);
+    rec.r = n.r; rec.k = k;
+    rec.it = n.inline ? n.inline.text : null; rec.iw = n.inline ? n.inline.w : 0; rec.idx = n.inline ? n.inline.dx : 0;
+  }
+
+  syncNodes(moves, now) {
+    const geo = this.geo, story = this.story, dur = this.dur, live = this.live.nodes;
+    const k = geo.k, LW = 2 * Math.min(k, 1.2), kOn = this.kOff.on;
     const q = this.matches ? this.matches.toLowerCase() : '';
-    const matchesQuery = (s) => !q || [s.title, s.caption, s.belloTitle, s.agentName].concat((s.members || s.list || []).map((x) => x.title))
-      .some((text) => text && String(text).toLowerCase().includes(q));
-    this.els = new Map();
-    let tabbable = this.focusId && geo.nodes.some((n) => n.id === this.focusId) ? this.focusId : '';
-    if (!tabbable && geo.nodes.length) tabbable = (geo.nodes.find((n) => n.id === this.sel) || geo.nodes[geo.nodes.length - 1]).id;
+    const epoch = this.model.timeMode + '|' + this.model.run.started;
+    const marks = [], nodes = [];
     for (const n of geo.nodes) {
       const s = n.step;
-      const g = S('g', { class: (s.kind === 'activity' || s.kind === 'compress' ? 'dMark' : 'dNode') + (q && !matchesQuery(s) ? ' dim' : ''),
-        'data-step': n.id, tabindex: n.id === tabbable ? '0' : '-1', role: 'button', 'aria-label': this.ariaFor(s) });
-      this.drawNode(g, n, s, k, LW);
-      (s.kind === 'activity' || s.kind === 'compress' ? marks : nodes).appendChild(g);
-      this.els.set(n.id, g);
-      if (n.id === this.sel) over.appendChild(this.ring(n, s, k));
-    }
-    for (const c of geo.captions) {
-      const node = geo.nodes.find((n) => n.id === c.id);
-      const g = S('g', { class: 'dCap' + (q && node && !matchesQuery(node.step) ? ' dim' : ''), 'data-step': c.id, 'aria-hidden': 'true' });
-      const LH = 14.5 * geo.k;
-      let y = c.y0 + LH * 0.72;
-      for (const line of c.lines) {
-        g.appendChild(T(c.x0, y, line, { 'font-size': f1(geo.FS.cap), 'font-weight': String(c.weight), fill: c.color }));
-        y += LH;
-      }
-      if (c.time || c.tag) {
-        const TH = 12.5 * geo.k;
-        const ty = c.lines.length ? y - LH + TH * 0.95 : c.y0 + TH * 0.8;
-        let tx = c.x0;
-        if (c.time) {
-          g.appendChild(T(tx, ty, c.time, { 'font-size': f1(geo.FS.time), fill: D.dim }));
-          tx += this.measure(c.time, `400 ${geo.FS.time.toFixed(2)}px Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif`) + 7;
+      const mark = s.kind === 'activity' || s.kind === 'compress';
+      const track = this.rowTracks[n.row];
+      let rec = this.nodeRecs.get(n.id);
+      if (rec && rec.mark !== mark) { live.delete(rec); this.drop(rec.g, false, now, rec.dim); rec = null; }
+      if (!rec) {
+        const g = S('g', { class: mark ? 'dMark' : 'dNode', 'data-step': n.id, tabindex: '-1', role: 'button' });
+        rec = { id: n.id, g, n, mark, track, dx: null, e: null, ghost: null, dim: false, tf: '', op: '', ox: n.x, oy: n.y, pass: 0 };
+        this.drawNode(g, n, s, k, LW);
+        this.keep(rec, n, s, k);
+        this.nodeRecs.set(n.id, rec);
+        // a new step fades in and grows into its place
+        if (moves && this.inView(n.x)) { rec.e = new Off().set(now, 1, dur.enter, 3); live.add(rec); }
+      } else {
+        const g = rec.g, old = rec.n;
+        const seen = this.inView(old.x) || this.inView(n.x);
+        rec.ox = old.x; rec.oy = old.y;
+        if (old.x !== n.x) {
+          if (moves && seen) rec.dx = pushed(rec.dx, now, old.x - n.x, dur.move);
+          else if (rec.dx) rec.dx.snap();
         }
-        if (c.tag) g.appendChild(T(tx, ty, c.tag, { 'font-size': f1(geo.FS.tag), fill: D.muted }));
+        const look = rec.kind !== s.kind || rec.color !== n.color || rec.rowColor !== n.rowColor || rec.icon !== s.icon
+          || rec.hollow !== (!!s.live && s.kind === 'verdict') || rec.mile !== isMilestone(s);
+        const shape = old.x !== n.x || old.y !== n.y || rec.r !== n.r || rec.k !== k
+          || rec.it !== (n.inline ? n.inline.text : null) || rec.iw !== (n.inline ? n.inline.w : 0) || rec.idx !== (n.inline ? n.inline.dx : 0);
+        if (look || shape) {
+          let ghost = rec.ghost && rec.ghost.el.parentNode === g ? rec.ghost : null;
+          if (look && moves && seen && !mark) {
+            // another state: what the mark was fades out over what it is (a counter just counts on)
+            if (ghost) ghost.el.remove();
+            ghost = { el: S('g', { class: 'dGhost', 'aria-hidden': 'true' }), x: old.x, y: old.y };
+            ghost.el.append(...g.childNodes);
+            this.fading.add({ el: ghost.el, x: new Off().set(now, 1, dur.fade, 3), base: 1, nrec: null, ox: 0, oy: 0 });
+          }
+          g.replaceChildren();
+          this.drawNode(g, n, s, k, LW);
+          if (ghost) {
+            setA(ghost.el, 'transform', n.x !== ghost.x || n.y !== ghost.y ? `translate(${r2(n.x - ghost.x)} ${r2(n.y - ghost.y)})` : null);
+            g.appendChild(ghost.el);
+          }
+          rec.ghost = ghost;
+          this.keep(rec, n, s, k);
+        }
+        rec.n = n;
+        rec.track = track;
+        if (seen && (on(rec.dx) || on(rec.e) || on(track.off) || kOn)) live.add(rec);
       }
-      words.appendChild(g);
+      // the label and the search's dimming, when what they are made of changed
+      const agent = story.agentById.get(s.agent);
+      const label = s.kind === 'batch' ? s.caption : (s.title || s.caption || '');
+      const who = agent ? agent.name : '';
+      const when = s.kind === 'verdict' && s.start != null ? s.start : s.t;
+      if (rec.aL !== label || rec.aW !== who || rec.aT !== when || rec.aE !== epoch) {
+        rec.g.setAttribute('aria-label', this.ariaFor(s));
+        rec.aL = label; rec.aW = who; rec.aT = when; rec.aE = epoch;
+      }
+      this.setDim(rec, !!q && !this.matchesQuery(s, q));
+      rec.pass = this.pass;
+      (mark ? marks : nodes).push(rec.g);
     }
-    // the quiet time ruler on top
+    if (this.nodeRecs.size !== geo.nodes.length) {
+      for (const [id, rec] of this.nodeRecs) {
+        if (rec.pass === this.pass) continue;
+        this.nodeRecs.delete(id);
+        live.delete(rec);
+        this.drop(rec.g, moves && this.inView(rec.n.x), now, rec.dim);
+      }
+    }
+    inOrder(this.layers.marks, marks);
+    inOrder(this.layers.nodes, nodes);
+  }
+
+  // A caption's lines, its time and its tag, as text elements (capPlace says where and how large).
+  capBuild(rec) {
+    const c = rec.c, g = rec.g;
+    const text = (content, attrs) => { const node = S('text', attrs); node.textContent = content; g.appendChild(node); return node; };
+    rec.lines = c.lines.map((line) => text(line, { 'font-weight': String(c.weight), fill: c.color }));
+    rec.timeEl = c.time ? text(c.time, { fill: D.dim }) : null;
+    rec.tagEl = c.tag ? text(c.tag, { fill: D.muted }) : null;
+  }
+
+  // Put a caption's words at a place: where the layout has them (kd 0), or on the way there while the graph
+  // changes its size (kd: how much larger than the layout's it is drawn just now).
+  capPlace(rec, x0, y0, kd) {
+    const geo = this.geo, c = rec.c, k = geo.k + kd;
+    const LH = 14.5 * k, x = f1(x0), size = f1(geo.FS.cap + 2 * kd);
+    let y = y0 + LH * 0.72;
+    for (const line of rec.lines) {
+      line.setAttribute('x', x); line.setAttribute('y', f1(y)); line.setAttribute('font-size', size);
+      y += LH;
+    }
+    if (rec.timeEl || rec.tagEl) {
+      const TH = 12.5 * k;
+      const ty = f1(rec.lines.length ? y - LH + TH * 0.95 : y0 + TH * 0.8);
+      let tx = x0;
+      if (rec.timeEl) {
+        const fs = geo.FS.time + 1.6 * kd;
+        rec.timeEl.setAttribute('x', f1(tx)); rec.timeEl.setAttribute('y', ty); rec.timeEl.setAttribute('font-size', f1(fs));
+        tx += this.measure(c.time, `400 ${geo.FS.time.toFixed(2)}px ${SANS}`) * (fs / geo.FS.time) + 7;
+      }
+      if (rec.tagEl) {
+        rec.tagEl.setAttribute('x', f1(tx)); rec.tagEl.setAttribute('y', ty); rec.tagEl.setAttribute('font-size', f1(geo.FS.tag + 1.6 * kd));
+      }
+    }
+    rec.px = x0; rec.py = y0; rec.pk = k;
+  }
+
+  syncCaps(moves, now) {
+    const geo = this.geo, dur = this.dur, live = this.live.caps, k = geo.k, kOn = this.kOff.on;
+    const list = [];
+    for (const c of geo.captions) {
+      const nrec = this.nodeRecs.get(c.id) || null;
+      // a caption stands by its step and goes where the step goes: its own way is only its place beside it
+      const relx = c.x0 - (nrec ? nrec.n.x : 0), rely = c.y0 - (nrec ? nrec.n.y : 0);
+      const sig = c.lines.join('\n') + '|' + (c.time || '') + '|' + (c.tag || '') + '|' + c.color + '|' + c.weight;
+      const seen = this.inView(c.x0) || this.inView(c.x1);
+      let rec = this.capRecs.get(c.id);
+      if (!rec) {
+        rec = { id: c.id, g: S('g', { class: 'dCap', 'data-step': c.id, 'aria-hidden': 'true' }), c, nrec, sig, relx, rely, rx: null, ry: null, e: null,
+          lines: [], timeEl: null, tagEl: null, px: null, py: null, pk: null, loose: false, dim: false, tf: '', op: '', pass: 0 };
+        this.capBuild(rec);
+        this.capPlace(rec, c.x0, c.y0, 0);
+        this.capRecs.set(c.id, rec);
+        if (moves && seen) { rec.e = new Off().set(now, 1, dur.cap, 3); live.add(rec); }
+      } else {
+        if (sig !== rec.sig) {
+          if (moves && seen && !rec.loose) {
+            // other words: the old ones fade out where they stand by their step, the new ones fade in
+            const ghost = S('g', { class: 'dGhost', 'aria-hidden': 'true' });
+            const old = rec.nrec;
+            ghost._gone = true;
+            ghost.append(...rec.g.childNodes);
+            if (rec.tf) ghost.setAttribute('transform', rec.tf);
+            this.layers.words.insertBefore(ghost, rec.g);
+            this.fading.add({ el: ghost, x: new Off().set(now, 1, dur.fade, 3), base: rec.dim ? 0.22 : 1, nrec: old,
+              ox: at(rec.rx, now) - (old ? old.ox : 0), oy: at(rec.ry, now) - (old ? old.oy : 0) });
+            rec.e = (rec.e || new Off()).set(now, 1, dur.fade, 3);
+          } else rec.g.replaceChildren();
+          if (rec.rx) rec.rx.snap();
+          if (rec.ry) rec.ry.snap();
+          rec.c = c;
+          rec.sig = sig;
+          this.capBuild(rec);
+          this.capPlace(rec, c.x0, c.y0, 0);
+        } else {
+          if (moves && seen) {
+            rec.rx = pushed(rec.rx, now, rec.relx - relx, dur.move);
+            rec.ry = pushed(rec.ry, now, rec.rely - rely, dur.move);
+          } else {
+            if (rec.rx) rec.rx.snap();
+            if (rec.ry) rec.ry.snap();
+          }
+          rec.c = c;
+          if (rec.px !== c.x0 || rec.py !== c.y0 || rec.pk !== k) this.capPlace(rec, c.x0, c.y0, 0);
+        }
+        rec.nrec = nrec; rec.relx = relx; rec.rely = rely;
+        if (seen && (on(rec.rx) || on(rec.ry) || on(rec.e) || kOn || (nrec && (on(nrec.dx) || on(nrec.track.off))))) live.add(rec);
+      }
+      this.setDim(rec, !!(nrec && nrec.dim));
+      rec.pass = this.pass;
+      list.push(rec.g);
+    }
+    if (this.capRecs.size !== geo.captions.length) {
+      for (const [id, rec] of this.capRecs) {
+        if (rec.pass === this.pass) continue;
+        this.capRecs.delete(id);
+        live.delete(rec);
+        this.drop(rec.g, moves && (this.inView(rec.c.x0) || this.inView(rec.c.x1)), now, rec.dim);
+      }
+    }
+    inOrder(this.layers.words, list);
+  }
+
+  syncLinks(moves, now) {
+    const geo = this.geo, k = geo.k, sw = f1(2 * Math.min(k, 1.2) * 0.8);
+    const keys = new Set(), list = [];
+    for (const c of geo.connectors) {
+      const base = c.id != null ? 'e' + c.id : c.from + '>' + c.to;
+      let key = base;
+      for (let i = 2; keys.has(key); i++) key = base + '#' + i;
+      keys.add(key);
+      const dash = c.dashed ? `${f1(3 * k)} ${f1(4 * k)}` : null;
+      let rec = this.linkRecs.get(key);
+      if (!rec) {
+        rec = { key, path: S('path', { fill: 'none', 'stroke-linejoin': 'round' }), c, from: null, to: null, tf: null, tt: null, draw: null,
+          d: null, color: null, sw: null, dash: undefined, pass: 0 };
+        this.linkRecs.set(key, rec);
+        // a new connector is drawn in from its source
+        if (moves && (this.inView(c.xf) || this.inView(c.xt))) rec.draw = new Off().set(now, 1, this.dur.draw, 1.5);
+      }
+      if (rec.color !== c.color) { rec.path.setAttribute('stroke', c.color); rec.color = c.color; }
+      if (rec.sw !== sw) { rec.path.setAttribute('stroke-width', sw); rec.sw = sw; }
+      if (rec.dash !== dash) {
+        setA(rec.path, 'stroke-dasharray', dash);
+        setA(rec.path, 'stroke-opacity', c.dashed ? null : '.9');
+        rec.dash = dash;
+      }
+      rec.c = c;
+      rec.from = this.nodeRecs.get(c.from) || null;
+      rec.to = this.nodeRecs.get(c.to) || null;
+      rec.tf = this.rowTracks[c.rf] || null;
+      rec.tt = this.rowTracks[c.rt] || null;
+      rec.pass = this.pass;
+      this.live.links.add(rec);
+      list.push(rec.path);
+    }
+    if (this.linkRecs.size !== list.length) {
+      for (const [key, rec] of this.linkRecs) {
+        if (rec.pass === this.pass) continue;
+        this.linkRecs.delete(key);
+        this.live.links.delete(rec);
+        this.drop(rec.path, moves && (this.inView(rec.c.xf) || this.inView(rec.c.xt)), now, false);
+      }
+    }
+    inOrder(this.layers.links, list);
+  }
+
+  // The pieces of the agents' lines. A piece that ends at the now line goes with it.
+  syncSegs(moves, now, nowBefore, nowAfter) {
+    const geo = this.geo, dur = this.dur, k = geo.k, LW = 2 * Math.min(k, 1.2);
+    const count = new Map(), list = [];
+    for (const seg of geo.lineSegs) {
+      const i = count.get(seg.agent) || 0;
+      count.set(seg.agent, i + 1);
+      const key = seg.agent + ':' + i;
+      const rides = !!geo.now && Math.abs(seg.x2 - (geo.now.x - 2)) < 0.01;
+      const sw = f1(seg.dashed ? LW * 0.75 : LW), dash = seg.dashed ? `${f1(4 * k)} ${f1(3.5 * k)}` : null;
+      const seen = seg.x1 < this.viewR && seg.x2 > this.viewL;
+      let rec = this.segRecs.get(key);
+      if (!rec) {
+        rec = { key, path: S('path', { fill: 'none' }), seg, track: null, rides, o1: null, o2: null, d: null, tf: '', color: null, sw: null, dash: undefined, pass: 0 };
+        this.segRecs.set(key, rec);
+        // a new piece grows from where it starts
+        if (moves && seen) rec.o2 = new Off().set(now, seg.x1 - seg.x2 - (rides ? nowAfter : 0), dur.enter, 3);
+      } else if (moves && seen) {
+        rec.o1 = pushed(rec.o1, now, rec.seg.x1 - seg.x1, dur.move);
+        rec.o2 = pushed(rec.o2, now, (rec.seg.x2 + (rec.rides ? nowBefore : 0)) - (seg.x2 + (rides ? nowAfter : 0)), dur.move);
+      } else {
+        if (rec.o1) rec.o1.snap();
+        if (rec.o2) rec.o2.snap();
+      }
+      if (rec.color !== seg.color) { rec.path.setAttribute('stroke', seg.color); rec.color = seg.color; }
+      if (rec.sw !== sw) { rec.path.setAttribute('stroke-width', sw); rec.sw = sw; }
+      if (rec.dash !== dash) {
+        setA(rec.path, 'stroke-dasharray', dash);
+        setA(rec.path, 'stroke-opacity', seg.dashed ? '.55' : null);
+        setA(rec.path, 'stroke-linecap', seg.dashed ? null : 'round');
+        rec.dash = dash;
+      }
+      rec.seg = seg;
+      rec.rides = rides;
+      rec.track = this.tracks.get(seg.agent) || null;
+      rec.pass = this.pass;
+      this.live.segs.add(rec);
+      list.push(rec.path);
+    }
+    if (this.segRecs.size !== list.length) {
+      for (const [key, rec] of this.segRecs) {
+        if (rec.pass === this.pass) continue;
+        this.segRecs.delete(key);
+        this.live.segs.delete(rec);
+        this.drop(rec.path, moves && rec.seg.x1 < this.viewR && rec.seg.x2 > this.viewL, now, false);
+      }
+    }
+    inOrder(this.layers.lines, list);
+  }
+
+  // The ruler's times: one element for each time it writes.
+  syncRuler(moves, now) {
+    const geo = this.geo, dur = this.dur, size = f1(10 * Math.min(geo.k, 1.15));
+    const y = geo.ruler.length ? geo.ruler[0].y : null;
+    if (moves && y != null && this.rulerY != null && y !== this.rulerY) this.rulerOff.push(now, this.rulerY - y, dur.move);
+    this.rulerY = y;
+    const list = [];
     for (const mark of geo.ruler) {
-      over.appendChild(T(mark.x, mark.y, mark.text, { class: 'dRuler', 'font-size': f1(10 * Math.min(k, 1.15)), 'text-anchor': 'middle', fill: '#59616C' }));
+      let rec = this.markRecs.get(mark.text);
+      if (!rec) {
+        rec = { text: mark.text, el: T(mark.x, mark.y, mark.text, { class: 'dRuler', 'font-size': size, 'text-anchor': 'middle', fill: '#59616C' }),
+          mark, ox: null, e: null, size, x: f1(mark.x), y: f1(mark.y), op: '', pass: 0 };
+        this.markRecs.set(mark.text, rec);
+        if (moves && this.inView(mark.x)) rec.e = new Off().set(now, 1, dur.cap, 3);
+      } else {
+        if (rec.mark.x !== mark.x) {
+          if (moves && (this.inView(mark.x) || this.inView(rec.mark.x))) rec.ox = pushed(rec.ox, now, rec.mark.x - mark.x, dur.move);
+          else if (rec.ox) rec.ox.snap();
+        }
+        if (rec.size !== size) { rec.el.setAttribute('font-size', size); rec.size = size; }
+        rec.mark = mark;
+      }
+      rec.pass = this.pass;
+      this.live.marks.add(rec);
+      list.push(rec.el);
     }
-    // now (live): one thin line, broken where it would cross words, the clock on top, and what comes next
-    if (geo.now) {
-      const nw = geo.now;
-      let y = nw.ya, d = '';
-      for (const [a, b] of nw.cuts) { if (a > y) d += `M${f1(nw.x)} ${f1(y)}V${f1(a)}`; y = Math.max(y, b); }
-      if (y < nw.yb) d += `M${f1(nw.x)} ${f1(y)}V${f1(nw.yb)}`;
-      over.appendChild(S('path', { class: 'dNow', d, stroke: D.worker, 'stroke-opacity': '.45', 'stroke-width': '1', fill: 'none' }));
-      over.appendChild(T(nw.x, nw.ya - 5, nw.label, { class: 'dNowClock', 'font-size': f1(geo.FS.time), fill: D.worker, 'fill-opacity': '.85', 'text-anchor': 'middle' }));
-      if (nw.next) over.appendChild(T(nw.next.x, nw.next.y + geo.FS.tag * 0.35, nw.next.text, { class: 'dNext', 'font-size': f1(geo.FS.tag), fill: D.dim }));
+    if (this.markRecs.size !== list.length) {
+      for (const [text, rec] of this.markRecs) {
+        if (rec.pass === this.pass) continue;
+        this.markRecs.delete(text);
+        this.live.marks.delete(rec);
+        this.drop(rec.el, moves && this.inView(rec.mark.x), now, false);
+      }
     }
-    svg.replaceChildren(lines, links, marks, nodes, words, over);
-    if (this.focusId && (hadFocus || this.wantFocus)) {
-      const again = this.els.get(this.focusId);
-      if (again) again.focus({ preventScroll: true });
-      this.wantFocus = false;
+    return list;
+  }
+
+  // The now line, its clock and what comes next.
+  syncNow(moves, now) {
+    const geo = this.geo, nw = geo.now, dur = this.dur;
+    let rec = this.nowRec;
+    if (!nw) {
+      if (rec) {
+        for (const node of [rec.line, rec.clock, rec.next, rec.old]) if (node) this.drop(node, moves, now, false);
+        this.nowRec = null;
+        this.live.now = false;
+      }
+      return [];
     }
-    this.renderTip();
+    if (!rec) {
+      rec = this.nowRec = {
+        line: S('path', { class: 'dNow', stroke: D.worker, 'stroke-opacity': '.45', 'stroke-width': '1', fill: 'none' }),
+        clock: S('text', { class: 'dNowClock', fill: D.worker, 'fill-opacity': '.85', 'text-anchor': 'middle' }),
+        next: null, old: null, nw, ya: null, yb: null, e: null, ne: null, label: null, text: '',
+        d: null, cx: '', cy: '', cs: '', nx: '', ny: '', ns: '', op: '', nop: '',
+      };
+      if (moves) rec.e = new Off().set(now, 1, dur.fade, 3);
+    } else if (moves) {
+      rec.ya = pushed(rec.ya, now, rec.nw.ya - nw.ya, dur.move);
+      rec.yb = pushed(rec.yb, now, rec.nw.yb - nw.yb, dur.move);
+    }
+    rec.nw = nw;
+    if (rec.label !== nw.label) { rec.clock.textContent = nw.label; rec.label = nw.label; }
+    const text = nw.next ? nw.next.text : '';
+    if (text !== rec.text) {
+      // other words about what comes next: the old fade out as the new fade in, both going with the line
+      if (rec.old) { rec.old.remove(); rec.old = null; }
+      if (rec.next) {
+        if (moves && text) { rec.old = rec.next; rec.old._gone = true; rec.old.setAttribute('class', 'dGhost'); }
+        else this.drop(rec.next, moves, now, false);
+      }
+      rec.next = text ? T(0, 0, text, { class: 'dNext', fill: D.dim }) : null;
+      if (moves && text) rec.ne = (rec.ne || new Off()).set(now, 1, dur.fade, 3);
+      else if (rec.ne) rec.ne.snap();
+      rec.text = text;
+      rec.nx = rec.ny = rec.ns = rec.nop = '';
+    }
+    this.live.now = true;
+    return rec.next ? [rec.line, rec.clock, rec.next] : [rec.line, rec.clock];
+  }
+
+  // The ring around the selected step.
+  syncRing() {
+    const rec = this.sel ? this.nodeRecs.get(this.sel) : null;
+    if (!rec) {
+      if (this.ringEl) this.ringEl.remove();
+      this.ringEl = null; this.ringOf = null; this.ringSig = '';
+      return;
+    }
+    const n = rec.n, k = this.geo.k;
+    const sig = [n.x, n.y, n.r, k, n.step.kind === 'activity'].join('|');
+    if (this.ringOf !== rec || this.ringSig !== sig || !this.ringEl) {
+      const ring = this.ring(n, n.step, k);
+      if (rec.tf) ring.setAttribute('transform', rec.tf);
+      if (this.ringEl) this.ringEl.replaceWith(ring);
+      else this.layers.over.insertBefore(ring, this.layers.over.firstChild);
+      this.ringEl = ring; this.ringOf = rec; this.ringSig = sig;
+    }
+  }
+
+  // The one step the Tab key stops at: the one last focused, else the selected one, else the latest.
+  syncTab() {
+    const geo = this.geo;
+    let id = this.focusId && this.nodeRecs.has(this.focusId) ? this.focusId : '';
+    if (!id && geo.nodes.length) id = this.sel && this.nodeRecs.has(this.sel) ? this.sel : geo.nodes[geo.nodes.length - 1].id;
+    const rec = id ? this.nodeRecs.get(id) : null;
+    const g = rec ? rec.g : null;
+    if (g === this.tabEl) return;
+    if (this.tabEl && !this.tabEl._gone) this.tabEl.setAttribute('tabindex', '-1');
+    if (g) g.setAttribute('tabindex', '0');
+    this.tabEl = g;
+  }
+
+  // One frame of everything that moves: each thing where it is at that time. False when all has arrived.
+  step(now) {
+    const geo = this.geo;
+    if (!geo || !this.layers) return false;
+    if (now !== Infinity) { if (now < this.lastT) now = this.lastT; this.lastT = now; }
+    const live = this.live, box = this.scroll;
+    // somebody moved the view while the page's own scroll was on its way: it ends where they put it
+    if (this.scrollOff.on && now !== Infinity && !this.drag && !this.ownScroll()) this.setFollow(false);
+
+    for (const track of live.rows) {
+      track.d = r2(track.off.at(now));
+      if (!track.off.on) { track.d = 0; live.rows.delete(track); }
+    }
+    const kd = this.kOff.at(now), kk = kd ? (geo.k + kd) / geo.k : 1, kOn = this.kOff.on;
+    const nowV = this.nowOff.at(now), nowOn = this.nowOff.on;
+    const rulerV = this.rulerOff.at(now), rulerOn = this.rulerOff.on;
+    if (this.sized) {
+      // the names' size, and the canvas while the names' column takes its new width
+      const nv = this.nameOff.at(now), hv = this.headOff.at(now);
+      const size = nv ? (geo.nameSize + nv).toFixed(2) + 'px' : geo.nameSize.toFixed(1) + 'px';
+      if (size !== this.nameSize) { this.heads.style.setProperty('--name-size', size); this.nameSize = size; }
+      const tf = hv ? `translateX(${r2(hv)}px)` : '';
+      if (tf !== this.canvasTf) { this.canvas.style.transform = tf; this.canvasTf = tf; }
+      this.sized = this.nameOff.on || this.headOff.on;
+    }
+
+    for (const rec of live.heads) {
+      const d = rec.track.d, e = at(rec.e, now), se = at(rec.se, now);
+      const tf = d ? `translateY(calc(-50% + ${d}px))` : '';
+      if (tf !== rec.tf) { rec.el.style.transform = tf; rec.tf = tf; }
+      const op = e ? String(r3(1 - e)) : '';
+      if (op !== rec.op) { rec.el.style.opacity = op; rec.op = op; }
+      if (rec.ghost) {
+        if (se) { rec.ghost.style.opacity = String(r3(se)); rec.state.style.opacity = String(r3(1 - se)); }
+        else { rec.ghost.remove(); rec.ghost = null; if (rec.state) rec.state.style.opacity = ''; }
+      }
+      if (!on(rec.e) && !on(rec.se) && !rec.ghost && !on(rec.track.off)) live.heads.delete(rec);
+    }
+
+    const tip = this.tip;
+    for (const rec of live.nodes) {
+      const n = rec.n, track = rec.track;
+      const dx = at(rec.dx, now), dy = track.d, e = at(rec.e, now);
+      const s = kk * (1 - GROW * e);
+      const tf = s !== 1 ? `translate(${r2(n.x + dx)} ${r2(n.y + dy)}) scale(${r3(s)}) translate(${r2(-n.x)} ${r2(-n.y)})`
+        : dx || dy ? `translate(${r2(dx)} ${dy})` : '';
+      if (tf !== rec.tf) {
+        setA(rec.g, 'transform', tf || null);
+        rec.tf = tf;
+        if (rec === this.ringOf && this.ringEl) setA(this.ringEl, 'transform', tf || null);
+      }
+      const op = e ? String(r3((1 - e) * (rec.dim ? 0.22 : 1))) : '';
+      if (op !== rec.op) { rec.g.style.opacity = op; rec.op = op; }
+      if (rec.id === this.hover && !tip.hidden) { tip.style.left = f1(n.x + dx) + 'px'; tip.style.top = f1(n.y + dy) + 'px'; }
+      if (!on(rec.dx) && !on(rec.e) && !on(track.off) && !kOn) live.nodes.delete(rec);
+    }
+
+    for (const rec of live.caps) {
+      const c = rec.c, nrec = rec.nrec;
+      const dx = (nrec ? at(nrec.dx, now) : 0) + at(rec.rx, now), dy = (nrec ? nrec.track.d : 0) + at(rec.ry, now);
+      const e = at(rec.e, now);
+      let tf = '';
+      if (kd) { this.capPlace(rec, c.x0 + dx, c.y0 + dy, kd); rec.loose = true; }
+      else {
+        if (rec.loose) { this.capPlace(rec, c.x0, c.y0, 0); rec.loose = false; }
+        if (dx || dy) tf = `translate(${r2(dx)} ${r2(dy)})`;
+      }
+      if (tf !== rec.tf) { setA(rec.g, 'transform', tf || null); rec.tf = tf; }
+      const op = e ? String(r3((1 - e) * (rec.dim ? 0.22 : 1))) : '';
+      if (op !== rec.op) { rec.g.style.opacity = op; rec.op = op; }
+      if (!on(rec.rx) && !on(rec.ry) && !on(rec.e) && !kOn && !(nrec && (on(nrec.dx) || on(nrec.track.off)))) live.caps.delete(rec);
+    }
+
+    for (const rec of live.links) {
+      const c = rec.c, from = rec.from, to = rec.to;
+      const fx = from ? at(from.dx, now) : 0, tx = to ? at(to.dx, now) : 0;
+      const fy = rec.tf ? rec.tf.d : 0, ty = rec.tt ? rec.tt.d : 0;
+      const p = rec.draw ? 1 - rec.draw.at(now) : 1;
+      const d = fx || tx || fy || ty || kd || p < 1
+        ? linkPath(c.xf + fx, c.yf + fy, c.xt + tx, c.yt + ty, c.rf === c.rt, c.atSource, c.rr * kk, p) : c.d;
+      if (d !== rec.d) { rec.path.setAttribute('d', d); rec.d = d; }
+      if (!on(rec.draw) && !kOn && !(from && on(from.dx)) && !(to && on(to.dx)) && !(rec.tf && on(rec.tf.off)) && !(rec.tt && on(rec.tt.off))) live.links.delete(rec);
+    }
+
+    for (const rec of live.segs) {
+      const seg = rec.seg, track = rec.track;
+      const d = `M${f1(seg.x1 + at(rec.o1, now))} ${f1(seg.y)}H${f1(seg.x2 + (rec.rides ? nowV : 0) + at(rec.o2, now))}`;
+      if (d !== rec.d) { rec.path.setAttribute('d', d); rec.d = d; }
+      const tf = track && track.d ? `translate(0 ${track.d})` : '';
+      if (tf !== rec.tf) { setA(rec.path, 'transform', tf || null); rec.tf = tf; }
+      if (!on(rec.o1) && !on(rec.o2) && !(rec.rides && nowOn) && !(track && on(track.off))) live.segs.delete(rec);
+    }
+
+    for (const rec of live.marks) {
+      const x = f1(rec.mark.x + at(rec.ox, now)), y = f1(rec.mark.y + rulerV), e = at(rec.e, now);
+      if (x !== rec.x) { rec.el.setAttribute('x', x); rec.x = x; }
+      if (y !== rec.y) { rec.el.setAttribute('y', y); rec.y = y; }
+      const op = e ? String(r3(1 - e)) : '';
+      if (op !== rec.op) { rec.el.style.opacity = op; rec.op = op; }
+      if (!on(rec.ox) && !on(rec.e) && !rulerOn) live.marks.delete(rec);
+    }
+
+    if (live.now) {
+      const rec = this.nowRec;
+      if (!rec) live.now = false;
+      else {
+        const nw = rec.nw, main = this.rowTracks[geo.main] || null;
+        const x = nw.x + nowV, ya = nw.ya + at(rec.ya, now);
+        const d = nowPath(x, ya, nw.yb + at(rec.yb, now), nw.cuts);
+        if (d !== rec.d) { rec.line.setAttribute('d', d); rec.d = d; }
+        const cx = f1(x), cy = f1(ya - 5), cs = f1(geo.FS.time);
+        if (cx !== rec.cx) { rec.clock.setAttribute('x', cx); rec.cx = cx; }
+        if (cy !== rec.cy) { rec.clock.setAttribute('y', cy); rec.cy = cy; }
+        if (cs !== rec.cs) { rec.clock.setAttribute('font-size', cs); rec.cs = cs; }
+        const e = at(rec.e, now), ne = at(rec.ne, now);
+        const op = e ? String(r3(1 - e)) : '';
+        if (op !== rec.op) { rec.line.style.opacity = op; rec.clock.style.opacity = op; rec.op = op; }
+        if (rec.next && nw.next) {
+          const nx = f1(nw.next.x + nowV), ny = f1(nw.next.y + (main ? main.d : 0) + geo.FS.tag * 0.35), ns = f1(geo.FS.tag);
+          if (nx !== rec.nx || ny !== rec.ny || ns !== rec.ns) {
+            for (const node of rec.old ? [rec.next, rec.old] : [rec.next]) { node.setAttribute('x', nx); node.setAttribute('y', ny); node.setAttribute('font-size', ns); }
+            rec.nx = nx; rec.ny = ny; rec.ns = ns;
+          }
+          const nop = e || ne ? String(r3((1 - e) * (1 - ne))) : '';
+          if (nop !== rec.nop) { rec.next.style.opacity = nop; rec.nop = nop; }
+          if (rec.old) rec.old.style.opacity = String(r3((1 - e) * ne));
+        }
+        if (rec.old && !ne) { rec.old.remove(); rec.old = null; }
+        live.now = nowOn || on(rec.ya) || on(rec.yb) || on(rec.e) || on(rec.ne) || !!(main && on(main.off));
+      }
+    }
+
+    for (const fade of this.fading) {
+      const a = fade.x.at(now);
+      if (!fade.x.on) { fade.el.remove(); this.fading.delete(fade); continue; }
+      fade.el.style.opacity = String(r3(a * fade.base));
+      const nrec = fade.nrec;
+      if (nrec) fade.el.setAttribute('transform', `translate(${r2(fade.ox + nrec.n.x + at(nrec.dx, now))} ${r2(fade.oy + nrec.n.y + nrec.track.d)})`);
+    }
+
+    if (this.tipLive) {
+      const a = this.tipTarget + this.tipOff.at(now);
+      if (this.tipOff.on) tip.style.opacity = String(r3(a));
+      else {
+        tip.style.opacity = '';
+        if (!this.tipTarget) tip.hidden = true;
+        this.tipLive = false;
+      }
+    }
+
+    // last, when all else is written: the view on its way to where Follow wants it
+    if (this.scrollOff.on) {
+      box.scrollLeft = this.scrollGoal + this.scrollOff.at(now);
+      this.own.left = box.scrollLeft;
+    }
+
+    return live.rows.size > 0 || live.heads.size > 0 || live.nodes.size > 0 || live.caps.size > 0 || live.links.size > 0 || live.segs.size > 0
+      || live.marks.size > 0 || live.now || this.fading.size > 0 || this.sized || this.tipLive || this.scrollOff.on || kOn || nowOn || rulerOn;
   }
 
   drawNode(g, n, s, k, LW) {
@@ -528,39 +1450,13 @@ export class GraphView {
     return [s.kind === 'batch' ? s.caption : (s.title || s.caption || ''), who, when].filter(Boolean).join(', ');
   }
 
-  drawHeads(geo, story, phone) {
-    const model = this.model;
-    const heads = geo.rows.map((row) => {
-      const agent = row.agent;
-      const modelAgent = model.agents.get(agent.id);
-      const sub = agent.role === 'subagent';
-      const head = el('button', { type: 'button', class: 'gHead' + (sub ? ' sub' : ''), 'data-agent': agent.id,
-        title: (sub ? displayName(model, modelAgent) + ', ' + agent.startName + ': ' + subagentOf(model, modelAgent) : agent.name) + '. About this agent' });
-      head.style.top = f1(row.y) + 'px';
-      head.style.paddingLeft = ((phone ? 8 : 14) + Math.min(4, row.depth) * (phone ? 6 : INDENT)) + 'px';
-      const dot = el('span', { class: 'gHeadDot' });
-      dot.style.background = row.color;
-      const name = phone ? (sub ? agent.name : (SHORT[agent.role] || agent.name)) : agent.name;
-      const line = el('span', { class: 'gHeadName' }, dot, el('span', { class: 'gHeadText', text: name }));
-      // "Subagent 1" beside the describer's name (a subagent not yet named is called that already)
-      if (sub && agent.startName && agent.startName !== agent.name) line.appendChild(el('span', { class: 'gHeadTag', text: agent.startName }));
-      head.appendChild(line);
-      if (!phone) head.appendChild(el('span', { class: 'gHeadState', text: statusOf(agent, story) }));
-      return head;
-    });
-    this.heads.replaceChildren(...heads);
-    this.heads.style.setProperty('--name-size', geo.nameSize.toFixed(1) + 'px');
-    // rows close together: names on one line, no status lines (the head's title still has them)
-    this.heads.classList.toggle('tight', geo.rows.length > 1 && geo.pitch < 54);
-  }
-
   // The hover card: the step's title, one sentence, the agent and the time.
   renderTip() {
     const tip = this.tip;
     const story = this.story;
-    const n = this.hover && this.geo ? this.geo.nodes.find((node) => node.id === this.hover) : null;
-    if (!n || !story) { tip.hidden = true; return; }
-    const s = n.step;
+    const rec = this.hover && this.geo ? this.nodeRecs.get(this.hover) : null;
+    if (!rec || !story) { this.showTip(false); return; }
+    const n = rec.n, s = n.step;
     const agent = story.agentById.get(s.agent);
     const modelAgent = agent ? this.model.agents.get(agent.id) : null;
     const who = agent ? [agent.name, subagentOf(this.model, modelAgent)].filter(Boolean).join(' · ') : '';
@@ -568,24 +1464,54 @@ export class GraphView {
       ? this.handlers.timeLabel(s.start) + (s.live ? ' → now' : ' → ' + this.handlers.timeLabel(s.t))
       : this.handlers.timeLabel(s.t) + (s.kind === 'activity' && s.t1 != null && s.t1 - s.t >= 1 ? ' → ' + this.handlers.timeLabel(s.t1) : '');
     const title = s.kind === 'batch' ? s.caption : (s.title || s.caption || '');
-    tip.replaceChildren(el('div', { class: 'gTipTitle', text: title }),
-      s.explain ? el('div', { class: 'gTipText', text: s.explain }) : '',
-      el('div', { class: 'gTipMeta', text: [who, when].filter(Boolean).join(' · ') }));
-    tip.style.left = f1(n.x) + 'px';
-    tip.style.top = f1(n.y) + 'px';
+    const meta = [who, when].filter(Boolean).join(' · ');
+    const sig = title + '\n' + (s.explain || '') + '\n' + meta;
+    if (sig !== this.tipSig) {
+      tip.replaceChildren(el('div', { class: 'gTipTitle', text: title }),
+        s.explain ? el('div', { class: 'gTipText', text: s.explain }) : '',
+        el('div', { class: 'gTipMeta', text: meta }));
+      this.tipSig = sig;
+    }
+    // by its step, also while the step is on its way
+    tip.style.left = f1(n.x + at(rec.dx, this.lastT)) + 'px';
+    tip.style.top = f1(n.y + rec.track.d) + 'px';
     tip.classList.toggle('below', n.y < 160);
     tip.classList.toggle('left', n.x > this.geo.svgW - 260);
-    tip.hidden = false;
+    this.showTip(true);
+  }
+
+  // The card comes and goes with a short fade.
+  showTip(show) {
+    const tip = this.tip, target = show ? 1 : 0;
+    if (target === this.tipTarget) return;
+    if (still()) {
+      this.tipOff.snap();
+      this.tipTarget = target;
+      this.tipLive = false;
+      tip.style.opacity = '';
+      tip.hidden = !show;
+      return;
+    }
+    const now = this.clock();
+    const shown = tip.hidden ? 0 : this.tipTarget + this.tipOff.at(now);
+    this.tipTarget = target;
+    this.tipOff.set(now, shown - target, DUR.tip, 3);
+    if (show) { tip.style.opacity = String(r3(shown)); tip.hidden = false; }
+    this.tipLive = true;
+    this.start();
   }
 
   renderControls() {
+    const mode = this.caps ? this.handlers.settings().captions : '';
+    const sig = this.follow + '|' + this.fit + '|' + mode;
+    if (sig === this.ctlSig) return;
+    this.ctlSig = sig;
     const c = this.ctl;
     c.follow.setAttribute('aria-pressed', this.follow ? 'true' : 'false');
     c.follow.classList.toggle('on', this.follow);
     c.fit.setAttribute('aria-pressed', this.fit ? 'true' : 'false');
     c.fit.classList.toggle('on', this.fit);
     if (this.caps) {
-      const mode = this.handlers.settings().captions;
       for (const button of this.caps.querySelectorAll('[data-captions]')) {
         button.setAttribute('aria-pressed', button.dataset.captions === mode ? 'true' : 'false');
         button.classList.toggle('on', button.dataset.captions === mode);
@@ -596,11 +1522,14 @@ export class GraphView {
   // ---- for tests and screenshots ----------------------------------------------------------------------
   geometry() {
     // laid out again here, it is drawn again (and followed) too: the page never shows another layout than this
-    // one, and a scroll the browser clamps meanwhile is judged against the canvas it clamped to
+    // one, and a scroll the browser clamps meanwhile is judged against the canvas it clamped to. What is on its
+    // way arrives: this is the graph as it is, not as it looks just now.
     if (this.update(false)) {
       this.draw();
       if (this.follow && !this.drag) this.followNow(true);
+      this.jumped = false;
     }
+    this.finish();
     const geo = this.geo;
     if (!geo) return null;
     return {

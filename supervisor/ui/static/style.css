@@ -120,12 +120,18 @@ button { font: inherit; color: inherit; }
 .gHeadTag { flex: none; font-size: 9.5px; font-weight: 500; line-height: 1.4; padding: 0 5px; border-radius: 4px; color: #B6C6D4; background: rgba(94, 200, 255, .1);
   border: 1px solid rgba(94, 200, 255, .22); white-space: nowrap; }
 .gHeadState { display: block; padding-left: 14px; font-size: 11px; color: var(--muted); line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* the status line that was, fading out over the one that is */
+.gHeadGhost { position: absolute; right: 8px; bottom: 0; display: block; padding-left: 14px; font-size: 11px; color: var(--muted); line-height: 1.3; white-space: nowrap; overflow: hidden;
+  text-overflow: ellipsis; pointer-events: none; }
+.gHeads.tight .gHeadGhost { display: none; }
 .gCanvas { position: relative; flex: none; }
 .gSvg { display: block; overflow: visible; }
 .gSvg text { font-family: var(--sans); }
 .gSvg .dRuler { font-family: var(--mono); }
 .dNode, .dMark, .dCap { cursor: pointer; }
 .dNode, .dMark { outline: none; }
+/* what fades out is nothing to the pointer any more */
+.dGone, .dGhost { pointer-events: none; }
 .dNode:focus-visible > :first-child, .dMark:focus-visible > :first-child { stroke: #FFFFFF; stroke-width: 2.5px; }
 .dim { opacity: .22; }
 .fresh { animation: gFade .6s ease-out both; }

@@ -9,6 +9,7 @@ import { clock, el, hexA, humanDur, isBusy, isPausedReplay, isStopped, kTok, num
 import { GraphView } from './graph.js';
 import { icon } from './icons.js';
 import { MapModel } from './model.js';
+import { motion } from './motion.js';
 import { D } from './palette.js';
 import { Panel } from './panel.js';
 import { Settings, renderSettings } from './settings.js';
@@ -557,6 +558,7 @@ function onModel(change) {
     closePanel({ restore: false });
     panel.cache.clear();
     term.invalidate();
+    graph.snap();
     graph.setFollow(true);
     state.viewChosen = false;
   }
@@ -603,6 +605,7 @@ async function boot() {
     onSelect: (step, opts) => selectStep(step, Object.assign({ from: 'graph' }, opts || {})),
     onAgent: (id) => select('agent', id, { from: 'lane' }),
     nowSeconds, moving: runCanMove, settings: graphSettings,
+    speed: () => (model.run.replay && model.run.replay.playing ? model.run.replay.speed : 1),
     setCaptions: (mode) => settings.set('captions', mode),
     timeLabel: (sec) => timeText(model, (model.run.started != null ? model.run.started : 0) + sec),
   });
@@ -651,10 +654,11 @@ async function boot() {
   }
   // Automation hook (screenshots, tests). Read-only access to the page state.
   window.__belloMap = {
-    model, graph, term, panel, settings, select, closePanel, jumpTo, state,
+    model, graph, term, panel, settings, select, closePanel, jumpTo, state, motion,
     findNode: (text) => (model.rows.find((n) => (n.t || '').includes(text) || model.title(n).includes(text)) || {}).id,
     geometry: () => graph.geometry(),
     story: () => graph.story,
+    settled: () => graph.settled(),
   };
   onModel();
   graph.render(true);
