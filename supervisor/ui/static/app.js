@@ -9,7 +9,7 @@ import { clock, el, hexA, humanDur, isBusy, isPausedReplay, isStopped, kTok, num
 import { GraphView } from './graph.js';
 import { icon } from './icons.js';
 import { MapModel } from './model.js';
-import { motion } from './motion.js';
+import { Off, motion, run as everyFrame, still } from './motion.js';
 import { D } from './palette.js';
 import { Panel } from './panel.js';
 import { Settings, renderSettings } from './settings.js';
@@ -20,8 +20,12 @@ const model = new MapModel();
 const settings = new Settings();
 const TERMINAL = new Set(['complete', 'escalated', 'stuck', 'provider_failure', 'exited']);
 const STAGES = ['Coding', 'Review', 'Adversary', 'Follow-up', 'Done'];
+const STAGES_MS = 300;        // for the stages to glide to a new place in the header (a fast replay shortens it)
 const state = { connected: false, sel: null, pop: null, legend: false, settings: false };
+const stepperSeat = seat();   // where the stages stand in the header, all together, and how far from it they still are
+let seats = new Map();        // the same for each part of a stage, by its element
 let graph, term, panel, source = null, refreshSettings = null;
+let wrote = false;            // the header's words changed while it was written
 
 async function api(path, options) {
   const response = await fetch(path, Object.assign({ credentials: 'same-origin', cache: 'no-store' }, options || {}));
@@ -138,8 +142,69 @@ function nowSentence() {
 
 // ---- header --------------------------------------------------------------------------------------
 // The header writes a text or a hint only when it changed: one that says the same asks the browser for nothing.
-function put(node, text) { if (node.textContent !== text) node.textContent = text; }
+function put(node, text) {
+  if (node.textContent === text) return;
+  node.textContent = text;
+  wrote = true;
+}
 function hint(node, text) { if (node.title !== text) node.title = text; }
+
+// The stages stand between the task and the sentence about now, so a longer or a shorter sentence moves them
+// all, and a stage that gets wider or narrower (its name in bold, "returned 1×") moves the ones on its left.
+// They glide to their new places instead of jumping: all together by how far their right end went, over
+// whatever is in their way meanwhile (`.stepper.moving` in style.css), and each part by how far it went from
+// that end. A change that comes mid-way goes on from where they are.
+function seat() { return { off: new Off(), at: null, shown: '' }; }
+
+function placeStages() {
+  const box = $('stepper');
+  const shown = !!box.offsetParent;
+  const width = shown ? box.offsetWidth : 0;
+  const now = performance.now();
+  const dur = still() ? 0 : STAGES_MS * graph.pace();
+  glide(stepperSeat, shown ? box.offsetLeft + width : null, now, dur);
+  const next = new Map();
+  for (const part of box.querySelectorAll('.stepLine, .stepDot, .stepLabel, .stepNote')) {
+    const its = seats.get(part) || seat();
+    glide(its, shown && part.offsetParent ? part.offsetLeft - width : null, now, dur);
+    next.set(part, its);
+  }
+  seats = next;
+  if (moveStages(now)) everyFrame(moveStages);
+}
+
+// To another place, from the one before when that is known and further away than the rounding of a place.
+function glide(its, at, now, dur) {
+  if (dur && at != null && its.at != null && Math.abs(its.at - at) >= 2) its.off.push(now, its.at - at, dur);
+  its.at = at;
+}
+
+function moveStages(now) {
+  const box = $('stepper');
+  let on = shift(box, stepperSeat, now);
+  box.classList.toggle('moving', on);
+  for (const [part, its] of seats) if (shift(part, its, now)) on = true;
+  return on;
+}
+
+function shift(node, its, now) {
+  const x = its.off.at(now);
+  const text = x ? 'translateX(' + x.toFixed(1) + 'px)' : '';
+  if (text !== its.shown) { its.shown = text; node.style.transform = text; }
+  return its.off.on;
+}
+
+// The stages at their places at once, and the next change of the header does not move them: another run,
+// another window size.
+function restStages() {
+  stepperSeat.off.snap();
+  for (const its of seats.values()) its.off.snap();
+  moveStages(0);
+  stepperSeat.at = null;
+  seats = new Map();
+}
+
+function stagesMove() { return stepperSeat.off.on || [...seats.values()].some((its) => its.off.on); }
 
 function projectLine() {
   const run = model.run;
@@ -149,6 +214,9 @@ function projectLine() {
   return parts.filter(Boolean).join(' · ');
 }
 
+// The stages. Each keeps its element, so a stage that begins or ends changes in place: its colours by the
+// transitions in style.css, and what stands in its dot comes in with a fade. The first drawing, another run
+// and a tab nobody sees show the state at once.
 function renderStepper() {
   const run = model.run;
   const roles = run.roles || {};
@@ -163,27 +231,52 @@ function renderStepper() {
   }
   if (!visits.length && run.started != null) { current = 'Coding'; reached = 0; }
   const returns = visits.filter((v) => v[0] === 'Review' && v[3] === 'returned' && v[2] != null && v[2] <= now).length;
-  const key = stages.join(',') + '|' + current + '|' + reached + '|' + returns + '|' + ended;
+  // the stage that goes on pulses only while the run can move: a paused replay or a stopped run stands still
+  const live = runCanMove();
+  const names = stages.join(',');
+  const key = names + '|' + current + '|' + reached + '|' + returns + '|' + ended + '|' + live;
   const box = $('stepper');
   if (box.dataset.key === key) return;
   box.dataset.key = key;
-  box.replaceChildren(...stages.map((stage, i) => {
+  wrote = true;
+  const kept = state.stages === names && !still();
+  const items = kept ? [...box.children] : stages.map((stage, i) => {
+    const item = el('li', { class: 'step' });
+    if (i > 0) item.appendChild(el('span', { class: 'stepLine', 'aria-hidden': 'true' }));
+    item.append(el('span', { class: 'stepDot', 'aria-hidden': 'true' }), el('span', { class: 'stepLabel', text: stage }));
+    return item;
+  });
+  stages.forEach((stage, i) => {
+    const item = items[i];
     const isCur = stage === current && !ended && stage !== 'Done';
     const done = !isCur && (i <= reached || (ended && stage === 'Done'));
-    const item = el('li', { class: 'step' + (isCur ? ' cur' : '') + (done ? ' done' : ''), 'aria-current': isCur ? 'step' : null });
-    if (i > 0) item.appendChild(el('span', { class: 'stepLine' + (i <= reached ? ' on' : ''), 'aria-hidden': 'true' }));
-    const dot = el('span', { class: 'stepDot', 'aria-hidden': 'true' });
-    if (done) dot.appendChild(icon('ok', 10));
-    if (isCur) dot.append(el('span', { class: 'stepCore' }), el('span', { class: 'stepPulse' }));
-    item.append(dot, el('span', { class: 'stepLabel', text: stage }));
-    if (stage === 'Review' && returns) item.appendChild(el('span', { class: 'stepNote', text: 'returned ' + returns + '×' }));
-    return item;
-  }));
+    const cls = 'step' + (isCur ? ' cur' : '') + (done ? ' done' : '');
+    const dot = item.querySelector('.stepDot');
+    if (item.className !== cls) {
+      item.className = cls;
+      if (isCur) item.setAttribute('aria-current', 'step'); else item.removeAttribute('aria-current');
+      const inside = done ? icon('ok', 10) : (isCur ? el('span', { class: 'stepCore' }) : null);
+      if (inside && kept) inside.classList.add('in');
+      dot.replaceChildren(...(inside ? [inside] : []));
+    }
+    const pulse = dot.querySelector('.stepPulse');
+    if (isCur && live && !pulse) dot.appendChild(el('span', { class: 'stepPulse' }));
+    else if (pulse && !(isCur && live)) pulse.remove();
+    const line = item.querySelector('.stepLine');
+    if (line) line.classList.toggle('on', i <= reached);
+    const text = stage === 'Review' && returns ? 'returned ' + returns + '×' : '';
+    let note = item.querySelector('.stepNote');
+    if (text && !note) note = item.appendChild(el('span', { class: 'stepNote' + (kept ? ' in' : '') }));
+    if (note && !text) note.remove();
+    else if (note) put(note, text);
+  });
+  if (!kept) { box.replaceChildren(...items); state.stages = names; }
 }
 
 function renderHeader() {
   const run = model.run;
   const short = model.taskTitle();
+  wrote = false;
   const task = $('taskTitle');
   put(task, short || (run.started ? 'Task' : (state.connected ? 'Waiting for the run to start…' : task.textContent)));
   if (task.disabled !== !model.rootId()) task.disabled = !model.rootId();
@@ -216,6 +309,7 @@ function renderHeader() {
   $('savedValue').classList.toggle('some', recorded && total > 0);
   const parts = (savings.parts || []).map((part) => part.label + ': ' + (part.off ? 'off' : (part.tokens ? kTok(part.tokens) : 'none'))).join(' · ');
   hint($('savedBtn'), (total ? num(total) + ' tokens saved' : 'No tokens saved yet') + (parts ? '. ' + parts : '') + '. Show the breakdown');
+  if (wrote) placeStages();
 }
 
 // The header's clock goes on by itself only while a live run does: a replay says its time with every update,
@@ -552,6 +646,7 @@ function wireKeys() {
     if (state.settings && !$('settingsPop').contains(t) && !$('railSettings').contains(t)) toggleSettings(false);
   }, true);
   window.addEventListener('resize', () => {
+    restStages();
     if (state.legend) placeRail($('legend'), $('railHelp'));
     if (state.settings) placeRail($('settingsPop'), $('railSettings'));
   });
@@ -575,6 +670,8 @@ function onModel(change) {
     graph.snap();
     graph.setFollow(true);
     state.viewChosen = false;
+    state.stages = '';
+    restStages();
   }
   if (!state.viewChosen && state.connected && model.run.started != null && model.rows.length) {
     // The first real data (the server may still be reading when the page opens): choose the first view now.
@@ -613,6 +710,13 @@ async function boot() {
   $('gFollowIcon').appendChild(icon('follow', 14));
   $('termIcon').appendChild(icon('terminal', 14));
   $('latestBtn').prepend(icon('arrowDown', 13));
+  $('stepper').addEventListener('animationend', (event) => event.target.classList.remove('in'));
+  // A tab nobody sees moves nothing; the same when the system asks for less motion.
+  document.addEventListener('visibilitychange', restStages);
+  if (typeof window.matchMedia === 'function') {
+    const query = window.matchMedia('(prefers-reduced-motion: reduce)');
+    if (query.addEventListener) query.addEventListener('change', restStages);
+  }
   graph = new GraphView(model, {
     scroll: $('gScroll'), row: $('gRow'), heads: $('gHeads'), canvas: $('gCanvas'), svg: $('gSvg'), tip: $('gTip'),
     ctl: { follow: $('gFollow'), fit: $('gFit') }, caps: $('gCaps'),
@@ -674,7 +778,7 @@ async function boot() {
     findNode: (text) => (model.rows.find((n) => (n.t || '').includes(text) || model.title(n).includes(text)) || {}).id,
     geometry: () => graph.geometry(),
     story: () => graph.story,
-    settled: () => graph.settled() && term.settled(),
+    settled: () => graph.settled() && term.settled() && !stagesMove(),
   };
   onModel();
   graph.render(true);

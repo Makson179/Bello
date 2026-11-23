@@ -66,18 +66,24 @@ button { font: inherit; color: inherit; }
 .taskBtn:hover:not(:disabled) { text-decoration: underline; text-decoration-color: #3A424C; text-underline-offset: 3px; }
 .taskBtn:disabled { cursor: default; }
 .projectLine { font-size: 11.5px; color: var(--muted); font-family: var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.stepper { display: flex; align-items: center; list-style: none; margin: 0; padding: 0; flex: none; }
+.stepper { position: relative; display: flex; align-items: center; list-style: none; margin: 0; padding: 0; flex: none; }
+/* the stages on their way to a new place in the header (app.js) pass over what is in their way */
+.stepper.moving { z-index: 1; }
+.stepper.moving::before { content: ""; position: absolute; inset: -14px -18px; z-index: -1; background: var(--bg); }
 .step { display: flex; align-items: center; flex: none; }
-.stepLine { width: 18px; height: 2px; margin: 0 8px; border-radius: 1px; background: #262C34; }
+/* a stage that begins or ends changes its colours in place (app.js keeps each stage's element) */
+.stepLine { width: 18px; height: 2px; margin: 0 8px; border-radius: 1px; background: #262C34; transition: background-color .25s ease-out; }
 .stepLine.on { background: #2F6B4F; }
 .stepDot { position: relative; width: 16px; height: 16px; border-radius: 50%; box-sizing: border-box; flex: none; display: flex;
-  align-items: center; justify-content: center; border: 1.5px solid #3A424C; color: #0D0F12; }
-.step.done .stepDot { border: 0; background: #63DB98; }
+  align-items: center; justify-content: center; border: 1.5px solid #3A424C; color: #0D0F12;
+  transition: border-color .25s ease-out, border-width .25s ease-out, background-color .25s ease-out; }
+.step.done .stepDot { border: 0 solid #63DB98; background: #63DB98; }
 .step.done .stepDot svg { stroke-width: 3.5; }
 .step.cur .stepDot { border: 2px solid #5EC8FF; }
 .stepCore { width: 6px; height: 6px; border-radius: 50%; background: #5EC8FF; }
 .stepPulse { position: absolute; inset: -2px; border-radius: 50%; border: 2px solid #5EC8FF; animation: gPulse 1.8s ease-out infinite; }
-.stepLabel { margin-left: 6px; font-size: 12px; white-space: nowrap; color: #646D79; }
+.stepDot > .in, .stepNote.in { animation: btPop .25s ease-out; }
+.stepLabel { margin-left: 6px; font-size: 12px; white-space: nowrap; color: #646D79; transition: color .25s ease-out; }
 .step.done .stepLabel { color: #AEB6C1; }
 .step.cur .stepLabel { color: var(--strong); font-weight: 600; }
 .stepNote { margin-left: 6px; font-size: 10.5px; padding: 1px 6px; border-radius: 999px; color: #FFD08A; background: rgba(255, 208, 138, .12); white-space: nowrap; }
