@@ -737,7 +737,12 @@ async function boot() {
   $('gFollowIcon').appendChild(icon('follow', 14));
   $('termIcon').appendChild(icon('terminal', 14));
   $('latestBtn').prepend(icon('arrowDown', 13));
-  for (const name of ['animationend', 'animationcancel']) $('stepper').addEventListener(name, (event) => event.target.classList.remove('in'));
+  // what has come in is drawn as if it had always been there
+  const came = (event) => {
+    event.target.classList.remove('in');
+    if (!event.target.classList.length) event.target.removeAttribute('class');
+  };
+  for (const name of ['animationend', 'animationcancel']) $('stepper').addEventListener(name, came);
   // A tab nobody sees moves nothing; the same when the system asks for less motion.
   document.addEventListener('visibilitychange', restStages);
   if (typeof window.matchMedia === 'function') {
