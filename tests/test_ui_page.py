@@ -3105,6 +3105,43 @@ def test_the_stages_make_room_for_a_longer_sentence_at_once_and_close_up_when_a_
         assert not rest["waits"] and abs(rest["right"] - wide) < 0.2, rest
 
 
+@pytest.mark.parametrize("what", ["the window got another size", "the tab was hidden and is seen again",
+                                  "the run's first steps came when the header had said it all"])
+def test_the_stages_glide_from_where_they_stand_also_when_the_window_got_another_size_or_the_tab_was_hidden(
+        browser: Browser, tmp_path: Path, what: str) -> None:
+    project, sample = _project("activity-story", tmp_path)
+    with serving(project, sample=sample, until=1462, speed=0.05) as url, opened(browser, url) as page:
+        _paused(page)
+        if what == "the window got another size":
+            page.size(1300, 900)
+            page.wait_for("window.innerWidth === 1300", message="the narrower window")
+        elif what == "the tab was hidden and is seen again":
+            page.eval(HIDEABLE)
+            page.eval("window.__hide(true); 0")
+            page.wait_for(PAUSE.replace("MS", "100"))
+            page.eval("window.__hide(false); 0")
+        else:
+            # as after a replay's restart: the run's name and stage came first, and its steps with nothing new for the header
+            page.eval("(() => { const m = window.__belloMap; m.state.viewChosen = false; m.model.apply([]); })(); 0")
+            assert page.eval("window.__belloMap.state.viewChosen")
+        page.wait_for(NEXT_FRAMES)
+        page.wait_for(AT_REST, message="the page at rest again")
+        # A paused replay says nothing new until it plays: its first sentence then moves the stages from where they stand.
+        wide = page.eval(STOOD)["right"]
+        _record(page, STOOD)
+        _play(page)
+        page.wait_for(f"document.getElementById('nowText').textContent !== '' && {STAGES_STAND}", message="the stages beside the sentence")
+        page.wait_for(PAUSE.replace("MS", "100"))
+        frames = _recorded(page)
+        _play(page)
+        rights = [frame["right"] for frame in frames]
+        narrow = rights[-1]
+        # (a place on the way is written to a tenth of a pixel)
+        assert abs(rights[0] - wide) < 0.1 and wide - narrow > 50 and _falling(rights), (wide, narrow, rights[:3])
+        assert len(_between(rights, narrow, wide)) >= 8, rights
+        assert max(a - b for a, b in zip(rights, rights[1:])) <= 0.4 * (wide - narrow), "no frame took most of the way"
+
+
 # The details and the hover card: whether they are there, and how much of them shows.
 DETAILS = """(() => { const panel = document.getElementById('panel'), view = panel.hidden ? null : panel.firstElementChild;
     const ghost = document.querySelector('.panel.ghost'), tip = document.getElementById('gTip');

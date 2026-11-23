@@ -28,6 +28,7 @@ let seats = new Map();        // the same for each part of a stage, by its eleme
 let stagesAt = 0;             // the time the stages were last moved for
 let stagesBack = 0;           // how far left of their place the stages wait until a shorter sentence has stood
 let stagesTimer = 0;          // the timer of that wait
+let stagesPlaced = false;     // whether the stages' places are known since they last came to rest
 let graph, term, panel, source = null, refreshSettings = null;
 let wrote = false;            // the header's words changed while it was written
 
@@ -165,6 +166,7 @@ function seat() { return { off: new Off(), at: null, shown: '', x: 0 }; }
 // Places are where the layout alone puts a thing, to a part of a pixel: where it is drawn, less the shift it
 // wears meanwhile. So what waits stands exactly where it stood.
 function placeStages() {
+  stagesPlaced = true;
   const box = $('stepper');
   const shown = !!box.offsetParent;
   const end = shown ? box.getBoundingClientRect().right : 0;
@@ -236,8 +238,8 @@ function shift(node, its, now, back) {
   return its.off.on;
 }
 
-// The stages at their places at once, and the next change of the header does not move them: another run,
-// another window size.
+// The stages at their places at once, and what the header says next does not move them: another run, another
+// moment of it.
 function restStages() {
   if (stagesTimer) { clearTimeout(stagesTimer); stagesTimer = 0; }
   stagesBack = 0;
@@ -246,6 +248,14 @@ function restStages() {
   moveStages(0);
   stepperSeat.at = null;
   seats = new Map();
+  stagesPlaced = false;
+}
+
+// The stages at their places at once, where they then stand: the window has another size, the tab was hidden or
+// is seen again. What the header says next moves them from there.
+function standStages() {
+  restStages();
+  placeStages();
 }
 
 function stagesMove() { return stagesBack > 0 || stepperSeat.off.on || [...seats.values()].some((its) => its.off.on); }
@@ -354,7 +364,7 @@ function renderHeader() {
   $('savedValue').classList.toggle('some', recorded && total > 0);
   const parts = (savings.parts || []).map((part) => part.label + ': ' + (part.off ? 'off' : (part.tokens ? kTok(part.tokens) : 'none'))).join(' · ');
   hint($('savedBtn'), (total ? num(total) + ' tokens saved' : 'No tokens saved yet') + (parts ? '. ' + parts : '') + '. Show the breakdown');
-  if (wrote) placeStages();
+  if (wrote || !stagesPlaced) placeStages();
 }
 
 // The header's clock goes on by itself only while a live run does: a replay says its time with every update,
@@ -711,7 +721,7 @@ function wireKeys() {
     if (state.settings && !$('settingsPop').contains(t) && !$('railSettings').contains(t)) toggleSettings(false);
   }, true);
   window.addEventListener('resize', () => {
-    restStages();
+    standStages();
     if (state.legend) placeRail($('legend'), $('railHelp'));
     if (state.settings) placeRail($('settingsPop'), $('railSettings'));
   });
@@ -790,10 +800,10 @@ async function boot() {
   };
   for (const name of ['animationend', 'animationcancel']) $('stepper').addEventListener(name, came);
   // A tab nobody sees moves nothing; the same when the system asks for less motion.
-  document.addEventListener('visibilitychange', restStages);
+  document.addEventListener('visibilitychange', standStages);
   if (typeof window.matchMedia === 'function') {
     const query = window.matchMedia('(prefers-reduced-motion: reduce)');
-    if (query.addEventListener) query.addEventListener('change', restStages);
+    if (query.addEventListener) query.addEventListener('change', standStages);
   }
   graph = new GraphView(model, {
     scroll: $('gScroll'), row: $('gRow'), heads: $('gHeads'), canvas: $('gCanvas'), svg: $('gSvg'), tip: $('gTip'),
