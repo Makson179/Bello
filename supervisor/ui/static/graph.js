@@ -1141,8 +1141,11 @@ export class GraphView {
         rec = { key, path: S('path', { fill: 'none', 'stroke-linejoin': 'round' }), c, from: null, to: null, tf: null, tt: null, draw: null,
           d: null, color: null, sw: null, dash: undefined, pass: 0 };
         this.linkRecs.set(key, rec);
-        // a new connector is drawn in from its source
-        if (moves && (this.inView(c.xf) || this.inView(c.xt))) rec.draw = new Off().set(now, 1, this.dur.draw, 1.5);
+        // a new connector is drawn in from its source: when that is there (a new row's comes in a moment later)
+        if (moves && (this.inView(c.xf) || this.inView(c.xt))) {
+          const source = this.rowTracks[c.rf];
+          rec.draw = new Off().set(source ? Math.max(now, source.from) : now, 1, this.dur.draw, 1.5);
+        }
       }
       if (rec.color !== c.color) { rec.path.setAttribute('stroke', c.color); rec.color = c.color; }
       if (rec.sw !== sw) { rec.path.setAttribute('stroke-width', sw); rec.sw = sw; }
