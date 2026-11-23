@@ -618,6 +618,7 @@ async function boot() {
     onQuery: (q) => graph.setMatches(q),
     onResize: () => { graph.schedule(false); requestAnimationFrame(() => onModel()); },
     standsFor: (id) => graph.nodeForRow(id),
+    pace: () => graph.pace(),
     total: $('termTotal'),
     notes,
   });
@@ -658,7 +659,7 @@ async function boot() {
     findNode: (text) => (model.rows.find((n) => (n.t || '').includes(text) || model.title(n).includes(text)) || {}).id,
     geometry: () => graph.geometry(),
     story: () => graph.story,
-    settled: () => graph.settled(),
+    settled: () => graph.settled() && term.settled(),
   };
   onModel();
   graph.render(true);

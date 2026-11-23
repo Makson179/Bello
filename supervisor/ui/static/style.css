@@ -204,6 +204,8 @@ button { font: inherit; color: inherit; }
 .tl.selected { background: #16202B; }
 .tl.info { cursor: default; color: var(--muted); font-size: 11.5px; }
 .tl.info:hover { background: transparent; }
+/* a line that has just come (term.js) */
+.tl.in { animation: btPop .18s ease-out; }
 .termEmpty { margin: 0; padding: 8px 12px; font-size: 12.5px; color: var(--muted); }
 .tl.note { padding-left: 12px; font-style: italic; overflow: hidden; text-overflow: ellipsis; display: block; line-height: 22px; }
 .tlTime { flex: none; width: 40px; font-family: var(--mono); font-size: 11.5px; color: #646D79; }

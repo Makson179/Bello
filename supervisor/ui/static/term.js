@@ -2,14 +2,19 @@
 // shows the three latest lines; "Show all" opens it. Lines are virtualized. It follows the
 // newest line unless the person scrolled up in it; then a "back to latest" control appears.
 // Clicking a line selects that action: the graph scrolls to its node and the panel opens.
+// A line that has just come fades in, and the view glides to it (motion.js); everything else is shown at once.
 
 import { COLORS, PILL, el, timeText } from './fmt.js';
 import { icon } from './icons.js';
+import { Off, run, still } from './motion.js';
 import { agentColor, agentName } from './palette.js';
 import { CHECK_KINDS, secs } from './story.js';
 
 export const LINE_H = 22;
 const OVERSCAN = 12;
+const GLIDE = 260;           // ms for the view to reach a new last line (a fast replay shortens it)
+const REACH = 6;             // the view glides over this many lines, or over its own height if that is more
+const FADE = 180;            // ms for a new line to come in: `.tl.in` in style.css
 const isThin = (node) => node.h === 'ph' || node.h === 'gap';
 // A check's last message is its answer: the check's own line stands for it (the builder marks it ``ans``).
 const shown = (node) => !isThin(node) && !node.ans;
@@ -28,6 +33,12 @@ export class TerminalView {
     this.cache = null;
     this.frame = 0;
     this.programmaticUntil = -Infinity;
+    this.scrollOff = new Off();  // how far the view still is from the newest line while it glides there
+    this.goal = 0;               // where the glide ends
+    this.ownTop = 0;             // where the page itself last put the view: a scroll to anywhere else is the person's
+    this.before = null;          // the lines of the last drawing, once the list has changed
+    this.fadeUntil = -Infinity;  // when the last new line has come in
+    this.tick = (now) => this.glide(now);
     this.body.addEventListener('scroll', () => this.onScroll(), { passive: true });
     this.body.addEventListener('keydown', (event) => this.onKey(event));
     // A scroll up by the person (wheel, finger, keys or the scrollbar) stops the following at once,
@@ -41,6 +52,15 @@ export class TerminalView {
     this.body.addEventListener('pointerdown', (event) => { if (event.target === this.body) this.pointerDown = true; }, { passive: true });
     window.addEventListener('pointerup', () => { this.pointerDown = false; }, { passive: true });
     this.inner.addEventListener('click', (event) => this.onClick(event));
+    for (const name of ['animationend', 'animationcancel']) this.inner.addEventListener(name, (event) => event.target.classList.remove('in'));
+    // A tab nobody sees moves nothing, and shows the lines as they are when somebody looks again. The same when
+    // the system asks for less motion.
+    const rest = () => { if (this.scrollOff.on) this.toBottom(); this.invalidate(); };
+    document.addEventListener('visibilitychange', rest);
+    if (typeof window.matchMedia === 'function') {
+      const query = window.matchMedia('(prefers-reduced-motion: reduce)');
+      if (query.addEventListener) query.addEventListener('change', rest);
+    }
     if (typeof ResizeObserver === 'function') new ResizeObserver(() => this.schedule()).observe(this.body);
     this.latest.addEventListener('click', () => {
       this.toLatest();
@@ -98,16 +118,20 @@ export class TerminalView {
     const tail = q ? [] : notes.end.map((text, i) => ({ id: '#note-end-' + i, note: text }));
     list = head.concat(list, tail);
     const index = new Map(list.map((node, i) => [node.id, i]));
+    // What was drawn last tells a line that has just come from one that only comes into view.
+    if (this.cache && !this.before) this.before = this.cache.index;
     this.cache = { key, list, index };
     return list;
   }
 
-  invalidate() { this.cache = null; this.schedule(); }
+  // Another list (a new run, a setting, a search): nothing in it counts as having just come.
+  invalidate() { this.cache = null; this.before = null; this.schedule(); }
 
   setQuery(query) {
     this.query = query;
     this.searchIndex = null;
     this.cache = null;
+    this.before = null;
     this.follow = true;
     this.refreshCount();
     this.render();
@@ -140,24 +164,64 @@ export class TerminalView {
 
   atBottom() { return this.body.scrollTop + this.body.clientHeight >= this.body.scrollHeight - 4; }
 
+  // The view's place at the newest line.
+  end() { return Math.max(0, this.body.scrollHeight - this.body.clientHeight); }
+
   leave() {
     if (!this.follow || this.state === 'normal') return;
     this.follow = false;
+    this.scrollOff.snap();   // the view stays where the person took it
     this.renderLatest();
   }
 
   onScroll() {
     const bottom = this.atBottom();
-    if (this.pointerDown && !bottom) this.leave();
+    // The view on its way to a new line is not at the bottom either: that is the page's own scroll.
+    const own = Math.abs(this.body.scrollTop - this.ownTop) <= 1;
+    if (this.pointerDown && !bottom && !own) this.leave();
     // Back at the newest line by hand: follow again.
     else if (!this.follow && bottom && performance.now() >= this.programmaticUntil) { this.follow = true; this.renderLatest(); }
     this.schedule();
   }
 
-  toBottom() {
-    this.programmaticUntil = performance.now() + 120;
-    this.body.scrollTop = this.body.scrollHeight;
+  // To the newest line: at once, or (for a line that has just come) gliding. Many lines at once are more than
+  // the eye follows: the view then starts as near as it glides.
+  toBottom(glide = false) {
+    const now = performance.now();
+    const goal = this.end();
+    this.programmaticUntil = now + 120;
+    if (glide && !still()) {
+      const top = this.body.scrollTop;
+      const from = Math.max(top, goal - Math.max(this.body.clientHeight, REACH * LINE_H));
+      // a line that comes while the view is on its way gives it a new end: it goes on from where it is
+      this.scrollOff.push(now, from - goal - this.scrollOff.at(now), GLIDE * (this.handlers.pace ? this.handlers.pace() : 1), 3);
+      this.goal = goal;
+      if (this.scrollOff.on) {
+        if (from !== top) this.body.scrollTop = from;
+        this.ownTop = this.body.scrollTop;
+        run(this.tick);
+        return;
+      }
+    }
+    this.scrollOff.snap();
+    this.goal = goal;
+    this.body.scrollTop = goal;
+    this.ownTop = this.body.scrollTop;
   }
+
+  // One frame of the view's way to the newest line. A scroll the page did not make (the scrollbar, a key,
+  // the wheel) ends it where it is.
+  glide(now) {
+    if (!this.scrollOff.on) return false;
+    if (Math.abs(this.body.scrollTop - this.ownTop) > 1) { this.scrollOff.snap(); return false; }
+    this.body.scrollTop = this.goal + this.scrollOff.at(now);
+    this.ownTop = this.body.scrollTop;
+    this.programmaticUntil = now + 120;
+    return this.scrollOff.on;
+  }
+
+  // True when nothing is on its way: no drawing asked for, no glide, no line still coming in.
+  settled() { return !this.frame && !this.scrollOff.on && performance.now() >= this.fadeUntil; }
 
   toLatest() {
     this.follow = true;
@@ -176,6 +240,7 @@ export class TerminalView {
     const top = index * LINE_H;
     if (top >= this.body.scrollTop && top + LINE_H <= this.body.scrollTop + this.body.clientHeight) return;
     this.follow = false;
+    this.scrollOff.snap();
     this.renderLatest();
     this.programmaticUntil = performance.now() + 120;
     this.body.scrollTop = Math.max(0, top - this.body.clientHeight / 2 + LINE_H / 2);
@@ -207,6 +272,7 @@ export class TerminalView {
     const top = index * LINE_H;
     if (top < this.body.scrollTop || top + LINE_H > this.body.scrollTop + this.body.clientHeight) {
       this.follow = false;
+      this.scrollOff.snap();
       this.renderLatest();
       this.programmaticUntil = performance.now() + 120;
       this.body.scrollTop = step > 0 ? top + LINE_H - this.body.clientHeight : top;
@@ -222,10 +288,19 @@ export class TerminalView {
     const total = lines.filter((node) => !node.note).length;
     const counted = total === 1 ? '1 action' : total + ' actions';
     if (this.handlers.total && this.handlers.total.textContent !== counted) this.handlers.total.textContent = counted;
+    // What was not there at the last drawing has just come (nothing has on a first drawing, or when nothing may move).
+    const before = this.body.clientHeight && !still() ? this.before : null;
+    this.before = null;
     if (!this.body.clientHeight) { this.wasCount = lines.length; return; }
     this.inner.style.height = (lines.length * LINE_H) + 'px';
-    if (this.follow && (lines.length !== this.wasCount || this.body.scrollTop + this.body.clientHeight < this.body.scrollHeight - 4)) this.toBottom();
+    if (this.follow) {
+      const end = this.end();
+      // on its way already, the view needs a word only when its end has moved
+      const away = this.scrollOff.on ? Math.abs(end - this.goal) > 1 : this.body.scrollTop < end - 4;
+      if (lines.length !== this.wasCount || away) this.toBottom(!!before && lines.length > this.wasCount);
+    }
     this.wasCount = lines.length;
+    const now = performance.now();
     // A shorter list (a filter) has not moved the scroll position yet: read it as the new list's end.
     const top = Math.min(this.body.scrollTop, Math.max(0, lines.length * LINE_H - this.body.clientHeight));
     const first = Math.max(0, Math.floor(top / LINE_H) - OVERSCAN);
@@ -246,11 +321,18 @@ export class TerminalView {
         agent ? model.agentLabel(agent) : '', this.checking(node)].join('|');
       if (!entry || entry.stamp !== stamp) {
         const elNew = this.buildLine(node);
+        // A line that has just come fades in; built again meanwhile, it goes on from where its fade was.
+        let born = entry ? entry.born : (before && !before.has(node.id) ? now : 0);
+        if (born && now - born < FADE) {
+          elNew.classList.add('in');
+          if (now > born) elNew.style.animationDelay = (born - now) + 'ms';
+          this.fadeUntil = Math.max(this.fadeUntil, born + FADE + 50);
+        } else born = 0;
         // A rebuilt line keeps the keyboard focus it had.
         const focused = entry && document.activeElement === entry.el;
         if (entry) entry.el.replaceWith(elNew); else this.inner.appendChild(elNew);
         if (focused) elNew.focus({ preventScroll: true });
-        entry = { el: elNew, stamp };
+        entry = { el: elNew, stamp, born };
         this.lineEls.set(node.id, entry);
       }
       entry.el.style.top = (i * LINE_H) + 'px';
