@@ -28,6 +28,7 @@ const SHORT = { completion: 'Review', checker: 'Checker', runtime: 'Runtime', tr
 // How long things take, in milliseconds, when the run goes at its own pace (a fast replay shortens them: pace()).
 const DUR = { enter: 260, draw: 300, cap: 220, move: 300, fade: 200, exit: 140, head: 260, tip: 120 };
 const GROW = 0.3;          // a new step starts this much smaller than it is
+const WAIT = 0.3;          // a new row comes in after this much of the other rows' move: when they have begun to make room
 const FAR = 1.5;           // Follow glides to a place up to this many screens away, and jumps to a farther one
 const SLIDE = 40;          // the end of a piece of a line glides this far at most: a longer way is another line
 const GONE = ['data-step', 'role', 'tabindex', 'aria-label'];
@@ -774,16 +775,18 @@ export class GraphView {
   // The rows: each agent's row goes to its new place, and takes its name, its steps and its line along.
   syncRows(moves, now) {
     const list = [];
+    let fresh = null, made = false;
     for (const row of this.geo.rows) {
       const id = row.agent.id;
       let track = this.tracks.get(id);
       if (!track) {
-        track = { id, row: 0, y: row.y, off: null, d: 0, pass: 0 };
+        track = { id, row: 0, y: row.y, off: null, d: 0, from: 0, pass: 0 };
         this.tracks.set(id, track);
+        (fresh || (fresh = [])).push(track);
       } else if (track.y !== row.y) {
         if (moves) {
           track.off = pushed(track.off, now, track.y - row.y, this.dur.move);
-          if (on(track.off)) this.live.rows.add(track);
+          if (on(track.off)) { this.live.rows.add(track); made = true; }
         }
         track.y = row.y;
       }
@@ -791,6 +794,8 @@ export class GraphView {
       track.pass = this.pass;
       list.push(track);
     }
+    // a new row's name, steps and line come in a moment later, when the rows that make room for it have begun to
+    if (fresh && made) for (const track of fresh) track.from = now + WAIT * this.dur.move;
     if (this.tracks.size !== list.length) {
       for (const [id, track] of this.tracks) {
         if (track.pass === this.pass) continue;
@@ -828,7 +833,7 @@ export class GraphView {
         rec = { id: agent.id, el: head, dot, text, line, tag: null, state: null, ghost: null, was: null, all: false, track, e: null, se: null,
           ne: null, tf: '', op: '', cls, title: null, top: null, pad: null, color: null, name: null, tagText: '', status: null, pass: 0 };
         this.headRecs.set(agent.id, rec);
-        if (moves) rec.e = new Off().set(now, 1, this.dur.head, 3);
+        if (moves) rec.e = new Off().set(Math.max(now, track.from), 1, this.dur.head, 3);
       }
       const head = rec.el;
       if (rec.cls !== cls) { head.className = cls; rec.cls = cls; }
@@ -951,7 +956,7 @@ export class GraphView {
         this.keep(rec, n, s, k);
         this.nodeRecs.set(n.id, rec);
         // a new step fades in and grows into its place
-        if (moves && this.inView(n.x)) { rec.e = new Off().set(now, 1, dur.enter, 3); live.add(rec); }
+        if (moves && this.inView(n.x)) { rec.e = new Off().set(Math.max(now, track.from), 1, dur.enter, 3); live.add(rec); }
       } else {
         const g = rec.g, old = rec.n;
         const seen = this.inView(old.x) || this.inView(n.x);
@@ -1066,7 +1071,7 @@ export class GraphView {
         this.capBuild(rec);
         this.capPlace(rec, c.x0, c.y0, 0);
         this.capRecs.set(c.id, rec);
-        if (moves && seen) { rec.e = new Off().set(now, 1, dur.cap, 3); live.add(rec); }
+        if (moves && seen) { rec.e = new Off().set(nrec ? Math.max(now, nrec.track.from) : now, 1, dur.cap, 3); live.add(rec); }
       } else {
         if (sig !== rec.sig) {
           if (moves && seen && !rec.loose) {
@@ -1275,7 +1280,7 @@ export class GraphView {
           'stroke-dashoffset': old.dash ? f1(st.a - old.a) : null, 'stroke-opacity': old.dash ? '.55' : null }));
       }
       layer.insertBefore(g, layer.firstChild);
-      this.fading.add({ el: g, x: new Off().set(now, 1, this.dur.fade, 3), base: 1, nrec: null, ox: 0, oy: 0, track, tf: null });
+      this.fading.add({ el: g, x: new Off().set(track ? Math.max(now, track.from) : now, 1, this.dur.fade, 3), base: 1, nrec: null, ox: 0, oy: 0, track, tf: null });
     }
   }
 
