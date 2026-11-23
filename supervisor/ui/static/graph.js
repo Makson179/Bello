@@ -458,6 +458,8 @@ export class GraphView {
       this.ctl.follow.classList.toggle('on', on);
     }
     if (!on) this.scrollOff.snap();  // the page's own scroll stops where it is
+    // Follow starts from where the view is: how far down somebody has scrolled the rows is theirs to keep
+    if (on) { this.own.left = this.scroll.scrollLeft; this.own.top = this.scroll.scrollTop; }
     if (on && scroll) this.followNow(!glide);
   }
 
