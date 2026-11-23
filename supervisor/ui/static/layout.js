@@ -67,22 +67,26 @@ export function rowsOf(story) {
 export function layoutGraph(story, opts) {
   const fitAll = !!opts.fit;
   const hover = fitAll || opts.captions === 'hover';
-  const maxFit = opts.phone ? 0 : FITS[hover ? 'hover' : 'story'].length - 1;
+  const fits = FITS[hover ? 'hover' : 'story'];
+  const maxFit = opts.phone ? 0 : fits.length - 1;
+  const base = prepare(story, hover);
+  const room = opts.width - opts.headWidth + 1;
   let geometry = null;
   for (let level = 0; level <= maxFit; level++) {
-    geometry = layoutAt(story, opts, hover, fitAll, level);
-    if (fitAll || geometry.svgW <= opts.width - opts.headWidth + 1) break;
+    const G = heightAt(base, opts, hover, fits[level]);
+    // A size at which the bare columns are already wider than the area cannot fit, so it is not laid out:
+    // a long run would otherwise be laid out at every size on every update, only to end at the last one.
+    if (!fitAll && level < maxFit && leastWidth(base, G, hover, fits[level]) > room) continue;
+    geometry = layoutAt(story, opts, hover, fitAll, level, base, G);
+    if (fitAll || geometry.svgW <= room) break;
   }
   return geometry;
 }
 
-function layoutAt(story, opts, hover, fitAll, level) {
-  const FIT = FITS[hover ? 'hover' : 'story'][level];
-  const label = opts.timeLabel || clockText;  // elapsed time or the time of day, as the page's setting says
-  const live = !story.ended && !story.stopped;
+// What no size changes: the rows, the steps that are drawn, the links and the columns.
+function prepare(story, hover) {
   const byId = story.stepById;
   const steps = story.steps;
-  const measure = opts.measure;
   const rowList = rowsOf(story);
   const rows = rowList.map((r) => r.agent);
   const RI = new Map(rows.map((a, i) => [a.id, i]));
@@ -94,6 +98,8 @@ function layoutAt(story, opts, hover, fitAll, level) {
   const rowStep = new Map(steps.map((s) => [s.id, rowOf(s)]));
   const drawn = steps.filter((s) => !s.hidden && rowStep.get(s.id) != null);
   const drawnSet = new Set(drawn.map((s) => s.id));
+  const stepsOfRow = rows.map(() => []);
+  for (const s of steps) { const r = rowStep.get(s.id); if (r != null) stepsOfRow[r].push(s); }
 
   // ---- links: where each connector's vertical part stands -------------------------------------------
   // Into the coder's row from another row, the vertical stands at the target (the line comes along its own
@@ -142,11 +148,21 @@ function layoutAt(story, opts, hover, fitAll, level) {
     c.steps.push(s);
     colOf.set(s.id, cols.length - 1);
   }
+  // the columns' times, and whether they only go up (then a moment's place is found by halving)
+  const colT = cols.map((c) => c.t0);
+  let colsOrdered = true;
+  for (let i = 1; i < colT.length && colsOrdered; i++) if (!(colT[i] >= colT[i - 1])) colsOrdered = false;
 
-  // ---- height: the rows spread over the area; nodes and words grow when there is room -------------------
   const N = rows.length;
   const hasAbove = !hover && drawn.some((s) => rowStep.get(s.id) === 0 && s.caption);
   const hasBelow = !hover && drawn.some((s) => rowStep.get(s.id) === N - 1 && (s.caption || s.tag));
+  return { rowList, rows, RI, MAIN, rowStep, drawn, drawnSet, stepsOfRow, links, vspan, cols, colOf, colT, colsOrdered, N, hasAbove, hasBelow,
+    spans: new Map() };
+}
+
+// ---- height: the rows spread over the area; nodes and words grow when there is room -------------------
+function heightAt(base, opts, hover, FIT) {
+  const { N, hasAbove, hasBelow } = base;
   const avail = Math.max(200, opts.height - 10);
   const geo = (k, lines) => {
     const R = 10.5 * k, LH = 14.5 * k, TH = 12.5 * k;
@@ -156,7 +172,7 @@ function layoutAt(story, opts, hover, fitAll, level) {
     const bottom = CONTROLS + Math.max(opts.phone ? 0 : 26, hover ? R + 6 : hasBelow ? capH + R + 10 : R + 10);
     const minPitch = hover ? 2 * R + 26 : R + capH + 18;
     const pitch = N > 1 ? (avail - top - bottom) / (N - 1) : Infinity;
-    return { k, lines, R, LH, TH, capH, top, bottom, minPitch, pitch };
+    return { k, lines, R, LH, TH, capH, top, bottom, minPitch, pitch, avail };
   };
   let G = null;
   for (let k = Math.min(FIT.k, K_MAX); k >= 1 - 1e-9 && !G; k -= 0.05) {
@@ -170,6 +186,25 @@ function layoutAt(story, opts, hover, fitAll, level) {
     const g3 = geo(G.k, 3);  // three caption lines (narrower captions) when the rows leave room for them
     if (Math.min(g3.pitch, PITCH_MAX) >= g3.R + g3.capH + 10) G = g3;
   }
+  return G;
+}
+
+// The distance between two columns that nothing pushes apart.
+const pitchOf = (G, hover, FIT) => (hover ? 2 * G.R + 16 * G.k * (FIT.pitch || 1) : 22 * G.k);
+
+// The least width a size can come out at: its columns one pitch apart, nothing moved right. (A hair less
+// than the sum, so that rounding can never make a size that does fit look too wide.)
+function leastWidth(base, G, hover, FIT) {
+  return Math.ceil(12 * G.k + G.R + Math.max(0, base.cols.length - 1) * pitchOf(G, hover, FIT) + G.R + 16 + 8 - 0.01);
+}
+
+function layoutAt(story, opts, hover, fitAll, level, base, G) {
+  const FIT = FITS[hover ? 'hover' : 'story'][level];
+  const label = opts.timeLabel || clockText;  // elapsed time or the time of day, as the page's setting says
+  const live = !story.ended && !story.stopped;
+  const measure = opts.measure;
+  const { rowList, rows, RI, MAIN, rowStep, drawn, drawnSet, stepsOfRow, links, vspan, cols, colOf, colT, N, hasAbove, hasBelow } = base;
+  const avail = G.avail;
   const k = G.k;
   const pitch = Math.min(G.pitch, PITCH_MAX);
   const blockH = N > 1 ? (N - 1) * pitch : 0;
@@ -261,7 +296,7 @@ function layoutAt(story, opts, hover, fitAll, level) {
 
   // ---- x: compact columns, moved right only as far as words and connectors need ------------------------
   const GAP = 10 * k * (FIT.gap || 1), VGAP = 8 * k, ALT = FIT.alt ?? 30;
-  const PITCH = hover ? 2 * R + 16 * k * (FIT.pitch || 1) : 22 * k;
+  const PITCH = pitchOf(G, hover, FIT);
   const X = [];
   const ends = new Map();
   const endOf = (key) => (ends.has(key) ? ends.get(key) : -1e9);
@@ -324,14 +359,18 @@ function layoutAt(story, opts, hover, fitAll, level) {
       for (let ci = 0; ci < cols.length; ci++) for (const s of cols[ci].steps) bump('row:' + rowStep.get(s.id), X[ci] + radius(s));
     }
   }
-  const colT = cols.map((c) => c.t0);
   // x of a moment between columns: where an agent starts or stops working, and hidden steps
   const xt = (t) => {
     if (!cols.length) return left0;
     if (t <= colT[0]) return X[0];
-    for (let i = 1; i < cols.length; i++) {
-      if (t < colT[i]) { const f = (t - colT[i - 1]) / Math.max(1e-6, colT[i] - colT[i - 1]); return X[i - 1] + (X[i] - X[i - 1]) * f; }
+    let i = 1;  // the first column that starts after the moment
+    if (base.colsOrdered) {
+      let hi = cols.length;
+      while (i < hi) { const mid = (i + hi) >> 1; if (t < colT[mid]) hi = mid; else i = mid + 1; }
+    } else {
+      while (i < cols.length && !(t < colT[i])) i++;
     }
+    if (i < cols.length) { const f = (t - colT[i - 1]) / Math.max(1e-6, colT[i] - colT[i - 1]); return X[i - 1] + (X[i] - X[i - 1]) * f; }
     return X[X.length - 1] + Math.min(PITCH, Math.max(0, t - colT[colT.length - 1]) * 2);
   };
   const xs = new Map();
@@ -358,8 +397,21 @@ function layoutAt(story, opts, hover, fitAll, level) {
     if (!a.segs || !a.segs.length) return 'solid';
     const lo = Math.min(ta, tb), hi = Math.max(ta, tb);
     if (hi - lo < 0.5) return 'solid';
+    // only the stretches that can overlap the span are read: those that start before its end and, of
+    // those, from the first one on that ends after its start
+    const span = spanOf(base, a, story.now);
+    let from = 0, to = a.segs.length;
+    if (span) {
+      let lo2 = 0, hi2 = to;
+      while (lo2 < hi2) { const mid = (lo2 + hi2) >> 1; if (span.t0[mid] >= hi) hi2 = mid; else lo2 = mid + 1; }
+      to = lo2;
+      lo2 = 0; hi2 = to;
+      while (lo2 < hi2) { const mid = (lo2 + hi2) >> 1; if (span.end[mid] > lo) hi2 = mid; else lo2 = mid + 1; }
+      from = lo2;
+    }
     let act = 0, wait = 0;
-    for (const g of a.segs) {
+    for (let i = from; i < to; i++) {
+      const g = a.segs[i];
       if (!ACTIVE.has(g.type)) continue;
       const o = Math.min(hi, g.t1 == null ? story.now : g.t1) - Math.max(lo, g.t0);
       if (o <= 0) continue;
@@ -373,7 +425,7 @@ function layoutAt(story, opts, hover, fitAll, level) {
   for (const a of rows) {
     const row = RI.get(a.id), y = yOf(row), color = rowColor(a);
     const pts = [];
-    for (const s of steps) if (rowStep.get(s.id) === row && (drawnSet.has(s.id) || xs.has(s.id))) pts.push({ x: xOf(s), t: s.t });
+    for (const s of stepsOfRow[row]) if (drawnSet.has(s.id) || xs.has(s.id)) pts.push({ x: xOf(s), t: s.t });
     const act = a.segs.filter((g) => ACTIVE.has(g.type) && g.t0 <= story.now);
     const known = new Set(pts.map((p) => p.t.toFixed(2)));
     for (const g of act) {
@@ -438,7 +490,8 @@ function layoutAt(story, opts, hover, fitAll, level) {
         : `M${f1(xf)} ${f1(yf)}H${f1(xt2 - RR * Math.sign(xt2 - xf))}Q${f1(xt2)} ${f1(yf)} ${f1(xt2)} ${f1(yf + dir * RR)}V${f1(yt)}`;
     }
     connectors.push({ from: kx.f.id, to: kx.t.id, kind: kx.l.kind, d, color, dashed: !!kx.l.dashed,
-      vx, vy0: Math.min(yf, yt), vy1: Math.max(yf, yt), hy: kx.at === kx.f ? yt : yf, hx0: Math.min(xf, xt2), hx1: Math.max(xf, xt2) });
+      vx, vy0: Math.min(yf, yt), vy1: Math.max(yf, yt), hy: kx.at === kx.f ? yt : yf, hx0: Math.min(xf, xt2), hx1: Math.max(xf, xt2),
+      id: kx.l.id, xf, yf, xt: xt2, yt, rf: kx.rf, rt: kx.rt, atSource: kx.at === kx.f, rr: RR });
   }
 
   // ---- nodes, marks and captions --------------------------------------------------------------------------
@@ -482,6 +535,26 @@ function layoutAt(story, opts, hover, fitAll, level) {
     nodes, captions, connectors, lineSegs, ruler, now, cols: cols.map((c, i) => ({ t0: c.t0, x: X[i], steps: c.steps.map((s) => s.id) })),
     svgW, totalH, contentRight, nameSize, headWidth: opts.headWidth, main: MAIN,
   };
+}
+
+// An agent's stretches as two rows of numbers, for finding the ones that overlap a span: where each
+// starts, and the latest end so far. Null when they are not in the order of their starts (then all are read).
+function spanOf(base, agent, now) {
+  if (base.spans.has(agent.id)) return base.spans.get(agent.id);
+  const n = agent.segs.length;
+  const t0 = new Float64Array(n), end = new Float64Array(n);
+  let ordered = true, latest = -Infinity;
+  for (let i = 0; i < n && ordered; i++) {
+    const g = agent.segs[i];
+    const e = g.t1 == null ? now : g.t1;
+    if (!(i === 0 || g.t0 >= t0[i - 1]) || !(g.t0 === g.t0) || !(e === e)) ordered = false;
+    t0[i] = g.t0;
+    latest = Math.max(latest, e);
+    end[i] = latest;
+  }
+  const span = ordered ? { t0, end } : null;
+  base.spans.set(agent.id, span);
+  return span;
 }
 
 export const f1 = (v) => (Math.round(v * 10) / 10).toString();
