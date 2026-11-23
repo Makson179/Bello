@@ -221,10 +221,11 @@ body[data-time="clock"] .tlTime { width: 64px; }
 .latestBtn:hover { color: var(--strong); border-color: rgba(94, 200, 255, .5); }
 
 /* ---- details panel ---- */
-/* the details open with a short fade; closed by a person, a copy of them fades away over the page (app.js) */
+/* the details open with a short fade; closed by a person, a copy of them fades away over the page (app.js):
+   it scrolls as they did, so a scrollbar that takes room leaves its lines where they were */
 .panel { flex: none; width: 400px; min-width: 0; padding: 14px 18px 28px; border-left: 1px solid var(--b1); background: var(--panel); overflow: auto;
   animation: btPop .12s ease-out; }
-.panel.ghost { position: fixed; right: auto; bottom: auto; z-index: 25; margin: 0; overflow: hidden; pointer-events: none;
+.panel.ghost { position: fixed; right: auto; bottom: auto; z-index: 25; margin: 0; pointer-events: none;
   animation: btGone .12s ease-in both; }
 .stack { display: flex; flex-direction: column; gap: 16px; }
 /* a view of another subject comes in; the same subject drawn again does not (panel.js) */

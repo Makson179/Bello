@@ -3240,3 +3240,28 @@ def test_the_details_and_the_hover_card_fade_in_and_out_and_details_that_change_
         assert _took(frames, lambda f: f["ghost"] is not None, lambda f: f["ghost"] is None) <= 250
         assert frames[-1]["ghost"] is None and page.eval("document.querySelectorAll('.panel.ghost').length") == 0
         assert page.eval(AT_REST)
+
+
+# How a box of details lays out what it shows: the room its scrollbar takes, how far it is scrolled, and where its
+# view and the first of its texts stand.
+LAID_OUT = """((selector) => { const box = document.querySelector(selector), place = (e) => { const r = e.getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; };
+    return {bar: box.offsetWidth - box.clientWidth, scrolls: box.scrollHeight > box.clientHeight, top: box.scrollTop, view: place(box.firstElementChild),
+      texts: [...box.querySelectorAll('h2, h3, p, pre, li')].slice(0, 40).map(place)}; })"""
+
+
+def test_the_details_that_fade_away_stand_as_they_stood_also_where_a_scrollbar_takes_room(browser: Browser, tmp_path: Path) -> None:
+    project, sample = _project("activity-story", tmp_path)
+    with serving(project, sample=sample) as url, opened(browser, url) as page:
+        page.wait_for(f"{STATUS} === 'Finished' && {AT_REST}", message="the finished run")
+        # scrollbars that take room, as on a system that always shows them (the tests' browser lays its own over the text)
+        page.eval("(() => { const sheet = document.styleSheets[0]; sheet.insertRule('::-webkit-scrollbar { width: 15px; height: 15px; }', sheet.cssRules.length); })(); 0")
+        step = _node_id(page, "Run npm test")
+        page.eval(f"window.__belloMap.select('node', {_js(step)}, {{}}); 0")
+        page.wait_for(f"{PANEL_OPEN} && {PANEL_TITLE} === 'Run npm test' && {AT_REST}", message="the details of a command")
+        page.eval("document.getElementById('panel').scrollTop = 120; 0")
+        shown = page.eval(f"{LAID_OUT}('#panel')")
+        assert shown["scrolls"] and shown["bar"] >= 15 and shown["top"] == 120 and len(shown["texts"]) > 5, shown
+        # closed as a person closes them: the copy that fades away is looked at before a frame is drawn
+        copy = page.eval(f"(() => {{ window.__belloMap.closePanel(); return {LAID_OUT}('.panel.ghost'); }})()")
+        assert copy == shown
+        page.wait_for(f"!({PANEL_OPEN}) && {AT_REST}", message="the details gone")
