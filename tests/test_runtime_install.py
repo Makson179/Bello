@@ -151,6 +151,7 @@ def test_built_wheel_contains_runtime_sources_but_not_node_modules(tmp_path: Pat
         "supervisor/ui/static/palette.js",
         "supervisor/ui/static/layout.js",
         "supervisor/ui/static/graph.js",
+        "supervisor/ui/static/motion.js",
         "supervisor/ui/static/panel.js",
         "supervisor/ui/static/fmt.js",
         "supervisor/ui/static/icons.js",
