@@ -120,8 +120,8 @@ function standBy(recs, x) {
 }
 
 // The stretches of a row's line that are drawn another way than they were (another style, or the dashes in
-// other places), each with the piece that was there (none where there was no line). Both lists run from left
-// to right; `period` is the length the dashes repeat at.
+// other places), each with the piece that was there (none where there was no line) and the step its line
+// stands by. Both lists run from left to right; `period` is the length the dashes repeat at.
 function restyled(was, is, period) {
   const cuts = [];
   for (const p of was) cuts.push(p.a, p.b);
@@ -140,12 +140,14 @@ function restyled(was, is, period) {
     if (!old && !cur) continue;
     if (old && cur && old.key === cur.key) {
       if (!old.dash) continue;
-      const shift = Math.abs(old.a - cur.a) % period;
-      if (shift < 0.5 || period - shift < 0.5) continue;
+      if (old.dash === cur.dash) {
+        const shift = Math.abs(old.a - cur.a) % period;
+        if (shift < 0.5 || period - shift < 0.5) continue;
+      }
     }
     const last = out[out.length - 1];
     if (last && last.old === old && u - last.b < 0.75) last.b = v;
-    else out.push({ a: u, b: v, old });
+    else out.push({ a: u, b: v, old, by: (cur || old).by });
   }
   return out;
 }
@@ -1172,7 +1174,7 @@ export class GraphView {
   syncSegs(moves, now, nowWas, nowAfter) {
     const geo = this.geo, dur = this.dur, k = geo.k, LW = 2 * Math.min(k, 1.2);
     const segs = geo.lineSegs, list = [], live = this.live.segs;
-    const nowX = geo.now ? geo.now.x - 2 : null, sizing = this.kOff.on;
+    const nowX = geo.now ? geo.now.x - 2 : null;
     const where = (A) => (A === NOW ? nowWas : A ? A.n.x + at(A.dx, now) : 0);
     for (let i0 = 0, i1 = 0; i0 < segs.length; i0 = i1) {
       const agent = segs[i0].agent;
@@ -1184,7 +1186,7 @@ export class GraphView {
       if (!recs) { recs = []; this.lineRecs.set(agent, recs); }
       recs.pass = this.pass;
       // the line as it is shown just now, and whether it is made of the same pieces as it will be
-      let same = recs.length === count, shifting = false;
+      let same = recs.length === count;
       const before = [];
       if (moves) {
         for (let j = 0; j < recs.length; j++) {
@@ -1192,9 +1194,8 @@ export class GraphView {
           if (j < count && old.dashed !== segs[i0 + j].dashed) same = false;
           rec.s1 = where(rec.a1) + rec.r1 + at(rec.o1, now);
           rec.s2 = where(rec.a2) + rec.r2 + at(rec.o2, now);
-          if (on(rec.a1 && rec.a1.dx) || on(rec.a2 && rec.a2.dx)) shifting = true;
           if (rec.s2 - rec.s1 >= 0.5 && rec.s1 < this.viewR && rec.s2 > this.viewL) {
-            before.push({ a: rec.s1, b: rec.s2, key: (old.dashed ? 'd' : 's') + old.color, color: old.color, sw: rec.sw, dash: rec.dash });
+            before.push({ a: rec.s1, b: rec.s2, key: (old.dashed ? 'd' : 's') + old.color, color: old.color, sw: rec.sw, dash: rec.dash, by: rec.a1 });
           }
         }
       }
@@ -1234,19 +1235,18 @@ export class GraphView {
           rec.dash = dash;
         }
         live.add(rec);
-        if (on(a1 && a1.dx) || on(a2 && a2.dx)) shifting = true;
         rec.seg = seg; rec.track = track; rec.a1 = a1; rec.a2 = a2; rec.r1 = r1; rec.r2 = r2;
         if (moves && near) {
           const a = seg.x1 + at(a1 && a1.dx, now) + at(rec.o1, now);
           const b = seg.x2 + (rides ? nowAfter : at(a2 && a2.dx, now)) + at(rec.o2, now);
-          if (b - a >= 0.5) after.push({ a, b, key: (seg.dashed ? 'd' : 's') + seg.color, dash });
+          if (b - a >= 0.5) after.push({ a, b, key: (seg.dashed ? 'd' : 's') + seg.color, dash, by: a1 });
         }
         list.push(rec.path);
       }
       for (let j = count; j < recs.length; j++) { live.delete(recs[j]); recs[j].path.remove(); }
       recs.length = count;
-      // the same steps in the same places, and another line between them: what it was fades out over what it is
-      if (moves && other && !sizing && !shifting) this.lineGhosts(restyled(before, after, 7.5 * k), segs[i0].y, track, LW, now);
+      // another line between the steps: what it was fades out over what it is (a new row's line was not there)
+      if (moves && other) this.lineGhosts(restyled(before, after, 7.5 * k), segs[i0].y, track, LW, now);
     }
     if (this.lineRecs.size) {
       for (const [agent, recs] of this.lineRecs) {
@@ -1267,7 +1267,8 @@ export class GraphView {
 
   // Stretches of a row's line as they were, each on a cover of the background's colour that hides the line
   // under it: fading out, they show the new line come as the old one goes. They lie over all the lines and
-  // under the connectors, the later ones under the earlier ones.
+  // under the connectors, the later ones under the earlier ones, and go with their row and with the step
+  // their line stands by.
   lineGhosts(stretches, y, track, LW, now) {
     const layer = this.layers.links;
     for (const st of stretches) {
@@ -1281,7 +1282,8 @@ export class GraphView {
           'stroke-dashoffset': old.dash ? f1(st.a - old.a) : null, 'stroke-opacity': old.dash ? '.55' : null }));
       }
       layer.insertBefore(g, layer.firstChild);
-      this.fading.add({ el: g, x: new Off().set(track ? Math.max(now, track.from) : now, 1, this.dur.fade, 3), base: 1, nrec: null, ox: 0, oy: 0, track, tf: null });
+      this.fading.add({ el: g, x: new Off().set(track ? Math.max(now, track.from) : now, 1, this.dur.fade, 3), base: 1, nrec: null, ox: 0, oy: 0,
+        track, by: st.by || null, dx0: at(st.by && st.by.dx, now), tf: null });
     }
   }
 
@@ -1549,7 +1551,8 @@ export class GraphView {
       const nrec = fade.nrec, track = fade.track;
       if (nrec) fade.el.setAttribute('transform', `translate(${r2(fade.ox + nrec.n.x + at(nrec.dx, now))} ${r2(fade.oy + nrec.n.y + nrec.track.d)})`);
       else if (track) {
-        const tf = track.d ? `translate(0 ${track.d})` : '';
+        const dx = fade.by ? r2(at(fade.by.dx, now) - fade.dx0) : 0;
+        const tf = dx || track.d ? `translate(${dx} ${track.d})` : '';
         if (tf !== fade.tf) { setA(fade.el, 'transform', tf || null); fade.tf = tf; }
       }
     }
