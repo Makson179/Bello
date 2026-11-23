@@ -21,10 +21,13 @@ const settings = new Settings();
 const TERMINAL = new Set(['complete', 'escalated', 'stuck', 'provider_failure', 'exited']);
 const STAGES = ['Coding', 'Review', 'Adversary', 'Follow-up', 'Done'];
 const STAGES_MS = 300;        // for the stages to glide to a new place in the header (a fast replay shortens it)
+const STAGES_HOLD = 500;      // for a shorter sentence to stand before the stages close up to it
 const state = { connected: false, sel: null, pop: null, legend: false, settings: false };
 const stepperSeat = seat();   // where the stages stand in the header, all together, and how far from it they still are
 let seats = new Map();        // the same for each part of a stage, by its element
 let stagesAt = 0;             // the time the stages were last moved for
+let stagesBack = 0;           // how far left of their place the stages wait until a shorter sentence has stood
+let stagesTimer = 0;          // the timer of that wait
 let graph, term, panel, source = null, refreshSettings = null;
 let wrote = false;            // the header's words changed while it was written
 
@@ -154,54 +157,90 @@ function hint(node, text) { if (node.title !== text) node.title = text; }
 // all, and a stage that gets wider or narrower (its name in bold, "returned 1×") moves the ones on its left.
 // They glide to their new places instead of jumping: all together by how far their right end went, over
 // whatever is in their way meanwhile (`.stepper.moving` in style.css), and each part by how far it went from
-// that end. A change that comes mid-way goes on from where they are.
-function seat() { return { off: new Off(), at: null, shown: '' }; }
+// that end. A change that comes mid-way goes on from where they are. To the left they go at once, for a longer
+// sentence needs the room. To the right they go only when the room has stood free for a moment: a sentence
+// that is there for one moment only (what a run says between two steps) moves nothing.
+function seat() { return { off: new Off(), at: null, shown: '', x: 0 }; }
 
+// Places are where the layout alone puts a thing, to a part of a pixel: where it is drawn, less the shift it
+// wears meanwhile. So what waits stands exactly where it stood.
 function placeStages() {
   const box = $('stepper');
   const shown = !!box.offsetParent;
-  const width = shown ? box.offsetWidth : 0;
+  const end = shown ? box.getBoundingClientRect().right : 0;
   const now = performance.now();
   const dur = still() ? 0 : STAGES_MS * graph.pace();
-  glide(stepperSeat, shown ? box.offsetLeft + width : null, now, dur);
+  glideStages(shown ? end - stepperSeat.x : null, now, dur);
   const next = new Map();
   for (const part of box.querySelectorAll('.stepLine, .stepDot, .stepLabel, .stepNote')) {
     const its = seats.get(part) || seat();
-    glide(its, shown && part.offsetParent ? part.offsetLeft - width : null, now, dur);
+    glide(its, shown && part.offsetParent ? part.getBoundingClientRect().left - its.x - end : null, now, dur);
     next.set(part, its);
   }
   seats = next;
   if (moveStages(now)) everyFrame(moveStages);
 }
 
-// To another place, from the one before when that is known and further away than the rounding of a place.
+// To another place, from the one before when that is known and far enough away to be seen going.
 function glide(its, at, now, dur) {
   if (dur && at != null && its.at != null && Math.abs(its.at - at) >= 2) its.off.push(now, its.at - at, dur);
   its.at = at;
 }
 
+// All the stages to another place. While the run can still say something else, a way to the right waits (unless
+// they are on their way there already), and a way to the left is first taken from the way that waits.
+function glideStages(at, now, dur) {
+  const its = stepperSeat;
+  const known = !!dur && at != null && its.at != null;
+  let left = known && Math.abs(its.at - at) >= 2 ? its.at - at : 0;
+  its.at = at;
+  const waits = known && runCanMove();
+  if (left < 0 && waits && !(its.off.on && its.off.at(now) < 0)) { stagesBack -= left; left = 0; }
+  else if (left > 0 && stagesBack) {
+    const some = Math.min(stagesBack, left);
+    stagesBack = stagesBack - some < 0.05 ? 0 : stagesBack - some;
+    left -= some;
+  }
+  if (stagesBack && !waits) { if (known) left -= stagesBack; stagesBack = 0; }
+  if (left) its.off.push(now, left, dur);
+  // the wait is as long at every speed of a replay, whose clock comes in the same steps
+  if (stagesBack && !stagesTimer) stagesTimer = setTimeout(closeStages, STAGES_HOLD * Math.max(1, graph.pace()));
+  else if (!stagesBack && stagesTimer) { clearTimeout(stagesTimer); stagesTimer = 0; }
+}
+
+// The room has stood free for a moment: the stages close up.
+function closeStages() {
+  stagesTimer = 0;
+  const now = performance.now();
+  if (stagesBack && !still()) stepperSeat.off.push(now, -stagesBack, STAGES_MS * graph.pace());
+  stagesBack = 0;
+  if (moveStages(now)) everyFrame(moveStages);
+}
+
 // A frame's own time can lie a little before the time of a change made just before the frame: the stages never
-// go back for it.
+// go back for it. While they only wait, no frame is asked for.
 function moveStages(now) {
   if (now < stagesAt) now = stagesAt;
   stagesAt = now;
   const box = $('stepper');
-  let on = shift(box, stepperSeat, now);
-  box.classList.toggle('moving', on);
-  for (const [part, its] of seats) if (shift(part, its, now)) on = true;
+  let on = shift(box, stepperSeat, now, stagesBack);
+  box.classList.toggle('moving', on || stagesBack > 0);
+  for (const [part, its] of seats) if (shift(part, its, now, 0)) on = true;
   return on;
 }
 
-function shift(node, its, now) {
-  const x = its.off.at(now);
-  const text = x ? 'translateX(' + x.toFixed(1) + 'px)' : '';
-  if (text !== its.shown) { its.shown = text; node.style.transform = text; }
+function shift(node, its, now, back) {
+  const x = Math.round((its.off.at(now) - back) * 10) / 10;
+  const text = x ? 'translateX(' + x + 'px)' : '';
+  if (text !== its.shown) { its.shown = text; its.x = x; node.style.transform = text; }
   return its.off.on;
 }
 
 // The stages at their places at once, and the next change of the header does not move them: another run,
 // another window size.
 function restStages() {
+  if (stagesTimer) { clearTimeout(stagesTimer); stagesTimer = 0; }
+  stagesBack = 0;
   stepperSeat.off.snap();
   for (const its of seats.values()) its.off.snap();
   moveStages(0);
@@ -209,7 +248,7 @@ function restStages() {
   seats = new Map();
 }
 
-function stagesMove() { return stepperSeat.off.on || [...seats.values()].some((its) => its.off.on); }
+function stagesMove() { return stagesBack > 0 || stepperSeat.off.on || [...seats.values()].some((its) => its.off.on); }
 
 function projectLine() {
   const run = model.run;

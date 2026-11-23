@@ -2937,6 +2937,134 @@ def test_a_stage_begins_and_ends_in_place_and_the_stages_glide_when_the_sentence
         assert not last["moving"] and last["away"] == 0 and last["parts"] == 0
 
 
+# Where the stages are drawn (their right end), with the sentence beside them, whether the page still has to move, and
+# how many frames it has asked for.
+STOOD = """(() => { const box = document.getElementById('stepper');
+    return {t: performance.now(), sentence: document.getElementById('nowText').textContent, right: box.getBoundingClientRect().right,
+      waits: box.classList.contains('moving'), settled: window.__belloMap.settled(), asked: window.__asked}; })()"""
+# The page's requests for a frame are counted; the one that writes the frames down asks past the count.
+COUNT_FRAMES = """(() => { const real = window.__real = window.requestAnimationFrame.bind(window);
+    window.__asked = 0;
+    window.requestAnimationFrame = (fn) => { window.__asked++; return real(fn); }; })(); 0"""
+# What the coder's latest step says it does: a command that runs (a long sentence in the header), or nothing more (a short one).
+SAY = """((command) => { const m = window.__belloMap.model, coder = [...m.agents.values()].find((a) => a.role === 'coder');
+    m.apply([['upd', m.lastNodeOf(coder.id), command ? {st: 'run', k: 'exec', key: '', t: 'Run ' + command} : {st: 'ok'}]]);
+    return document.getElementById('nowText').textContent; })"""
+STAGES_STAND = "!document.getElementById('stepper').classList.contains('moving')"
+
+
+def test_the_stages_make_room_for_a_longer_sentence_at_once_and_close_up_when_a_shorter_one_has_stood_for_a_moment(
+        browser: Browser, tmp_path: Path) -> None:
+    project, sample = _project("activity-story", tmp_path)
+    long, short = "Coder runs python3 tools/check.py --all", "Coder is working"
+    # The replay goes on so slowly that nothing new comes meanwhile: the sentence changes only when the test says so.
+    with serving(project, sample=sample, until=1462, speed=0.05) as url, opened(browser, url) as page:
+        _paused(page)
+        _slow(page, 3)  # a glide takes 0.9 s, and a shorter sentence must stand for 1.5 s
+        _play(page)
+        page.wait_for(f"{STATUS} === 'Running' && {STAGES_STAND} && document.getElementById('nowText').textContent === {_js(short)}",
+                      message="the replay goes on")
+
+        def say(command: str, sentence: str) -> None:
+            assert page.eval(f"{SAY}({_js(command)})") == sentence
+
+        page.eval(COUNT_FRAMES)
+        _record(page, STOOD, frame="window.__real")
+        page.wait_for(PAUSE.replace("MS", "700"))
+        say("python3 tools/check.py --all", long)
+        page.wait_for(STAGES_STAND, message="room for the longer sentence")
+        page.wait_for(PAUSE.replace("MS", "100"))
+        say("", short)   # for a moment only
+        page.wait_for(PAUSE.replace("MS", "300"))
+        say("python3 tools/check.py --all", long)
+        page.wait_for(PAUSE.replace("MS", "300"))
+        say("", short)   # for good
+        page.wait_for(PAUSE.replace("MS", "300"))
+        page.wait_for(STAGES_STAND, message="the stages closed up")
+        page.wait_for(PAUSE.replace("MS", "100"))
+        say("python3 tools/check.py --all", long)
+        page.wait_for(STAGES_STAND, message="room again")
+        page.wait_for(PAUSE.replace("MS", "100"))
+        say("", short)   # and the replay is paused before it has stood
+        page.wait_for(PAUSE.replace("MS", "300"))
+        _play(page)
+        _paused(page)
+        frames = _recorded(page)
+        # The frames, in the stretches of one sentence each.
+        parts: list[list[dict]] = []
+        for frame in frames:
+            if not parts or parts[-1][0]["sentence"] != frame["sentence"]:
+                parts.append([])
+            parts[-1].append(frame)
+        assert [part[0]["sentence"] for part in parts] == [short, long, short, long, short, long, short, ""], [part[0]["sentence"] for part in parts]
+        at_first, room, moment, again, stood, room_again, cut, paused = parts
+        wide, narrow = at_first[-1]["right"], room[-1]["right"]
+        assert wide - narrow > 100 and len({frame["right"] for frame in at_first}) == 1
+        way = lambda part: [frame["right"] for frame in part]  # noqa: E731
+        since = lambda part, ms: [frame for frame in part if frame["t"] - part[0]["t"] >= ms]  # noqa: E731
+        # A longer sentence: the stages go left from where they stood, from its first frame on, and arrive.
+        for part in (room, room_again):
+            assert abs(part[0]["right"] - wide) < 1 and _falling(way(part)) and len(_between(way(part), narrow, wide)) >= 12, way(part)
+            assert since(part, 250)[0]["right"] < wide - 3, "the stages did not go at once"
+            assert abs(part[-1]["right"] - narrow) < 0.2 and not part[-1]["waits"]
+        # A shorter one that is gone after a moment: the stages stand where they stood, and the page knows it has to wait.
+        assert max(abs(right - narrow) for right in way(moment) + way(again)) < 0.2, (narrow, way(moment), way(again))
+        assert all(frame["waits"] and not frame["settled"] for frame in moment)
+        assert not any(frame["waits"] for frame in again), "nothing is left to wait for"
+        # A shorter one that stays: they stand for the moment, then glide to the place of a page drawn at once.
+        waited = [frame for frame in stood if abs(frame["right"] - narrow) < 0.2]
+        assert waited == stood[:len(waited)] and 1300 <= waited[-1]["t"] - stood[0]["t"] <= 2200, (waited[-1]["t"] - stood[0]["t"], way(stood))
+        assert all(frame["waits"] and not frame["settled"] for frame in waited)
+        # While they only wait they ask for no frame: the page asks for as many as the replay's steps of time alone do.
+        asks = lambda part: (part[-1]["asked"] - part[0]["asked"]) / (part[-1]["t"] - part[0]["t"]) * 1000  # noqa: E731
+        assert 0 < asks(at_first) < 50 and asks(waited) < 1.4 * asks(at_first), (asks(at_first), asks(waited))
+        glide = way(stood[len(waited):])
+        assert _rising(glide) and len(_between(glide, narrow, wide)) >= 12 and abs(glide[-1] - wide) < 0.2, glide
+        assert not stood[-1]["waits"]
+        # A replay that is paused has no more to say: the stages go at once, from where they stood.
+        assert all(abs(frame["right"] - narrow) < 0.2 and frame["waits"] for frame in cut), way(cut)
+        assert paused[0]["t"] - cut[0]["t"] < 1200, "the pause came too late to show anything"
+        assert abs(paused[0]["right"] - narrow) < 1 and _rising(way(paused)) and len(_between(way(paused), narrow, paused[-1]["right"])) >= 12
+        assert since(paused, 300)[0]["right"] > narrow + 3, "the stages waited although nothing more can come"
+        there = next(i for i, frame in enumerate(paused) if not frame["waits"])
+        assert paused[there]["t"] - paused[0]["t"] < 1200, "the stages waited on their way"
+        assert paused[-1]["right"] > wide and not paused[-1]["waits"] and paused[-1]["settled"]
+    # A sentence that gets shorter still while the stages close up takes them along: they do not stop for it on the way.
+    shorter = "Coder runs ls"
+    with serving(project, sample=sample, until=1462, speed=0.05) as url, opened(browser, url) as page:
+        _paused(page)
+        _slow(page, 3)
+        _play(page)
+        page.wait_for(f"{STATUS} === 'Running' && {STAGES_STAND}", message="the replay goes on")
+        assert page.eval(f"{SAY}({_js('python3 tools/check.py --all')})") == long
+        page.wait_for(STAGES_STAND, message="room for the longer sentence")
+        _record(page, STOOD)
+        page.wait_for(PAUSE.replace("MS", "100"))
+        assert page.eval(f"{SAY}('')") == short
+        page.wait_for(f"{STOOD}.right > {narrow + 40}", message="the stages close up")
+        assert page.eval(f"{SAY}('ls')") == shorter
+        page.wait_for(STAGES_STAND, message="the stages closed up")
+        page.wait_for(PAUSE.replace("MS", "100"))
+        frames = _recorded(page)
+        assert [frame["sentence"] for i, frame in enumerate(frames) if i == 0 or frame["sentence"] != frames[i - 1]["sentence"]] == [long, short, shorter]
+        on = [frame for frame in frames if frame["sentence"] == shorter]
+        there = next(i for i, frame in enumerate(on) if not frame["waits"])
+        assert narrow + 30 < on[0]["right"] < wide - 30, "the shorter sentence did not come mid-way"
+        assert _rising(way(on)) and on[-1]["right"] > wide + 10 and all(frame["right"] == on[-1]["right"] for frame in on[there:])
+        assert on[there]["t"] - on[0]["t"] < 1200, "the stages waited again on their way"
+        assert all(b["right"] - a["right"] > 0.05 for a, b in zip(on[:there - 6], on[1:])), "the stages stopped on their way"
+        # Another window size while they wait: the stages are at their place at once, and wait for nothing.
+        assert page.eval(f"{SAY}({_js('python3 tools/check.py --all')})") == long
+        page.wait_for(STAGES_STAND, message="room once more")
+        assert page.eval(f"{SAY}('')") == short
+        page.wait_for(PAUSE.replace("MS", "200"))
+        waiting = page.eval(STOOD)
+        page.eval("window.dispatchEvent(new Event('resize')); 0")
+        rest = page.eval(STOOD)
+        assert waiting["waits"] and abs(waiting["right"] - narrow) < 0.2, waiting
+        assert not rest["waits"] and abs(rest["right"] - wide) < 0.2, rest
+
+
 # The details and the hover card: whether they are there, and how much of them shows.
 DETAILS = """(() => { const panel = document.getElementById('panel'), view = panel.hidden ? null : panel.firstElementChild;
     const ghost = document.querySelector('.panel.ghost'), tip = document.getElementById('gTip');
