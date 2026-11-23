@@ -785,7 +785,7 @@ export class GraphView {
       const id = row.agent.id;
       let track = this.tracks.get(id);
       if (!track) {
-        track = { id, row: 0, y: row.y, off: null, d: 0, from: 0, pass: 0 };
+        track = { id, row: 0, y: row.y, off: null, d: 0, from: 0, born: this.pass, pass: 0 };
         this.tracks.set(id, track);
         (fresh || (fresh = [])).push(track);
       } else if (track.y !== row.y) {
@@ -1209,6 +1209,7 @@ export class GraphView {
       const count = i1 - i0;
       const track = this.tracks.get(agent) || null;
       const steps = track ? this.rowNodes[track.row] : null;
+      const born = !!track && track.born === this.pass;
       let recs = this.lineRecs.get(agent);
       if (!recs) { recs = []; this.lineRecs.set(agent, recs); }
       recs.pass = this.pass;
@@ -1234,14 +1235,15 @@ export class GraphView {
         const a1 = standBy(steps, seg.x1), a2 = rides ? NOW : standBy(steps, seg.x2);
         const r1 = seg.x1 - (a1 ? a1.n.x : 0), r2 = rides ? 0 : seg.x2 - (a2 ? a2.n.x : 0);
         const sw = f1(seg.dashed ? LW * 0.75 : LW), dash = seg.dashed ? `${f1(4 * k)} ${f1(3.5 * k)}` : null;
-        let rec = recs[j];
-        const fresh = !rec;
-        if (fresh) {
-          rec = { path: S('path', { fill: 'none' }), seg: null, track: null, a1: null, a2: null, r1: 0, r2: 0, o1: null, o2: null, s1: 0, s2: 0,
-            d: null, tf: '', color: null, sw: null, dash: undefined };
-          recs[j] = rec;
-        }
         const near = seg.x1 < this.viewR && seg.x2 > this.viewL;
+        let rec = recs[j];
+        if (!rec) {
+          rec = { path: S('path', { fill: 'none' }), seg: null, track: null, a1: null, a2: null, r1: 0, r2: 0, o1: null, o2: null, s1: 0, s2: 0,
+            e: null, d: null, tf: '', op: '', color: null, sw: null, dash: undefined };
+          recs[j] = rec;
+          // a new row's line comes in with the row
+          if (moves && born && near) rec.e = new Off().set(Math.max(now, track.from), 1, dur.fade, 3);
+        }
         if (moves && same && near) {
           // where each end is shown, against where it now belongs: a short way it glides, a long one it is there
           const w1 = rec.s1 - ((a1 ? a1.n.x + at(a1.dx, now) : 0) + r1);
@@ -1272,8 +1274,8 @@ export class GraphView {
       }
       for (let j = count; j < recs.length; j++) { live.delete(recs[j]); recs[j].path.remove(); }
       recs.length = count;
-      // another line between the steps: what it was fades out over what it is (a new row's line was not there)
-      if (moves && other) this.lineGhosts(restyled(before, after, 7.5 * k), segs[i0].y, track, LW, now);
+      // another line between the steps: what it was fades out over what it is
+      if (moves && other && !born) this.lineGhosts(restyled(before, after, 7.5 * k), segs[i0].y, track, LW, now);
     }
     if (this.lineRecs.size) {
       for (const [agent, recs] of this.lineRecs) {
@@ -1542,7 +1544,9 @@ export class GraphView {
       if (d !== rec.d) { rec.path.setAttribute('d', d); rec.d = d; }
       const tf = track && track.d ? `translate(0 ${track.d})` : '';
       if (tf !== rec.tf) { setA(rec.path, 'transform', tf || null); rec.tf = tf; }
-      if (!on(rec.o1) && !on(rec.o2) && !(a2 === NOW && nowOn) && !on(a1 && a1.dx) && !on(a2 && a2.dx) && !(track && on(track.off))) live.segs.delete(rec);
+      const e = at(rec.e, now), op = e ? String(r3(1 - e)) : '';
+      if (op !== rec.op) { rec.path.style.opacity = op; rec.op = op; }
+      if (!on(rec.o1) && !on(rec.o2) && !on(rec.e) && !(a2 === NOW && nowOn) && !on(a1 && a1.dx) && !on(a2 && a2.dx) && !(track && on(track.off))) live.segs.delete(rec);
     }
 
     for (const rec of live.marks) {
