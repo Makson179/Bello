@@ -3092,7 +3092,9 @@ def test_the_stages_make_room_for_a_longer_sentence_at_once_and_close_up_when_a_
         assert narrow + 30 < on[0]["right"] < wide - 30, "the shorter sentence did not come mid-way"
         assert _rising(way(on)) and on[-1]["right"] > wide + 10 and all(frame["right"] == on[-1]["right"] for frame in on[there:])
         assert on[there]["t"] - on[0]["t"] < 1200, "the stages waited again on their way"
-        assert all(b["right"] - a["right"] > 0.05 for a, b in zip(on[:there - 6], on[1:])), "the stages stopped on their way"
+        # (the first of these frames shows the stages where the change found them, at any moment before the frame's own
+        # time: the step from it is a part of a frame's, down to none)
+        assert all(b["right"] - a["right"] > 0.05 for a, b in zip(on[1:there - 6], on[2:])), "the stages stopped on their way"
         # Another window size while they wait: the stages are at their place at once, and wait for nothing.
         assert page.eval(f"{SAY}({_js('python3 tools/check.py --all')})") == long
         page.wait_for(STAGES_STAND, message="room once more")
