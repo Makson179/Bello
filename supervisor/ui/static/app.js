@@ -137,6 +137,10 @@ function nowSentence() {
 }
 
 // ---- header --------------------------------------------------------------------------------------
+// The header writes a text or a hint only when it changed: one that says the same asks the browser for nothing.
+function put(node, text) { if (node.textContent !== text) node.textContent = text; }
+function hint(node, text) { if (node.title !== text) node.title = text; }
+
 function projectLine() {
   const run = model.run;
   const coder = model.agents.get('coder');
@@ -180,36 +184,46 @@ function renderStepper() {
 function renderHeader() {
   const run = model.run;
   const short = model.taskTitle();
-  const title = short || (run.started ? 'Task' : (state.connected ? 'Waiting for the run to start…' : $('taskTitle').textContent));
-  if ($('taskTitle').textContent !== title) $('taskTitle').textContent = title;
-  $('taskTitle').disabled = !model.rootId();
-  const tip = 'The task and this run\'s settings' + (run.task && short !== run.task ? ': ' + run.task : '');
-  if ($('taskTitle').title !== tip) $('taskTitle').title = tip;
-  const line = projectLine();
-  if ($('projectLine').textContent !== line) $('projectLine').textContent = line;
-  document.title = (short ? short + ' · ' : '') + 'Bello run graph';
+  const task = $('taskTitle');
+  put(task, short || (run.started ? 'Task' : (state.connected ? 'Waiting for the run to start…' : task.textContent)));
+  if (task.disabled !== !model.rootId()) task.disabled = !model.rootId();
+  hint(task, 'The task and this run\'s settings' + (run.task && short !== run.task ? ': ' + run.task : ''));
+  put($('projectLine'), projectLine());
+  const pageTitle = (short ? short + ' · ' : '') + 'Bello run graph';
+  if (state.pageTitle !== pageTitle) { state.pageTitle = pageTitle; document.title = pageTitle; }
   renderStepper();
   const sentence = nowSentence();
-  if ($('nowText').textContent !== sentence) { $('nowText').textContent = sentence; $('nowText').title = sentence; }
+  put($('nowText'), sentence);
+  hint($('nowText'), sentence);
   const view = statusView();
-  $('statusText').textContent = view.text;
+  put($('statusText'), view.text);
   const status = $('status');
-  status.style.color = view.color;
-  status.style.background = hexA(view.color, 0.12);
-  status.title = view.title || '';
-  $('statusDot').style.background = view.color;
+  if (state.statusColor !== view.color) {
+    state.statusColor = view.color;
+    status.style.color = view.color;
+    status.style.background = hexA(view.color, 0.12);
+    $('statusDot').style.background = view.color;
+  }
+  hint(status, view.title || '');
   $('statusDot').classList.toggle('blink', !!view.live && !isStopped(run) && !isPausedReplay(run));
-  if ($('statusLive').textContent !== view.text) $('statusLive').textContent = view.text;
+  put($('statusLive'), view.text);
   const started = run.started;
-  const clockText = started != null ? clock((TERMINAL.has(run.status) && run.ended ? run.ended : nowSeconds()) - started) : '';
-  if ($('runClock').textContent !== clockText) $('runClock').textContent = clockText;
+  put($('runClock'), started != null ? clock((TERMINAL.has(run.status) && run.ended ? run.ended : nowSeconds()) - started) : '');
   const savings = model.savings || {};
   const recorded = savingsRecorded(run, savings);
   const total = savings.total || 0;
-  $('savedValue').textContent = !recorded ? '–' : (total > 0 ? '≈ ' + kTok(total) : 'none');
+  put($('savedValue'), !recorded ? '–' : (total > 0 ? '≈ ' + kTok(total) : 'none'));
   $('savedValue').classList.toggle('some', recorded && total > 0);
   const parts = (savings.parts || []).map((part) => part.label + ': ' + (part.off ? 'off' : (part.tokens ? kTok(part.tokens) : 'none'))).join(' · ');
-  $('savedBtn').title = (total ? num(total) + ' tokens saved' : 'No tokens saved yet') + (parts ? '. ' + parts : '') + '. Show the breakdown';
+  hint($('savedBtn'), (total ? num(total) + ' tokens saved' : 'No tokens saved yet') + (parts ? '. ' + parts : '') + '. Show the breakdown');
+}
+
+// The header's clock goes on by itself only while a live run does: a replay says its time with every update,
+// and a run that cannot move has nothing new to say, so the page then asks for nothing at all.
+function watchClock() {
+  const on = runCanMove() && !model.run.replay;
+  if (on && !state.ticker) state.ticker = setInterval(() => { renderHeader(); renderReplay(); }, 1000);
+  else if (!on && state.ticker) { clearInterval(state.ticker); state.ticker = 0; }
 }
 
 // ---- popovers: settings, the legend ---------------------------------------------------------
@@ -411,7 +425,7 @@ function renderReplay() {
     if (again) again.focus({ preventScroll: true });
   }
   const pos = $('replayPos');
-  if (pos && replay.start) pos.textContent = clock((replay.t || replay.start) - replay.start) + ' / ' + clock(replay.end - replay.start);
+  if (pos && replay.start) put(pos, clock((replay.t || replay.start) - replay.start) + ' / ' + clock(replay.end - replay.start));
 }
 
 // ---- selection -------------------------------------------------------------------------------------
@@ -572,6 +586,7 @@ function onModel(change) {
       || (sel && sel.kind === 'mark' && graph.story && !graph.story.stepById.has(sel.id))) closePanel({ restore: false });
   renderHeader();
   renderReplay();
+  watchClock();
   graph.schedule(!change || change.structural || change.narr || change.reset);
   syncSelection();
   term.schedule();
@@ -665,7 +680,6 @@ async function boot() {
   graph.render(true);
   term.render();
   connectStream();
-  setInterval(() => { renderHeader(); renderReplay(); }, 1000);
 }
 
 boot();
