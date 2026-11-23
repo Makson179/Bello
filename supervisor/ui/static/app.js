@@ -24,6 +24,7 @@ const STAGES_MS = 300;        // for the stages to glide to a new place in the h
 const state = { connected: false, sel: null, pop: null, legend: false, settings: false };
 const stepperSeat = seat();   // where the stages stand in the header, all together, and how far from it they still are
 let seats = new Map();        // the same for each part of a stage, by its element
+let stagesAt = 0;             // the time the stages were last moved for
 let graph, term, panel, source = null, refreshSettings = null;
 let wrote = false;            // the header's words changed while it was written
 
@@ -179,7 +180,11 @@ function glide(its, at, now, dur) {
   its.at = at;
 }
 
+// A frame's own time can lie a little before the time of a change made just before the frame: the stages never
+// go back for it.
 function moveStages(now) {
+  if (now < stagesAt) now = stagesAt;
+  stagesAt = now;
   const box = $('stepper');
   let on = shift(box, stepperSeat, now);
   box.classList.toggle('moving', on);
