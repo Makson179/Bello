@@ -55,7 +55,7 @@ export class TerminalView {
     for (const name of ['animationend', 'animationcancel']) this.inner.addEventListener(name, (event) => event.target.classList.remove('in'));
     // A tab nobody sees moves nothing, and shows the lines as they are when somebody looks again. The same when
     // the system asks for less motion.
-    const rest = () => { if (this.scrollOff.on) this.toBottom(); this.invalidate(); };
+    const rest = () => this.invalidate();
     document.addEventListener('visibilitychange', rest);
     if (typeof window.matchMedia === 'function') {
       const query = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -124,8 +124,16 @@ export class TerminalView {
     return list;
   }
 
-  // Another list (a new run, a setting, a search): nothing in it counts as having just come.
-  invalidate() { this.cache = null; this.before = null; this.schedule(); }
+  // Another list (a new run, a setting, another moment): nothing in it counts as having just come, and what
+  // was on its way is there.
+  invalidate() {
+    this.cache = null;
+    this.before = null;
+    if (this.scrollOff.on) this.toBottom();
+    for (const entry of this.lineEls.values()) if (entry.born) { entry.born = 0; entry.el.classList.remove('in'); }
+    this.fadeUntil = -Infinity;
+    this.schedule();
+  }
 
   setQuery(query) {
     this.query = query;
