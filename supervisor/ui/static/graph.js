@@ -24,6 +24,7 @@ const NAME_WRAP = 96;      // a subagent's name wider than this wraps onto a sec
 const INDENT = 10;         // each level of subagent is indented this much under the agent that started it
 const SANS = 'Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif';
 const LIVE_MS = 1000;
+const STALL = 2000;        // a clock that stood still for longer was not on its way all that time
 const SHORT = { completion: 'Review', checker: 'Checker', runtime: 'Runtime', triage: 'Triage', revision: 'Revision', coder: 'Coder', adversary: 'Adversary' };
 // How long things take, in milliseconds, when the run goes at its own pace (a fast replay shortens them: pace()).
 const DUR = { enter: 260, draw: 300, cap: 220, move: 300, fade: 200, exit: 140, head: 260, tip: 120 };
@@ -296,6 +297,7 @@ export class GraphView {
     this.viewKey = '';
     this.lastNow = null;
     this.lastWall = 0;
+    this.lastSpeed = 1;
     this.viewL = 0;
     this.viewR = 0;
     this.nameSize = '';
@@ -581,12 +583,16 @@ export class GraphView {
   }
 
   // Another moment of the run: one its clock did not get to at its speed, in the time since it last moved (a
-  // replay's clock moves in steps). The next drawing shows it at once.
+  // replay's clock moves in steps, and a new speed comes with the way gone at the old one). The next drawing
+  // shows it at once.
   leapt() {
     const now = this.handlers.nowSeconds(), was = this.lastNow;
+    const speed = Math.max(1, this.speed()), fastest = Math.max(speed, this.lastSpeed);
+    this.lastSpeed = speed;
     if (now === was) return false;
     const wall = performance.now();
-    const far = was != null && (now - was < -3 || now - was > Math.max(5, 3 * Math.max(1, this.speed()) * (wall - this.lastWall) / 1000 + 2));
+    const went = Math.min(wall - this.lastWall, STALL) / 1000;
+    const far = was != null && (now - was < -3 || now - was > Math.max(5, 3 * fastest * went + 2));
     this.lastNow = now;
     this.lastWall = wall;
     if (far) this.instant = true;
