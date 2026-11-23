@@ -91,9 +91,13 @@ def browser() -> Iterator[Browser]:
 
 @contextlib.contextmanager
 def serving(project: Path, *, sample: bool = False, until: float | None = None, live: bool = False,
-            speed: float = 0) -> Iterator[str]:
+            speed: float = 0, readers: list[ReplayReader] | None = None) -> Iterator[str]:
+    """Serve the run in ``project``; a replay's reader is added to ``readers`` (a test moves its clock)."""
+
     files = RunFiles.for_project(project)
     replay = None if live else ReplayReader(files, speed=speed, until=until)
+    if replay is not None and readers is not None:
+        readers.append(replay)
     engine = Engine(files, replay=replay, poll_seconds=0.05, sample_layout=sample)
     engine.start()
     server = MapServer(engine, port=0)
@@ -211,6 +215,23 @@ def _clock(seconds: float) -> str:
     hours, rest = divmod(total, 3600)
     minutes, secs = divmod(rest, 60)
     return f"{hours}:{minutes:02d}:{secs:02d}" if hours else f"{minutes:02d}:{secs:02d}"
+
+
+def _record(page: Browser, sample: str, *, frame: str = "requestAnimationFrame") -> None:
+    """Write down ``sample`` (a JavaScript expression; ``time`` in it is the frame's own time) at every frame the
+    browser draws, until ``_recorded``. ``frame`` is the function that asks for the next frame."""
+
+    page.eval(f"""(() => {{ const frames = window.__frames = []; window.__recording = true;
+        const tick = (time) => {{ if (!window.__recording) return; frames.push({sample}); {frame}(tick); }};
+        {frame}(tick); }})(); 0""")
+
+
+def _recorded(page: Browser) -> list:
+    """The frames written down, the last of them drawn after this was asked for: a frame is written before the
+    page's own work in it, so it shows what the frame before drew."""
+
+    page.eval(NEXT_FRAMES)
+    return page.eval("(() => { window.__recording = false; return window.__frames; })()")
 
 
 # --------------------------------------------------------------------------------------------- harness
@@ -1684,3 +1705,1277 @@ def test_the_filter_finds_descriptions_that_arrive_while_it_is_on(browser: Brows
         NS.write(project, NS.record(steps=[{"key": keys["Result from Subagent 1"]["key"], "title": "Survey comes back",
                                             "summary": "Five renderers agree on escaped pipes."}]))
         page.wait_for("document.getElementById('termCount').textContent === '1 line'", timeout=10, message="the arriving match")
+
+
+# --------------------------------------------------------------------------------------------- what moves, and what stays
+#
+# These tests write the page down at every frame while it changes. In between they never ask for ``geometry()``
+# (it lets everything arrive at once): they read the layout the page holds (``graph.geo``) and the drawn elements.
+
+STATUS = "document.getElementById('statusText').textContent"
+AT_REST = f"({SETTLED} && {ON_THE_WAY}.length === 0)"
+ROWS = "window.__belloMap.graph.geo.rows.length"
+
+
+def _paused(page: Browser) -> None:
+    page.wait_equal(STATUS, "Paused", message="the paused replay")
+    page.wait_for(AT_REST, message="the paused page at rest")
+
+
+def _play(page: Browser) -> None:
+    """Play or pause the replay by script: a real click would move the keyboard's focus to the button."""
+
+    page.eval("document.getElementById('replayPlay').click(); 0")
+
+
+def _played_until(page: Browser, reached: str, *, timeout: float = 20, message: str = "") -> list:
+    """Play the replay until ``reached``, stop it there, let what moves arrive, and give the frames written down.
+
+    While a replay plays something may always be on its way (the place where a line turns from working to waiting
+    creeps as time passes), so the page comes to rest for certain only when the replay stands still."""
+
+    _play(page)
+    page.wait_for(reached, timeout=timeout, message=message)
+    _play(page)
+    page.wait_for(AT_REST, message=f"{message}: all arrived")
+    return _recorded(page)
+
+
+def _rising(values: list[float], slack: float = 1e-6) -> bool:
+    return all(b >= a - slack for a, b in zip(values, values[1:]))
+
+
+def _falling(values: list[float], slack: float = 1e-6) -> bool:
+    return all(b <= a + slack for a, b in zip(values, values[1:]))
+
+
+def _between(values: list[float], low: float = 0.0, high: float = 1.0) -> list[float]:
+    """The different values strictly between two ends: the steps of a move that was not a jump."""
+
+    return sorted({round(v, 4) for v in values if low + 1e-3 < v < high - 1e-3})
+
+
+def _opacity(text: str) -> float:
+    return 1.0 if text == "" else float(text)
+
+
+# One element per step, words, name, connector, ruler time, terminal line and stage, by what it stands for.
+ELEMENTS = """(() => { const g = window.__belloMap.graph, out = new Map();
+    for (const [id, rec] of g.nodeRecs) out.set('step ' + id, rec.g);
+    for (const [id, rec] of g.capRecs) out.set('words ' + id, rec.g);
+    for (const [id, rec] of g.headRecs) out.set('name ' + id, rec.el);
+    for (const [key, rec] of g.linkRecs) out.set('connector ' + key, rec.path);
+    for (const [key, rec] of g.markRecs) out.set('time ' + key, rec.el);
+    document.querySelectorAll('#termInner .tl[data-id]').forEach((el) => out.set('line ' + el.dataset.id, el));
+    document.querySelectorAll('#stepper .step').forEach((el, i) => out.set('stage ' + i, el));
+    for (const id of ['gSvg', 'gHeads', 'termInner', 'stepper']) out.set('#' + id, document.getElementById(id));
+    return out; })()"""
+
+
+def test_what_is_drawn_keeps_its_element_while_the_run_goes_on(browser: Browser, tmp_path: Path) -> None:
+    project, sample = _project("activity-story", tmp_path)
+    with serving(project, sample=sample, until=1462, speed=60) as url, opened(browser, url) as page:
+        _paused(page)
+        page.click("#termSize")
+        page.wait_for(f"document.getElementById('term').dataset.state === 'expanded' && {AT_REST}", message="the whole terminal")
+        task = _node_id(page, "Task: build a Markdown table formatter")
+        page.eval(f"document.querySelector({_js(_step_sel(task))}).focus(); window.__kept = {ELEMENTS}; 0")
+        assert page.eval(f"document.activeElement === window.__kept.get('step ' + {_js(task)})"), "the keyboard is on the task's step"
+        _play(page)
+        page.wait_for(f"{ROWS} >= 8", timeout=30, message="the run went on: three more agents")
+        _play(page)
+        _paused(page)
+        kept = page.eval(f"""(() => {{ const was = window.__kept, now = {ELEMENTS}, out = {{same: [], other: [], gone: [], added: []}};
+            for (const [key, el] of was) (now.has(key) ? (now.get(key) === el ? out.same : out.other) : out.gone).push(key);
+            for (const key of now.keys()) if (!was.has(key)) out.added.push(key);
+            out.loose = out.same.filter((key) => !was.get(key).isConnected);
+            out.focus = document.activeElement === was.get('step ' + {_js(task)});
+            return out; }})()""")
+        kinds = lambda keys: sorted({key.split(" ")[0] for key in keys})  # noqa: E731
+        count = lambda keys, kind: sum(1 for key in keys if key.startswith(kind + " "))  # noqa: E731
+        assert kept["other"] == [], "something that was already drawn got a new element"
+        assert kept["loose"] == []
+        # What is gone was taken away because it is no longer shown: a ruler time, a terminal line out of view.
+        assert set(kinds(kept["gone"])) <= {"time", "line"}, kept["gone"]
+        for kind, least in (("step", 15), ("words", 10), ("name", 5), ("connector", 6), ("stage", 5), ("line", 1)):
+            assert count(kept["same"], kind) >= least, (kind, kept["same"])
+        assert all(key in kept["same"] for key in ("#gSvg", "#gHeads", "#termInner", "#stepper"))
+        # What came is new: three agents, their steps, words and connectors, and the terminal's new lines.
+        for kind, least in (("step", 4), ("words", 3), ("name", 3), ("connector", 3), ("line", 3)):
+            assert count(kept["added"], kind) >= least, (kind, kept["added"])
+        assert kept["focus"], "the keyboard stayed on the same step"
+
+
+# Injected before the page's own scripts: what the page shows at each of its first frames. A delay makes the
+# run's data come after the page has drawn itself empty.
+FIRST_FRAMES = """(() => {
+  const real = window.fetch, delay = DELAY;
+  if (delay) window.fetch = (url, options) => (String(url).includes('/api/map')
+    ? new Promise((done) => setTimeout(done, delay)).then(() => real(url, options)) : real(url, options));
+  const frames = window.__first = [];
+  let left = 90;
+  const tick = () => {
+    const map = window.__belloMap;
+    frames.push({drawn: !!(map && map.graph.geo && map.graph.geo.nodes.length), running: !!(map && map.graph.running),
+      stages: document.querySelectorAll('#stepper .step').length, lines: document.querySelectorAll('#termInner .tl').length,
+      way: document.body ? WAY : []});
+    if (--left > 0) requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+})();"""
+
+
+@pytest.mark.parametrize("delay", [0, 150])
+def test_the_first_drawing_shows_the_state_at_once_also_after_a_slow_answer(browser: Browser, tmp_path: Path, delay: int) -> None:
+    live = tmp_path / "live"
+    write_run(live)
+    project, sample = _project("activity-story", tmp_path / "replayed")
+    script = browser.call("Page.addScriptToEvaluateOnNewDocument",
+                          source=FIRST_FRAMES.replace("DELAY", str(delay)).replace("WAY", ON_THE_WAY))["identifier"]
+    try:
+        for name, ctx in (("a finished run", serving(project, sample=sample)),
+                          ("a replay opened midway", serving(project, sample=sample, until=1500)),
+                          ("a live run", serving(live, live=True))):
+            with ctx as url, opened(browser, url) as page:
+                page.wait_for("window.__first.length >= 90", message="the first frames")
+                frames = page.eval("window.__first")
+                drawn = [i for i, frame in enumerate(frames) if frame["drawn"]]
+                assert drawn and frames[-1]["lines"] > 0 and frames[-1]["stages"] == 5, (name, frames[-1])
+                if delay:
+                    assert any(frame["stages"] and not frame["drawn"] for frame in frames), f"{name}: the page stood empty before its data came"
+                moving = [(i, frame["way"], frame["running"]) for i, frame in enumerate(frames) if frame["way"] or frame["running"]]
+                assert moving == [], f"{name}: the first drawing moved"
+    finally:
+        browser.call("Page.removeScriptToEvaluateOnNewDocument", identifier=script)
+
+
+# A step, its words and its connector that were not there before (window.__old), as they come in.
+COMING_IN = """(() => { const g = window.__belloMap.graph, old = window.__old, out = {t: performance.now(), steps: {}, words: {}, links: {}};
+    for (const [id, rec] of g.nodeRecs) { if (old.steps.has(id)) continue;
+      const r = rec.g.firstElementChild.getBoundingClientRect();
+      out.steps[id] = {opacity: rec.g.style.opacity, transform: rec.g.getAttribute('transform') || '', size: r.width,
+        x: r.left + r.width / 2, y: r.top + r.height / 2}; }
+    for (const [id, rec] of g.capRecs) if (!old.words.has(id)) out.words[id] = {opacity: rec.g.style.opacity};
+    for (const [key, rec] of g.linkRecs) { if (old.links.has(key)) continue;
+      const length = rec.path.getTotalLength(), a = rec.path.getPointAtLength(0), b = rec.path.getPointAtLength(length);
+      out.links[key] = {to: rec.c.to, length, start: [a.x, a.y], end: [b.x, b.y], source: [rec.c.xf, rec.c.yf], goal: [rec.c.xt, rec.c.yt]}; }
+    return out; })()"""
+
+
+def test_a_new_step_fades_in_and_grows_its_connector_draws_in_from_its_source_and_its_words_fade_in(browser: Browser, tmp_path: Path) -> None:
+    project, sample = _project("activity-story", tmp_path)
+    # Subagent 1's result arrives at 1268 s; nothing else changes around it.
+    with serving(project, sample=sample, until=1262, speed=6) as url, opened(browser, url) as page:
+        _paused(page)
+        page.eval("""(() => { const g = window.__belloMap.graph;
+            window.__old = {steps: new Set(g.nodeRecs.keys()), words: new Set(g.capRecs.keys()), links: new Set(g.linkRecs.keys())}; })(); 0""")
+        _record(page, COMING_IN)
+        frames = _played_until(page, "[...window.__belloMap.graph.nodeRecs.keys()].some((id) => !window.__old.steps.has(id))",
+                               message="the result's step")
+        step = _node_id(page, "Result from Subagent 1")
+        # The step: from nothing to itself, from 0.7 of its size to its size, around its own middle.
+        seen = [frame for frame in frames if step in frame["steps"]]
+        mine = [frame["steps"][step] for frame in seen]
+        assert not frames[0]["steps"] and len(mine) > 8, "the step was not there, then it was, for many frames"
+        fade = [_opacity(s["opacity"]) for s in mine]
+        assert fade[0] < 0.2 and _rising(fade) and max(fade) <= 1 and len(_between(fade)) >= 5, fade
+        assert mine[-1]["opacity"] == "" and mine[-1]["transform"] == "", "arrived, it carries nothing"
+        scale = [float(re.search(r"scale\(([\d.]+)\)", s["transform"]).group(1)) for s in mine if s["transform"]]
+        assert 0.65 <= scale[0] <= 0.8 and _rising(scale) and max(scale) <= 1 and len(_between(scale, 0.7, 1.0)) >= 5, scale
+        full = mine[-1]["size"]
+        assert mine[0]["size"] == pytest.approx(scale[0] * full, abs=0.5) and _rising([s["size"] for s in mine], 0.01)
+        assert all(abs(s["x"] - mine[-1]["x"]) < 1 and abs(s["y"] - mine[-1]["y"]) < 1 for s in mine), "it grows in place"
+        arrived = next(frame["t"] for frame in seen if frame["steps"][step]["opacity"] == "")
+        assert 150 <= arrived - seen[0]["t"] <= 1000, arrived - seen[0]["t"]
+        # Its words fade in.
+        words = [_opacity(frame["words"][step]["opacity"]) for frame in frames if step in frame["words"]]
+        assert words[0] < 0.3 and _rising(words) and len(_between(words)) >= 4 and words[-1] == 1, words
+        # Its connector grows from its source, which stays where it is, to the step.
+        key = next(key for key, link in frames[-1]["links"].items() if link["to"] == step)
+        link = [(frame["t"], frame["links"][key]) for frame in frames if key in frame["links"]]
+        lengths = [l["length"] for _, l in link]
+        whole = lengths[-1]
+        assert whole > 50 and lengths[0] < 0.15 * whole and _rising(lengths, 0.01) and len(_between(lengths, 0, whole)) >= 5, lengths
+        source = link[-1][1]["source"]
+        assert all(math.dist(l["start"], source) < 1 for _, l in link if l["length"] > 1), "the connector starts at its source"
+        assert math.dist(link[-1][1]["end"], link[-1][1]["goal"]) < 1.5, "and ends at its step"
+        grown = next(t for t, l in link if l["length"] >= whole - 0.01)
+        assert 150 <= grown - link[0][0] <= 1000, grown - link[0][0]
+
+
+# Where every row's name stands, and where the graph has drawn that row's steps, line and connectors; how far
+# each step's words are from it; the sizes; the now line.
+ROWS_AND_GRAPH = """(() => { const g = window.__belloMap.graph, geo = g.geo, out = {t: performance.now(), k: geo.k, rows: [], links: [], words: {}};
+    const mid = (el) => { const r = el.getBoundingClientRect(); return (r.top + r.bottom) / 2; };
+    const centres = [];
+    geo.rows.forEach((row, i) => {
+      const head = g.headRecs.get(row.agent.id);
+      centres.push(head ? mid(head.el) : null);
+      if (!head) return;
+      const steps = geo.nodes.filter((n) => n.row === i && g.nodeRecs.has(n.id) && !g.nodeRecs.get(n.id).mark)
+        .map((n) => mid(g.nodeRecs.get(n.id).g.lastElementChild));
+      const lines = (g.lineRecs.get(row.agent.id) || []).filter((piece) => piece.path.getAttribute('d')).map((piece) => mid(piece.path));
+      out.rows.push({id: row.agent.id, at: mid(head.el), opacity: head.el.style.opacity, steps, lines});
+    });
+    for (const rec of g.linkRecs.values()) {
+      const a = centres[rec.c.rf], b = centres[rec.c.rt];
+      if ((rec.draw && rec.draw.on) || a == null || b == null || rec.c.rf === rec.c.rt) continue;
+      const r = rec.path.getBoundingClientRect();
+      out.links.push([rec.key, r.top - Math.min(a, b), r.bottom - Math.max(a, b)]);
+    }
+    for (const [id, rec] of g.capRecs) { const step = g.nodeRecs.get(id);
+      if (step) out.words[id] = rec.g.getBoundingClientRect().top - mid(step.g.lastElementChild); }
+    const task = g.nodeRecs.get('n1'), words = g.capRecs.get('n1');
+    out.size = {step: task.g.firstElementChild.getBoundingClientRect().height,
+      words: words ? parseFloat(words.g.firstElementChild.getAttribute('font-size')) : null,
+      name: parseFloat(getComputedStyle(document.querySelector('#gHeads .gHeadText')).fontSize)};
+    out.now = g.nowRec && g.nowRec.line ? g.nowRec.line.getBoundingClientRect().left : null;
+    return out; })()"""
+
+
+def _row(frame: dict, agent: str) -> dict | None:
+    return next((row for row in frame["rows"] if row["id"] == agent), None)
+
+
+def _assert_the_names_and_the_graph_are_in_step(frames: list[dict]) -> None:
+    """At every frame a row's steps and line are level with its name, a connector spans its two rows, and a
+    step's words stay with it."""
+
+    for i, frame in enumerate(frames):
+        for row in frame["rows"]:
+            off = [round(y - row["at"], 2) for y in row["steps"] + row["lines"] if abs(y - row["at"]) > 1]
+            assert not off, f"frame {i}: the steps or the line of {row['id']} are {off} px from its name"
+        loose = [link for link in frame["links"] if abs(link[1]) > 1 or abs(link[2]) > 1]
+        assert not loose, f"frame {i}: connectors off their rows: {loose}"
+    first, last = frames[0]["words"], frames[-1]["words"]
+    steady = [step for step in first if all(step in frame["words"] for frame in frames)]
+    assert len(steady) >= 5
+    for step in steady:
+        low, high = min(first[step], last[step]) - 1, max(first[step], last[step]) + 1
+        away = [(i, round(frame["words"][step], 1)) for i, frame in enumerate(frames) if not low <= frame["words"][step] <= high]
+        assert not away, f"the words of {step} left their step: {away} (from {first[step]:.1f} to {last[step]:.1f})"
+
+
+def test_a_new_row_fades_in_while_the_names_and_the_graph_make_room_together(browser: Browser, tmp_path: Path) -> None:
+    project, sample = _project("activity-story", tmp_path)
+    # The completion review's row arrives just after 1466 s, above the coder's.
+    with serving(project, sample=sample, until=1462, speed=8) as url, opened(browser, url) as page:
+        _paused(page)
+        assert page.eval(ROWS) == 5
+        _record(page, ROWS_AND_GRAPH)
+        frames = _played_until(page, f"{ROWS} >= 6", message="the sixth row")
+        _assert_the_names_and_the_graph_are_in_step(frames)
+        first, last = frames[0], frames[-1]
+        was = {row["id"]: row["at"] for row in first["rows"]}
+        assert [row["id"] for row in last["rows"] if row["id"] not in was] == ["completion"] and first["k"] == last["k"]
+        # The rows that were there glide to their new places: many small steps, always the same way.
+        moved = [agent for agent in was if abs(_row(last, agent)["at"] - was[agent]) > 20]
+        assert "coder" in moved, moved
+        for agent in moved:
+            path = [_row(frame, agent)["at"] for frame in frames]
+            assert _rising(path, 0.1) or _falling(path, 0.1), (agent, path)  # places are written to a tenth of a pixel
+            assert len(_between(path, min(path[0], path[-1]), max(path[0], path[-1]))) >= 5, (agent, path)
+        # The new row's name stands in its place from the start, and fades in once the others have begun to make room
+        # (after three tenths of their time, which is a fifth of their way).
+        mine = [(frame, _row(frame, "completion")) for frame in frames if _row(frame, "completion")]
+        assert all(abs(row["at"] - mine[-1][1]["at"]) < 0.5 for _, row in mine), "the new name does not travel"
+        fade = [_opacity(row["opacity"]) for _, row in mine]
+        assert fade[0] == 0 and _rising(fade) and len(_between(fade)) >= 4 and mine[-1][1]["opacity"] == "", fade
+        shows = next(frame for frame, row in mine if _opacity(row["opacity"]) > 0)
+        done = abs(_row(shows, "coder")["at"] - was["coder"]) / abs(_row(last, "coder")["at"] - was["coder"])
+        assert done >= 0.15, f"the new name showed when the coder's row had gone {done:.0%} of its way"
+
+
+def test_sizes_change_smoothly_when_a_new_row_makes_the_rows_smaller(browser: Browser, tmp_path: Path) -> None:
+    project, sample = _project("activity-story", tmp_path)
+    # The adversary's row arrives just after 1494 s: seven rows no longer fill the height at 1.35 times the normal size.
+    with serving(project, sample=sample, until=1490, speed=4) as url, opened(browser, url) as page:
+        _paused(page)
+        assert page.eval(ROWS) == 6
+        _record(page, ROWS_AND_GRAPH)
+        frames = _played_until(page, f"{ROWS} >= 7", message="the seventh row")
+        assert frames[0]["k"] == pytest.approx(1.35) and frames[-1]["k"] == pytest.approx(1.15)
+        _assert_the_names_and_the_graph_are_in_step(frames)
+        # A step, its words and the names get smaller in many small steps.
+        for what, least in (("step", 5), ("words", 2), ("name", 2)):
+            sizes = [frame["size"][what] for frame in frames]
+            assert sizes[0] > sizes[-1] and _falling(sizes, 0.05), (what, sizes)
+            assert len(_between(sizes, sizes[-1], sizes[0])) >= least, (what, sizes)
+        steps = [frame["size"]["step"] for frame in frames]
+        assert max(a - b for a, b in zip(steps, steps[1:])) <= 0.4 * (steps[0] - steps[-1]), steps
+        # The now line goes to its new place the same way.
+        now = [frame["now"] for frame in frames if frame["now"] is not None]
+        assert len({round(x, 1) for x in now}) >= 8, now
+        assert max(abs(a - b) for a, b in zip(now, now[1:])) <= 0.4 * (max(now) - min(now)), now
+
+
+def _assert_crossfade(pairs: list[tuple[float, float]], what: str, *, whole: bool = True) -> None:
+    """The old fades out while the new fades in, both through the middle; together they stay whole."""
+
+    old, new = [a for a, _ in pairs], [b for _, b in pairs]
+    assert len(pairs) >= 5 and _falling(old) and _rising(new), (what, pairs)
+    assert len(_between(old)) >= 4 and len(_between(new)) >= 4, (what, pairs)
+    if whole:
+        assert all(abs(a + b - 1) < 0.02 for a, b in pairs), (what, pairs)
+
+
+# One step's words, and what is left of words that were there before.
+WORDS = """(() => { const g = window.__belloMap.graph, rec = g.capRecs.get(STEP), step = g.nodeRecs.get(STEP);
+    return {t: performance.now(), words: rec ? [rec.g.textContent, rec.g.style.opacity] : null,
+      ghosts: [...document.querySelectorAll('#gSvg .dWords .dGhost')].map((e) => [e.textContent, e.style.opacity]),
+      kept: !!rec && !!step && rec.g === window.__kept.get('words ' + STEP) && step.g === window.__kept.get('step ' + STEP)}; })()"""
+
+
+def test_a_description_that_arrives_crossfades_the_words_in_place(browser: Browser, tmp_path: Path) -> None:
+    project = tmp_path / "live"
+    write_run(project)
+    keys = NS.keys(project)
+    with serving(project, live=True) as url, opened(browser, url) as page:
+        step = _node_id(page, "Result from Subagent 1")
+        page.wait_for(AT_REST, message="the page at rest")
+        assert "reports" in page.eval(f"window.__belloMap.graph.capRecs.get({_js(step)}).g.textContent")
+        page.eval(f"window.__kept = {ELEMENTS}; 0")
+        _record(page, WORDS.replace("STEP", _js(step)))
+        NS.write(project, NS.record(steps=[{"key": keys["Result from Subagent 1"]["key"], "title": "Renderer survey comes back",
+                                            "summary": "The survey of five renderers arrived."}]))
+        page.wait_for(f"{STEP_TITLE}({_js(step)}) === 'Renderer survey comes back' && {AT_REST}", timeout=10, message="the new words, arrived")
+        frames = _recorded(page)
+        assert all(frame["kept"] for frame in frames), "the step and its words keep their elements"
+        pairs = [(float(ghost[1]), _opacity(frame["words"][1])) for frame in frames for ghost in frame["ghosts"] if "reports" in ghost[0]]
+        _assert_crossfade(pairs, "the words")
+        assert all("Renderer" in frame["words"][0] for frame in frames if frame["ghosts"]), "the new words stand where the old ones fade"
+        assert frames[-1]["ghosts"] == [] and frames[-1]["words"][1] == "" and "Renderer" in frames[-1]["words"][0]
+
+
+# The completion review's step as its verdict comes: the step's old look, its old words, its agent's old status
+# and the old "next: ..." fade out while the new ones fade in.
+VERDICT = """(() => { const g = window.__belloMap.graph, op = (e) => e.style.opacity, step = g.nodeRecs.get(STEP), words = g.capRecs.get(STEP);
+    const head = document.querySelector('#gHeads .gHead[data-agent="completion"]');
+    return {t: performance.now(),
+      look: step ? [...step.g.querySelectorAll('.dGhost')].map(op) : [],
+      words: words ? [words.g.textContent, op(words.g)] : null,
+      wordGhosts: [...document.querySelectorAll('#gSvg .dWords .dGhost')].map((e) => [e.textContent, op(e)]),
+      state: head ? [...head.querySelectorAll('.gHeadState, .gHeadGhost')].map((e) => [e.classList.contains('gHeadGhost'), e.textContent, op(e)]) : [],
+      next: [...document.querySelectorAll('#gSvg .dOver text')].filter((e) => e.textContent.startsWith('next'))
+        .map((e) => [e.classList.contains('dGhost'), e.textContent, op(e)])}; })()"""
+
+
+def test_a_verdict_changes_its_step_its_words_the_status_and_what_comes_next_by_crossfading(browser: Browser, tmp_path: Path) -> None:
+    project, sample = _project("activity-story", tmp_path)
+    # The completion review checks from 1466 s and accepts at 1494 s; the adversary starts right after.
+    with serving(project, sample=sample, until=1480, speed=4) as url, opened(browser, url) as page:
+        _paused(page)
+        step = page.eval(f"{GEO}.nodes.find((n) => n.agent === 'completion' && n.kind === 'verdict').id")
+        assert "checking" in page.eval(f"window.__belloMap.graph.capRecs.get({_js(step)}).g.textContent")
+        _record(page, VERDICT.replace("STEP", _js(step)))
+        frames = _played_until(page, f"{ROWS} >= 7", message="the verdict and the adversary's row")
+        # The step's look: the running ring fades out over the mark of the verdict.
+        look = [float(frame["look"][0]) for frame in frames if frame["look"]]
+        assert len(look) >= 5 and look[0] > 0.8 and look[-1] < 0.25 and _falling(look) and len(_between(look)) >= 4, look
+        # Its words.
+        pairs = [(float(ghost[1]), _opacity(frame["words"][1])) for frame in frames for ghost in frame["wordGhosts"] if "checking" in ghost[0]]
+        _assert_crossfade(pairs, "the verdict's words")
+        assert "accepts" in frames[-1]["words"][0] and frames[-1]["words"][1] == ""
+        # The status under the completion review's name.
+        status = [(float(old[2]), _opacity(new[2])) for frame in frames
+                  for old in frame["state"] if old[0] and old[1] == "checking"
+                  for new in frame["state"] if not new[0] and new[1] == "accepted the work"]
+        _assert_crossfade(status, "the status")
+        # "next: ..." beside the now line.
+        coming = [(float(old[2]), _opacity(new[2])) for frame in frames
+                  for old in frame["next"] if old[0] and old[1] == "next: Adversary"
+                  for new in frame["next"] if not new[0] and new[1] == "next: Follow-up"]
+        _assert_crossfade(coming, "what comes next")
+        last = frames[-1]
+        assert last["look"] == [] and last["wordGhosts"] == [] and [s[:2] for s in last["state"]] == [[False, "accepted the work"]]
+        assert [n[:2] for n in last["next"]] == [[False, "next: Follow-up"]]
+
+
+# The one way things move (motion.js): an offset from where a thing belongs that goes to nothing by elapsed time.
+
+def test_a_move_goes_by_elapsed_time_and_a_new_end_takes_it_on_from_its_place_and_speed(browser: Browser, tmp_path: Path) -> None:
+    project, sample = _project("activity-story", tmp_path)
+    with serving(project, sample=sample) as url, opened(browser, url) as page:
+        got = page.eval("""(() => { const Off = window.__belloMap.graph.scrollOff.constructor, out = {};
+            const path = (off, from, to, n) => Array.from({length: n + 1}, (_, i) => off.at(from + (to - from) * i / n));
+            // 100 px to go in 300 ms, from rest
+            let off = new Off().push(0, 100, 300);
+            out.rest = {speed: off.speed(0), half: off.at(150), halfSpeed: off.speed(150), path: path(off, 0, 300, 60), on: off.on};
+            // the same on a display with half the frames: where a thing is depends on the time alone
+            off = new Off().push(0, 100, 300);
+            out.sparse = path(off, 0, 300, 30);
+            // mid-way the end moves 60 px further: 110 px to go from where it is, at the speed it has
+            off = new Off().push(0, 100, 300);
+            off.push(150, 60, 300);
+            out.further = {speed: off.speed(150), path: path(off, 150, 450, 60), on: off.on};
+            // mid-way the end moves 150 px the other way: 100 px back, from rest
+            off = new Off().push(0, 100, 300);
+            off.push(150, -150, 300);
+            out.back = {speed: off.speed(150), path: path(off, 150, 450, 60), on: off.on};
+            // mid-way the end comes 45 px nearer: the 5 px left are gone more slowly, and not past the end
+            off = new Off().push(0, 100, 300);
+            off.push(150, -45, 300);
+            out.nearer = {speed: off.speed(150), path: path(off, 150, 450, 60)};
+            // the end comes to where the thing is, or there is no time to move in: it is there
+            off = new Off().push(0, 100, 300);
+            off.push(150, -50, 300);
+            out.there = [off.on, off.at(151)];
+            out.atOnce = [new Off().push(0, 100, 0).on, new Off().set(0, 1, 0).on];
+            // a fade: all of it until its start, an eighth left at half time
+            off = new Off().set(0, 1, 200);
+            out.fade = {early: off.at(-50), half: off.at(100), path: path(off, 0, 200, 40)};
+            return out; })()""")
+        rest, further, back, nearer, fade = (got[name] for name in ("rest", "further", "back", "nearer", "fade"))
+        assert rest["path"][0] == 100 and rest["speed"] == 0 and rest["path"][-1] == 0 and not rest["on"]
+        assert rest["half"] == pytest.approx(50) and rest["halfSpeed"] == pytest.approx(-0.5)
+        assert _falling(rest["path"]) and len(_between(rest["path"], 0, 100)) == 59
+        assert got["sparse"] == pytest.approx(rest["path"][::2])
+        assert further["path"][0] == pytest.approx(110) and further["speed"] == pytest.approx(rest["halfSpeed"])
+        assert _falling(further["path"]) and min(further["path"]) == 0 == further["path"][-1] and not further["on"], "one time after the new end, no queue"
+        assert back["path"][0] == pytest.approx(-100) and back["speed"] == 0
+        assert _rising(back["path"]) and max(back["path"]) == 0 == back["path"][-1] and not back["on"]
+        assert nearer["path"][0] == pytest.approx(5) and nearer["speed"] == pytest.approx(-0.05)
+        assert _falling(nearer["path"]) and min(nearer["path"]) == 0 == nearer["path"][-1]
+        assert got["there"] == [False, 0] and got["atOnce"] == [False, False]
+        assert fade["early"] == 1 and fade["half"] == pytest.approx(0.125) and _falling(fade["path"]) and fade["path"][-1] == 0
+
+
+def test_one_frame_loop_serves_all_that_moves_and_stops_when_all_has_arrived(browser: Browser, tmp_path: Path) -> None:
+    project, sample = _project("activity-story", tmp_path)
+    with serving(project, sample=sample) as url, opened(browser, url) as page:
+        page.wait_for(AT_REST, message="the page at rest")
+        got = page.eval("""(async () => { const motion = await import('/static/motion.js');
+            const real = window.requestAnimationFrame;
+            let asked = 0;
+            window.requestAnimationFrame = (fn) => { asked++; return real.call(window, fn); };
+            try {
+              const calls = {a: 0, b: 0, c: 0}, times = [];
+              const never = () => { calls.c++; };
+              await new Promise((done) => {
+                motion.run((now) => { calls.a++; times.push(now); return calls.a < 3; });           // three frames
+                motion.run(() => { if (++calls.b < 6) return true; done(); return false; });       // six frames
+                motion.run(never);
+                motion.stop(never);                                                                // taken back at once
+              });
+              const during = asked;
+              await new Promise((done) => setTimeout(done, 250));
+              return {same: motion.motion === window.__belloMap.motion, calls, during, after: asked - during,
+                rising: times.every((t, i) => i === 0 || t > times[i - 1])};
+            } finally { window.requestAnimationFrame = real; }
+          })()""")
+        assert got["same"], "the page's own loop"
+        assert got["calls"] == {"a": 3, "b": 6, "c": 0} and got["rising"]
+        assert got["during"] == 6, "one frame asked for per frame, however many things move"
+        assert got["after"] == 0, "and none once all has arrived"
+
+
+# A frame's own time, the time the graph was last moved for, whether it moves, and which drawing it shows.
+TIMES = """(() => { const g = window.__belloMap.graph; return {time, moved: g.lastT, on: !!g.running, drawing: g.pass}; })()"""
+
+
+def test_a_frame_that_draws_a_change_moves_what_is_on_its_way_for_its_own_time_as_every_frame_does(browser: Browser, tmp_path: Path) -> None:
+    project, sample = _project("activity-story", tmp_path)
+    with serving(project, sample=sample, until=1462, speed=8) as url, opened(browser, url) as page:
+        _paused(page)
+        _record(page, TIMES)
+        frames = _played_until(page, f"{ROWS} >= 7", message="two more rows")
+        # A frame is written down before the page's work in it: it tells what the frame before did.
+        moving = [(a, b) for a, b in zip(frames, frames[1:]) if b["on"]]
+        drew = [(a, b) for a, b in moving if a["on"] and a["drawing"] != b["drawing"]]
+        assert len(moving) >= 100 and len(drew) >= 10, (len(moving), len(drew))
+        # The time the story and the layout took is no part of anything's way: things would stand a few
+        # milliseconds further than the frames before and after have them.
+        late = [round(b["moved"] - a["time"], 2) for a, b in moving if abs(b["moved"] - a["time"]) > 0.01]
+        assert not late, late
+
+
+# Every row's name: where it stands and where it belongs; the view, where Follow takes it and how far it can go; what
+# is fading out.
+BURST = """(() => { const g = window.__belloMap.graph, box = document.getElementById('gScroll');
+    const top = document.getElementById('gHeads').getBoundingClientRect().top;
+    const out = {t: performance.now(), now: g.lastNow, rows: {}, left: box.scrollLeft, goal: g.scrollGoal, gliding: g.scrollOff.on,
+      end: box.scrollWidth - box.clientWidth, follow: g.follow, fading: g.fading.size, way: WAY.length,
+      ghosts: document.querySelectorAll('#gSvg .dGhost, #gSvg .dGone, #gHeads .gHeadWas, #gHeads .gHeadGhost').length};
+    for (const row of g.geo.rows) { const head = g.headRecs.get(row.agent.id);
+      if (!head) continue;
+      const r = head.el.getBoundingClientRect();
+      out.rows[row.agent.id] = [(r.top + r.bottom) / 2 - top, row.y]; }
+    return out; })()"""
+
+# The drawn page in one form: every element of the graph, the names and the stages with its attributes and text.
+CANON = """(() => { const out = [];
+    const walk = (el, depth) => {
+      const attrs = [...el.attributes].filter((a) => !(a.name === 'style' && !a.value.trim()) && a.name !== 'tabindex')
+        .map((a) => a.name + '=' + a.value).sort();
+      const text = [...el.childNodes].filter((n) => n.nodeType === 3).map((n) => n.nodeValue).join('');
+      out.push('  '.repeat(depth) + el.tagName + ' ' + attrs.join(' ') + (text ? ' "' + text + '"' : ''));
+      for (const child of el.children) walk(child, depth + 1);
+    };
+    for (const id of ['gSvg', 'gHeads', 'stepper']) walk(document.getElementById(id), 0);
+    return out; })()"""
+
+PACE = {10: 0.7, 30: 0.55, 100: 0.4}  # what moves takes less time in a fast replay
+
+
+def _slow(page: Browser, times: float) -> None:
+    """Everything that moves takes ``times`` as long as at a replay's normal speed: a change that follows another
+    then finds it mid-way for certain."""
+
+    page.eval(f"window.__belloMap.graph.pace = () => {times}; 0")
+
+
+# With `slow`, a move takes 0.9 s: on the wide run the next subagent's row then always arrives (about 0.5 s later
+# at 30x) while the rows are still making room for the one before.
+@pytest.mark.parametrize("kind,until,speed,rows,slow", [("fanout", 55, 10, 11, 0), ("fanout", 20, 30, 0, 0), ("fanout", 20, 100, 0, 0),
+                                                        ("activity-story", 1262, 100, 0, 0), ("fanout", 20, 30, 0, 3)])
+def test_a_burst_of_changes_takes_what_moves_on_from_where_it_is_and_ends_as_the_page_drawn_at_once(
+        browser: Browser, tmp_path: Path, kind: str, until: int, speed: int, rows: int, slow: int) -> None:
+    project, sample = _project(kind, tmp_path)
+    with serving(project, sample=sample, until=until, speed=speed) as url, opened(browser, url) as page:
+        _paused(page)
+        if slow:
+            _slow(page, slow)
+        pace = slow or PACE[speed]
+        _record(page, BURST.replace("WAY", ON_THE_WAY))
+        if rows:
+            frames = _played_until(page, f"{ROWS} >= {rows}", timeout=60, message=f"{rows} rows")
+        else:
+            _play(page)
+            page.wait_for(f"{ENDED} && {STATUS} === 'Finished'", timeout=90, message="the end of the run")
+            page.wait_for(AT_REST, message="all arrived")
+            frames = _recorded(page)
+        status = page.eval(STATUS)
+        # Things moved, and what fades out never piled up.
+        assert len(frames[-1]["rows"]) > len(frames[0]["rows"]) and sum(1 for frame in frames if frame["way"]) >= 20
+        assert max(frame["fading"] for frame in frames) <= 30 and max(frame["ghosts"] for frame in frames) <= 30
+        # All had arrived soon after the last change: nothing waited in a queue.
+        changed = [b["t"] for a, b in zip(frames, frames[1:]) if a["now"] != b["now"]]
+        late = [frame["t"] - changed[-1] for frame in frames if frame["way"] and frame["t"] - changed[-1] > 800 * max(1, pace)]
+        assert not late, late
+        # A row goes from where it is towards where it belongs, also when that changes mid-way: never back beyond
+        # where it was, never past its place, and there one move's time after its place last changed.
+        retargets, gliding, since = 0, 0, {}
+        for i, (prev, frame) in enumerate(zip(frames, frames[1:]), 1):
+            gliding += any(abs(at - goal) > 2 for at, goal in frame["rows"].values())
+            for agent, (at, goal) in frame["rows"].items():
+                if agent not in prev["rows"]:
+                    since[agent] = frame["t"]
+                    continue
+                was, was_goal = prev["rows"][agent]
+                if abs(goal - was_goal) > 0.5:
+                    since[agent] = frame["t"]
+                    retargets += abs(was - was_goal) > 2
+                low, high = min(was, was_goal, goal) - 0.6, max(was, was_goal, goal) + 0.6
+                assert low <= at <= high, f"frame {i}: {agent} at {at:.1f}, was at {was:.1f} going to {was_goal:.1f}, now to {goal:.1f}"
+                if frame["t"] - since.get(agent, frames[0]["t"]) > 300 * pace + 100:
+                    assert abs(at - goal) <= 0.6, f"frame {i}: {agent} still {at - goal:.1f} px from its place"
+        assert gliding >= 10, "the rows were seen on their way"
+        # Follow stays on through its own scrolls, and the view goes towards where Follow takes it.
+        assert all(frame["follow"] for frame in frames)
+        for i, (prev, frame) in enumerate(zip(frames, frames[1:]), 1):
+            if frame["gliding"]:
+                assert min(prev["left"], frame["goal"]) - 1 <= frame["left"] <= max(prev["left"], frame["goal"]) + 1, (i, prev, frame)
+        if slow:
+            assert retargets >= 3, "a row's place changed while it was on its way"
+            assert sum(1 for a, b in zip(frames, frames[1:]) if a["gliding"] and b["gliding"] and a["goal"] != b["goal"]) >= 3, \
+                "the view's goal changed while it was on its way"
+        # A glide ends where it was going, or where the graph ends when that got narrower meanwhile (as it does when
+        # the run ends: the view is then moved by the browser, and no glide of the page's own takes it there).
+        ended = [frame for prev, frame in zip(frames, frames[1:]) if prev["gliding"] and not frame["gliding"]]
+        assert ended and all(abs(frame["left"] - min(frame["goal"], frame["end"])) <= 1 for frame in ended), ended
+        if kind == "fanout" and not rows:
+            assert frames[-1]["left"] > 300 and abs(frames[-1]["left"] - frames[-1]["end"]) <= 1, "the view went with the run"
+        # The page that was watched is the page drawn at once.
+        played, left = page.eval(CANON), page.eval("document.getElementById('gScroll').scrollLeft")
+        _reload(page)
+        page.wait_for(f"{STATUS} === {_js(status)} && {AT_REST}", message="the page drawn at once")
+        fresh = page.eval(CANON)
+        other = [(a, b) for a, b in zip(played, fresh) if a != b]
+        assert len(played) == len(fresh) and not other, other[:5]
+        assert abs(page.eval("document.getElementById('gScroll').scrollLeft") - left) <= 1
+
+
+# The words of each step of window.__steps, and what is left of the words it showed before.
+BATCH = """(() => { const g = window.__belloMap.graph, out = {t: performance.now(), words: {}, fading: g.fading.size};
+    for (const id of window.__steps) { const rec = g.capRecs.get(id);
+      out.words[id] = rec ? [rec.g.textContent, rec.g.style.opacity, rec.g === window.__kept.get('words ' + id)] : null; }
+    out.ghosts = [...document.querySelectorAll('#gSvg .dWords .dGhost')].map((e) => [e.textContent, e.style.opacity]);
+    return out; })()"""
+
+# Eight steps whose words on the graph are the describer's once it has described them.
+DESCRIBED = ["Spawn 2 subagents", "Result from Subagent 2", "Triage: repeated failure, wake the runtime", "Runtime steps in (wake #236)",
+             "Read the runtime intervention", "Result from Subagent 1", "Run node test/format.test.js", "Declare ready"]
+
+
+def test_eight_descriptions_at_once_crossfade_together_and_eight_more_mid_way_go_on_from_what_is_shown(browser: Browser, tmp_path: Path) -> None:
+    project = tmp_path / "live"
+    write_run(project)
+    keys = NS.keys(project)
+
+    def batch(word: str) -> dict:
+        return NS.record(steps=[{"key": keys[title]["key"], "title": f"{word}{i} lands", "summary": f"{word} {i}."}
+                                for i, title in enumerate(DESCRIBED)])
+
+    with serving(project, live=True) as url, opened(browser, url) as page:
+        page.wait_for(AT_REST, message="the page at rest")
+        steps = [_node_id(page, title) for title in DESCRIBED]
+        assert len(set(steps)) == 8
+        shows = lambda word: (f"{json.dumps(steps)}.every((id, i) => window.__belloMap.graph.capRecs.get(id).g.textContent"  # noqa: E731
+                              f".includes({_js(word)} + i))")
+        _slow(page, 4)  # a crossfade takes 0.8 s: the second batch finds the first mid-way for certain
+        page.eval(f"window.__steps = {json.dumps(steps)}; window.__kept = {ELEMENTS}; 0")
+        before = page.eval("window.__steps.map((id) => window.__belloMap.graph.capRecs.get(id).g.textContent)")
+        _record(page, BATCH)
+        NS.write(project, batch("Alpha"))
+        page.wait_for(shows("Alpha"), timeout=10, message="the first eight descriptions")
+        NS.write(project, batch("Omega"))
+        page.wait_for(f"{shows('Omega')} && {AT_REST}", timeout=10, message="the second eight, arrived")
+        frames = _recorded(page)
+        assert max(len(frame["ghosts"]) for frame in frames) <= 16 and max(frame["fading"] for frame in frames) <= 24
+        took_over = []
+        for i, step in enumerate(steps):
+            assert all(frame["words"][step][2] for frame in frames), f"{step}: the words keep their element"
+            first, second = [], []
+            for frame in frames:
+                text, shown = frame["words"][step][0], _opacity(frame["words"][step][1])
+                old = [float(ghost[1]) for ghost in frame["ghosts"] if ghost[0] == before[i]]
+                mid = [float(ghost[1]) for ghost in frame["ghosts"] if f"Alpha{i}" in ghost[0]]
+                assert len(old) <= 1 and len(mid) <= 1, (step, frame["ghosts"])
+                if f"Alpha{i}" in text:
+                    first.append((frame["t"], old[0] if old else 0.0, shown))
+                elif f"Omega{i}" in text:
+                    second.append((frame["t"], old[0] if old else 0.0, mid[0] if mid else 0.0, shown))
+                else:
+                    assert text == before[i] and shown == 1 and not old and not mid, (step, frame)
+            # The first batch: the old words fade out as the new ones fade in, and together they stay whole.
+            assert first and all(abs(old + new - 1) < 0.02 for _, old, new in first), (step, first)
+            # The second batch comes while they do: what the first words showed fades out from there (not from all
+            # of itself again), the oldest words go on fading, the newest fade in; together never more than whole.
+            assert len([1 for _, old, mid, _ in second if old > 0 and mid > 0]) >= 5, (step, second)
+            assert 0.05 < second[0][1] < 0.95, f"{step}: the second batch came mid-way ({second[0]})"
+            assert first[-1][2] - 0.02 <= second[0][2] <= first[-1][2] + 0.25, f"{step}: {first[-1]} then {second[0]}"
+            assert second[0][3] < 0.1, (step, second[0])
+            assert _falling([old for _, old, _ in first] + [old for _, old, _, _ in second]), (step, "the oldest words")
+            assert _falling([mid for _, _, mid, _ in second]) and _rising([new for _, _, _, new in second]), (step, second)
+            assert all(old + mid + new < 1.02 for _, old, mid, new in second), (step, second)
+            assert second[-1][1:] == (0.0, 0.0, 1.0) and len(_between([new for _, _, _, new in second])) >= 8
+            took_over.append(second[0][0])
+        # All eight together, and all there one crossfade's time after the second batch: nothing queued.
+        assert max(took_over) - min(took_over) < 1, took_over
+        done = next(frame["t"] for frame in frames if frame["t"] > took_over[0] and not frame["ghosts"])
+        assert done - took_over[0] <= 800 + 150, done - took_over[0]
+        played = page.eval(CANON)
+        _reload(page)
+        page.wait_for(f"{shows('Omega')} && {AT_REST}", message="the page drawn at once")
+        assert page.eval(CANON) == played, "the page that was watched is the page drawn at once"
+
+
+# Follow's own scroll: where the view is, where Follow takes it, and whether Follow is on.
+VIEW = """(() => { const g = window.__belloMap.graph, box = document.getElementById('gScroll');
+    return {t: performance.now(), left: box.scrollLeft, top: box.scrollTop, goal: g.scrollGoal, gliding: g.scrollOff.on, follow: g.follow,
+      pressed: document.getElementById('gFollow').getAttribute('aria-pressed') === 'true'}; })()"""
+LEFT = "document.getElementById('gScroll').scrollLeft"
+
+
+def _follow_from(page: Browser, away: float) -> float:
+    """The view put ``away`` px to the left of where Follow keeps it (which is given back), with Follow off; then the
+    page is written down at every frame and Follow is switched on with its button (by script: no pointer moves)."""
+
+    page.wait_for(f"{FOLLOW} && {LEFT} > {away} && {AT_REST}", message="following a run wider than the view")
+    home = page.eval(LEFT)
+    page.eval(f"(() => {{ const g = window.__belloMap.graph; g.setFollow(false); g.setScroll({home} - {away}); }})(); 0")
+    page.wait_for(NEXT_FRAMES)
+    assert not page.eval(FOLLOW) and page.eval(LEFT) == home - away
+    _record(page, VIEW)
+    page.eval("document.getElementById('gFollow').click(); 0")
+    return home
+
+
+def test_follow_glides_to_now_and_its_own_scroll_never_turns_it_off(browser: Browser, tmp_path: Path) -> None:
+    project, sample = _project("fanout", tmp_path)
+    with serving(project, sample=sample, until=240) as url, opened(browser, url) as page:
+        home = _follow_from(page, 300)
+        page.wait_for(f"{FOLLOW} && {AT_REST}", message="Follow has brought now back")
+        frames = _recorded(page)
+        glide = frames[next(i for i, frame in enumerate(frames) if frame["follow"]):]
+        lefts = [frame["left"] for frame in glide]
+        assert all(frame["follow"] and frame["pressed"] for frame in glide), "Follow stays on while the page scrolls itself"
+        assert lefts[0] < home - 250 and _rising(lefts) and max(lefts) <= home and lefts[-1] == home, lefts
+        assert len(_between(lefts, home - 300, home)) >= 5, lefts
+        assert max(b - a for a, b in zip(lefts, lefts[1:])) <= 0.4 * 300, lefts
+        arrived = next(frame["t"] for frame in glide if frame["left"] == home)
+        assert 150 <= arrived - glide[0]["t"] <= 800, arrived - glide[0]["t"]
+        assert all(frame["goal"] == home for frame in glide if frame["gliding"]) and not glide[-1]["gliding"]
+
+        # The same four times as slowly, and the main thread is blocked in the middle of it: the page's own scroll
+        # events arrive late, and Follow stays on.
+        _slow(page, 4)
+        home = _follow_from(page, 300)
+        page.wait_for(f"window.__belloMap.graph.scrollOff.on && {LEFT} > {home - 280}", message="the glide under way")
+        page.eval("(() => { const until = performance.now() + 150; while (performance.now() < until) { /* the main thread is blocked */ } })(); 0")
+        page.wait_for(f"{FOLLOW} && {AT_REST}", message="Follow has brought now back again")
+        frames = _recorded(page)
+        glide = frames[next(i for i, frame in enumerate(frames) if frame["follow"]):]
+        lefts = [frame["left"] for frame in glide]
+        assert all(frame["follow"] and frame["pressed"] for frame in glide), "Follow stays on when its own scroll arrives late"
+        assert max(b["t"] - a["t"] for a, b in zip(glide, glide[1:])) >= 120, "a frame was late"
+        assert _rising(lefts) and max(lefts) <= home and lefts[-1] == home and len(_between(lefts, home - 300, home)) >= 20, lefts
+        arrived = next(frame["t"] for frame in glide if frame["left"] == home)
+        assert 900 <= arrived - glide[0]["t"] <= 1700, "the glide took its own time, not the time of its frames"
+
+
+@pytest.mark.parametrize("how,height,away", [("wheel", 900, 300), ("wheel", 1300, 150), ("drag", 900, 300)])
+def test_a_persons_pan_in_the_middle_of_follows_glide_stops_it_at_once_and_turns_follow_off(
+        browser: Browser, tmp_path: Path, how: str, height: int, away: int) -> None:
+    project, sample = _project("fanout", tmp_path)
+    with serving(project, sample=sample, until=240) as url, opened(browser, url, height=height) as page:
+        _slow(page, 10)  # the glide takes three seconds: the pan comes in the middle of it for certain
+        home = _follow_from(page, away)
+        page.wait_for(f"window.__belloMap.graph.scrollOff.on && {LEFT} > {home - away + 15}", message="the glide under way")
+        box = page.rect("#gScroll")
+        sideways = page.eval("(() => { const b = document.getElementById('gScroll'); return b.scrollHeight <= b.clientHeight + 2; })()")
+        assert sideways == (height == 1300), "in the higher window the rows fit, and a wheel pans sideways"
+        before = page.eval(VIEW)
+        assert before["follow"] and before["gliding"] and before["goal"] == home and before["left"] < home - 100
+        if how == "wheel":
+            # the rows do not fit the height: the wheel scrolls them down; they fit: it pans to the left
+            page.wheel(box["x"], box["y"], -100 if sideways else 200)
+            least = most = -100 if sideways else 0
+        else:
+            # a pan starts from where the view is when the pointer is pressed, or (when the page's own scroll has
+            # gone on since) when it has gone its first 5 px
+            page.drag_to(box["x"] + 200, box["y"] - 100, box["x"] + 320, box["y"] - 100, steps=24)
+            least, most = -120, -115
+        page.wait_for(f"!{FOLLOW} && document.getElementById('gFollow').getAttribute('aria-pressed') === 'false'",
+                      message=f"a {how} turns Follow off")
+        parked = page.wait_still(f"[{LEFT}, document.getElementById('gScroll').scrollTop]", message="the view where the person put it")
+        page.wait_for("new Promise((d) => setTimeout(() => d(true), 500))")
+        after = page.eval(VIEW)
+        frames = _recorded(page)
+        # The glide stopped where it was (it had gone on a little since `before`), and the person's own move counted
+        # from there: the view never went on to where Follow was taking it.
+        assert before["left"] + least - 1 <= after["left"] <= before["left"] + most + 15, (before, after)
+        assert [after["left"], after["top"]] == parked and not after["follow"] and not after["gliding"] and not after["pressed"]
+        assert (after["top"] > 50) == (how == "wheel" and not sideways), after
+        off = next(i for i, frame in enumerate(frames) if not frame["follow"])
+        assert all(not frame["follow"] and not frame["gliding"] and not frame["pressed"] for frame in frames[off:]), "off, and it stays off"
+        assert all(frame["follow"] and frame["gliding"] for frame in frames[1:off]), "on and gliding until then"
+        assert frames[off]["t"] - before["t"] < 400, "at once"
+        assert max(frame["left"] for frame in frames[off:]) <= before["left"] + 15, "the view went no further towards now"
+        assert page.eval(AT_REST), "and nothing moves any more"
+        # Follow, switched on again, brings now back, and leaves the rows as far down as the person scrolled them.
+        page.eval("document.getElementById('gFollow').click(); 0")
+        page.wait_for(f"{FOLLOW} && {AT_REST} && {LEFT} === {home}", message="Follow brings now back")
+        page.wait_for("new Promise((d) => setTimeout(() => d(true), 300))")
+        assert page.eval(FOLLOW) and page.eval("document.getElementById('gScroll').scrollTop") == parked[1]
+
+
+# Where motion would only get in the way, the page shows its state at once.
+
+# What the page shows, and what is on its way, at every frame.
+STATE = """(() => { const m = window.__belloMap, g = m.graph;
+    return {t: performance.now(), epoch: m.model.epoch, records: m.model.rows.length, rows: g.geo ? g.geo.rows.length : 0, steps: g.nodeRecs.size,
+      way: WAY, running: !!g.running, gliding: g.scrollOff.on || m.term.scrollOff.on, animations: document.getAnimations().length,
+      stage: (document.querySelector('#stepper .step.cur .stepLabel') || {}).textContent || '',
+      lines: document.querySelectorAll('#termInner .tl').length, newest: ([...document.querySelectorAll('#termInner .tl[data-id]')].pop() || {dataset: {}}).dataset.id || '',
+      words: document.querySelectorAll('#gSvg .dCap').length}; })()""".replace("WAY", ON_THE_WAY)
+STAGE = "((document.querySelector('#stepper .step.cur .stepLabel') || {}).textContent || '')"
+PAUSE = "new Promise((done) => setTimeout(() => done(true), MS))"
+
+
+def _whole_terminal(page: Browser) -> None:
+    page.click("#termSize")
+    page.wait_for(f"document.getElementById('term').dataset.state === 'expanded' && {AT_REST}", message="the whole terminal")
+
+
+def _moving(frames: list) -> list:
+    return [(i, frame["way"], frame["running"], frame["gliding"]) for i, frame in enumerate(frames) if frame["way"] or frame["running"] or frame["gliding"]]
+
+
+@pytest.mark.parametrize("how", ["the system asks for less motion", "motion is switched off"])
+def test_nothing_moves_when_the_system_asks_for_less_motion_or_motion_is_switched_off(browser: Browser, tmp_path: Path, how: str) -> None:
+    project, sample = _project("activity-story", tmp_path)
+    less = how == "the system asks for less motion"
+    with serving(project, sample=sample, until=1462, speed=8) as url, opened(browser, url) as page:
+        _paused(page)
+        _whole_terminal(page)
+        try:
+            if less:
+                browser.call("Emulation.setEmulatedMedia", features=[{"name": "prefers-reduced-motion", "value": "reduce"}])
+                page.wait_for("window.matchMedia('(prefers-reduced-motion: reduce)').matches", message="the system's setting")
+            else:
+                page.eval("window.__belloMap.motion.off = true; 0")
+            page.wait_for(NEXT_FRAMES)
+            first = page.eval(STATE)
+            _record(page, STATE)
+            # The run goes on: two more agents with their rows, steps, words and connectors, two more stages, new lines.
+            _play(page)
+            page.wait_for(f"{ROWS} >= 7", timeout=40, message="two more agents")
+            _play(page)
+            page.wait_equal(STATUS, "Paused", message="paused again")
+            page.wait_for(PAUSE.replace("MS", "300"))
+            frames = _recorded(page)
+            last = frames[-1]
+            assert first["rows"] == 5 and last["rows"] == 7 and last["steps"] > first["steps"] and last["newest"] != first["newest"]
+            assert first["stage"] == "Coding" and last["stage"] == "Adversary" and len(frames) > 60
+            assert _moving(frames) == [], "something was on its way"
+            if less:
+                # the browser runs no animation and no transition at all (style.css says so for every element)
+                assert {frame["animations"] for frame in frames} == {0}
+            # What was shown without motion is the page drawn at once.
+            shown = page.eval(CANON)
+            # The panel opens and closes and the hover card shows and goes, at once.
+            selector = _reveal(page, _node_id(page, "Task: build a Markdown table formatter"))
+            page.hover(5, 5)
+            page.wait_for(AT_REST, message="at rest before the panel")
+            _record(page, f"({{way: {ON_THE_WAY}, running: !!window.__belloMap.graph.running, gliding: false, open: {PANEL_OPEN}, tip: {TIP}, "
+                          f"animations: document.getAnimations().length}})")
+            page.click(selector)
+            page.wait_for(f"{PANEL_OPEN} && {TIP} !== null", message="the panel and the hover card")
+            page.wait_for(PAUSE.replace("MS", "200"))
+            page.key("Escape")
+            page.wait_for(f"!({PANEL_OPEN})", message="the panel closed")
+            page.hover(5, 5)
+            page.wait_for(f"{TIP} === null", message="the hover card gone")
+            page.wait_for(PAUSE.replace("MS", "200"))
+            frames = _recorded(page)
+            assert any(frame["open"] for frame in frames) and any(frame["tip"] for frame in frames)
+            assert _moving(frames) == [], "the panel or the hover card faded"
+            if less:
+                assert {frame["animations"] for frame in frames} == {0}
+        finally:
+            browser.call("Emulation.setEmulatedMedia", features=[])
+        _reload(page)
+        _whole_terminal(page)
+        page.wait_for(f"{STATUS} === 'Paused' && {AT_REST}", message="the page drawn at once")
+        assert page.eval(CANON) == shown
+
+
+# A tab that can be hidden: `document.hidden` says so, and while it does no frame is drawn, as in a tab nobody sees.
+# `window.__realFrame` still fires, for the test's own record.
+HIDEABLE = """(() => { const real = window.requestAnimationFrame.bind(window), pending = new Map();
+    let next = 1, asked = false, hidden = false;
+    const pump = (t) => { asked = false; if (hidden) return; const fns = [...pending.values()]; pending.clear(); for (const fn of fns) fn(t); };
+    const kick = () => { if (!asked && !hidden) { asked = true; real(pump); } };
+    window.__realFrame = real;
+    window.requestAnimationFrame = (fn) => { pending.set(next, fn); kick(); return next++; };
+    window.cancelAnimationFrame = (id) => { pending.delete(id); };
+    Object.defineProperty(document, 'hidden', {configurable: true, get: () => hidden});
+    Object.defineProperty(document, 'visibilityState', {configurable: true, get: () => (hidden ? 'hidden' : 'visible')});
+    window.__hide = (on) => { hidden = on; document.dispatchEvent(new Event('visibilitychange')); if (!on && pending.size) kick(); };
+  })(); 0"""
+
+
+def test_a_hidden_tab_moves_nothing_and_shows_the_run_as_it_is_when_somebody_looks_again(browser: Browser, tmp_path: Path) -> None:
+    project, sample = _project("activity-story", tmp_path)
+    with serving(project, sample=sample, until=1462, speed=8) as url, opened(browser, url) as page:
+        _paused(page)
+        page.eval(HIDEABLE)
+        page.wait_for(NEXT_FRAMES)
+        assert page.eval(AT_REST)
+        _record(page, STATE, frame="window.__realFrame")
+        page.eval("window.__hide(true); 0")
+        # The run goes on while nobody looks: the completion review begins, with a row of its own.
+        _play(page)
+        page.wait_for(f"{STAGE} === 'Review'", timeout=30, message="the review began")
+        _play(page)
+        page.wait_equal(STATUS, "Paused", message="paused again")
+        page.wait_for(PAUSE.replace("MS", "400"))
+        unseen = page.eval("window.__frames.length")
+        page.eval("window.__hide(false); 0")
+        page.wait_for(f"{ROWS} === 6 && {AT_REST}", message="the run as it is")
+        page.wait_for(PAUSE.replace("MS", "300"))
+        frames = _recorded(page)
+        hidden, back = frames[:unseen], frames[unseen:]
+        assert len(hidden) > 20 and len(back) > 10
+        # Hidden, the page draws nothing and moves nothing; its header says where the run is.
+        assert {frame["rows"] for frame in hidden} == {5} and hidden[-1]["stage"] == "Review"
+        assert _moving(hidden) == []
+        # Seen again, it shows the run as it is, at once.
+        assert _moving(back) == []
+        assert [frame["rows"] for frame in back[2:]] == [6] * (len(back) - 2), "the new row was there in the first frames"
+        assert back[-1]["steps"] > hidden[0]["steps"] and back[-1]["newest"] != hidden[0]["newest"]
+        # And what happens from then on moves again.
+        _record(page, STATE)
+        frames = _played_until(page, f"{ROWS} >= 7", timeout=30, message="the adversary's row")
+        assert sum(1 for frame in frames if frame["way"]) >= 10 and any(frame["running"] for frame in frames)
+
+
+def test_a_replay_from_its_start_is_shown_at_once(browser: Browser, tmp_path: Path) -> None:
+    project, sample = _project("activity-story", tmp_path)
+    with serving(project, sample=sample, until=1462, speed=8) as url, opened(browser, url) as page:
+        _paused(page)
+        _slow(page, 4)  # what moves takes over a second: the restart comes in the middle of it
+        _record(page, STATE)
+        _play(page)
+        page.wait_for(f"{ROWS} >= 6 && {ON_THE_WAY}.length > 3 && window.__belloMap.graph.running", timeout=30, message="a new row on its way")
+        page.eval("document.querySelector('#replayBar [data-action=\"restart\"]').click(); 0")
+        # the replay plays again from 0: until its second record is some frames old
+        page.wait_for("""(() => { const frames = window.__frames, old = frames[0].epoch;
+            const first = frames.find((f) => f.epoch !== old && f.steps === 1 && f.lines >= 1);
+            const next = first ? frames.findIndex((f) => f.epoch !== old && f.records > first.records) : -1;
+            return next >= 0 && frames.length > next + 30; })()""", timeout=30, message="the run from its start, and its next record")
+        frames = _recorded(page)
+        old = frames[0]["epoch"]
+        start = next(i for i, frame in enumerate(frames) if frame["epoch"] != old)
+        assert any(frame["way"] and frame["running"] for frame in frames[start - 12:start]), "the old run was moving until then"
+        shown = next(i for i, frame in enumerate(frames) if i >= start and frame["steps"] == 1 and frame["lines"] >= 1)
+        more = next(i for i, frame in enumerate(frames) if i >= start and frame["records"] > frames[shown]["records"])
+        # The old run is gone at once, and the run's first step, its name, its stage and its line are there at once.
+        assert frames[start + 2]["steps"] <= 1 and frames[start + 2]["rows"] <= 1, frames[start + 2]
+        assert more - shown >= 3 and _moving(frames[start:more]) == [], (start, shown, more, _moving(frames[start:more])[:3])
+        assert all(frame["stage"] == "Coding" for frame in frames[shown:more]) and {frame["stage"] for frame in frames[start:shown]} <= {"", "Coding"}
+        # What comes after that comes as usual: the next line fades in.
+        assert any("tl in" in " ".join(frame["way"]) for frame in frames[more:]), "the next line came with its fade"
+
+
+@pytest.mark.parametrize("stood", [0, 600])
+def test_a_jump_in_time_is_shown_at_once_in_the_graph_the_header_and_the_terminal(browser: Browser, tmp_path: Path, stood: int) -> None:
+    project, sample = _project("activity-story", tmp_path)
+    readers: list[ReplayReader] = []
+    with serving(project, sample=sample, until=1462, speed=8, readers=readers) as url, opened(browser, url) as page:
+        _paused(page)
+        _whole_terminal(page)
+        if stood:
+            # the clock has stood still for ten minutes: that is no time in which it went anywhere
+            page.eval(f"window.__belloMap.graph.lastWall -= {stood * 1000}; 0")
+        before = page.eval(STATE)
+        _record(page, STATE)
+        replay = readers[0]
+        replay.until += 238  # the end first: the reader never goes beyond it
+        replay.position += 238
+        page.wait_for(f"{ROWS} >= 8", message="four minutes later")
+        page.wait_for(PAUSE.replace("MS", "500"))
+        frames = [before, *_recorded(page)]
+        assert _moving(frames) == [], "something was on its way"
+        seen = lambda name: [frame[name] for i, frame in enumerate(frames) if i == 0 or frame[name] != frames[i - 1][name]]  # noqa: E731
+        assert seen("rows") == [5, 8] and seen("steps") == [15, 20] and seen("stage") == ["Coding", "Follow-up"]
+        assert len(seen("newest")) == 2, "the terminal's new lines came together"
+        body = "document.getElementById('termBody')"
+        assert page.eval(f"{body}.scrollTop + {body}.clientHeight >= {body}.scrollHeight - 1"), "the terminal is at its newest line"
+        shown = page.eval(CANON)
+        _reload(page)
+        _whole_terminal(page)
+        page.wait_for(f"{ROWS} === 8 && {STATUS} === 'Paused' && {AT_REST}", message="the page drawn at once")
+        assert page.eval(CANON) == shown
+
+
+def test_a_jump_is_a_way_the_runs_clock_could_not_have_gone_at_its_speed(browser: Browser, tmp_path: Path) -> None:
+    project, sample = _project("activity-story", tmp_path)
+    with serving(project, sample=sample) as url, opened(browser, url) as page:
+        page.wait_for(AT_REST, message="the page at rest")
+        # the page's rule, asked with a clock of the test's own: `went` seconds after the clock last moved, it
+        # shows `by` seconds more, and the replay says it plays at `speed`
+        got = page.eval("""(() => { const g = window.__belloMap.graph;
+            let now = 1000, speed = 1;
+            g.handlers.nowSeconds = () => now;
+            g.handlers.speed = () => speed;
+            g.leapt();
+            const ask = (went, by, at = 1) => { g.lastWall = performance.now() - went * 1000; now += by; speed = at; return g.leapt(); };
+            return {
+              live: [ask(1, 1), ask(0.3, 0.3), ask(3, 3), ask(1, 4)],
+              replay: [ask(0.3, 3, 10), ask(0.3, 9, 30), ask(0.3, 30, 100), ask(0.05, 5, 100), ask(1.2, 120, 100)],
+              slower: [ask(0.3, 30, 100), ask(0.2, 20, 1), ask(0.3, 0.3, 1)],
+              faster: [ask(0.3, 0.3, 1), ask(0.3, 30, 100)],
+              played: [ask(60, 0.3, 1), ask(600, 2.4, 8)],
+              same: [ask(5, 0, 8), ask(0.3, 2.4, 8)],
+              jumps: [ask(0.3, 238, 8), ask(60, 238, 1), ask(600, 238, 8), ask(0.3, 12, 1), ask(0.3, 400, 100)],
+              back: [ask(0.3, -2, 8), ask(0.3, -10, 8), ask(0.3, -1462, 8)],
+            }; })()""")
+        assert got["live"] == [False] * 4, "a live run's clock goes with the time"
+        assert got["replay"] == [False] * 5, "a replay's clock goes in steps of its speed, also after a late frame"
+        assert got["slower"] == [False] * 3, "a slower speed comes with the way gone at the faster one"
+        assert got["faster"] == [False] * 2
+        assert got["played"] == [False] * 2, "a replay that plays on after a pause goes on from where it stood"
+        assert got["same"] == [False] * 2
+        assert got["jumps"] == [True] * 5, "further than three times its speed allows, and a standstill does not add up"
+        assert got["back"] == [False, True, True], "back by more than a moment"
+
+
+def test_switching_the_captions_moves_nothing(browser: Browser, tmp_path: Path) -> None:
+    project, sample = _project("activity-story", tmp_path)
+    with serving(project, sample=sample) as url, opened(browser, url) as page:
+        page.wait_for(f"{STATUS} === 'Finished' && {AT_REST}", message="the finished run")
+        words = page.eval("document.querySelectorAll('#gSvg .dCap').length")
+        assert words > 5
+        _record(page, STATE)
+        page.click("#gCaps [data-captions='hover']")
+        page.wait_for("document.querySelectorAll('#gSvg .dCap').length === 0", message="no words on the graph")
+        page.wait_for(PAUSE.replace("MS", "300"))
+        page.click("#gCaps [data-captions='story']")
+        page.wait_for(f"document.querySelectorAll('#gSvg .dCap').length === {words}", message="the story again")
+        page.wait_for(PAUSE.replace("MS", "300"))
+        frames = _recorded(page)
+        assert [frame["words"] for i, frame in enumerate(frames) if i == 0 or frame["words"] != frames[i - 1]["words"]] == [words, 0, words]
+        assert _moving(frames) == [], "the switch moved something"
+
+
+# What a page asks of the browser in a while: frames, running animations, timers.
+IDLE = """(async () => { const real = window.requestAnimationFrame, m = window.__belloMap;
+    let asked = 0;
+    window.requestAnimationFrame = (fn) => { asked++; return real.call(window, fn); };
+    try { await new Promise((done) => setTimeout(done, 1200)); } finally { window.requestAnimationFrame = real; }
+    return {frames: asked, animations: document.getAnimations().length, timers: [!!m.graph.timer, !!m.state.ticker],
+      pulse: document.querySelectorAll('.stepPulse, .blink').length, moving: !m.settled()}; })()"""
+NOTHING = {"frames": 0, "animations": 0, "timers": [False, False], "pulse": 0, "moving": False}
+
+
+def test_a_page_where_nothing_changes_asks_for_no_frame_and_runs_no_timer(browser: Browser, tmp_path: Path) -> None:
+    project, sample = _project("activity-story", tmp_path)
+    with serving(project, sample=sample) as url, opened(browser, url) as page:
+        page.wait_for(f"{STATUS} === 'Finished' && {AT_REST}", message="the finished run")
+        page.wait_for(NEXT_FRAMES)
+        assert page.eval(IDLE) == NOTHING, "a finished run"
+    with serving(project, sample=sample, until=1462, speed=8) as url, opened(browser, url) as page:
+        _paused(page)
+        page.wait_for(NEXT_FRAMES)
+        assert page.eval(IDLE) == NOTHING, "a paused replay"
+        # while it plays the page moves; paused again, it asks for nothing again
+        _play(page)
+        page.wait_for(f"{ROWS} >= 6 && document.querySelectorAll('.stepPulse').length === 1", timeout=30, message="playing")
+        busy = page.eval(IDLE)
+        assert busy["frames"] > 0 and busy["animations"] > 0 and busy["pulse"] == 2, busy
+        _play(page)
+        _paused(page)
+        page.wait_for(NEXT_FRAMES)
+        assert page.eval(IDLE) == NOTHING, "a replay paused again"
+    live = tmp_path / "live"
+    write_run(live)
+    with serving(live, live=True) as url, opened(browser, url) as page:
+        page.wait_for(f"{STATUS} === 'Finished' && {AT_REST}", message="the run that has ended")
+        page.wait_for(NEXT_FRAMES)
+        assert page.eval(IDLE) == NOTHING, "a live run that has ended"
+
+
+# The rest of the page: the terminal, the header's stages, the details and the hover card.
+
+# The terminal's lines (which of them is fading in, and how far it has come) and where its view is.
+LINES = """(() => { const t = window.__belloMap.term, body = document.getElementById('termBody');
+    return {t: performance.now(), top: body.scrollTop, end: body.scrollHeight - body.clientHeight, gliding: t.scrollOff.on, follow: t.follow,
+      latest: !document.getElementById('latestBtn').hidden,
+      lines: [...document.querySelectorAll('#termInner .tl[data-id]')].map((e) => [e.dataset.id, e.classList.contains('in'), +getComputedStyle(e).opacity])}; })()"""
+
+
+def test_a_new_terminal_line_fades_in_and_the_view_glides_to_it_until_a_person_scrolls_up(browser: Browser, tmp_path: Path) -> None:
+    project, sample = _project("activity-story", tmp_path)
+    with serving(project, sample=sample, until=1462, speed=8) as url, opened(browser, url) as page:
+        _paused(page)
+        _whole_terminal(page)
+        first = page.eval(LINES)
+        assert first["top"] == first["end"] > 0 and not first["gliding"] and len(first["lines"]) > 10
+        _record(page, LINES)
+        frames = _played_until(page, f"{ROWS} >= 7", timeout=40, message="two more agents")
+        old = {line[0] for line in first["lines"]}
+        # A line that was there stays as it is; a line that comes fades in from its first frame, once.
+        assert [line for frame in frames for line in frame["lines"] if line[0] in old and (line[1] or line[2] < 1)] == []
+        came: dict[str, list] = {}
+        for frame in frames:
+            for name, fading, shown in frame["lines"]:
+                if name not in old:
+                    came.setdefault(name, []).append((fading, shown))
+        assert len(came) >= 3, list(came)
+        for name, seen in came.items():
+            fade = [shown for fading, shown in seen if fading]
+            assert seen[0][0] and seen[0][1] < 0.5 and _rising(fade) and len(_between(fade)) >= 5, (name, seen[:16])
+            assert len(seen) > len(fade) and all(not fading and shown == 1 for fading, shown in seen[len(fade):]), (name, seen)
+        # The view glides down to each new line (one line is 22 px) and ends at the newest; it never goes back.
+        tops = [frame["top"] for frame in frames]
+        ends = sorted({frame["end"] for frame in frames})
+        assert _rising(tops) and len(ends) >= 4 and ends[0] == first["end"], ends
+        for was, end in zip(ends, ends[1:]):
+            way = _between([frame["top"] for frame in frames if frame["end"] == end], was, end)
+            assert len(way) >= 5, (was, end, way)
+        assert sum(1 for frame in frames if frame["gliding"]) >= 30
+        assert all(frame["follow"] and not frame["latest"] for frame in frames)
+        assert frames[-1]["top"] == frames[-1]["end"] == ends[-1] and not frames[-1]["gliding"]
+    # A wheel up in the middle of the view's way (stretched to 2.6 s) ends it there, and the following with it.
+    with serving(project, sample=sample, until=1462, speed=8) as url, opened(browser, url) as page:
+        _paused(page)
+        _whole_terminal(page)
+        _slow(page, 10)
+        _record(page, LINES)
+        _play(page)
+        page.wait_for("window.__belloMap.term.scrollOff.on", timeout=30, message="the view on its way")
+        page.wait_for(PAUSE.replace("MS", "250"))
+        box = page.rect("#termBody")
+        page.wheel(box["x"], box["y"], -300)
+        page.wait_for("!document.getElementById('latestBtn').hidden", message="Back to latest after the scroll up")
+        lines = page.eval("window.__belloMap.term.lines().length")
+        page.wait_for(f"window.__belloMap.term.lines().length > {lines}", timeout=15, message="more lines")
+        page.wait_for(PAUSE.replace("MS", "300"))
+        _play(page)
+        page.wait_equal(STATUS, "Paused", message="paused again")
+        frames = _recorded(page)
+        left = next(i for i, frame in enumerate(frames) if not frame["follow"])
+        before, after = frames[:left], frames[left:]
+        way = [frame["top"] for frame in before if frame["gliding"]]
+        assert len(set(way)) >= 4 and _rising(way) and way[-1] < before[-1]["end"] - 5, "the view was on its way, not there yet"
+        assert all(not frame["gliding"] and not frame["follow"] and frame["latest"] for frame in after)
+        # (a frame is written down before the page's work in it, so the view's last step on its way, a pixel at most,
+        # shows only in the frame after: the first one written with the following off)
+        rest = [frame["top"] for frame in after]
+        assert rest[0] <= way[-1] + 1 and _falling(rest) and 0 <= rest[-1] + 300 - way[-1] <= 1, (way[-1], rest[:5], rest[-1])
+        assert after[-1]["end"] > before[-1]["end"], "more lines came, and the view stayed where the person put it"
+
+
+# The header's stages: each stage's look, the mark in its dot and how far that has come in, its colours, its pulse;
+# and how far the stages are from their place.
+STAGES = """(() => { const box = document.getElementById('stepper'), away = (e) => parseFloat((e.style.transform.match(/-?[\\d.]+/) || [0])[0]);
+    return {t: performance.now(), moving: box.classList.contains('moving'), away: away(box), sentence: document.getElementById('nowText').textContent,
+      same: [...box.children].every((e, i) => e === window.__stages[i]),
+      parts: [...box.querySelectorAll('.stepLine, .stepDot, .stepLabel, .stepNote')].filter((e) => e.style.transform).length,
+      stages: [...box.children].map((li) => { const dot = li.querySelector('.stepDot'), label = li.querySelector('.stepLabel'), line = li.querySelector('.stepLine');
+        const mark = [...dot.children].find((e) => !e.classList.contains('stepPulse')) || null;
+        return {name: label.textContent, look: li.className, mark: mark ? [mark.tagName.toLowerCase(), mark.getAttribute('class')] : null,
+          shown: mark ? +getComputedStyle(mark).opacity : null, pulse: !!dot.querySelector('.stepPulse'), colour: getComputedStyle(label).color,
+          line: line ? getComputedStyle(line).backgroundColor : ''}; })}; })()"""
+
+
+def test_a_stage_begins_and_ends_in_place_and_the_stages_glide_when_the_sentence_beside_them_changes(browser: Browser, tmp_path: Path) -> None:
+    project, sample = _project("activity-story", tmp_path)
+    with serving(project, sample=sample, until=1462, speed=8) as url, opened(browser, url) as page:
+        _paused(page)
+        page.eval("window.__stages = [...document.querySelectorAll('#stepper .step')]; 0")
+        first = page.eval(STAGES)
+        assert [(s["name"], s["look"]) for s in first["stages"]] == [
+            ("Coding", "step cur"), ("Review", "step"), ("Adversary", "step"), ("Follow-up", "step"), ("Done", "step")]
+        assert not any(s["pulse"] for s in first["stages"]), "a paused replay's stage does not pulse"
+        _record(page, STAGES)
+        frames = _played_until(page, f"{ROWS} >= 7 && {STAGE} === 'Adversary'", timeout=40, message="the adversary's stage")
+        last = frames[-1]
+        assert all(frame["same"] for frame in frames), "every stage keeps its element"
+        stage = lambda frame, name: next(s for s in frame["stages"] if s["name"] == name)  # noqa: E731
+        # Coding ends and the review begins, the review ends and the adversary begins: the check mark and the core
+        # of the stage that goes on fade in, and are then the marks of a page drawn at once.
+        for name, look, tag, plain in (("Coding", "step done", "svg", None), ("Review", "step cur", "span", "stepCore"),
+                                       ("Review", "step done", "svg", None), ("Adversary", "step cur", "span", "stepCore")):
+            seen = [stage(frame, name) for frame in frames if stage(frame, name)["look"] == look]
+            fade = [s["shown"] for s in seen if s["mark"][1] != plain]
+            assert all(s["mark"][0] == tag for s in seen) and seen[0]["mark"][1] == " ".join(filter(None, [plain, "in"])), (name, look, seen[0])
+            assert seen[0]["shown"] < 0.5 and _rising(fade) and len(_between(fade)) >= 5, (name, look, fade)
+            assert len(seen) > len(fade) and all(s["mark"][1] == plain and s["shown"] == 1 for s in seen[len(fade):]), (name, look)
+        # Their colours change through the colours between: the names, and the lines that lead to a stage reached.
+        for name, least in (("Coding", 7), ("Review", 12), ("Adversary", 7)):
+            assert len({stage(frame, name)["colour"] for frame in frames}) >= least, name
+        for name in ("Review", "Adversary"):
+            assert len({stage(frame, name)["line"] for frame in frames}) >= 7, name
+        assert len({stage(frame, "Done")["colour"] for frame in frames}) == 1 and len({stage(frame, "Done")["line"] for frame in frames}) == 1
+        # Only the stage that goes on pulses, and only while the run goes.
+        for frame in frames:
+            assert [s["name"] for s in frame["stages"] if s["pulse"]] in ([], [s["name"] for s in frame["stages"] if s["look"] == "step cur"]), frame
+        assert sum(1 for frame in frames if any(s["pulse"] for s in frame["stages"])) >= 100
+        assert not any(s["pulse"] for s in last["stages"]), "paused again"
+        # A sentence of another length moves the stages: they glide to their place, and stand there afterwards.
+        glides: list[list[float]] = []
+        for i, frame in enumerate(frames):
+            if not frame["moving"]:
+                assert frame["away"] == 0, frame
+            elif i and frames[i - 1]["moving"] and frames[i - 1]["sentence"] == frame["sentence"]:
+                glides[-1].append(abs(frame["away"]))
+            else:
+                glides.append([abs(frame["away"])])
+        assert len({frame["sentence"] for frame in frames}) >= 4 and len(glides) >= 3, [glide[0] for glide in glides]
+        assert all(_falling(glide) for glide in glides), glides
+        whole = [glide for glide in glides if glide[0] > 50 and glide[-1] < 1]
+        assert whole and all(len(set(glide)) >= 8 for glide in whole), glides
+        assert not last["moving"] and last["away"] == 0 and last["parts"] == 0
+
+
+# The details and the hover card: whether they are there, and how much of them shows.
+DETAILS = """(() => { const panel = document.getElementById('panel'), view = panel.hidden ? null : panel.firstElementChild;
+    const ghost = document.querySelector('.panel.ghost'), tip = document.getElementById('gTip');
+    return {t: performance.now(), open: !panel.hidden, panel: panel.hidden ? null : +getComputedStyle(panel).opacity,
+      view: view ? {title: (view.querySelector('h2') || {}).textContent || '', coming: view.classList.contains('in'), shown: +getComputedStyle(view).opacity,
+                    kept: view.dataset.kept === '1'} : null,
+      ghost: ghost ? +getComputedStyle(ghost).opacity : null, tip: tip.hidden ? null : (tip.style.opacity === '' ? 1 : +tip.style.opacity)}; })()"""
+
+
+def _spot(page: Browser, selector: str) -> dict:
+    """The middle of a step's mark on the screen, read from what is drawn (``geometry()`` would end every move)."""
+
+    return page.eval(f"(() => {{ const r = document.querySelector({_js(selector)} + ' circle, ' + {_js(selector)} + ' rect').getBoundingClientRect();"
+                     " return {x: r.left + r.width / 2, y: r.top + r.height / 2}; })()")
+
+
+def _took(frames: list, begun: Callable[[dict], bool], done: Callable[[dict], bool]) -> float:
+    """Milliseconds from the first frame that is ``begun`` to the first after it that is ``done``."""
+
+    start = next(i for i, frame in enumerate(frames) if begun(frame))
+    return next(frame["t"] for frame in frames[start:] if done(frame)) - frames[start]["t"]
+
+
+def test_the_details_and_the_hover_card_fade_in_and_out_and_details_that_change_do_not_flash(browser: Browser, tmp_path: Path) -> None:
+    project, sample = _project("activity-story", tmp_path)
+    # The completion review checks from 1466 s and accepts at 1494 s.
+    with serving(project, sample=sample, until=1480, speed=4) as url, opened(browser, url) as page:
+        _paused(page)
+        check = _step_sel(page.eval(f"{GEO}.nodes.find((n) => n.agent === 'completion' && n.kind === 'verdict').id"))
+        page.hover(5, 5)
+        page.wait_for(AT_REST, message="the page at rest")
+        # The hover card comes in when the pointer is on a step, and goes when the pointer has left it.
+        _record(page, DETAILS)
+        spot = _spot(page, check)
+        page.hover(spot["x"], spot["y"])
+        page.wait_for(f"{TIP} !== null && {AT_REST}", message="the hover card")
+        page.hover(5, 5)
+        page.wait_for(f"{TIP} === null && {AT_REST}", message="the hover card gone")
+        frames = _recorded(page)
+        card = [frame["tip"] for frame in frames if frame["tip"] is not None]
+        came, went = card[:card.index(1) + 1], card[card.index(1):]
+        assert came[0] < 0.5 and _rising(came) and len(_between(came)) >= 3, card
+        assert _falling(went) and len(_between(went)) >= 3 and went[-1] < 0.5, card
+        whole = [i for i, frame in enumerate(frames) if frame["tip"] == 1]
+        assert _took(frames, lambda f: f["tip"] is not None, lambda f: f["tip"] == 1) <= 250
+        assert _took(frames[whole[-1]:], lambda f: True, lambda f: f["tip"] is None) <= 250
+        # A click opens the details with a fade; their first view comes with them, not by a fade of its own.
+        _record(page, DETAILS)
+        page.click_at(spot["x"], spot["y"])
+        page.wait_for(f"{PANEL_OPEN} && {PANEL_TITLE}.includes('checking')", message="the running check's details")
+        page.wait_for(PAUSE.replace("MS", "300"))
+        frames = _recorded(page)
+        fade = [frame["panel"] for frame in frames if frame["open"]]
+        assert fade[0] < 0.5 and _rising(fade) and len(_between(fade)) >= 3 and fade[-1] == 1, fade
+        assert _took(frames, lambda f: f["open"], lambda f: f["panel"] == 1) <= 250
+        views = [frame["view"] for frame in frames if frame["view"]]
+        assert views and all(not view["coming"] and view["shown"] == 1 for view in views), "the first view faded by itself"
+        assert page.eval(AT_REST)
+        # The check's verdict comes while its details are open: they are drawn again, and nothing in them flashes.
+        page.eval("document.querySelector('#panel .stack').dataset.kept = '1'; 0")
+        _record(page, DETAILS)
+        frames = _played_until(page, f"{ROWS} >= 7 && !{PANEL_TITLE}.includes('checking')", message="the verdict in the open details")
+        assert frames[0]["view"]["kept"] and not frames[-1]["view"]["kept"], "the details were drawn again"
+        assert "checking" in frames[0]["view"]["title"] and "accept" in frames[-1]["view"]["title"], frames[-1]["view"]
+        assert all(frame["open"] and frame["panel"] == 1 and not frame["view"]["coming"] and frame["view"]["shown"] == 1 for frame in frames)
+        # Another step's details come in with a short fade of their own; the panel stays as it is, and so does
+        # what it showed until the other step's details are there.
+        title = "Result from Subagent 1"
+        other = _step_sel(_node_id(page, title))
+        _record(page, DETAILS)
+        spot = _spot(page, other)
+        page.click_at(spot["x"], spot["y"])
+        page.wait_for(f"{PANEL_TITLE} === {_js(title)}", message="the other step's details")
+        page.wait_for(PAUSE.replace("MS", "300"))
+        frames = _recorded(page)
+        assert all(frame["open"] and frame["panel"] == 1 for frame in frames)
+        views = [frame["view"] for frame in frames]
+        assert all(view["shown"] == 1 and not view["coming"] for view in views if view["title"] != title), "the old view stays whole"
+        new = [view for view in views if view["title"] == title]
+        fade = [view["shown"] for view in new if view["coming"]]
+        assert new[0]["coming"] and fade[0] < 0.5 and _rising(fade) and len(_between(fade)) >= 3, new[:12]
+        assert len(new) > len(fade) and all(not view["coming"] and view["shown"] == 1 for view in new[len(fade):])
+        assert _took(frames, lambda f: f["view"]["title"] == title, lambda f: not f["view"]["coming"]) <= 280
+        # Escape: the details are closed at once, and what they showed fades away.
+        page.hover(5, 5)
+        page.wait_for(f"{TIP} === null && {AT_REST}", message="the hover card gone again")
+        _record(page, DETAILS)
+        page.key("Escape")
+        page.wait_for(f"!({PANEL_OPEN})", message="the details closed")
+        page.wait_for(PAUSE.replace("MS", "500"))
+        frames = _recorded(page)
+        closed = next(i for i, frame in enumerate(frames) if not frame["open"])
+        assert all(frame["ghost"] is None for frame in frames[:closed]) and frames[closed]["ghost"] is not None
+        gone = [frame["ghost"] for frame in frames[closed:] if frame["ghost"] is not None]
+        assert _falling(gone) and len(_between(gone)) >= 3 and gone[-1] < 0.5, gone
+        assert _took(frames, lambda f: f["ghost"] is not None, lambda f: f["ghost"] is None) <= 250
+        assert frames[-1]["ghost"] is None and page.eval("document.querySelectorAll('.panel.ghost').length") == 0
+        assert page.eval(AT_REST)
