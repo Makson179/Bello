@@ -1155,8 +1155,10 @@ export class GraphView {
         rec.dash = dash;
       }
       rec.c = c;
+      // an end at a step that is not drawn is where the layout puts it by the other end, and goes with that one
       rec.from = this.nodeRecs.get(c.from) || null;
-      rec.to = this.nodeRecs.get(c.to) || null;
+      rec.to = this.nodeRecs.get(c.to) || rec.from;
+      if (!rec.from) rec.from = rec.to;
       rec.tf = this.rowTracks[c.rf] || null;
       rec.tt = this.rowTracks[c.rt] || null;
       rec.pass = this.pass;
