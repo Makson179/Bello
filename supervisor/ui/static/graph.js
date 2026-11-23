@@ -31,6 +31,7 @@ const GROW = 0.3;          // a new step starts this much smaller than it is
 const WAIT = 0.3;          // a new row comes in after this much of the other rows' move: when they have begun to make room
 const FAR = 1.5;           // Follow glides to a place up to this many screens away, and jumps to a farther one
 const SLIDE = 40;          // the end of a piece of a line glides this far at most: a longer way is another line
+const SEEN = 0.25;         // a thing goes a shorter way than this at once: nobody would see it move
 const GONE = ['data-step', 'role', 'tabindex', 'aria-label'];
 const NOW = { dx: null };  // what the end of a line at work stands by: the now line
 
@@ -60,9 +61,10 @@ const r3 = (v) => Math.round(v * 1000) / 1000;
 const on = (off) => !!off && off.on;
 const at = (off, now) => (off ? off.at(now) : 0);
 
-// A thing's offset is made when the thing first moves.
+// A thing's offset is made when the thing first moves. With a way too short to see left to go, it is there.
 function pushed(off, now, delta, dur) {
   if (!delta) return off;
+  if (Math.abs(at(off, now) + delta) < SEEN) { if (off) off.snap(); return off; }
   return (off || new Off()).push(now, delta, dur);
 }
 
@@ -750,7 +752,7 @@ export class GraphView {
     }
     // the lines of the agents at work end at the now line and go with it: where it is before and after its push
     const nowWas = was && was.nowX != null ? was.nowX - 2 + this.nowOff.at(now) : null;
-    if (moves && was && was.nowX != null && geo.now) { if (was.nowX !== geo.now.x) this.nowOff.push(now, was.nowX - geo.now.x, this.dur.move); }
+    if (moves && was && was.nowX != null && geo.now) pushed(this.nowOff, now, was.nowX - geo.now.x, this.dur.move);
     else this.nowOff.snap();
     const nowAfter = this.nowOff.at(now);
     this.sized = true;
@@ -1291,7 +1293,7 @@ export class GraphView {
   slid(off, now, away) {
     if (Math.abs(away) > SLIDE) { if (off) off.snap(); return off; }
     const delta = away - at(off, now);
-    return Math.abs(delta) < 0.01 ? off : (off || new Off()).push(now, delta, this.dur.move);
+    return Math.abs(delta) < 0.01 ? off : pushed(off, now, delta, this.dur.move);
   }
 
   // Stretches of a row's line as they were, each on a cover of the background's colour that hides the line
