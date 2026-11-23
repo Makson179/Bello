@@ -681,21 +681,28 @@ function showFatal(message) {
   $('gEmpty').textContent = message;
 }
 
+// What the page shows is not a state to move from: what comes next is there at once (a run's first data
+// after the page drew itself empty, another run, a replay from its start).
+function atOnce() {
+  state.stages = '';
+  restStages();
+  term.invalidate();
+}
+
 function onModel(change) {
   if (change && change.reset) {
     // A new run or a replay restart: ids start again from n1, so nothing selected or cached still holds.
     closePanel({ restore: false });
     panel.cache.clear();
-    term.invalidate();
+    atOnce();
     graph.snap();
     graph.setFollow(true);
     state.viewChosen = false;
-    state.stages = '';
-    restStages();
   }
   if (!state.viewChosen && state.connected && model.run.started != null && model.rows.length) {
     // The first real data (the server may still be reading when the page opens): choose the first view now.
     state.viewChosen = true;
+    atOnce();
     initialView();
   }
   const sel = state.sel;
@@ -730,7 +737,7 @@ async function boot() {
   $('gFollowIcon').appendChild(icon('follow', 14));
   $('termIcon').appendChild(icon('terminal', 14));
   $('latestBtn').prepend(icon('arrowDown', 13));
-  $('stepper').addEventListener('animationend', (event) => event.target.classList.remove('in'));
+  for (const name of ['animationend', 'animationcancel']) $('stepper').addEventListener(name, (event) => event.target.classList.remove('in'));
   // A tab nobody sees moves nothing; the same when the system asks for less motion.
   document.addEventListener('visibilitychange', restStages);
   if (typeof window.matchMedia === 'function') {
@@ -800,6 +807,7 @@ async function boot() {
     story: () => graph.story,
     settled: () => graph.settled() && term.settled() && !stagesMove(),
   };
+  atOnce();
   onModel();
   graph.render(true);
   term.render();
