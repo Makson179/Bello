@@ -294,7 +294,8 @@ export class GraphView {
     this.viewL = 0;
     this.viewR = 0;
     this.nameSize = '';
-    this.canvasTf = '';
+    this.headsVar = 0;
+    this.gliding = false;
     this.tight = null;
     this.ctlSig = '';
     this.tickFn = (now) => { if (this.step(now)) return true; this.running = false; return false; };
@@ -727,8 +728,9 @@ export class GraphView {
     this.size(this.row, 'rowH', 'height', geo.totalH + 'px');
     this.size(this.canvas, 'canvasW', 'width', geo.svgW + 'px');
     this.size(this.canvas, 'canvasH', 'height', geo.totalH + 'px');
-    this.size(this.heads, 'headsW', 'width', headW + 'px');
     this.size(this.heads, 'headsH', 'height', geo.totalH + 'px');
+    // the width the names are laid out for: the column itself takes it in step(), and the graph beside it goes along
+    if (headW !== this.headsVar) { this.heads.style.setProperty('--heads-w', headW + 'px'); this.headsVar = headW; }
     const w = String(geo.svgW), h = String(geo.totalH), viewBox = `0 0 ${geo.svgW} ${geo.totalH}`;
     if (svg.getAttribute('width') !== w) svg.setAttribute('width', w);
     if (svg.getAttribute('height') !== h) svg.setAttribute('height', h);
@@ -805,6 +807,7 @@ export class GraphView {
   syncHeads(moves, now) {
     const geo = this.geo, story = this.story, model = this.model, phone = this.phone();
     const list = [];
+    let renamed = null;
     for (let i = 0; i < geo.rows.length; i++) {
       const row = geo.rows[i], agent = row.agent, track = this.rowTracks[i];
       const modelAgent = model.agents.get(agent.id);
@@ -822,17 +825,21 @@ export class GraphView {
         const dot = el('span', { class: 'gHeadDot' }), text = el('span', { class: 'gHeadText' });
         const line = el('span', { class: 'gHeadName' }, dot, text);
         const head = el('button', { type: 'button', class: cls, 'data-agent': agent.id }, line);
-        rec = { id: agent.id, el: head, dot, text, line, tag: null, state: null, ghost: null, track, e: null, se: null, tf: '', op: '',
-          cls, title: null, top: null, pad: null, color: null, name: null, tagText: '', status: null, pass: 0 };
+        rec = { id: agent.id, el: head, dot, text, line, tag: null, state: null, ghost: null, was: null, all: false, track, e: null, se: null,
+          ne: null, tf: '', op: '', cls, title: null, top: null, pad: null, color: null, name: null, tagText: '', status: null, pass: 0 };
         this.headRecs.set(agent.id, rec);
         if (moves) rec.e = new Off().set(now, 1, this.dur.head, 3);
       }
       const head = rec.el;
       if (rec.cls !== cls) { head.className = cls; rec.cls = cls; }
       if (rec.title !== title) { head.title = title; rec.title = title; }
-      if (rec.top !== top) { head.style.top = top; rec.top = top; }
+      if (rec.top !== top) { head.style.top = top; rec.top = top; if (rec.was) rec.was.style.top = top; }
       if (rec.pad !== pad) { head.style.paddingLeft = pad; rec.pad = pad; if (rec.ghost) rec.ghost.style.left = pad; }
       if (rec.color !== row.color) { rec.dot.style.background = row.color; rec.color = row.color; }
+      if (moves && !on(rec.e) && rec.name != null && (rec.name !== name || rec.tagText !== tag)) {
+        this.headWas(rec, now);
+        (renamed || (renamed = [])).push(rec);
+      }
       if (rec.name !== name) { rec.text.textContent = name; rec.name = name; }
       if (rec.tagText !== tag) {
         if (tag && !rec.tag) { rec.tag = el('span', { class: 'gHeadTag' }); rec.line.appendChild(rec.tag); }
@@ -842,7 +849,7 @@ export class GraphView {
       }
       if (status == null) {
         if (rec.state) { rec.state.remove(); rec.state = null; rec.status = null; }
-        if (rec.ghost) { rec.ghost.remove(); rec.ghost = null; }
+        if (rec.ghost) { rec.ghost.remove(); rec.ghost = null; head.style.minWidth = ''; }
       } else if (!rec.state) {
         rec.state = el('span', { class: 'gHeadState', text: status });
         head.appendChild(rec.state);
@@ -854,6 +861,7 @@ export class GraphView {
             rec.ghost = el('span', { class: 'gHeadGhost', 'aria-hidden': 'true' });
             rec.ghost.style.left = pad;
             head.appendChild(rec.ghost);
+            head.style.minWidth = '100%';  // the line that was keeps its length, whatever the head now needs
           }
           rec.ghost.textContent = rec.status;
           rec.se = (rec.se || new Off()).set(now, 1, this.dur.fade, 3);
@@ -863,7 +871,7 @@ export class GraphView {
       }
       rec.track = track;
       rec.pass = this.pass;
-      if (on(rec.e) || on(rec.se) || rec.ghost || on(track.off)) this.live.heads.add(rec);
+      if (on(rec.e) || on(rec.se) || rec.ghost || rec.was || on(track.off)) this.live.heads.add(rec);
       list.push(head);
     }
     if (this.headRecs.size !== list.length) {
@@ -872,12 +880,46 @@ export class GraphView {
         this.headRecs.delete(id);
         this.live.heads.delete(rec);
         rec.el.remove();
+        if (rec.was) rec.was.remove();
       }
     }
     inOrder(this.heads, list);
     // rows close together: names on one line, no status lines (the head's title still has them)
     const tight = geo.rows.length > 1 && geo.pitch < 54;
     if (tight !== this.tight) { this.heads.classList.toggle('tight', tight); this.tight = tight; }
+    if (renamed) {
+      // a name that takes another number of lines moves its dot and its status line as well: then all of the
+      // head as it was fades out over all of the head as it is
+      for (const rec of renamed) {
+        rec.all = rec.was.offsetHeight !== rec.el.offsetHeight;
+        if (rec.all) rec.was.classList.add('all');
+      }
+    }
+  }
+
+  // A name that changes in place: the head as it was is drawn over the head as it is, with only its name and
+  // its tag to be seen, where they were. It fades out while the new name fades in.
+  headWas(rec, now) {
+    if (rec.was) {
+      rec.was.remove();
+      rec.text.style.opacity = '';
+      if (rec.tag) rec.tag.style.opacity = '';
+    }
+    const dot = el('span', { class: 'gHeadDot' });
+    dot.style.background = rec.color;
+    const line = el('span', { class: 'gHeadName' }, dot, el('span', { class: 'gHeadText', text: rec.name }),
+      rec.tagText ? el('span', { class: 'gHeadTag', text: rec.tagText }) : null);
+    const was = el('button', { type: 'button', class: rec.cls + ' gHeadWas', tabindex: '-1', 'aria-hidden': 'true', inert: true }, line,
+      rec.status != null ? el('span', { class: 'gHeadState', text: rec.status }) : null);
+    was._gone = true;
+    was.style.top = rec.top;
+    was.style.paddingLeft = rec.pad;
+    if (rec.tf) was.style.transform = rec.tf;
+    was.style.setProperty('--heads-w', this.was.headW + 'px');  // laid out for the column as it was
+    rec.el.after(was);
+    rec.was = was;
+    rec.all = false;
+    rec.ne = (rec.ne || new Off()).set(now, 1, this.dur.fade, 3);
   }
 
   // What a step's mark is drawn from: a mark is drawn again when any of it changes.
@@ -1367,26 +1409,35 @@ export class GraphView {
     const nowV = this.nowOff.at(now), nowOn = this.nowOff.on;
     const rulerV = this.rulerOff.at(now), rulerOn = this.rulerOff.on;
     if (this.sized) {
-      // the names' size, and the canvas while the names' column takes its new width
-      const nv = this.nameOff.at(now), hv = this.headOff.at(now);
+      // the names' size, and the names' column on its way to its width: the graph stands beside it, so it goes along
+      const nv = this.nameOff.at(now), hv = this.headOff.at(now), gliding = this.headOff.on;
       const size = nv ? (geo.nameSize + nv).toFixed(2) + 'px' : geo.nameSize.toFixed(1) + 'px';
       if (size !== this.nameSize) { this.heads.style.setProperty('--name-size', size); this.nameSize = size; }
-      const tf = hv ? `translateX(${r2(hv)}px)` : '';
-      if (tf !== this.canvasTf) { this.canvas.style.transform = tf; this.canvasTf = tf; }
-      this.sized = this.nameOff.on || this.headOff.on;
+      this.size(this.heads, 'headsW', 'width', Math.round(this.headWidth() + hv) + 'px');
+      if (gliding !== this.gliding) { this.heads.classList.toggle('gliding', gliding); this.gliding = gliding; }
+      this.sized = this.nameOff.on || gliding;
     }
 
     for (const rec of live.heads) {
-      const d = rec.track.d, e = at(rec.e, now), se = at(rec.se, now);
+      const d = rec.track.d, e = at(rec.e, now), se = at(rec.se, now), ne = rec.was ? at(rec.ne, now) : 0;
       const tf = d ? `translateY(calc(-50% + ${d}px))` : '';
-      if (tf !== rec.tf) { rec.el.style.transform = tf; rec.tf = tf; }
-      const op = e ? String(r3(1 - e)) : '';
+      if (tf !== rec.tf) { rec.el.style.transform = tf; rec.tf = tf; if (rec.was) rec.was.style.transform = tf; }
+      const op = e ? String(r3(1 - e)) : ne && rec.all ? String(r3(1 - ne)) : '';
       if (op !== rec.op) { rec.el.style.opacity = op; rec.op = op; }
       if (rec.ghost) {
         if (se) { rec.ghost.style.opacity = String(r3(se)); rec.state.style.opacity = String(r3(1 - se)); }
-        else { rec.ghost.remove(); rec.ghost = null; if (rec.state) rec.state.style.opacity = ''; }
+        else { rec.ghost.remove(); rec.ghost = null; rec.el.style.minWidth = ''; if (rec.state) rec.state.style.opacity = ''; }
       }
-      if (!on(rec.e) && !on(rec.se) && !rec.ghost && !on(rec.track.off)) live.heads.delete(rec);
+      if (rec.was) {
+        if (!rec.all) {
+          const shown = ne ? String(r3(1 - ne)) : '';
+          rec.text.style.opacity = shown;
+          if (rec.tag) rec.tag.style.opacity = shown;
+        }
+        if (ne) rec.was.style.opacity = String(r3(ne));
+        else { rec.was.remove(); rec.was = null; rec.all = false; }
+      }
+      if (!on(rec.e) && !on(rec.se) && !rec.ghost && !rec.was && !on(rec.track.off)) live.heads.delete(rec);
     }
 
     const tip = this.tip;

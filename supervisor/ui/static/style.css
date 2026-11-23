@@ -124,6 +124,12 @@ button { font: inherit; color: inherit; }
 .gHeadGhost { position: absolute; right: 8px; bottom: 0; display: block; padding-left: 14px; font-size: 11px; color: var(--muted); line-height: 1.3; white-space: nowrap; overflow: hidden;
   text-overflow: ellipsis; pointer-events: none; }
 .gHeads.tight .gHeadGhost { display: none; }
+/* While the names' column takes a new width its names stay laid out for the width it will have (less its border),
+   and the column cuts what it has not yet made room for. A head as it was stays laid out for the width it had. */
+.gHeads.gliding { overflow: clip; }
+.gHeads.gliding .gHead, .gHeads .gHeadWas { right: auto; width: calc(var(--heads-w) - 1px); }
+.gHeadWas { pointer-events: none; }
+.gHeadWas:not(.all) .gHeadDot, .gHeadWas:not(.all) .gHeadState { visibility: hidden; }
 .gCanvas { position: relative; flex: none; }
 .gSvg { display: block; overflow: visible; }
 .gSvg text { font-family: var(--sans); }
