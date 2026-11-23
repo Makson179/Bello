@@ -2937,6 +2937,46 @@ def test_a_stage_begins_and_ends_in_place_and_the_stages_glide_when_the_sentence
         assert not last["moving"] and last["away"] == 0 and last["parts"] == 0
 
 
+@pytest.mark.parametrize("how", ["played again from its start", "gone to another moment"])
+def test_a_stage_ends_in_place_also_when_the_run_was_shown_at_once_and_the_stages_stayed_as_they_were(
+        browser: Browser, tmp_path: Path, how: str) -> None:
+    project, sample = _project("fanout", tmp_path)
+    readers: list[ReplayReader] = []
+    again = how == "played again from its start"
+    with serving(project, sample=sample, until=100, speed=40 if again else 8, readers=readers) as url, opened(browser, url) as page:
+        _paused(page)
+        old = page.eval(STATE)
+        assert old["stage"] == "Coding"
+        if again:
+            page.eval("document.querySelector('#replayBar [data-action=\"restart\"]').click(); 0")
+            page.wait_for(f"window.__belloMap.model.epoch !== {_js(old['epoch'])} && {ROWS} >= 1 && {STAGE} === 'Coding'", timeout=30,
+                          message="the run from its start")
+            page.eval("window.__stages = [...document.querySelectorAll('#stepper .step')]; 0")
+            _record(page, STAGES)
+        else:
+            replay = readers[0]
+            replay.until += 100  # the end first: the reader never goes beyond it
+            replay.position += 100
+            page.wait_for(f"{ROWS} > {old['rows']} && {STAGE} === 'Coding' && {AT_REST}", message="a hundred seconds later")
+            page.eval("window.__stages = [...document.querySelectorAll('#stepper .step')]; 0")
+            _record(page, STAGES)
+            _play(page)
+        page.wait_for(f"{STAGE} === 'Review'", timeout=40, message="the review's stage")
+        page.wait_for(PAUSE.replace("MS", "500"))
+        _play(page)
+        page.wait_for(AT_REST, message="the review's stage: all arrived")
+        frames = _recorded(page)
+        # The stages shown are the ones to go on from: each keeps its element, and Coding ends as it does in a run
+        # that was watched from its beginning.
+        assert all(frame["same"] for frame in frames), "every stage keeps its element"
+        stage = lambda frame, name: next(s for s in frame["stages"] if s["name"] == name)  # noqa: E731
+        ended = [stage(frame, "Coding") for frame in frames if stage(frame, "Coding")["look"] == "step done"]
+        fade = [s["shown"] for s in ended if s["mark"][1] == "in"]
+        assert ended[0]["mark"] == ["svg", "in"] and ended[0]["shown"] < 0.5 and _rising(fade) and len(_between(fade)) >= 5, (ended[0], fade)
+        assert ended[-1]["mark"] == ["svg", None] and ended[-1]["shown"] == 1
+        assert len({stage(frame, "Coding")["colour"] for frame in frames}) >= 7, "its name changed colour through the colours between"
+
+
 # Where the stages are drawn (their right end), with the sentence beside them, whether the page still has to move, and
 # how many frames it has asked for.
 STOOD = """(() => { const box = document.getElementById('stepper');

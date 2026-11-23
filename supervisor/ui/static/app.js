@@ -280,7 +280,8 @@ function renderStepper() {
   const names = stages.join(',');
   const key = names + '|' + current + '|' + reached + '|' + returns + '|' + ended + '|' + live;
   const box = $('stepper');
-  if (box.dataset.key === key) return;
+  // the stages as they are drawn are the state that the next change goes on from
+  if (box.dataset.key === key) { state.stages = names; return; }
   box.dataset.key = key;
   wrote = true;
   const kept = state.stages === names && !still();
