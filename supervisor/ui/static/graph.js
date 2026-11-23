@@ -29,7 +29,9 @@ const SHORT = { completion: 'Review', checker: 'Checker', runtime: 'Runtime', tr
 const DUR = { enter: 260, draw: 300, cap: 220, move: 300, fade: 200, exit: 140, head: 260, tip: 120 };
 const GROW = 0.3;          // a new step starts this much smaller than it is
 const FAR = 1.5;           // Follow glides to a place up to this many screens away, and jumps to a farther one
+const SLIDE = 40;          // the end of a piece of a line glides this far at most: a longer way is another line
 const GONE = ['data-step', 'role', 'tabindex', 'aria-label'];
+const NOW = { dx: null };  // what the end of a line at work stands by: the now line
 
 function S(tag, attrs) {
   const node = document.createElementNS(SVG_NS, tag);
@@ -106,6 +108,45 @@ function nowPath(x, ya, yb, cuts) {
   for (const [a, b] of cuts) { if (a > y) d += `M${f1(x)} ${f1(y)}V${f1(a)}`; y = Math.max(y, b); }
   if (y < yb) d += `M${f1(x)} ${f1(y)}V${f1(yb)}`;
   return d;
+}
+
+// The step of a row that a place on its line stands by: the last one at or before it, else the first.
+function standBy(recs, x) {
+  if (!recs || !recs.length) return null;
+  let lo = 0, hi = recs.length;
+  while (lo < hi) { const mid = (lo + hi) >> 1; if (recs[mid].n.x <= x + 0.01) lo = mid + 1; else hi = mid; }
+  return recs[Math.max(0, lo - 1)];
+}
+
+// The stretches of a row's line that are drawn another way than they were (another style, or the dashes in
+// other places), each with the piece that was there (none where there was no line). Both lists run from left
+// to right; `period` is the length the dashes repeat at.
+function restyled(was, is, period) {
+  const cuts = [];
+  for (const p of was) cuts.push(p.a, p.b);
+  for (const p of is) cuts.push(p.a, p.b);
+  cuts.sort((u, v) => u - v);
+  const out = [];
+  let i = 0, j = 0;
+  for (let c = 0; c + 1 < cuts.length; c++) {
+    const u = cuts[c], v = cuts[c + 1];
+    if (v - u < 0.75) continue;
+    const mid = (u + v) / 2;
+    while (i < was.length && was[i].b < mid) i++;
+    while (j < is.length && is[j].b < mid) j++;
+    const old = i < was.length && was[i].a <= mid ? was[i] : null;
+    const cur = j < is.length && is[j].a <= mid ? is[j] : null;
+    if (!old && !cur) continue;
+    if (old && cur && old.key === cur.key) {
+      if (!old.dash) continue;
+      const shift = Math.abs(old.a - cur.a) % period;
+      if (shift < 0.5 || period - shift < 0.5) continue;
+    }
+    const last = out[out.length - 1];
+    if (last && last.old === old && u - last.b < 0.75) last.b = v;
+    else out.push({ a: u, b: v, old });
+  }
+  return out;
 }
 
 // Each agent's drawn steps and its status line, found once for a story.
@@ -212,7 +253,8 @@ export class GraphView {
     this.nodeRecs = new Map();
     this.capRecs = new Map();
     this.linkRecs = new Map();
-    this.segRecs = new Map();
+    this.lineRecs = new Map();   // agent id → the pieces of its line, from left to right
+    this.rowNodes = [];          // the steps of each row, from left to right
     this.markRecs = new Map();
     this.nowRec = null;
     this.ringEl = null;
@@ -699,7 +741,7 @@ export class GraphView {
       if (was.headW !== headW) this.headOff.push(now, was.headW - headW, this.dur.move);
     }
     // the lines of the agents at work end at the now line and go with it: where it is before and after its push
-    const nowBefore = this.nowOff.at(now);
+    const nowWas = was && was.nowX != null ? was.nowX - 2 + this.nowOff.at(now) : null;
     if (moves && was && was.nowX != null && geo.now) { if (was.nowX !== geo.now.x) this.nowOff.push(now, was.nowX - geo.now.x, this.dur.move); }
     else this.nowOff.snap();
     const nowAfter = this.nowOff.at(now);
@@ -709,7 +751,7 @@ export class GraphView {
     this.syncNodes(moves, now);
     this.syncCaps(moves, now);
     this.syncLinks(moves, now);
-    this.syncSegs(moves, now, nowBefore, nowAfter);
+    this.syncSegs(moves, now, nowWas, nowAfter);
     const over = this.syncRuler(moves, now).concat(this.syncNow(moves, now));
     this.syncRing();
     if (this.ringEl) over.unshift(this.ringEl);
@@ -734,7 +776,7 @@ export class GraphView {
       const id = row.agent.id;
       let track = this.tracks.get(id);
       if (!track) {
-        track = { id, y: row.y, off: null, d: 0, pass: 0 };
+        track = { id, row: 0, y: row.y, off: null, d: 0, pass: 0 };
         this.tracks.set(id, track);
       } else if (track.y !== row.y) {
         if (moves) {
@@ -743,6 +785,7 @@ export class GraphView {
         }
         track.y = row.y;
       }
+      track.row = list.length;
       track.pass = this.pass;
       list.push(track);
     }
@@ -850,7 +893,9 @@ export class GraphView {
     const k = geo.k, LW = 2 * Math.min(k, 1.2), kOn = this.kOff.on;
     const q = this.matches ? this.matches.toLowerCase() : '';
     const epoch = this.model.timeMode + '|' + this.model.run.started;
-    const marks = [], nodes = [];
+    const marks = [], nodes = [], byRow = this.rowNodes;
+    byRow.length = geo.rows.length;
+    for (let i = 0; i < byRow.length; i++) { if (byRow[i]) byRow[i].length = 0; else byRow[i] = []; }
     for (const n of geo.nodes) {
       const s = n.step;
       const mark = s.kind === 'activity' || s.kind === 'compress';
@@ -911,6 +956,10 @@ export class GraphView {
       this.setDim(rec, !!q && !this.matchesQuery(s, q));
       rec.pass = this.pass;
       (mark ? marks : nodes).push(rec.g);
+      if (byRow[n.row]) byRow[n.row].push(rec);
+    }
+    for (const recs of byRow) {
+      for (let i = 1; i < recs.length; i++) if (recs[i].n.x < recs[i - 1].n.x) { recs.sort((p, q2) => p.n.x - q2.n.x); break; }
     }
     if (this.nodeRecs.size !== geo.nodes.length) {
       for (const [id, rec] of this.nodeRecs) {
@@ -1069,54 +1118,123 @@ export class GraphView {
     inOrder(this.layers.links, list);
   }
 
-  // The pieces of the agents' lines. A piece that ends at the now line goes with it.
-  syncSegs(moves, now, nowBefore, nowAfter) {
+  // The pieces of the agents' lines. An end of a piece goes with what it stands by, a step or the now line, and
+  // glides a short way of its own. A stretch drawn another way than it was (at work, waiting, not there)
+  // changes in place: the line as it was fades out over the line as it is.
+  syncSegs(moves, now, nowWas, nowAfter) {
     const geo = this.geo, dur = this.dur, k = geo.k, LW = 2 * Math.min(k, 1.2);
-    const count = new Map(), list = [];
-    for (const seg of geo.lineSegs) {
-      const i = count.get(seg.agent) || 0;
-      count.set(seg.agent, i + 1);
-      const key = seg.agent + ':' + i;
-      const rides = !!geo.now && Math.abs(seg.x2 - (geo.now.x - 2)) < 0.01;
-      const sw = f1(seg.dashed ? LW * 0.75 : LW), dash = seg.dashed ? `${f1(4 * k)} ${f1(3.5 * k)}` : null;
-      const seen = seg.x1 < this.viewR && seg.x2 > this.viewL;
-      let rec = this.segRecs.get(key);
-      if (!rec) {
-        rec = { key, path: S('path', { fill: 'none' }), seg, track: null, rides, o1: null, o2: null, d: null, tf: '', color: null, sw: null, dash: undefined, pass: 0 };
-        this.segRecs.set(key, rec);
-        // a new piece grows from where it starts
-        if (moves && seen) rec.o2 = new Off().set(now, seg.x1 - seg.x2 - (rides ? nowAfter : 0), dur.enter, 3);
-      } else if (moves && seen) {
-        rec.o1 = pushed(rec.o1, now, rec.seg.x1 - seg.x1, dur.move);
-        rec.o2 = pushed(rec.o2, now, (rec.seg.x2 + (rec.rides ? nowBefore : 0)) - (seg.x2 + (rides ? nowAfter : 0)), dur.move);
-      } else {
-        if (rec.o1) rec.o1.snap();
-        if (rec.o2) rec.o2.snap();
+    const segs = geo.lineSegs, list = [], live = this.live.segs;
+    const nowX = geo.now ? geo.now.x - 2 : null, sizing = this.kOff.on;
+    const where = (A) => (A === NOW ? nowWas : A ? A.n.x + at(A.dx, now) : 0);
+    for (let i0 = 0, i1 = 0; i0 < segs.length; i0 = i1) {
+      const agent = segs[i0].agent;
+      for (i1 = i0 + 1; i1 < segs.length && segs[i1].agent === agent; i1++);
+      const count = i1 - i0;
+      const track = this.tracks.get(agent) || null;
+      const steps = track ? this.rowNodes[track.row] : null;
+      let recs = this.lineRecs.get(agent);
+      if (!recs) { recs = []; this.lineRecs.set(agent, recs); }
+      recs.pass = this.pass;
+      // the line as it is shown just now, and whether it is made of the same pieces as it will be
+      let same = recs.length === count, shifting = false;
+      const before = [];
+      if (moves) {
+        for (let j = 0; j < recs.length; j++) {
+          const rec = recs[j], old = rec.seg;
+          if (j < count && old.dashed !== segs[i0 + j].dashed) same = false;
+          rec.s1 = where(rec.a1) + rec.r1 + at(rec.o1, now);
+          rec.s2 = where(rec.a2) + rec.r2 + at(rec.o2, now);
+          if (on(rec.a1 && rec.a1.dx) || on(rec.a2 && rec.a2.dx)) shifting = true;
+          if (rec.s2 - rec.s1 >= 0.5 && rec.s1 < this.viewR && rec.s2 > this.viewL) {
+            before.push({ a: rec.s1, b: rec.s2, key: (old.dashed ? 'd' : 's') + old.color, color: old.color, sw: rec.sw, dash: rec.dash });
+          }
+        }
       }
-      if (rec.color !== seg.color) { rec.path.setAttribute('stroke', seg.color); rec.color = seg.color; }
-      if (rec.sw !== sw) { rec.path.setAttribute('stroke-width', sw); rec.sw = sw; }
-      if (rec.dash !== dash) {
-        setA(rec.path, 'stroke-dasharray', dash);
-        setA(rec.path, 'stroke-opacity', seg.dashed ? '.55' : null);
-        setA(rec.path, 'stroke-linecap', seg.dashed ? null : 'round');
-        rec.dash = dash;
+      const after = [];
+      let other = !same;
+      for (let j = 0; j < count; j++) {
+        const seg = segs[i0 + j];
+        const rides = nowX != null && Math.abs(seg.x2 - nowX) < 0.01;
+        const a1 = standBy(steps, seg.x1), a2 = rides ? NOW : standBy(steps, seg.x2);
+        const r1 = seg.x1 - (a1 ? a1.n.x : 0), r2 = rides ? 0 : seg.x2 - (a2 ? a2.n.x : 0);
+        const sw = f1(seg.dashed ? LW * 0.75 : LW), dash = seg.dashed ? `${f1(4 * k)} ${f1(3.5 * k)}` : null;
+        let rec = recs[j];
+        const fresh = !rec;
+        if (fresh) {
+          rec = { path: S('path', { fill: 'none' }), seg: null, track: null, a1: null, a2: null, r1: 0, r2: 0, o1: null, o2: null, s1: 0, s2: 0,
+            d: null, tf: '', color: null, sw: null, dash: undefined };
+          recs[j] = rec;
+        }
+        const near = seg.x1 < this.viewR && seg.x2 > this.viewL;
+        if (moves && same && near) {
+          // where each end is shown, against where it now belongs: a short way it glides, a long one it is there
+          const w1 = rec.s1 - ((a1 ? a1.n.x + at(a1.dx, now) : 0) + r1);
+          const w2 = rec.s2 - ((rides ? nowX + nowAfter : a2 ? a2.n.x + at(a2.dx, now) : 0) + r2);
+          if (Math.abs(w1) > SLIDE || Math.abs(w2) > SLIDE) other = true;
+          rec.o1 = this.slid(rec.o1, now, w1);
+          rec.o2 = this.slid(rec.o2, now, w2);
+        } else {
+          if (rec.o1) rec.o1.snap();
+          if (rec.o2) rec.o2.snap();
+        }
+        if (rec.color !== seg.color) { rec.path.setAttribute('stroke', seg.color); rec.color = seg.color; }
+        if (rec.sw !== sw) { rec.path.setAttribute('stroke-width', sw); rec.sw = sw; }
+        if (rec.dash !== dash) {
+          setA(rec.path, 'stroke-dasharray', dash);
+          setA(rec.path, 'stroke-opacity', seg.dashed ? '.55' : null);
+          setA(rec.path, 'stroke-linecap', seg.dashed ? null : 'round');
+          rec.dash = dash;
+        }
+        live.add(rec);
+        if (on(a1 && a1.dx) || on(a2 && a2.dx)) shifting = true;
+        rec.seg = seg; rec.track = track; rec.a1 = a1; rec.a2 = a2; rec.r1 = r1; rec.r2 = r2;
+        if (moves && near) {
+          const a = seg.x1 + at(a1 && a1.dx, now) + at(rec.o1, now);
+          const b = seg.x2 + (rides ? nowAfter : at(a2 && a2.dx, now)) + at(rec.o2, now);
+          if (b - a >= 0.5) after.push({ a, b, key: (seg.dashed ? 'd' : 's') + seg.color, dash });
+        }
+        list.push(rec.path);
       }
-      rec.seg = seg;
-      rec.rides = rides;
-      rec.track = this.tracks.get(seg.agent) || null;
-      rec.pass = this.pass;
-      this.live.segs.add(rec);
-      list.push(rec.path);
+      for (let j = count; j < recs.length; j++) { live.delete(recs[j]); recs[j].path.remove(); }
+      recs.length = count;
+      // the same steps in the same places, and another line between them: what it was fades out over what it is
+      if (moves && other && !sizing && !shifting) this.lineGhosts(restyled(before, after, 7.5 * k), segs[i0].y, track, LW, now);
     }
-    if (this.segRecs.size !== list.length) {
-      for (const [key, rec] of this.segRecs) {
-        if (rec.pass === this.pass) continue;
-        this.segRecs.delete(key);
-        this.live.segs.delete(rec);
-        this.drop(rec.path, moves && rec.seg.x1 < this.viewR && rec.seg.x2 > this.viewL, now, false);
+    if (this.lineRecs.size) {
+      for (const [agent, recs] of this.lineRecs) {
+        if (recs.pass === this.pass) continue;
+        this.lineRecs.delete(agent);
+        for (const rec of recs) { live.delete(rec); rec.path.remove(); }
       }
     }
     inOrder(this.layers.lines, list);
+  }
+
+  // An end of a piece shown `away` from where it now belongs goes there from where it is.
+  slid(off, now, away) {
+    if (Math.abs(away) > SLIDE) { if (off) off.snap(); return off; }
+    const delta = away - at(off, now);
+    return Math.abs(delta) < 0.01 ? off : (off || new Off()).push(now, delta, this.dur.move);
+  }
+
+  // Stretches of a row's line as they were, each on a cover of the background's colour that hides the line
+  // under it: fading out, they show the new line come as the old one goes. They lie over all the lines and
+  // under the connectors, the later ones under the earlier ones.
+  lineGhosts(stretches, y, track, LW, now) {
+    const layer = this.layers.links;
+    for (const st of stretches) {
+      if (st.b < this.viewL || st.a > this.viewR) continue;
+      const g = S('g', { class: 'dGhost', 'aria-hidden': 'true' });
+      const d = `M${f1(st.a)} ${f1(y)}H${f1(st.b)}`, old = st.old;
+      g._gone = true;
+      g.appendChild(S('path', { d, fill: 'none', stroke: D.bg, 'stroke-width': f1(LW + 2) }));
+      if (old) {
+        g.appendChild(S('path', { d, fill: 'none', stroke: old.color, 'stroke-width': old.sw, 'stroke-dasharray': old.dash,
+          'stroke-dashoffset': old.dash ? f1(st.a - old.a) : null, 'stroke-opacity': old.dash ? '.55' : null }));
+      }
+      layer.insertBefore(g, layer.firstChild);
+      this.fading.add({ el: g, x: new Off().set(now, 1, this.dur.fade, 3), base: 1, nrec: null, ox: 0, oy: 0, track, tf: null });
+    }
   }
 
   // The ruler's times: one element for each time it writes.
@@ -1317,12 +1435,15 @@ export class GraphView {
     }
 
     for (const rec of live.segs) {
-      const seg = rec.seg, track = rec.track;
-      const d = `M${f1(seg.x1 + at(rec.o1, now))} ${f1(seg.y)}H${f1(seg.x2 + (rec.rides ? nowV : 0) + at(rec.o2, now))}`;
+      const seg = rec.seg, track = rec.track, a1 = rec.a1, a2 = rec.a2;
+      const x1 = seg.x1 + at(a1 && a1.dx, now) + at(rec.o1, now);
+      const x2 = seg.x2 + (a2 === NOW ? nowV : at(a2 && a2.dx, now)) + at(rec.o2, now);
+      // a line at work that the now line has not yet reached is not there yet
+      const d = x2 >= x1 ? `M${f1(x1)} ${f1(seg.y)}H${f1(x2)}` : '';
       if (d !== rec.d) { rec.path.setAttribute('d', d); rec.d = d; }
       const tf = track && track.d ? `translate(0 ${track.d})` : '';
       if (tf !== rec.tf) { setA(rec.path, 'transform', tf || null); rec.tf = tf; }
-      if (!on(rec.o1) && !on(rec.o2) && !(rec.rides && nowOn) && !(track && on(track.off))) live.segs.delete(rec);
+      if (!on(rec.o1) && !on(rec.o2) && !(a2 === NOW && nowOn) && !on(a1 && a1.dx) && !on(a2 && a2.dx) && !(track && on(track.off))) live.segs.delete(rec);
     }
 
     for (const rec of live.marks) {
@@ -1368,8 +1489,12 @@ export class GraphView {
       const a = fade.x.at(now);
       if (!fade.x.on) { fade.el.remove(); this.fading.delete(fade); continue; }
       fade.el.style.opacity = String(r3(a * fade.base));
-      const nrec = fade.nrec;
+      const nrec = fade.nrec, track = fade.track;
       if (nrec) fade.el.setAttribute('transform', `translate(${r2(fade.ox + nrec.n.x + at(nrec.dx, now))} ${r2(fade.oy + nrec.n.y + nrec.track.d)})`);
+      else if (track) {
+        const tf = track.d ? `translate(0 ${track.d})` : '';
+        if (tf !== fade.tf) { setA(fade.el, 'transform', tf || null); fade.tf = tf; }
+      }
     }
 
     if (this.tipLive) {
