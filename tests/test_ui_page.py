@@ -11,7 +11,11 @@ subagent indented under the agent that started it, with a "Subagent 1" tag), its
 spaced left to right with story captions ("Story") or none ("On hover"). ``geometry()`` hands the
 tests what the page laid out; the checks read the drawn page where it matters.
 
-The page draws asynchronously: every check of what it shows waits for it.
+The page draws asynchronously: every check of what it shows waits for it. What changes while
+somebody watches moves to its new state (a step fades in, a row makes room, words crossfade), so
+the checks measure the settled page: ``geometry()`` lets everything that is on its way arrive first,
+and ``settled()`` says that nothing is on its way. The tests of the motion itself (the last section)
+record the page at every frame instead.
 """
 from __future__ import annotations
 
@@ -56,6 +60,13 @@ GEO = "window.__belloMap.geometry()"
 ROW_NAMES = "window.__belloMap.geometry().rows.map((r) => r.name)"
 CAPTIONS = "window.__belloMap.geometry().captions.map((c) => c.lines.join(' '))"
 ENDED = "!!(window.__belloMap.graph.story && window.__belloMap.graph.story.ended)"
+SETTLED = "window.__belloMap.settled()"
+# What is on its way carries a transform, an opacity or a passing class, and loses it when it arrives: on a
+# settled page this finds nothing.
+ON_THE_WAY = ("[...document.querySelectorAll('#gSvg [transform], #gSvg [style*=\"opacity\"], #gSvg .dGone, #gSvg .dGhost, "
+              "#gHeads [style*=\"opacity\"], #gHeads [style*=\"transform\"], #gHeads .gHeadWas, #gHeads .gHeadGhost, "
+              "#gTip[style*=\"opacity\"], #termInner .tl.in, #stepper.moving, #stepper [style*=\"transform\"], #stepper .in, "
+              ".panel.ghost, #panel .in')].map((e) => e.getAttribute('class') || e.tagName)")
 TIP = "(document.getElementById('gTip').hidden ? null : document.getElementById('gTip').textContent)"
 # Recorded runs live beside the repository on the maintainer's machine; their layout tests skip elsewhere.
 RUNS_ROOT = Path(os.environ.get("BELLO_UI_RUNS", str(Path.home() / "cc-bridge/work/bello-ui")))
@@ -175,7 +186,7 @@ def _show(page: Browser, title: str) -> str:
 
 
 def _hover_step(page: Browser, selector: str) -> None:
-    box = page.eval(f"(() => {{ const r = document.querySelector({_js(selector)} + ' circle, ' + {_js(selector)} + ' rect')"
+    box = page.eval(f"(() => {{ window.__belloMap.geometry(); const r = document.querySelector({_js(selector)} + ' circle, ' + {_js(selector)} + ' rect')"
                     ".getBoundingClientRect(); return {x: r.left + r.width / 2, y: r.top + r.height / 2}; })()")
     page.hover(box["x"], box["y"])
 
@@ -973,6 +984,9 @@ def test_the_layout_keeps_captions_clear_columns_shared_and_times_true_on_every_
             for mode in ("story", "hover"):
                 page.eval(f"window.__belloMap.settings.set('captions', {_js(mode)}); 0")
                 page.wait_for(f"{GEO}.hover === {_js(mode == 'hover')}", message=f"{name} {mode}")
+                # The settled page is measured: nothing is on its way, and nothing still carries what moved it.
+                page.wait_for(SETTLED, message=f"{name} {mode} settled")
+                assert page.eval(ON_THE_WAY) == [], (name, mode, "something is still on its way")
                 geo = page.eval(GEO)
                 if mode == "hover":
                     assert geo["captions"] == [], (name, "no words on the canvas on hover")
