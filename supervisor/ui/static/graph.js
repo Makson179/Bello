@@ -586,17 +586,20 @@ export class GraphView {
     if (!force && key === this.key && this.geo) return false;
     this.key = key;
     // another view of the run (its size, its captions, its clock) or another moment of it is shown at once:
-    // only what happens while somebody watches is worth showing as it happens
+    // only what happens while somebody watches is worth showing as it happens. Another moment is one the run's
+    // clock did not get to at its speed, in the time since it last moved (a replay's clock moves in steps)
     const view = [this.captions(), this.fit, box.clientWidth, box.clientHeight, this.phone(), model.timeMode, model.showNarr].join('|');
     const wall = performance.now();
     if (view !== this.viewKey) this.instant = true;
-    else if (this.lastNow != null) {
-      const went = now - this.lastNow;
-      if (went < -3 || went > Math.max(5, 3 * Math.max(1, this.speed()) * (wall - this.lastWall) / 1000 + 2)) this.instant = true;
+    if (now !== this.lastNow) {
+      if (this.lastNow != null) {
+        const went = now - this.lastNow;
+        if (went < -3 || went > Math.max(5, 3 * Math.max(1, this.speed()) * (wall - this.lastWall) / 1000 + 2)) this.instant = true;
+      }
+      this.lastNow = now;
+      this.lastWall = wall;
     }
     this.viewKey = view;
-    this.lastNow = now;
-    this.lastWall = wall;
     this.story = storyOf(model, now);
     const lay = () => layoutGraph(this.story, {
       width: box.clientWidth || 1200, height: box.clientHeight || 600, headWidth: this.headWidth(), phone: this.phone(),
