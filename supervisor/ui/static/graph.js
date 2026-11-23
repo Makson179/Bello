@@ -1062,7 +1062,8 @@ export class GraphView {
       const nrec = this.nodeRecs.get(c.id) || null;
       // a caption stands by its step and goes where the step goes: its own way is only its place beside it
       const relx = c.x0 - (nrec ? nrec.n.x : 0), rely = c.y0 - (nrec ? nrec.n.y : 0);
-      const sig = c.lines.join('\n') + '|' + (c.time || '') + '|' + (c.tag || '') + '|' + c.color + '|' + c.weight;
+      // (words that go to the other side of their step are other words: they do not pass over it)
+      const sig = c.lines.join('\n') + '|' + (c.time || '') + '|' + (c.tag || '') + '|' + c.color + '|' + c.weight + '|' + c.side;
       const seen = this.inView(c.x0) || this.inView(c.x1);
       let rec = this.capRecs.get(c.id);
       if (!rec) {
