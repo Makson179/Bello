@@ -681,12 +681,12 @@ function showFatal(message) {
   $('gEmpty').textContent = message;
 }
 
-// What the page shows is not a state to move from: what comes next is there at once (a run's first data
-// after the page drew itself empty, another run, a replay from its start).
+// What the page shows is not a state to move from: what comes next is there at once.
 function atOnce() {
   state.stages = '';
   restStages();
   term.invalidate();
+  graph.snap();
 }
 
 function onModel(change) {
@@ -694,15 +694,16 @@ function onModel(change) {
     // A new run or a replay restart: ids start again from n1, so nothing selected or cached still holds.
     closePanel({ restore: false });
     panel.cache.clear();
-    atOnce();
-    graph.snap();
     graph.setFollow(true);
     state.viewChosen = false;
   }
+  // Nothing moves until the run's first steps are shown (the server may still be reading when the page opens;
+  // another run; a replay from its start), nor at another moment of the run than its clock could have come to.
+  const leapt = graph.leapt();
+  if (!state.viewChosen || leapt) atOnce();
   if (!state.viewChosen && state.connected && model.run.started != null && model.rows.length) {
-    // The first real data (the server may still be reading when the page opens): choose the first view now.
+    // The first real data: choose the first view now.
     state.viewChosen = true;
-    atOnce();
     initialView();
   }
   const sel = state.sel;

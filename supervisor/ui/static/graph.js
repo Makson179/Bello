@@ -580,6 +580,19 @@ export class GraphView {
     }, LIVE_MS);
   }
 
+  // Another moment of the run: one its clock did not get to at its speed, in the time since it last moved (a
+  // replay's clock moves in steps). The next drawing shows it at once.
+  leapt() {
+    const now = this.handlers.nowSeconds(), was = this.lastNow;
+    if (now === was) return false;
+    const wall = performance.now();
+    const far = was != null && (now - was < -3 || now - was > Math.max(5, 3 * Math.max(1, this.speed()) * (wall - this.lastWall) / 1000 + 2));
+    this.lastNow = now;
+    this.lastWall = wall;
+    if (far) this.instant = true;
+    return far;
+  }
+
   update(force) {
     const model = this.model;
     const box = this.scroll;
@@ -590,19 +603,10 @@ export class GraphView {
     if (!force && key === this.key && this.geo) return false;
     this.key = key;
     // another view of the run (its size, its captions, its clock) or another moment of it is shown at once:
-    // only what happens while somebody watches is worth showing as it happens. Another moment is one the run's
-    // clock did not get to at its speed, in the time since it last moved (a replay's clock moves in steps)
+    // only what happens while somebody watches is worth showing as it happens
     const view = [this.captions(), this.fit, box.clientWidth, box.clientHeight, this.phone(), model.timeMode, model.showNarr].join('|');
-    const wall = performance.now();
     if (view !== this.viewKey) this.instant = true;
-    if (now !== this.lastNow) {
-      if (this.lastNow != null) {
-        const went = now - this.lastNow;
-        if (went < -3 || went > Math.max(5, 3 * Math.max(1, this.speed()) * (wall - this.lastWall) / 1000 + 2)) this.instant = true;
-      }
-      this.lastNow = now;
-      this.lastWall = wall;
-    }
+    this.leapt();
     this.viewKey = view;
     this.story = storyOf(model, now);
     const lay = () => layoutGraph(this.story, {
