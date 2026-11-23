@@ -838,7 +838,7 @@ export class GraphView {
         const line = el('span', { class: 'gHeadName' }, dot, text);
         const head = el('button', { type: 'button', class: cls, 'data-agent': agent.id }, line);
         rec = { id: agent.id, el: head, dot, text, line, tag: null, state: null, ghost: null, was: null, all: false, track, e: null, se: null,
-          ne: null, tf: '', op: '', cls, title: null, top: null, pad: null, color: null, name: null, tagText: '', status: null, pass: 0 };
+          ne: null, sb: 1, nb: 1, tf: '', op: '', cls, title: null, top: null, pad: null, color: null, name: null, tagText: '', status: null, pass: 0 };
         this.headRecs.set(agent.id, rec);
         if (moves) rec.e = new Off().set(Math.max(now, track.from), 1, this.dur.head, 3);
       }
@@ -868,7 +868,7 @@ export class GraphView {
         rec.status = status;
       } else if (rec.status !== status) {
         if (moves && !on(rec.e)) {
-          // the line that was fades out over the line that is, which fades in
+          // the line that was fades out, from what it showed of itself, over the line that is, which fades in
           if (!rec.ghost) {
             rec.ghost = el('span', { class: 'gHeadGhost', 'aria-hidden': 'true' });
             rec.ghost.style.left = pad;
@@ -876,6 +876,7 @@ export class GraphView {
             head.style.minWidth = '100%';  // the line that was keeps its length, whatever the head now needs
           }
           rec.ghost.textContent = rec.status;
+          rec.sb = 1 - at(rec.se, now);
           rec.se = (rec.se || new Off()).set(now, 1, this.dur.fade, 3);
         }
         rec.state.textContent = status;
@@ -910,8 +911,9 @@ export class GraphView {
   }
 
   // A name that changes in place: the head as it was is drawn over the head as it is, with only its name and
-  // its tag to be seen, where they were. It fades out while the new name fades in.
+  // its tag to be seen, where they were. It fades out, from what it showed of itself, while the new name fades in.
   headWas(rec, now) {
+    rec.nb = rec.was ? 1 - at(rec.ne, now) : 1;
     if (rec.was) {
       rec.was.remove();
       rec.text.style.opacity = '';
@@ -984,8 +986,8 @@ export class GraphView {
         if (look || shape) {
           let ghost = rec.ghost && rec.ghost.el.parentNode === g ? rec.ghost : null;
           if (look && moves && seen && !mark) {
-            // another state: what the mark was fades out over what it is (a counter just counts on)
-            if (ghost) ghost.el.remove();
+            // another state: what the mark was fades out over what it is (a counter just counts on), and with
+            // it a mark from before that is still fading over it
             ghost = { el: S('g', { class: 'dGhost', 'aria-hidden': 'true' }), x: old.x, y: old.y };
             ghost.el.append(...g.childNodes);
             this.fading.add({ el: ghost.el, x: new Off().set(now, 1, dur.fade, 3), base: 1, nrec: null, ox: 0, oy: 0 });
@@ -1101,15 +1103,17 @@ export class GraphView {
         if (moves && seen) { rec.e = new Off().set(nrec ? Math.max(now, nrec.track.from) : now, 1, dur.cap, 3); live.add(rec); }
       } else {
         if (sig !== rec.sig) {
-          if (moves && seen && !rec.loose) {
-            // other words: the old ones fade out where they stand by their step, the new ones fade in
+          const coming = at(rec.e, now);
+          if (moves && seen && !rec.loose && coming < 1) {
+            // other words: the old ones fade out where they stand by their step, from what they showed of
+            // themselves (less than all when they were still coming in), and the new ones fade in
             const ghost = S('g', { class: 'dGhost', 'aria-hidden': 'true' });
             const old = rec.nrec;
             ghost._gone = true;
             ghost.append(...rec.g.childNodes);
             if (rec.tf) ghost.setAttribute('transform', rec.tf);
             this.layers.words.insertBefore(ghost, rec.g);
-            this.fading.add({ el: ghost, x: new Off().set(now, 1, dur.fade, 3), base: rec.dim ? 0.22 : 1, nrec: old,
+            this.fading.add({ el: ghost, x: new Off().set(now, 1, dur.fade, 3), base: (1 - coming) * (rec.dim ? 0.22 : 1), nrec: old,
               ox: at(rec.rx, now) - (old ? old.ox : 0), oy: at(rec.ry, now) - (old ? old.oy : 0) });
             rec.e = (rec.e || new Off()).set(now, 1, dur.fade, 3);
           } else rec.g.replaceChildren();
@@ -1384,7 +1388,7 @@ export class GraphView {
       rec = this.nowRec = {
         line: S('path', { class: 'dNow', stroke: D.worker, 'stroke-opacity': '.45', 'stroke-width': '1', fill: 'none' }),
         clock: S('text', { class: 'dNowClock', fill: D.worker, 'fill-opacity': '.85', 'text-anchor': 'middle' }),
-        next: null, old: null, nw, ya: null, yb: null, e: null, ne: null, label: null, text: '',
+        next: null, old: null, nw, ya: null, yb: null, e: null, ne: null, ob: 1, label: null, text: '',
         d: null, cx: '', cy: '', cs: '', nx: '', ny: '', ns: '', op: '', nop: '',
       };
       if (moves) rec.e = new Off().set(now, 1, dur.fade, 3);
@@ -1396,10 +1400,12 @@ export class GraphView {
     if (rec.label !== nw.label) { rec.clock.textContent = nw.label; rec.label = nw.label; }
     const text = nw.next ? nw.next.text : '';
     if (text !== rec.text) {
-      // other words about what comes next: the old fade out as the new fade in, both going with the line
+      // other words about what comes next: the old fade out, from what they showed of themselves, as the new
+      // fade in, both going with the line
+      const shown = 1 - at(rec.ne, now);
       if (rec.old) { rec.old.remove(); rec.old = null; }
       if (rec.next) {
-        if (moves && text) { rec.old = rec.next; rec.old._gone = true; rec.old.setAttribute('class', 'dGhost'); }
+        if (moves && text) { rec.old = rec.next; rec.old._gone = true; rec.old.setAttribute('class', 'dGhost'); rec.ob = shown; }
         else this.drop(rec.next, moves, now, false);
       }
       rec.next = text ? T(0, 0, text, { class: 'dNext', fill: D.dim }) : null;
@@ -1477,7 +1483,7 @@ export class GraphView {
       const op = e ? String(r3(1 - e)) : ne && rec.all ? String(r3(1 - ne)) : '';
       if (op !== rec.op) { rec.el.style.opacity = op; rec.op = op; }
       if (rec.ghost) {
-        if (se) { rec.ghost.style.opacity = String(r3(se)); rec.state.style.opacity = String(r3(1 - se)); }
+        if (se) { rec.ghost.style.opacity = String(r3(se * rec.sb)); rec.state.style.opacity = String(r3(1 - se)); }
         else { rec.ghost.remove(); rec.ghost = null; rec.el.style.minWidth = ''; if (rec.state) rec.state.style.opacity = ''; }
       }
       if (rec.was) {
@@ -1486,7 +1492,7 @@ export class GraphView {
           rec.text.style.opacity = shown;
           if (rec.tag) rec.tag.style.opacity = shown;
         }
-        if (ne) rec.was.style.opacity = String(r3(ne));
+        if (ne) rec.was.style.opacity = String(r3(ne * rec.nb));
         else { rec.was.remove(); rec.was = null; rec.all = false; }
       }
       if (!on(rec.e) && !on(rec.se) && !rec.ghost && !rec.was && !on(rec.track.off)) live.heads.delete(rec);
@@ -1583,7 +1589,7 @@ export class GraphView {
           }
           const nop = e || ne ? String(r3((1 - e) * (1 - ne))) : '';
           if (nop !== rec.nop) { rec.next.style.opacity = nop; rec.nop = nop; }
-          if (rec.old) rec.old.style.opacity = String(r3((1 - e) * ne));
+          if (rec.old) rec.old.style.opacity = String(r3((1 - e) * ne * rec.ob));
         }
         if (rec.old && !ne) { rec.old.remove(); rec.old = null; }
         live.now = nowOn || on(rec.ya) || on(rec.yb) || on(rec.e) || on(rec.ne) || !!(main && on(main.off));
