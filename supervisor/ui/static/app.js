@@ -580,18 +580,38 @@ function selectStep(step, opts) {
   else select('mark', step.id, opts);
 }
 
+// The details that a person closes fade away over what takes their place: the panel itself is closed at once,
+// and a copy of its box with what it showed, which nobody can reach or hear, goes in its stead.
+function fadePanelOut() {
+  const panelEl = $('panel');
+  if (panelEl.hidden || still()) return;
+  const box = panelEl.getBoundingClientRect();
+  const top = panelEl.scrollTop;
+  const ghost = el('div', { class: 'panel ghost', 'aria-hidden': 'true' });
+  ghost.inert = true;
+  for (const side of ['left', 'top', 'width', 'height']) ghost.style[side] = box[side] + 'px';
+  ghost.append(...panelEl.childNodes);
+  document.body.appendChild(ghost);
+  ghost.scrollTop = top;
+  ghost.addEventListener('animationend', (event) => { if (event.target === ghost) ghost.remove(); });
+  setTimeout(() => ghost.remove(), 400);
+}
+
+// `restore: false` is a close that nobody asked for (the run starts again, the subject is gone): at once, and
+// the keyboard stays where it is.
 function closePanel({ restore = true } = {}) {
   const sel = state.sel;
   if (!sel) return false;
   state.sel = null;
+  if (restore) fadePanelOut();
   $('panel').hidden = true;
   $('app').classList.remove('panelOpen');
   for (const node of behindPanel()) node.inert = false;
-  panel.mode = '';
+  panel.close();
   syncSelection();
   graph.schedule(false);
   if (!restore) return true;
-  let where = sel.opener && sel.opener.isConnected && !sel.opener.closest('#panel') ? sel.opener : null;
+  let where = sel.opener && sel.opener.isConnected && !sel.opener.closest('.panel') ? sel.opener : null;
   if (!where && (sel.kind === 'node' || sel.kind === 'mark')) {
     const step = sel.kind === 'mark' ? sel.id : graph.nodeForRow(sel.id) || '';
     where = sel.from === 'term' && sel.kind === 'node' ? $('termInner').querySelector('.tl[data-id="' + CSS.escape(sel.id) + '"]')

@@ -10,6 +10,7 @@
 import { COLORS, PILL, clamp, doingText, dur, el, isBusy, kTok, num, savingsRecorded, timeText } from './fmt.js';
 import { icon } from './icons.js';
 import { hasMarkup, renderMarkdown } from './markdown.js';
+import { still } from './motion.js';
 import { agentColor, agentName, displayName, roleColor, subagentOf } from './palette.js';
 import { CHECK_KINDS, kTokShort, secs } from './story.js';
 
@@ -22,6 +23,16 @@ export class Panel {
     this.target = '';
     this.cache = new Map();
     this.renderedKey = '';
+    this.mounted = '';   // the subject of the view in the panel
+    for (const name of ['animationend', 'animationcancel']) {
+      root.addEventListener(name, (event) => { if (event.target.parentNode === root) event.target.classList.remove('in'); });
+    }
+  }
+
+  // The panel was closed: whatever it shows next is new to it.
+  close() {
+    this.mode = '';
+    this.mounted = '';
   }
 
   show(mode, target) {
@@ -139,8 +150,15 @@ export class Panel {
       onclick: () => this.handlers.onClose() }, icon('close', 16));
   }
 
+  // A view of another subject comes in with a short fade, unless the panel itself is just fading in with it.
+  // The same subject drawn again (its details came or changed) takes the old view's place as it is, so nothing
+  // in an open panel flashes.
   // After the view is in the page: fold long blocks behind "Show more".
   mount(view) {
+    const subject = this.mode + '|' + this.target;
+    const opening = !!this.root.getAnimations && this.root.getAnimations().length > 0;
+    view.classList.toggle('in', subject !== this.mounted && !opening && !still());
+    this.mounted = subject;
     this.root.replaceChildren(view);
     for (const box of this.root.querySelectorAll('.fold.short')) box.classList.remove('short');
     requestAnimationFrame(() => {

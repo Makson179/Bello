@@ -31,6 +31,7 @@ button { font: inherit; color: inherit; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 @keyframes btPop { from { opacity: 0 } to { opacity: 1 } }
+@keyframes btGone { to { opacity: 0 } }
 @keyframes btBlink { 0%, 100% { opacity: 1 } 50% { opacity: .45 } }
 @keyframes gPop { 0% { transform: scale(.2); opacity: 0 } 70% { transform: scale(1.15); opacity: 1 } 100% { transform: scale(1); opacity: 1 } }
 @keyframes gFade { from { opacity: 0 } to { opacity: 1 } }
@@ -228,9 +229,14 @@ body[data-time="clock"] .tlTime { width: 64px; }
 .latestBtn:hover { color: var(--strong); border-color: rgba(94, 200, 255, .5); }
 
 /* ---- details panel ---- */
-.panel { flex: none; width: 400px; min-width: 0; padding: 14px 18px 28px; border-left: 1px solid var(--b1); background: var(--panel); overflow: auto; }
+/* the details open with a short fade; closed by a person, a copy of them fades away over the page (app.js) */
+.panel { flex: none; width: 400px; min-width: 0; padding: 14px 18px 28px; border-left: 1px solid var(--b1); background: var(--panel); overflow: auto;
+  animation: btPop .12s ease-out; }
+.panel.ghost { position: fixed; right: auto; bottom: auto; z-index: 25; margin: 0; overflow: hidden; pointer-events: none;
+  animation: btGone .12s ease-in both; }
 .stack { display: flex; flex-direction: column; gap: 16px; }
-.stack.node { animation: btPop .2s ease-out; }
+/* a view of another subject comes in; the same subject drawn again does not (panel.js) */
+.stack.in { animation: btPop .15s ease-out; }
 .h3 { margin: 0; font-size: 11px; font-weight: 600; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
 .hint { margin: 0; font-size: 13px; color: var(--muted); }
 .hint.small { font-size: 11.5px; }
