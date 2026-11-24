@@ -21,7 +21,26 @@ import { run, still, stop } from './motion.js';
 const SVGNS = 'http://www.w3.org/2000/svg';
 
 // ---- the sprite: a pixel map in units, the feet's bottom at row 13 ------------------------------------------
-const COLORS = { a: '#D2FAFD', b: '#86E6EF', c: '#3EC2D2', e: '#0A2328', o: '#06191D', w: '#A9EEF4', l: '#CFF6FA', p: '#EEF7F8', q: '#7A9197', z: '#9FDDE6', g: '#E8FDFF' };
+const COLORS = { a: '#D2FAFD', b: '#86E6EF', c: '#3EC2D2', e: '#0A2328', o: '#06191D', w: '#A9EEF4', l: '#CFF6FA', p: '#EEF7F8', q: '#7A9197', z: '#9FDDE6', g: '#E8FDFF',
+  r: '#E5483F', s: '#B5302B', h: '#F6F8F9' };
+
+// The New Year's hat: worn from November 15 to January 15 by the viewer's own date, both days included.
+export const HAT_SEASON = Object.freeze({ from: [11, 15], to: [1, 15] });
+export function hatSeason(date = new Date()) {
+  const v = (date.getMonth() + 1) * 100 + date.getDate();
+  const a = HAT_SEASON.from[0] * 100 + HAT_SEASON.from[1], b = HAT_SEASON.to[0] * 100 + HAT_SEASON.to[1];
+  return a <= b ? v >= a && v <= b : v >= a || v <= b;
+}
+// red with a white brim and a white pompom, its tip bent to one side; it sits on the head's top (row dy - 1 up)
+const HAT = [
+  ...[2, 3, 4, 5, 6, 7, 8, 9, 10].map((x) => [x, -1, 'h']),
+  ...[3, 4, 5, 6, 7, 8].map((x) => [x, -2, 'r']), [9, -2, 's'],
+  ...[4, 5, 6, 7].map((x) => [x, -3, 'r']), [8, -3, 's'],
+  ...[5, 6, 7].map((x) => [x, -4, 'r']), [8, -4, 's'],
+  [7, -5, 'r'], [8, -5, 's'],
+  [9, -6, 'h'], [10, -6, 'h'], [9, -5, 'h'], [10, -5, 'h'],
+];
+const HAT_ROWS = 6;
 const MASK = ['...xxx.xxx...', '.xxxxx.xxxxx.', '.xxxxxxxxxxx.', 'xxxxxxxxxxxxx', 'xxxxxxxxxxxxx', 'xxxxxxxxxxxxx', 'xxxxxxxxxxxxx', 'xxxxxxxxxxxxx', 'xxxxxxxxxxxxx', '.xxxxxxxxxxx.'];
 
 function body(px, dy, eyes) {
@@ -36,7 +55,9 @@ function body(px, dy, eyes) {
     }
   }
   for (const [x, y] of eyes) px.push([x, y + dy, 'e', 1]);
+  if (hatOn) for (const [x, y, c] of HAT) px.push([x, y + dy, c, 1]);  // before the arms: hands go in front of it
 }
+let hatOn = false;  // whether the frame being built wears the hat
 
 const box = (x0, y0) => [[x0, y0], [x0 + 1, y0], [x0 + 2, y0], [x0, y0 + 1], [x0 + 2, y0 + 1], [x0, y0 + 2], [x0 + 1, y0 + 2], [x0 + 2, y0 + 2]];
 const rect = (x0, y0, w, h) => { const out = []; for (let y = y0; y < y0 + h; y++) for (let x = x0; x < x0 + w; x++) out.push([x, y]); return out; };
@@ -67,8 +88,14 @@ function arms(px, left, right, dy = 0) {
 const LEG_L = rect(3, 10, 2, 3), LEG_R = rect(8, 10, 2, 3);
 const legs = (px, l = LEG_L, r = LEG_R) => { add(px, l, 'c'); add(px, r, 'c'); };
 
-const FRAMES = {};
-function frame(name, fn) { const px = []; fn(px); FRAMES[name] = px; }
+const FRAME_FNS = {};
+const FRAMES = new Map();  // 'name|hat' -> pixels
+function frame(name, fn) { FRAME_FNS[name] = fn; }
+function framePixels(name, hat) {
+  const key = name + '|' + (hat ? 1 : 0);
+  if (!FRAMES.has(key)) { const px = []; hatOn = !!hat; try { FRAME_FNS[name](px); } finally { hatOn = false; } FRAMES.set(key, px); }
+  return FRAMES.get(key);
+}
 // walking: the legs patter, the arms swing
 frame('walk0', (px) => { body(px, 0, EYES.side); legs(px, LEG_L, rect(8, 10, 2, 2)); arms(px, 'fwd', 'back'); });
 frame('walk1', (px) => { body(px, 0, EYES.side); legs(px); arms(px, 'down', 'down'); });
@@ -114,16 +141,17 @@ frame('read', (px) => {
 // happy: arms up and the three short lines above the head
 frame('happy', (px) => {
   body(px, 0, EYES.open); legs(px); arms(px, 'up', 'up');
-  add(px, [[2, -4], [3, -3], [6, -5], [6, -4], [10, -4], [9, -3]], 'l', 0, 0);
+  // the three lines, round the hat when it wears one
+  add(px, hatOn ? [[0, -3], [1, -2], [12, -3], [11, -2], [4, -8], [4, -7]] : [[2, -4], [3, -3], [6, -5], [6, -4], [10, -4], [9, -3]], 'l', 0, 0);
 });
-export const POSES = Object.keys(FRAMES);
+export const POSES = Object.keys(FRAME_FNS);
 // The nap's z's: drawn apart from the sprite, on the side with room for them (or not at all).
 const ZZ = [[13, -2], [14, -2], [15, -2], [16, -2], [17, -2], [16, -1], [15, 0], [14, 1], [13, 2], [14, 2], [15, 2], [16, 2], [17, 2],
   [19, -7], [20, -7], [21, -7], [22, -7], [21, -6], [20, -5], [19, -4], [20, -4], [21, -4], [22, -4]];
 
 // The outline: a dark unit round every solid pixel (wires and marks stay thin), so it reads on any line.
-function pixels(name) {
-  const px = FRAMES[name];
+function pixels(name, hat = false) {
+  const px = framePixels(name, hat);
   const solid = new Set(px.filter((p) => p[3]).map((p) => p[0] + ',' + p[1]));
   const all = new Set(px.map((p) => p[0] + ',' + p[1]));
   const ring = new Set();
@@ -156,8 +184,8 @@ function group(px) {
 }
 
 // A standalone sprite (the panel): `unit` CSS pixels per pixel of the map.
-export function spriteSvg(name, unit = 2, pad = 1) {
-  const px = pixels(name);
+export function spriteSvg(name, unit = 2, pad = 1, hat = hatSeason()) {
+  const px = pixels(name, hat);
   const xs = px.map((p) => p[0]), ys = px.map((p) => p[1]);
   const x0 = Math.min(...xs) - pad, y0 = Math.min(...ys) - pad, w = Math.max(...xs) + 1 + pad - x0, h = Math.max(...ys) + 1 + pad - y0;
   const svg = document.createElementNS(SVGNS, 'svg');
@@ -221,12 +249,30 @@ function network(geo) {
     if (hr >= 0) { put(hr, c.hx0, c.xf <= c.xt ? c.from : c.to); put(hr, c.hx1, c.xf <= c.xt ? c.to : c.from); }
     verticals.push([k0, k1, c.id != null ? 'c' + c.id : c.from + '>' + c.to]);
   }
+  // Along a row only where a line is drawn there: the row's own pieces and the level parts of connectors. A row
+  // drawn in pieces (the supervisor's, between two wake-ups) has gaps it never crosses through the air.
+  const drawn = geo.rows.map(() => []);
+  for (const sg of geo.lineSegs) { const r = rowAt(sg.y); if (r >= 0) drawn[r].push([Math.min(sg.x1, sg.x2), Math.max(sg.x1, sg.x2)]); }
+  for (const c of geo.connectors) {
+    if (c.vx == null) { const r = rowAt(c.yf); if (r >= 0) drawn[r].push([Math.min(c.xf, c.xt), Math.max(c.xf, c.xt)]); continue; }
+    const hr = rowAt(c.hy);
+    if (hr >= 0 && c.hx1 - c.hx0 > 0.5) drawn[hr].push([c.hx0, c.hx1]);
+  }
+  const spans = drawn.map((list) => {
+    const out = [];
+    for (const [a, b] of list.sort((p, q) => p[0] - q[0])) {
+      if (out.length && a <= out[out.length - 1][1] + 1) out[out.length - 1][1] = Math.max(out[out.length - 1][1], b);
+      else out.push([a, b]);
+    }
+    return out;
+  });
+  const walkable = (r, x0, x1) => spans[r].some(([a, b]) => a <= x0 + 1 && b >= x1 - 1);
   rowKeys.forEach((keys, r) => {
     const list = [...new Set(keys)].sort((p, q) => pts.get(p).x - pts.get(q).x);
-    for (let i = 1; i < list.length; i++) link(list[i - 1], list[i], 'h', null);
+    for (let i = 1; i < list.length; i++) if (walkable(r, pts.get(list[i - 1]).x, pts.get(list[i]).x)) link(list[i - 1], list[i], 'h', null);
   });
   for (const [a, b, conn] of verticals) link(a, b, 'v', conn);
-  return { pts, adj, edges, nodePt, byId };
+  return { pts, adj, edges, nodePt, byId, spans };
 }
 
 // A small binary heap for the shortest ways.
@@ -293,6 +339,7 @@ class Mascot {
   constructor(graph) {
     this.graph = graph;
     this.show = true;
+    this.hat = hatSeason(new Date());
     this.root = null; this.mover = null; this.zz = null; this.frames = {}; this.pose = ''; this.face = 1;
     this.geo = null; this.net = null; this.capList = [];
     this.mode = '';            // '' (not yet placed), 'sit', 'walk', 'hop', 'pause', 'fade'
@@ -343,7 +390,7 @@ class Mascot {
   setPose(name, z = false) {
     if (!this.mover) return;
     if (name !== this.pose) {
-      if (!this.frames[name]) { this.frames[name] = group(pixels(name)); this.mover.insertBefore(this.frames[name], this.zz); }
+      if (!this.frames[name]) { this.frames[name] = group(pixels(name, this.hat)); this.mover.insertBefore(this.frames[name], this.zz); }
       for (const [key, g] of Object.entries(this.frames)) g.setAttribute('display', key === name ? 'inline' : 'none');
       this.pose = name;
     }
@@ -441,17 +488,8 @@ class Mascot {
       }
       return y0 > 0;
     };
-    const cands = [
-      { dx: 0, dy: -n.r + 1 },
-      { dx: -(n.r + 8.5 * u), dy: 1.5 },
-      { dx: n.r + 8.5 * u, dy: 1.5 },
-    ];
-    let pick = null;
-    for (const c of cands) {
-      const x = n.x + c.dx, y = n.y + c.dy;
-      if (free(x - 7 * u, y - 12 * u, x + 7 * u, y)) { pick = c; break; }
-    }
-    if (!pick) pick = cands[0];
+    // always on top of its step: words above the step make room for it (graph.js setLift), it never sits beside
+    const pick = { dx: 0, dy: -n.r + 1 };
     const x = n.x + pick.dx, y = n.y + pick.dy;
     // the z's: up and to the side it faces (x +6.5..+16.5 units, y -20..-10 units from the seat)
     const zr = free(x + 6 * u, y - 21 * u, x + 17 * u, y - 9 * u), zl = free(x - 17 * u, y - 21 * u, x - 6 * u, y - 9 * u);
@@ -713,6 +751,7 @@ class Mascot {
     }
     const id = this.goal, at = this.net.nodePt.get(id);
     if (!at) { this.jumpTo(id); return; }
+    this.lift(id);
     this.hop = { t0: now, from: at, to: id, down: false };
     this.mode = 'hop';
   }
@@ -730,6 +769,7 @@ class Mascot {
       this.hop = { t0: now, from: { x: this.x, y: this.y }, to: from, down: true };
       this.mode = 'hop';
       this.home = '';
+      this.lift('');
       this.refreshPanel();
       return;
     }
@@ -905,8 +945,17 @@ class Mascot {
   }
 
   // Sitting on a step: what it does there; in a run that goes on, later a few short walks, then a nap.
+  // Its step's words make room above it while it is there (or on its way onto it); none when it is away.
+  lift(id) {
+    if (this.graph.setLift) this.graph.setLift(this.show ? id : '', id ? this.height() : 0);
+  }
+
+  // How tall it stands on a step, hat and all.
+  height() { return (13 + (this.hat ? HAT_ROWS : 0)) * this.unit(); }
+
   settle(id, instant) {
     this.mode = 'sit'; this.home = id; this.goal = id; this.pos = null; this.hop = null; this.fade = null; this.v = 0;
+    this.lift(id);
     const n = this.net ? this.net.byId.get(id) : null;
     if (n) this.seatAt = this.chooseSeat(n);
     const p = this.seat(id, performance.now());
@@ -1024,7 +1073,7 @@ class Mascot {
     if (on === this.show) return;
     this.show = on;
     if (this.root) this.root.style.display = on ? '' : 'none';
-    if (!on) { this.halt(); this.clearTimer(); }
+    if (!on) { this.halt(); this.clearTimer(); this.lift(""); }
     else if (this.geo) { this.mode = ''; this.sync(performance.now()); }
     this.refreshPanel();
   }

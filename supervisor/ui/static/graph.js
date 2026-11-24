@@ -341,6 +341,26 @@ export class GraphView {
   }
   captions() { return this.fit ? 'hover' : this.handlers.settings().captions; }
 
+  // The mascot sits on a step (mascot.js): the step's words above it make room for it, and go back down when it
+  // leaves. The words glide there as any caption does when its place changes.
+  setLift(id, height) {
+    const key = id ? id + ':' + Math.round(height) : '';
+    if (key === (this.liftKey || '')) return;
+    this.liftKey = key;
+    this.lift = id ? { id, height } : null;
+    this.schedule(true);
+  }
+
+  liftCaption(geo) {
+    const lift = this.lift;
+    if (!geo || !lift) return;
+    const c = geo.captions.find((x) => x.id === lift.id && x.side === 'above'), n = geo.nodes.find((x) => x.id === lift.id);
+    if (!c || !n) return;
+    const top = n.y - n.r - lift.height - 3;  // the mascot's head (and hat), with a little room
+    const d = c.y1 - top;
+    if (d > 0) { c.y0 -= d; c.y1 -= d; c.lifted = d; }
+  }
+
   // The captions switch stands at the bottom of the names' column and stays inside it: where the column is too
   // narrow for its "Captions" word, the word goes (the switch keeps it as its accessible name and title).
   fitCaps(headW) {
@@ -670,6 +690,7 @@ export class GraphView {
     if (!this.phone() && this.geo.nameSize > 12.5) {
       const wider = this.headFor(this.story, this.geo.nameSize);
       if (wider > this.headW) { this.headW = wider; this.geo = lay(); }
+    this.liftCaption(this.geo);
     }
     return true;
   }
