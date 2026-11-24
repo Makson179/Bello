@@ -43,7 +43,10 @@ export const CHECK_KINDS = new Set(['review', 'attack', 'check', 'triage', 'aler
 // One sentence each: what this step is, said for someone who has never seen Bello.
 // The steps that tell the story, the only ones with a caption on the graph: the task, the split into helpers,
 // the coder saying the work is ready, each check's verdict, each time Bello steps in, and the end.
-export const CAPTIONED = new Set(['task', 'split', 'ready', 'verdict', 'intervene', 'restart', 'end']);
+// (not the task: the header shows it)
+export const CAPTIONED = new Set(['split', 'ready', 'verdict', 'intervene', 'restart', 'end']);
+// Steps whose caption is Bello's own record, never the describer's words: the end, Bello stepping in, a verdict.
+const RECORDED = new Set(['end', 'intervene', 'restart', 'verdict']);
 export const LABEL_WORDS = 4;
 const ARTICLES = new Set(['the', 'a', 'an']);
 
@@ -60,9 +63,20 @@ export function fitLabel(text) {
 export function labelOf(s, taskTitle = '') {
   const role = s.role === 'completion' ? 'Review' : s.role === 'adversary' ? 'Adversary' : 'Checker';
   if (s.kind === 'verdict' && s.live) return s.role === 'adversary' ? 'Adversary attacking…' : role + ' checking…';
-  if (s.narrLabel) return s.narrLabel;
-  const fit = s.kind === 'task' ? fitLabel(taskTitle) : fitLabel(s.narrTitle);
-  if (fit) return fit;
+  if (!RECORDED.has(s.kind)) {
+    if (s.narrLabel) return s.narrLabel;
+    const fit = s.kind === 'task' ? fitLabel(taskTitle) : fitLabel(s.narrTitle);
+    if (fit) return fit;
+  }
+  // Bello's own record: what its supervisor decided (its title says it), how the run ended
+  const bello = String(s.belloTitle || '');
+  if (s.kind === 'intervene') {
+    return /^Runtime approves/.test(bello) ? 'Supervisor allows a request' : /^Runtime denies/.test(bello) ? 'Supervisor denies a request'
+      : /^Runtime asks to restart/.test(bello) ? 'Supervisor restarts the coder' : /^Runtime pauses/.test(bello) ? 'Supervisor pauses the run'
+        : /^Runtime marks the task complete/.test(bello) ? 'Supervisor marks it done' : /^Runtime steps in/.test(bello) ? 'Supervisor tells the coder'
+          : 'Supervisor steps in';
+  }
+  if (s.kind === 'end' && s.color === 'ok' && /review budget used up|unreviewed/i.test(bello)) return 'Last change unreviewed';
   if (s.kind === 'task') return 'The task';
   if (s.kind === 'split') return s.count === 1 ? 'One helper starts' : 'Work split in ' + countWord(s.count || 0);
   if (s.kind === 'ready') return (s.nth || 1) > 1 ? 'Ready again' : 'Work is ready';
@@ -313,6 +327,12 @@ export function storyOf(model, nowAbs) {
   // The graph's captions: one short line on the steps that tell the story, and on no other step.
   const taskTitle = model.taskTitle ? model.taskTitle() : '';
   for (const s of steps) if (CAPTIONED.has(s.kind)) s.label = labelOf(s, taskTitle);
+  // an adversary that found nothing and a checker that kept nothing: one caption for the two
+  for (const a of steps) {
+    if (a.kind !== 'verdict' || a.role !== 'adversary' || a.live || !/^no findings/.test(String(a.verdict || ''))) continue;
+    const c = steps.find((x) => x.kind === 'verdict' && x.role === 'checker' && !x.live && x.t >= a.t && /^no findings kept/.test(String(x.verdict || '')));
+    if (c) { a.label = 'No defects found'; c.label = null; }
+  }
   // a "ready" that no review followed (the review budget was used up and the run ended) hands nothing over:
   // the end's caption says how the run ended
   if (ended || stopped) {

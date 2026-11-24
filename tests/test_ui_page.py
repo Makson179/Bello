@@ -1875,7 +1875,7 @@ def test_what_is_drawn_keeps_its_element_while_the_run_goes_on(browser: Browser,
         assert kept["loose"] == []
         # What is gone was taken away because it is no longer shown: a ruler time, a terminal line out of view.
         assert set(kinds(kept["gone"])) <= {"time", "line"}, kept["gone"]
-        for kind, least in (("step", 15), ("words", 3), ("name", 5), ("connector", 6), ("stage", 5), ("line", 1)):
+        for kind, least in (("step", 15), ("words", 2), ("name", 5), ("connector", 6), ("stage", 5), ("line", 1)):
             assert count(kept["same"], kind) >= least, (kind, kept["same"])
         assert all(key in kept["same"] for key in ("#gSvg", "#gHeads", "#termInner", "#stepper"))
         # What came is new: three agents, their steps, words and connectors, and the terminal's new lines.
@@ -2455,10 +2455,12 @@ def test_eight_descriptions_at_once_crossfade_together_and_eight_more_mid_way_go
         page.wait_for(AT_REST, message="the page at rest")
         every = [_node_id(page, title) for title in DESCRIBED]
         assert len(set(every)) == 8
-        # (only the steps that tell the story have words on the graph: the others are described all the same)
+        # (only the steps that tell the story have words on the graph, and Bello stepping in says Bello's own
+        # record: the others are described all the same)
         index = {step: i for i, step in enumerate(every)}
-        steps = [step for step in every if page.eval(f"window.__belloMap.graph.capRecs.has({_js(step)})")]
-        assert len(steps) >= 3, steps
+        steps = [step for step in every if page.eval(f"window.__belloMap.graph.capRecs.has({_js(step)}) && "
+                                                     f"!['intervene', 'restart', 'verdict', 'end'].includes(window.__belloMap.story().stepById.get({_js(step)}).kind)")]
+        assert len(steps) >= 2, steps
         shows = lambda word: (f"{json.dumps(steps)}.every((id) => window.__belloMap.graph.capRecs.get(id).g.textContent"  # noqa: E731
                               f".includes({_js(word)} + {json.dumps(index)}[id]))")
         _slow(page, 4)  # a crossfade takes 0.8 s: the second batch finds the first mid-way for certain
@@ -3709,12 +3711,19 @@ def test_a_caption_is_the_describers_label_else_a_title_that_fits_else_bellos_ow
         assert "Ready for review" in by_kind["ready"], by_kind              # the title, "the" left out, fits in four words
         got = json.loads(page.wait_for("""import('/static/story.js').then((S) => JSON.stringify([
             S.fitLabel('Completion review accepts the finished work'), S.fitLabel('The coder says the work is ready'),
-            S.labelOf({kind: 'end', color: 'ok'}), S.labelOf({kind: 'intervene'}), S.labelOf({kind: 'split', count: 3}),
+            S.labelOf({kind: 'end', color: 'ok'}), S.labelOf({kind: 'intervene', belloTitle: 'Runtime steps in (wake #81)', narrLabel: 'Supervisor sends a fix'}),
+            S.labelOf({kind: 'split', count: 3}),
             S.labelOf({kind: 'verdict', role: 'completion', verdict: 'accepted', narrTitle: 'The completion review accepts the finished work in full'}),
             S.labelOf({kind: 'verdict', role: 'adversary', live: true, narrLabel: 'Old words'}),
             S.labelOf({kind: 'task'}, 'Implement textkit functions so tests pass')]))""", message="the label rules"))
-        assert got == [None, None, "Run complete", "Bello steps in", "Work split in three", "Review accepts the work",
-                       "Adversary attacking…", "The task"], got
+        assert got[:7] == [None, None, "Run complete", "Supervisor tells the coder", "Work split in three", "Review accepts the work",
+                           "Adversary attacking…"], got
+        # the end, Bello stepping in and the verdicts say Bello's own record, never the describer's words
+        more = json.loads(page.wait_for("""import('/static/story.js').then((S) => JSON.stringify([
+            S.labelOf({kind: 'end', color: 'ok', belloTitle: 'Done: review budget used up', narrLabel: 'Run ends normally'}),
+            S.labelOf({kind: 'intervene', belloTitle: 'Runtime approves: run the tests'}), S.labelOf({kind: 'intervene', belloTitle: 'Runtime denies: delete files'}),
+            S.labelOf({kind: 'verdict', role: 'completion', verdict: 'sent back', narrLabel: 'Review accepts'}), S.CAPTIONED.has('task')]))""", message="Bello's own words"))
+        assert more == ["Last change unreviewed", "Supervisor allows a request", "Supervisor denies a request", "Review sends work back", False], more
 
 
 def test_the_mascot_sits_on_its_step_and_the_words_above_make_room(browser: Browser, tmp_path: Path) -> None:
