@@ -693,8 +693,8 @@ export class GraphView {
     if (!this.phone() && this.geo.nameSize > 12.5) {
       const wider = this.headFor(this.story, this.geo.nameSize);
       if (wider > this.headW) { this.headW = wider; this.geo = lay(); }
-    this.liftCaption(this.geo);
     }
+    this.liftCaption(this.geo);
     return true;
   }
 
