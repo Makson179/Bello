@@ -506,3 +506,10 @@ fieldset.setRow .setSeg { grid-column: 2; grid-row: 1 / span 2; }
 /* A title takes up to two lines, broken between words; only beyond that an ellipsis. */
 .spNavTitle { font-size: 12.5px; line-height: 1.35; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
   overflow-wrap: normal; word-break: normal; hyphens: none; }
+/* The mascot (mascot.js): its own small layer over the graph, under the names' column, never in a pointer's way;
+   its line at the top of the step panel when it sits on the open step. */
+.mascot { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; will-change: transform; }
+.mascotNote { display: flex; align-items: center; gap: 8px; margin: 2px 0 6px; padding: 4px 10px 4px 6px; align-self: flex-start; width: fit-content;
+  border: 1px solid #1E3A40; border-radius: 10px; background: #0F1A1D; color: #A9DDE4; font-size: 12px; }
+.mascotPic { display: inline-flex; flex: none; }
+.mascotSprite { display: block; image-rendering: pixelated; }

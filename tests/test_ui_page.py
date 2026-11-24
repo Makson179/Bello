@@ -151,11 +151,11 @@ def opened(browser: Browser, url: str, *, width: int = 1440, height: int = 900, 
     if not keep_storage:
         # The captions choice is kept per viewer in localStorage (per address): start from the default too.
         with contextlib.suppress(Exception):
-            browser.eval("try { localStorage.removeItem('bello.runMap.captions.v1'); } catch (e) {} 0")
+            browser.eval("try { localStorage.removeItem('bello.runMap.captions.v1'); localStorage.removeItem('bello.runMap.mascot.v1'); } catch (e) {} 0")
     _goto(browser, url)
     if not keep_storage:
-        browser.eval("try { localStorage.removeItem('bello.runMap.captions.v1'); } catch (e) {} "
-                     "window.__belloMap.settings.set('captions', 'story'); 0")
+        browser.eval("try { localStorage.removeItem('bello.runMap.captions.v1'); localStorage.removeItem('bello.runMap.mascot.v1'); } catch (e) {} "
+                     "window.__belloMap.settings.set('captions', 'story'); window.__belloMap.settings.set('mascot', true); 0")
     yield browser
     browser.pump()
     assert browser.errors == [], "the page reported errors"
@@ -1055,7 +1055,7 @@ def test_settings_offer_the_captions_and_the_page_options_and_persist(browser: B
         page.wait_for("!document.getElementById('settingsPop').hidden && document.getElementById('railSettings').getAttribute('aria-expanded') === 'true'",
                       message="the settings next to the gear")
         names = page.eval("[...document.querySelectorAll('#settingsPop .setName')].map((e) => e.textContent)")
-        assert names == ["Captions", "Model descriptions", "Terminal", "Time"], names
+        assert names == ["Captions", "Show the mascot", "Model descriptions", "Terminal", "Time"], names
         assert page.eval("document.querySelector('#settingsPop .setTitle').textContent") == "Show on the graph"
         note = page.eval("document.querySelector('#settingsPop .setNote').textContent")
         assert note == COOKIE_NOTE, note
@@ -3442,3 +3442,113 @@ def test_a_run_with_only_v1_descriptions_still_gets_a_summary_tab_with_the_title
         page.click("#panel .spTab[data-tab='details']")
         page.wait_for(f"!{DETAILS_TAB}.hidden", message="the Details tab")
         assert page.eval("[...document.querySelectorAll('#panel .spCmdLabel')].map((e) => e.textContent)") == ["Ran the tests"]
+# ------------------------------------------------------------------------------------------------ the mascot
+
+# The mascot: where it is, what it does, and whether it is on its way.
+MASCOT = """(() => { const m = window.__belloMap.mascot(), e = document.getElementById('mascot');
+    return {t: performance.now(), mode: m.mode, pose: m.pose, home: m.home, goal: m.goal, running: m.running, x: m.x, y: m.y, face: m.face,
+      tf: e ? e.style.transform : null, shown: !!e && getComputedStyle(e).display !== 'none' && e.firstChild.getBoundingClientRect().width > 4,
+      rows: window.__belloMap.graph.geo.rows.length}; })()"""
+
+
+def test_the_mascot_sits_on_bellos_step_and_a_setting_hides_it_for_this_viewer(browser: Browser, tmp_path: Path) -> None:
+    project, sample = _project("activity-story", tmp_path)
+    with serving(project, sample=sample) as url, opened(browser, url) as page:
+        page.wait_for(f"{STATUS} === 'Finished' && {AT_REST}", message="the finished run")
+        got = page.eval(MASCOT)
+        assert got["shown"] and got["mode"] == "sit", got
+        end = page.eval("window.__belloMap.graph.geo.nodes.find((n) => n.step.kind === 'end').id")
+        assert got["home"] == end, "at the end of a finished run it sits on the end"
+        # it never stands in a pointer's way
+        assert page.eval("getComputedStyle(document.getElementById('mascot')).pointerEvents") == "none"
+        page.click("#railSettings")
+        page.wait_for("!document.getElementById('settingsPop').hidden", message="the settings")
+        assert page.eval("document.querySelector('#settingsPop [data-key=\"mascot\"] input').checked")
+        page.click("#settingsPop [data-key='mascot'] input")
+        page.wait_for(f"!{MASCOT}.shown", message="the mascot hidden")
+        assert page.eval("localStorage.getItem('bello.runMap.mascot.v1')") == "off"
+        assert "mascot" not in json.loads(page.eval(SETTINGS_COOKIE) or "{}"), "kept per viewer, never in the shared cookie"
+        page.key("Escape")
+        _reload(page)
+        page.wait_for(AT_REST, message="the page again")
+        assert not page.eval(MASCOT)["shown"], "still hidden after a reload"
+        # hidden, it asks for nothing while the run goes on: shown again, it is back on its step
+        page.eval("window.__belloMap.settings.set('mascot', true); 0")
+        page.wait_for(f"{MASCOT}.shown && {MASCOT}.mode === 'sit'", message="the mascot back")
+
+
+def test_with_less_motion_the_mascot_never_walks_it_is_where_it_goes_at_once(browser: Browser, tmp_path: Path) -> None:
+    project, sample = _project("activity-story", tmp_path)
+    with serving(project, sample=sample, until=1462, speed=8) as url, opened(browser, url) as page:
+        _paused(page)
+        try:
+            browser.call("Emulation.setEmulatedMedia", features=[{"name": "prefers-reduced-motion", "value": "reduce"}])
+            page.wait_for("window.matchMedia('(prefers-reduced-motion: reduce)').matches", message="the system's setting")
+            page.eval("""(() => { const m = window.__belloMap.mascot(); window.__mascotTicks = 0; const real = m.tickFn;
+                m.tickFn = (now) => { window.__mascotTicks++; return real(now); }; })(); 0""")
+            _record(page, MASCOT)
+            _play(page)
+            page.wait_for(f"{ROWS} >= 7", timeout=40, message="two more agents")
+            _play(page)
+            page.wait_equal(STATUS, "Paused", message="paused again")
+            frames = _recorded(page)
+            homes = {frame["home"] for frame in frames}
+            assert len(homes) >= 2, "it went on to Bello's newer steps"
+            assert {frame["mode"] for frame in frames} == {"sit"} and not any(frame["running"] for frame in frames), "it never walked"
+            assert page.eval("window.__mascotTicks") == 0, "it asked for no frame"
+        finally:
+            browser.call("Emulation.setEmulatedMedia", features=[])
+
+
+def test_a_napping_mascot_asks_for_no_frames(browser: Browser, tmp_path: Path) -> None:
+    project, sample = _project("activity-story", tmp_path)
+    with serving(project, sample=sample) as url, opened(browser, url) as page:
+        page.wait_for(f"{STATUS} === 'Finished' && {AT_REST}", message="the finished run")
+        page.eval("(() => { const m = window.__belloMap.mascot(); m.times.ended = 600; m.settle(m.home, false); })(); 0")
+        page.wait_for(f"{MASCOT}.pose === 'nap'", timeout=10, message="the nap")
+        got = page.eval(IDLE.replace("1200", "2500"))
+        assert got == NOTHING, got
+    # In a run that goes on, with nothing new for a while it strolls along its row both ways, comes back and naps.
+    with serving(project, sample=sample, until=1462, speed=0.02) as url, opened(browser, url) as page:
+        _paused(page)
+        _play(page)
+        page.wait_for(f"window.__belloMap.model.run.replay.playing", message="playing slowly")
+        page.eval("""(() => { const m = window.__belloMap.mascot(); window.__mascotTicks = 0; const real = m.tickFn;
+            m.tickFn = (now) => { window.__mascotTicks++; return real(now); };
+            Object.assign(m.times, {wander: 300, nap: 9000}); m.lastEvent = performance.now(); m.wandered = ''; m.settle(m.home, false); })(); 0""")
+        _record(page, MASCOT)
+        page.wait_for(f"{MASCOT}.pose === 'nap'", timeout=25, message="back on its step and asleep")
+        frames = _recorded(page)
+        walking = [frame for frame in frames if frame["mode"] == "walk"]
+        assert walking, "it strolled"
+        home_x = frames[0]["x"]
+        assert min(f["x"] for f in walking) < home_x - 3 or max(f["x"] for f in walking) > home_x + 3
+        assert {f["face"] for f in walking} == {1, -1}, "both ways"
+        assert max(abs(f["x"] - home_x) for f in walking) < 200, "near its step"
+        ticks = page.eval("window.__mascotTicks")
+        page.wait_for(PAUSE.replace("MS", "2500"))
+        assert page.eval("window.__mascotTicks") == ticks, "asleep, it asks for no frame"
+        assert page.eval(MASCOT)["pose"] == "nap" and not page.eval(MASCOT)["running"]
+
+
+def test_the_mascot_never_turns_round_in_a_hurry_or_jumps_while_the_graph_grows(browser: Browser, tmp_path: Path) -> None:
+    project, sample = _project("activity-story", tmp_path)
+    with serving(project, sample=sample, until=1462, speed=8) as url, opened(browser, url) as page:
+        _paused(page)
+        _record(page, MASCOT)
+        _play(page)
+        page.wait_for(f"{ROWS} >= 7", timeout=40, message="two more agents")
+        page.wait_for(f"window.__belloMap.mascot().mode === 'sit'", timeout=20, message="the mascot arrived")
+        frames = _recorded(page)
+        assert any(f["mode"] in ("walk", "hop") for f in frames), "it went somewhere"
+        assert len({f["rows"] for f in frames}) > 1, "while rows came"
+        # it turns round at most once in 2 s, and only after a stop (a pause frame or a standstill)
+        turns = [f["t"] for i, f in enumerate(frames) if i and f["face"] != frames[i - 1]["face"] and f["mode"] == "walk" and frames[i - 1]["mode"] == "walk"]
+        assert turns == [], f"turned round while walking at {turns}"
+        changes = [f["t"] for i, f in enumerate(frames) if i and f["face"] != frames[i - 1]["face"] and f["mode"] not in ("sit", "hop")]
+        assert all(b - a >= 1900 for a, b in zip(changes, changes[1:])), changes
+        # no jump: from one frame to the next it moves a short way (the graph's own glide included), unless it fades
+        for a, b in zip(frames, frames[1:]):
+            if {a["mode"], b["mode"]} & {"fade", "sit"}:
+                continue  # a fade is the one way to leave a place at once; sitting, it goes with its step
+            assert math.hypot(b["x"] - a["x"], b["y"] - a["y"]) < 40, (a, b)

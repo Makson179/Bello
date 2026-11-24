@@ -14,6 +14,7 @@ import { still } from './motion.js';
 import { agentColor, agentName, displayName, roleColor, subagentOf } from './palette.js';
 import { CHECK_KINDS, kTokShort, secs } from './story.js';
 import { stepView } from './steppanel.js';
+import { mascotPanel } from './mascot.js';
 
 export class Panel {
   constructor(model, root, handlers) {
@@ -161,6 +162,7 @@ export class Panel {
     view.classList.toggle('in', subject !== this.mounted && !opening && !still());
     this.mounted = subject;
     this.root.replaceChildren(view);
+    mascotPanel(this.root, this.mode, this.target);  // the mascot's line at the top when it sits on this step
     for (const box of this.root.querySelectorAll('.fold.short')) box.classList.remove('short');
     requestAnimationFrame(() => {
       for (const box of this.root.querySelectorAll('.fold')) {
