@@ -214,7 +214,7 @@ def test_the_fact_check_drops_a_fact_that_repeats_or_contradicts_the_title_or_an
 
 def test_a_key_fact_that_is_only_bellos_machinery_is_dropped():
     out = N.clean_plain({"summary": "The supervisor stepped in. It told the coder to read the failures.",
-                         "facts": ["Decision: escalate", "Exit code 0", "Took 5.3 seconds", "2 tests still fail"]})
+                         "facts": ["Decision: escalate", "Exit code 0", "Took 5.3 seconds", "1 completion return", "2 tests still fail"]})
     assert out["facts"] == ["2 tests still fail"], out
     # four sentences fit now (who did what, what came out, the reason, what happens next)
     four = "The reviewer sent the work back. The code passes all 129 tests. The final run is missing. The coder must run it."
@@ -229,3 +229,12 @@ def test_a_why_that_only_says_something_did_not_match_is_dropped():
     for concrete in ("The coder's report mentions a second test run that is not in the record.",
                      "The rendered text did not match the expected HTML for nested loops."):
         assert N.clean_plain({"summary": "The reviewer sent the work back.", "why": concrete})["why"] == concrete
+
+
+def test_a_plain_summary_over_its_limits_keeps_its_first_whole_sentences():
+    five = "The adversary attacked a copy. It tried 18 inputs. It claims no defect. It notes two gaps. The checker decides next."
+    assert N.clean_plain({"summary": five})["summary"] == \
+        "The adversary attacked a copy. It tried 18 inputs. It claims no defect. It notes two gaps."
+    one_fits = "First sentence here. Second sentence " + "x " * 300 + "end."
+    assert "summary" not in (N.clean_plain({"summary": one_fits}) or {}), "one whole sentence is not a summary"
+    assert "summary" not in (N.clean_plain({"summary": "A" * 700}) or {})

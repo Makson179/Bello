@@ -333,9 +333,11 @@ function plainOf(model, node, d, step, commands, title) {
   let out;
   if (p) {
     out = {
-      summary: p.summary || (narr.s && plainEnough(narr.s) ? narr.s : base.summary), outcome: p.outcome || base.outcome,
-      // under the describer's own summary the page adds no general "why" of its own
-      why: p.why || (p.summary ? '' : base.why),
+      summary: p.summary || (narr.s && plainEnough(narr.s) ? narr.s : base.summary),
+      // under the describer's own summary the page adds no general outcome or "why" of its own (the summary says
+      // what came out), and a "why" that only says a sentence of the summary again is left out
+      outcome: p.outcome || (p.summary ? '' : base.outcome),
+      why: p.why && !(p.summary && repeats(p.summary, p.why)) ? p.why : (p.summary ? '' : base.why),
       // where Bello has its own record of the numbers (a batch, a test run, a review) the facts come from it
       facts: base.record || !(p.facts && p.facts.length) ? base.facts : p.facts, labels: p.commands || null, more: '',
     };

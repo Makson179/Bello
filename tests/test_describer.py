@@ -593,7 +593,8 @@ def test_v2_asks_for_plain_texts_shows_the_next_step_and_keeps_the_plain_object(
     assert record["v"] == 1 and record["by"]["prompt"] == "describer-v3"
     plain = record["steps"][0]["plain"]
     # The fact check: the title's count is a repeat, "3 files" contradicts "2 files".
-    assert plain == {"summary": "The coder ran the tests.", "outcome": "All 4 tests passed.", "why": "It shows the code works.",
+    # (no outcome is kept: the summary says what came out, and the page shows no second result sentence)
+    assert plain == {"summary": "The coder ran the tests.", "why": "It shows the code works.",
                      "facts": ["2 files changed"], "story": ["Ran the tests.", "Read the result."], "commands": ["Ran the tests"]}
     step_schema = D.OUTPUT_SCHEMA["properties"]["steps"]["items"]
     assert set(step_schema["required"]) == set(step_schema["properties"]) == {"id", "title", *D.PLAIN_FIELDS}
@@ -617,7 +618,11 @@ def test_v3_asks_for_the_concrete_reason_result_and_next_step_with_examples():
         assert phrase in text, phrase
     assert "exit code 0 came from tail" in text and "Never describe how a command was typed" in text
     # exact, never wider than the record; a "why" only when it adds a concrete point
-    assert "a claim is never wider than the record" in text and "Never a vague restatement" in text
+    assert "a claim is never wider than the record" in text and "never a vague restatement" in text
+    # the adversary says what it claims; no second result sentence; no "why" that repeats; Bello's report words plainly
+    assert "say what it claims to have found" in text and "now decides which claims are real" in text
+    assert '"outcome": ""' in text and "Never the summary's reason or result again" in text
+    assert '"completion returns: 1" is "1 review sent work back"' in text and "never end with a sentence" in text
     # good and bad examples for the main kinds of step
     for kind in ("A review that sends the work back", "A review that accepts", "The adversary's attack", "The findings checker",
                  "A supervisor stepping in", "A coder step with test runs", "The end of the run"):
@@ -639,3 +644,29 @@ def test_a_reviews_whole_reason_reaches_the_model_and_the_default_is_sonnet_at_m
     text = D.excerpt(detail, D.REASON_EXCERPT)
     assert len(text) > D.STEP_EXCERPT and "Do the final run." in text
 
+
+
+def test_the_adversarys_own_report_reaches_the_model_found_by_its_hash(tmp_path):
+    import hashlib
+    import types
+
+    from supervisor.ui.safe_files import RunFiles
+
+    state = tmp_path / ".supervisor"
+    (state / "engines" / "claude").mkdir(parents=True)
+    report = "candidate_finding: true\n\n- A number with thousands of digits crashes the engine with a raw ValueError."
+    store = {"version": 1, "threads": {"t-adv": {"turns": [{"items": [{"text": "An earlier answer."}, {"text": report}]}]}}}
+    (state / "engines" / "claude" / "threads.json").write_text(json.dumps(store))
+
+    def logged(sha: str) -> None:
+        (state / "log.jsonl").write_text(json.dumps({"type": "adversary_report", "thread_id": "t-adv", "report_sha256": sha,
+                                                     "report_chars": len(report)}) + "\n")
+
+    logged(hashlib.sha256(report.encode()).hexdigest())
+    view = types.SimpleNamespace(builder=types.SimpleNamespace(details={"n1": {"thread": "t-adv"}, "n2": {}}), files=RunFiles(state))
+    assert D.RunView.adversary_report(view, "n1") == report
+    assert D.RunView.adversary_report(view, "n2") == "", "an attack without its thread has no report"
+    # Bello's log names the report by its hash: a text that is not in the run's own store is never guessed.
+    logged("0" * 64)
+    assert D.RunView.adversary_report(view, "n1") == ""
+    assert D.REPORT_EXCERPT >= 6400, "a report like live-1124t's (6,359 characters) arrives whole"

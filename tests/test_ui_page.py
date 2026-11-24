@@ -3593,7 +3593,8 @@ def test_a_supervisor_or_triage_step_never_reads_as_a_review_that_sends_the_work
          "plain": {"summary": "The supervisor saw two tests still failing and told the coder to read each failure first.",
                    "facts": ["2 tests still fail"]}},
         {"key": keys[triage]["key"], "title": "Triage wakes the supervisor", "summary": "Triage woke the supervisor.",
-         "plain": {"summary": "Triage saw the same failure twice and woke the supervisor."}}]))
+         "plain": {"summary": "Triage saw the same failure twice and woke the supervisor.",
+                   "why": "Triage woke the supervisor because the same failure came twice."}}]))
     with serving(project, sample=sample) as url, opened(browser, url) as page:
         page.wait_for(ENDED, message="the run")
         chips = "[...document.querySelectorAll('#panel .spChip')].map((c) => c.textContent)"
@@ -3601,9 +3602,12 @@ def test_a_supervisor_or_triage_step_never_reads_as_a_review_that_sends_the_work
         _open_step(page, alert, "Supervisor steps in: read the failures first")
         assert page.eval(chips) == ["2 tests still fail"]
         assert page.eval(f"{SHOWN_TEXT}('#panel .spWhy')") == "" and "reviewer" not in page.eval(f"{SUMMARY_TAB}.innerText")
+        # the describer's summary alone: no second result sentence of the page's own
+        assert page.eval(f"{SHOWN_TEXT}('#panel .spLead')") == "The supervisor saw two tests still failing and told the coder to read each failure first."
         # Without facts of the model's own, the one fact is what Bello's record decided.
         _open_step(page, triage, "Triage wakes the supervisor")
         assert page.eval(chips) == ["Supervisor woken"]
+        # (its "why" only says the summary again: left out)
         assert page.eval(f"{SHOWN_TEXT}('#panel .spWhy')") == "" and "Sent back" not in page.eval(f"{SUMMARY_TAB}.innerText")
 
 

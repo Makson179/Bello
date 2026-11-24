@@ -60,6 +60,9 @@ STEP_EXCERPT = 2500
 # the end) brings it whole, up to this much: its reason and its message to the coder are the point.
 REASON_EXCERPT = 6000
 REASON_KINDS = frozenset({"review", "attack", "check", "alert", "triage", "finish", "end", "restart", "revision"})
+# The adversary's own report reaches the model with its attack step, up to this much: Bello's log keeps only the
+# report's size and hash; the text is the adversary's last answer in the run's own thread store.
+REPORT_EXCERPT = 8000
 TASK_EXCERPT = 1200
 SUBAGENT_EXCERPT = 500
 MAX_PROMPT_CHARS = 48000
@@ -229,12 +232,18 @@ class RunView:
     def step_material(self, node_id: str, limit: int | None = None) -> dict[str, Any]:
         builder = self.builder
         node = builder.nodes[node_id]
-        whole = REASON_EXCERPT if node.get("k") in REASON_KINDS else STEP_EXCERPT
+        report = self.adversary_report(node_id) if node.get("k") == "attack" else ""
+        whole = (REASON_EXCERPT if node.get("k") in REASON_KINDS else STEP_EXCERPT) + (REPORT_EXCERPT if report else 0)
         limit = whole if limit is None else min(limit, whole)
         try:
             detail = self.engine.node_details(node_id) or {}
         except Exception:  # noqa: BLE001 - a step without details is still described by its title
             detail = {}
+        if report:
+            # What the adversary claims, in its own words: the step says what it found, not only what it tried.
+            detail = {**detail, "blocks": [*(detail.get("blocks") or []), {
+                "type": "quote", "label": "The adversary's own report (its claims; the findings checker decides what is real)",
+                "text": _clip(report, REPORT_EXCERPT)}]}
         agent = builder.agents.get(node.get("a") or "")
         role = agent.role if agent else ("bello" if node.get("a") in {"bello", "system"} else "")
         start = builder.run.get("started")
@@ -253,6 +262,41 @@ class RunView:
             detail = {**detail, "blocks": blocks}
         return {"agent": self.agent_label(node.get("a") or ""), "role": role, "kind": KIND_LABEL.get(node.get("k"), node.get("k") or ""),
                 "clock": clock, "title": _tidy(node.get("t") or "", root), "text": excerpt(detail, limit, root)}
+
+    def adversary_report(self, node_id: str) -> str:
+        """The adversary's report for an attack step, or "" when the run's files do not hold it.
+
+        Bello's log has an ``adversary_report`` row per attack with the adversary's thread and the report's
+        SHA-256; the text is that thread's answer with the same hash in the run's own thread store (Claude Code's
+        or pi's; another engine's store is never read)."""
+
+        thread = (self.builder.details.get(node_id) or {}).get("thread")
+        if not thread:
+            return ""
+        try:
+            log = (self.files.read("log.jsonl") or b"").decode("utf-8", "replace")
+        except (OSError, UnsafePath):
+            return ""
+        wanted: set[str] = set()
+        for line in log.splitlines():
+            if '"adversary_report"' not in line or str(thread) not in line:
+                continue
+            try:
+                row = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(row, dict) and row.get("type") == "adversary_report" and row.get("thread_id") == thread \
+                    and row.get("report_sha256"):
+                wanted.add(str(row["report_sha256"]))
+        for relative in ("engines/claude/threads.json", f"engines/pi/threads/{thread}.json") if wanted else ():
+            try:
+                store = json.loads(self.files.read(relative) or b"null")
+            except (OSError, UnsafePath, ValueError):
+                continue
+            for text in _strings(store):
+                if hashlib.sha256(text.encode("utf-8")).hexdigest() in wanted:
+                    return text
+        return ""
 
     def batch_commands(self, node: dict[str, Any]) -> list[str]:
         """``$ <full command line> · <result>`` for each member of a batch, read from its own details."""
@@ -318,6 +362,19 @@ def _relabel(text: str, labels: dict[str, str]) -> str:
 def _clip(text: str, limit: int) -> str:
     text = text.strip()
     return text if len(text) <= limit else text[: max(0, limit - 1)].rstrip() + "…"
+
+
+def _strings(value: Any, depth: int = 0):
+    """Every string inside a JSON value (a thread store), depth first, never deeper than 12 levels."""
+
+    if isinstance(value, str):
+        yield value
+    elif depth < 12 and isinstance(value, dict):
+        for item in value.values():
+            yield from _strings(item, depth + 1)
+    elif depth < 12 and isinstance(value, list):
+        for item in value:
+            yield from _strings(item, depth + 1)
 
 
 def excerpt(detail: dict[str, Any], limit: int = STEP_EXCERPT, project_root: Path | None = None) -> str:
@@ -423,15 +480,20 @@ runs it mentions never happened.
 
 For every step under STEPS write:
 - "title": at most {N.TITLE_WORDS} words: what happened and its point ("Review sends work back: final test \
-run missing", "Supervisor lets the coder add the version line", "All 129 tests pass"). Not only who acted.
+run missing", "Supervisor lets the coder add the version line", "All 129 tests pass", "Adversary finds: empty \
+titles crash the slug function"). Not only who acted. The adversary's title names its main claim, or says \
+it found none.
 - "summary": 2 to 4 short sentences, at most 70 words: who did what, what exactly came out, the concrete \
-reason, and what happens next (who must now do what). Write it for this step only.
-- "outcome": 1 short sentence: the result ("The work was sent back.", "All 129 tests passed.").
-- "why": "" unless one short sentence adds a concrete point the summary does not already make (the \
-reason behind the result, in plain words). Never a vague restatement such as "the process and the report \
-do not match the record".
+reason, and what happens next (who must now do what). Write it for this step only. Every sentence says \
+something new: never end with a sentence that says an earlier one again in other words.
+- "outcome": "" (the summary already says what came out; the page shows no second result sentence).
+- "why": "" for most steps. Only when one short sentence adds a concrete point the summary does not make \
+at all (a reason behind the result that the summary leaves out). Never the summary's reason or result again \
+in other words (if the summary says the ban applies only to the helpers, the "why" must not say it), and \
+never a vague restatement such as "the process and the report do not match the record".
 - "facts": 0 to {N.FACTS} key facts, each at most 5 words, plain, with a number or a clear yes/no \
-("129 tests pass", "1 of 2 final runs done"). Do not repeat the title or each other.
+("129 tests pass", "1 of 2 final runs done", "1 review sent work back"). Do not repeat the title or each \
+other; leave out zero counts of what did not happen ("0 restarts").
 - "story": 2 to {N.STORY_ITEMS} short sentences in order, each one thing the agent did ("Ran all the tests.", \
 "Compared the coder's report with the record."). Do not end with the outcome; it is shown separately.
 - "commands": one plain label per command listed under the step, in the same order, each at most 5 \
@@ -444,11 +506,16 @@ as a whole summary, "did not match the steps", "process gaps", "found some issue
 found and what it means. Avoid file names, commands and code unless the step cannot be understood \
 without them; then name the one thing that matters in words ("the package's start file"). No token counts, \
 no model names, no Bello words (wake, packet, NNFC, distiller, Smart Execution, ledger, sequence numbers). \
+Say Bello's report words plainly: "completion returns: 1" is "1 review sent work back", "interventions: 3" \
+is "the supervisor stepped in 3 times". \
 Put technical findings in everyday words: "the success signal came from the command that shortened the \
-output, not from the tests", not "exit code 0 came from tail". Never describe how a command was typed \
+output, not from the tests", not "exit code 0 came from tail". Never name a program or command ("tail", \
+"grep", "unittest") and never write "exit code": say "the success signal". Never describe how a command was typed \
 (pipes, filters, flags). No character counts, no durations under a minute, no ids or sequence numbers, no \
-"Decision: ..." as a fact. When the record does not say what came out (the adversary's step: its report goes \
-to the findings checker), say what was tried and who decides next; never invent a result. Describe only what \
+"Decision: ..." as a fact. The adversary's step comes with its own report: say what it claims to have found, \
+its main claims in everyday words (or, when it found nothing, what it tried), and that the findings checker \
+now decides which claims are real. Without a recorded report, say what it tried; never invent a result. \
+Describe only what \
 the recorded text shows; never guess. Never call a helper "Subagent 1". Plain text only: no Markdown, no \
 quotes around titles.
 
@@ -461,10 +528,12 @@ truthfully."
 - A review that accepts. Bad: "The reviewer checked the work and found no problems." Good: "The reviewer \
 accepted the work. All 413 tests pass again in its own run, the version line the task asked for is there, \
 and no test was changed. The work now goes to the adversary."
-- The adversary's attack. Bad: "The adversary tested the work and wrote a 4,021-character report." Good: \
-"The adversary attacked a separate copy of the project with its own small test scripts, trying unusual \
-inputs on the three functions. Its report now goes to the findings checker, which keeps only the defects it \
-can confirm."
+- The adversary's attack. Bad: "The adversary wrote and ran small probe scripts in a separate copy. Its \
+report was written." Good: "The adversary attacked a copy of the project with its own test scripts and \
+claims two defects: an empty title crashes the slug function instead of giving an empty result, and a \
+negative width is accepted. The findings checker now decides which claims are real." Good, when it found \
+nothing: "The adversary tried 18 unusual inputs on the three functions (accents, empty text, huge widths) \
+and found no defect. The findings checker now reads its report."
 - The findings checker. Bad: "The checker kept no findings." Good: "The findings checker confirmed no defect \
 in the adversary's report. It passed four observations on to the coder, for example that wrong kinds of \
 input raise a different error than the coder may expect."
@@ -568,7 +637,7 @@ def parse_answer(text: str, *, steps: dict[str, str], subagents: dict[str, str],
         seen.add(key)
         out = {"key": key, "title": title, "summary": summary}
         # describer-v2's plain texts: the same checks as on read (a bad part is dropped, not the step).
-        plain = N.clean_plain({name: entry.get(name) for name in PLAIN_FIELDS}, title=title)
+        plain = N.clean_plain({name: entry.get(name) for name in PLAIN_FIELDS if name != "outcome"}, title=title)
         if plain:
             out["plain"] = plain
         answer.steps.append(out)

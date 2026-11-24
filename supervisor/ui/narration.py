@@ -127,6 +127,20 @@ def _sentence(value: Any, limit: int, most: int) -> str | None:
     return text if text is not None and not _ANGLE.search(text) and 1 <= sentences(text) <= most else None
 
 
+def _first_sentences(value: Any, limit: int, most: int) -> str | None:
+    """A plain summary over its limits keeps its first whole sentences that fit (at least two) instead of being
+    dropped: the describer's words on what happened stay, only the end is cut."""
+
+    text = _sentence(value, limit, most)
+    if text is not None:
+        return text
+    text = _plain(value, 4 * limit, marks=True)
+    if text is None or _ANGLE.search(text):
+        return None
+    fit = [end for end in (m.end() for m in list(_SENTENCE_END.finditer(text))[:most]) if end <= limit]
+    return text[:fit[-1]].strip() if len(fit) >= 2 else None
+
+
 def _short(value: Any, limit: int, most_words: int) -> str | None:
     text = _plain(value, limit, marks=True)
     if text is None or _ANGLE.search(text) or words(text) > most_words:
@@ -215,7 +229,9 @@ def check_facts(facts: list[str], title: str | None = None) -> list[str]:
     return kept
 
 
-_MACHINERY = re.compile(r"^decision\b|\bexit (code|value|status)\b|\btook \d+(\.\d+)? s(ec(ond)?s?)?\b", re.IGNORECASE)
+# (and Bello's report words, said plainly by the describer: "1 review sent work back", not "1 completion return")
+_MACHINERY = re.compile(r"^decision\b|\bexit (code|value|status)\b|\btook \d+(\.\d+)? s(ec(ond)?s?)?\b"
+                        r"|\bcompletion (return|restart)s?\b|\bno-marker\b|\bidle nudges?\b", re.IGNORECASE)
 # A "why" that only says something did not match the record (or the steps, the task, the report), or another empty
 # phrase, tells a reader nothing: it is dropped. "The output did not match the expected HTML" says something: it stays.
 _EMPTY_WHY = re.compile(r"\b(do|does|did)(n['’]t| not) match (the )?(record|ledger|steps?|task|process|report|requirements?)\b"
@@ -229,7 +245,7 @@ def clean_plain(value: Any, title: str | None = None) -> dict[str, Any] | None:
         return None
     out: dict[str, Any] = {}
     for name, limit, most in (("summary", PLAIN_CHARS, PLAIN_SENTENCES), ("outcome", LINE_CHARS, 1), ("why", LINE_CHARS, 1)):
-        text = _sentence(value.get(name), limit, most)
+        text = (_first_sentences if name == "summary" else _sentence)(value.get(name), limit, most)
         if text and not (name == "why" and _EMPTY_WHY.search(text)):
             out[name] = text
 
