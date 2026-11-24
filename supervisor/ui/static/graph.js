@@ -1706,7 +1706,7 @@ export class GraphView {
 
     const going = live.rows.size > 0 || live.heads.size > 0 || live.nodes.size > 0 || live.caps.size > 0 || live.links.size > 0 || live.segs.size > 0
       || live.marks.size > 0 || live.now || this.fading.size > 0 || this.sized || this.tipLive || this.scrollOff.on || kOn || nowOn || rulerOn;
-    if (this.mascot && now !== Infinity) this.mascot.graphFrame(now, going);  // it goes along with the graph; a trip waits for rest
+    if (this.mascot && now !== Infinity) this.mascot.graphFrame(now);  // it goes along with the graph; a trip waits for rest
     return going;
   }
 

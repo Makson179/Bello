@@ -307,6 +307,9 @@ class Mascot {
     this.lastTurn = -1e9; this.lastEvent = performance.now();
     this.timer = 0; this.panel = null; this.openStep = '';
     this.last = 0; this.running = false;
+    // how long it sits before a stroll, and when it naps (after the last news; on a step of a run that stands still;
+    // on the end): a switch for tests, as motion.off is
+    this.times = { wander: WANDER_AFTER, nap: NAP_AFTER, done: NAP_DONE, ended: NAP_ENDED };
     this.tickFn = (now) => this.tick(now);
     document.addEventListener('visibilitychange', () => { if (document.hidden) this.arrive(); });
   }
@@ -410,7 +413,9 @@ class Mascot {
   // How visible it may be at a place on its way: it passes behind words (fading out over a few pixels) rather
   // than over them.
   clearOf(x, y) {
-    const u = this.unit(), bx0 = x - 6 * u, bx1 = x + 6 * u, by0 = y - 13 * u, by1 = y;
+    // the body below its ears against the words' own box (the obstacles' 2 px margin given back): the line under
+    // words written above a step passes close under their times, and that alone does not hide it
+    const u = this.unit(), bx0 = x - 6 * u + 2, bx1 = x + 6 * u - 2, by0 = y - 11 * u + 2, by1 = y + 2;
     let gap = Infinity;
     for (const c of this.capList) {
       if (c[0] > bx1 + 8 || c[2] < bx0 - 8 || c[1] > by1 + 8 || c[3] < by0 - 8) continue;
@@ -520,10 +525,17 @@ class Mascot {
 
   // The graph's frame (graph.js step): what sits or stands goes along with the graph; a trip that waits starts
   // when nothing of the graph moves any more.
-  graphFrame(now, going) {
+  graphFrame(now) {
     if (!this.mover || this.geo !== this.graph.geo || !this.show) return;
     if (!this.running) this.follow(now);
-    if (this.pending && !going) { this.pending = false; this.start(); }
+    if (this.pending && this.layoutAtRest()) { this.pending = false; this.start(); }
+  }
+
+  // No row and no step of the graph on its way, and no drawing waiting (what else moves, a fade, the now line's
+  // creep, the view's scroll, takes nothing from under its feet).
+  layoutAtRest() {
+    const g = this.graph;
+    return !g.frame && !(g.live && (g.live.rows.size || g.live.nodes.size)) && !(g.kOff && g.kOff.on);
   }
 
   follow(now) {
@@ -758,7 +770,7 @@ class Mascot {
       const off = this.wander ? !!this.wander.key : this.goal && this.goal !== this.home;
       if (!off) { this.running = false; return false; }
       // a trip starts only when the graph is at rest
-      if (!this.wander && !this.graph.settled()) { this.pending = true; this.running = false; return false; }
+      if (!this.wander && !this.layoutAtRest()) { this.pending = true; this.running = false; return false; }
       this.setOff(now);
       if (this.mode === 'fade' || this.mode === 'hop' || this.mode === 'pause') return true;
     }
@@ -885,7 +897,7 @@ class Mascot {
     const asleep = instant && ended && !(n && n.step.kind === 'end');
     if (this.mover) { if (asleep) this.nap(); else { this.setPose(n ? activity(n.step).pose : 'sit'); this.place(); } }
     this.clearTimer();
-    if (!asleep) this.later(ended ? NAP_ENDED : this.moving() ? WANDER_AFTER : NAP_DONE);
+    if (!asleep) this.later(ended ? this.times.ended : this.moving() ? this.times.wander : this.times.done);
     this.refreshPanel();
   }
 
@@ -898,8 +910,8 @@ class Mascot {
       if (this.mode === 'sit' && this.openStep && this.openStep === this.home) { this.later(4000); return; }
       if (this.wander) { this.strollOn(); return; }
       const quiet = performance.now() - this.lastEvent;
-      if (this.mode === 'sit' && this.moving() && this.wandered !== this.home && quiet < NAP_AFTER - 20000 && !still()) { this.stroll(); return; }
-      if (this.mode === 'sit' && this.moving() && quiet < NAP_AFTER - 500) { this.later(NAP_AFTER - quiet); return; }
+      if (this.mode === 'sit' && this.moving() && this.wandered !== this.home && quiet < this.times.nap * 2 / 3 && !still()) { this.stroll(); return; }
+      if (this.mode === 'sit' && this.moving() && quiet < this.times.nap - 500) { this.later(this.times.nap - quiet); return; }
       this.nap();
     }, ms);
   }
