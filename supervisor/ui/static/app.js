@@ -7,7 +7,7 @@
 
 import { clock, el, hexA, humanDur, isBusy, isPausedReplay, isStopped, kTok, num, savingsRecorded, timeText } from './fmt.js';
 import { GraphView } from './graph.js';
-import { attachMascot } from './mascot.js';
+import { attachMascot, spriteSvg } from './mascot.js';
 import { icon } from './icons.js';
 import { MapModel } from './model.js';
 import { Off, motion, run as everyFrame, still } from './motion.js';
@@ -458,6 +458,7 @@ const sampleNowNext = () => sample((add) => {
   add('path', { d: 'M12 1V19', stroke: D.worker, 'stroke-opacity': '.6', 'stroke-width': '1', fill: 'none' });
   const t = add('text', { x: '16', y: '13', 'font-size': '9.5', fill: D.muted }); t.textContent = 'next: …';
 });
+const sampleMascot = () => { const svg = spriteSvg('sit', 1.6, 1); svg.classList.add('legendMascot'); return svg; };
 const legendGroup = (title, ...rows) => el('section', { class: 'legendGroup' }, el('h3', { class: 'legendGroupTitle', text: title }), ...rows);
 
 // The legend: every mark the graph draws, grouped by kind, each drawn with the graph's own shapes and icons.
@@ -508,6 +509,8 @@ function buildLegend() {
           legendRow(sampleKey(D.warn, 'alert', { end: true }), 'Amber end: handed to a person'),
           legendRow(sampleKey(D.fail, 'error', { end: true }), 'Red end: stuck or failed'),
           legendRow(sampleKey(D.muted, 'stop', { end: true }), 'Grey square: stopped before an outcome')),
+        legendGroup('The mascot',
+          legendRow(sampleMascot(), 'Bello, the supervisor: it goes to the step Bello is dealing with, and strolls or naps in between')),
         legendGroup('Words and marks',
           legendRow(sampleRuler(), 'Times on top and under captions: minutes since the start'),
           legendRow(sampleWords('Ready', 'legendCapStrong'), 'Bold words: a key step; plain words: another step worth reading'),

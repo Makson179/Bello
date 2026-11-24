@@ -328,8 +328,9 @@ function activity(step, agentName) {
 const WALK = 62, STROLL = 34, CLIMB = 36, SLIDE = 210;   // px/s
 const ACCEL = 330, BRAKE = 300, SLIDE_ACCEL = 420;         // px/s²: ~0.19 s to walking speed and back to a stop
 const HOP_MS = 260, TURN_MS = 220, FADE_MS = 160, TURN_GAP = 2000;
-const WANDER_AFTER = 9000, NAP_AFTER = 60000, NAP_DONE = 5000, NAP_ENDED = 6000;
-const STROLLS = 2;                                          // short walks around one step before it only sits and naps
+const WANDER_AFTER = 5000, NAP_AFTER = 180000, NAP_DONE = 5000, NAP_ENDED = 6000;
+const STROLL_STEPS = 4, STROLL_MIN = 40, STROLL_MAX = 170, VISIT_REACH = 340;  // px at the normal size
+const STROLLS = 40;                                         // walks around one step in a quiet spell (the nap ends them anyway)
 const STRIDE = 4;                                           // units of walking per frame of the walk cycle
 
 const ease = (p) => (p <= 0 ? 0 : p >= 1 ? 1 : p * p * (3 - 2 * p));
@@ -979,7 +980,7 @@ class Mascot {
       if (this.mode === 'sit' && this.openStep && this.openStep === this.home) { this.later(4000); return; }
       if (this.wander) { this.strollOn(); return; }
       const quiet = performance.now() - this.lastEvent;
-      if (this.mode === 'sit' && this.moving() && (this.wandered !== this.home || this.strolls < STROLLS) && quiet < this.times.nap * 2 / 3 && !still()) { this.stroll(); return; }
+      if (this.mode === 'sit' && this.moving() && (this.wandered !== this.home || this.strolls < STROLLS) && quiet < this.times.nap * 0.85 && !still()) { this.stroll(); return; }
       if (this.mode === 'sit' && this.moving() && quiet < this.times.nap - 500) { this.later(this.times.nap - quiet); return; }
       this.nap();
     }, ms);
@@ -1001,8 +1002,35 @@ class Mascot {
     const first = Math.random() < 0.5 ? -1 : 1;
     this.strolls = this.wandered === this.home ? (this.strolls || 0) + 1 : 1;
     this.wandered = this.home;
-    this.wander = { legs: [first, -first, first], i: 0, home: this.home, key: '', e: '', f: 0 };
+    // along its row to both sides (back into the graph a little more often), or now and then over to a nearby row
+    // by the connectors, a look there, and back
+    const back = Math.random() < 0.6 ? -1 : 1;
+    const legs = Math.random() < 0.35 ? ['visit'] : Math.random() < 0.5 ? [back, -back] : [back, -back, back];
+    this.wander = { legs, i: 0, home: this.home, key: '', e: '', f: 0 };
     this.strollOn();
+  }
+
+  // A spot on another row near its step, reached along the lines (up or down a connector): the middle of a piece
+  // of that row's line no farther than VISIT_REACH along the way.
+  visitSpot(id) {
+    const now = performance.now(), net = this.net, from = net.nodePt.get(id);
+    if (!from) return null;
+    const reach = VISIT_REACH * this.unit() / 1.35, agent = net.pts.get(from).agent;
+    const dist = new Map([[from, 0]]), h = heap(), found = [];
+    h.push(0, from);
+    while (h.size) {
+      const [d, k] = h.pop();
+      if (d > dist.get(k)) continue;
+      const P = this.pt(k, now);
+      for (const e of net.adj.get(k) || []) {
+        const to = e.a === k ? e.b : e.a, Q = this.pt(to, now);
+        const nd = d + Math.hypot(Q.x - P.x, Q.y - P.y);
+        if (nd > reach) continue;
+        if (e.kind === 'h' && net.pts.get(k).agent !== agent && Math.abs(Q.x - P.x) > 16 && d > 20) found.push({ e: e.id, key: k, f: e.a === k ? 0.5 : 0.5 });
+        if (nd < (dist.has(to) ? dist.get(to) : Infinity)) { dist.set(to, nd); h.push(nd, to); }
+      }
+    }
+    return found.length ? found[Math.floor(Math.random() * found.length)] : null;
   }
 
   // The next walk: to a spot on the row a short way off (before the second step that way), or back home.
@@ -1012,7 +1040,8 @@ class Mascot {
     for (;;) {
       const dir = w.legs[w.i++];
       if (dir == null) break;
-      const spot = this.spot(w.home, dir, (26 + Math.random() * 34) * this.unit() / 1.35);
+      const spot = dir === 'visit' ? this.visitSpot(w.home)
+        : this.spot(w.home, dir, (STROLL_MIN + Math.random() * (STROLL_MAX - STROLL_MIN)) * this.unit() / 1.35);
       if (!spot) continue;
       w.e = spot.e; w.f = spot.f; w.key = spot.key;
       this.start();
@@ -1025,7 +1054,7 @@ class Mascot {
     this.start();
   }
 
-  // A spot `dist` along the row from a step's place, to one side, before the second step that way.
+  // A spot `dist` along the row from a step's place, to one side, before the (STROLL_STEPS + 1)th step that way.
   spot(id, dir, dist) {
     const now = performance.now(), net = this.net;
     let key = net.nodePt.get(id), left = dist, steps = 0;
@@ -1044,7 +1073,7 @@ class Mascot {
       if (!next) return null;
       const len = Math.abs(next.Q.x - P.x), tp = net.pts.get(next.to);
       const isStep = tp.delta === 0 && net.nodePt.get(tp.ref) === next.to;
-      if (len >= left || (isStep && steps >= 1)) {
+      if (len >= left || (isStep && steps >= STROLL_STEPS)) {
         const go = Math.min(left, len * 0.6);
         if (go < 6) return null;
         return { e: next.e.id, f: next.e.a === key ? go / len : 1 - go / len, key };
