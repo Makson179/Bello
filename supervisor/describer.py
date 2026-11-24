@@ -365,7 +365,7 @@ def excerpt(detail: dict[str, Any], limit: int = STEP_EXCERPT, project_root: Pat
 # ----------------------------------------------------------------------------------------------
 # Prompt and answer
 
-PLAIN_FIELDS = ("label", "summary", "outcome", "why", "facts", "story", "commands")
+PLAIN_FIELDS = ("summary", "outcome", "why", "facts", "story", "commands")
 
 OUTPUT_SCHEMA: dict[str, Any] = {
     "type": "object",
@@ -378,8 +378,8 @@ OUTPUT_SCHEMA: dict[str, Any] = {
             "properties": {"id": {"type": "string"}, "name": {"type": "string"}}}},
         "steps": {"type": "array", "items": {
             "type": "object", "additionalProperties": False,
-            "required": ["id", "title", "label", "summary", "outcome", "why", "facts", "story", "commands"],
-            "properties": {"id": {"type": "string"}, "title": {"type": "string"}, "label": {"type": "string"}, "summary": {"type": "string"},
+            "required": ["id", "title", "summary", "outcome", "why", "facts", "story", "commands"],
+            "properties": {"id": {"type": "string"}, "title": {"type": "string"}, "summary": {"type": "string"},
                            "outcome": {"type": "string"}, "why": {"type": "string"},
                            "facts": {"type": "array", "maxItems": N.FACTS, "items": {"type": "string"}},
                            "story": {"type": "array", "maxItems": N.STORY_ITEMS, "items": {"type": "string"}},
@@ -407,8 +407,6 @@ can confirm.
 For every step under STEPS write:
 - "title": at most {N.TITLE_WORDS} words, what happened, in plain words. Numbers are welcome ("All 413 \
 tests pass"). No file names, no function names, no commands.
-- "label": at most {N.LABEL_WORDS} words, the step's caption on the map, one short line: the gist of the \
-title ("Work split in three", "Review accepts the work", "Bello stops a loop"). No time, no full stop.
 - "summary": 1 or 2 short sentences, at most 40 words: what happened at this step, in words a \
 non-programmer understands. Say what the agent did and why it did it, not how the code works inside. \
 Leave the result to "outcome": the page shows the two together.
@@ -425,7 +423,7 @@ leave out what a non-programmer cannot use (durations under a minute, "no outsid
 words, saying what the command was for ("Ran the tests", "Looked at the changes", "Read a file", \
 "Ran the style check"). [] when the step lists no commands.
 
-Plain-language rules for title, label, summary, outcome, why, facts and story: no commands, no file or folder \
+Plain-language rules for title, summary, outcome, why, facts and story: no commands, no file or folder \
 names, no code, no function names, no token counts, no model names, no Bello words (wake, packet, NNFC, \
 distiller, Smart Execution, attempt, exit code). Say "the tests", "the code checks", "the changes", "the \
 helper that wrote the slug function", not "tests/test_slug.py" or "slugify". Describe only what the \
@@ -437,7 +435,7 @@ Also:
 - "subagents": for every subagent under SUBAGENTS, {{"id", "name"}}: a name of at most {N.NAME_WORDS} \
 words saying what it works on, from the task its parent gave it, for example "Slug function".
 
-Answer with JSON only: {{"task_title", "subagents", "steps": [{{"id", "title", "label", "summary", "outcome", \
+Answer with JSON only: {{"task_title", "subagents", "steps": [{{"id", "title", "summary", "outcome", \
 "why", "facts", "story", "commands"}}]}}."""
 
 

@@ -41,54 +41,10 @@ const STAGE_ORDER = ['Coding', 'Review', 'Adversary', 'Follow-up', 'Done'];
 export const CHECK_KINDS = new Set(['review', 'attack', 'check', 'triage', 'alert']);
 
 // One sentence each: what this step is, said for someone who has never seen Bello.
-// The steps that tell the story, the only ones with a caption on the graph: the task, the split into helpers,
-// the coder saying the work is ready, each check's verdict, each time Bello steps in, and the end.
-// (not the task: the header shows it)
-export const CAPTIONED = new Set(['split', 'ready', 'verdict', 'intervene', 'restart', 'end']);
-// Steps whose caption is Bello's own record, never the describer's words: the end, Bello stepping in, a verdict.
-const RECORDED = new Set(['end', 'intervene', 'restart', 'verdict']);
-export const LABEL_WORDS = 4;
-const ARTICLES = new Set(['the', 'a', 'an']);
-
-// A text as a caption, when it says itself in at most four words once "the", "a" and "an" are left out.
-export function fitLabel(text) {
-  const words = String(text || '').replace(/[.…:;,!]+$/, '').split(/\s+/).filter((w) => w && !ARTICLES.has(w.toLowerCase()));
-  if (!words.length || words.length > LABEL_WORDS) return null;
-  const out = words.join(' ');
-  return out.charAt(0).toUpperCase() + out.slice(1);
-}
-
-// A step's caption: the describer's label; else its title when that fits in four words; else Bello's own short
-// words for the step (a check still running says only that it runs).
-export function labelOf(s, taskTitle = '') {
-  const role = s.role === 'completion' ? 'Review' : s.role === 'adversary' ? 'Adversary' : 'Checker';
-  if (s.kind === 'verdict' && s.live) return s.role === 'adversary' ? 'Adversary attacking…' : role + ' checking…';
-  if (!RECORDED.has(s.kind)) {
-    if (s.narrLabel) return s.narrLabel;
-    const fit = s.kind === 'task' ? fitLabel(taskTitle) : fitLabel(s.narrTitle);
-    if (fit) return fit;
-  }
-  // Bello's own record: what its supervisor decided (its title says it), how the run ended
-  const bello = String(s.belloTitle || '');
-  if (s.kind === 'intervene') {
-    return /^Runtime approves/.test(bello) ? 'Supervisor allows a request' : /^Runtime denies/.test(bello) ? 'Supervisor denies a request'
-      : /^Runtime asks to restart/.test(bello) ? 'Supervisor restarts the coder' : /^Runtime pauses/.test(bello) ? 'Supervisor pauses the run'
-        : /^Runtime marks the task complete/.test(bello) ? 'Supervisor marks it done' : /^Runtime steps in/.test(bello) ? 'Supervisor tells the coder'
-          : 'Supervisor steps in';
-  }
-  if (s.kind === 'end' && s.color === 'ok' && /review budget used up|unreviewed/i.test(bello)) return 'Last change unreviewed';
-  if (s.kind === 'task') return 'The task';
-  if (s.kind === 'split') return s.count === 1 ? 'One helper starts' : 'Work split in ' + countWord(s.count || 0);
-  if (s.kind === 'ready') return (s.nth || 1) > 1 ? 'Ready again' : 'Work is ready';
-  if (s.kind === 'intervene') return 'Bello steps in';
-  if (s.kind === 'restart') return s.icon === 'revision' ? 'Bello starts a revision' : 'Bello restarts the coder';
-  if (s.kind === 'end') return s.color === 'ok' ? 'Run complete' : s.color === 'warn' ? 'Handed to a person' : s.color === 'fail' ? 'Run failed' : 'Run stopped';
-  const v = String(s.verdict || '');
-  if (s.role === 'completion') return v === 'accepted' ? 'Review accepts the work' : v === 'sent back' ? 'Review sends work back' : 'Review done';
-  if (s.role === 'adversary') return /^no findings/.test(v) ? 'No defects found' : /possible/.test(v) ? 'Possible defects found' : /claimed/.test(v) ? 'Adversary claims defects' : 'Adversary reports';
-  const kept = /^(\d+) kept/.exec(v);
-  return /^no findings kept/.test(v) ? 'No findings kept' : kept ? kept[1] + (kept[1] === '1' ? ' finding kept' : ' findings kept') : 'Checker done';
-}
+// The steps that tell the story, the only ones with words on the graph (the describer's title, else Bello's):
+// the split into helpers, each time Bello steps in, the coder saying the work is ready, the review's verdict, the
+// adversary's result, a findings checker that kept something, and the end. Not the task: the header shows it.
+export const CAPTIONED = new Set(['split', 'intervene', 'restart', 'ready', 'verdict', 'end']);
 
 export const EXPLAIN = {
   task: 'The task Bello was given. Everything on this graph happened to get it done.',
@@ -181,7 +137,7 @@ export function storyOf(model, nowAbs) {
     const narr = model.narrOf(r);
     const narrT = (narr || {}).t || null;
     const plain = (fallback) => (narrT && !COMMANDISH.test(narrT) ? narrT : fallback);
-    const base = { row: r.id, agent: a, t: t0, t1, title, belloTitle: r.t, live, narrTitle: narrT, narrLabel: (narr && narr.p && narr.p.label) || null };
+    const base = { row: r.id, agent: a, t: t0, t1, title, belloTitle: r.t, live };
     if (r.k === 'task') {
       add({ ...base, agent: 'coder', kind: 'task', milestone: true, icon: 'task', color: 'worker',
         caption: shorten(model.taskTitle() || title.replace(/^Task: /, ''), 64), explain: EXPLAIN.task });
@@ -324,20 +280,19 @@ export function storyOf(model, nowAbs) {
     }
   }
 
-  // The graph's captions: one short line on the steps that tell the story, and on no other step.
-  const taskTitle = model.taskTitle ? model.taskTitle() : '';
-  for (const s of steps) if (CAPTIONED.has(s.kind)) s.label = labelOf(s, taskTitle);
-  // an adversary that found nothing and a checker that kept nothing: one caption for the two
+  // The graph's words: on the steps that tell the story, and on no other step.
+  for (const s of steps) s.captioned = CAPTIONED.has(s.kind) && !!s.caption;
+  // an adversary that found nothing: its words say so, and the findings checker that kept nothing has none
   for (const a of steps) {
     if (a.kind !== 'verdict' || a.role !== 'adversary' || a.live || !/^no findings/.test(String(a.verdict || ''))) continue;
     const c = steps.find((x) => x.kind === 'verdict' && x.role === 'checker' && !x.live && x.t >= a.t && /^no findings kept/.test(String(x.verdict || '')));
-    if (c) { a.label = 'No defects found'; c.label = null; }
+    if (c) c.captioned = false;
   }
   // a "ready" that no review followed (the review budget was used up and the run ended) hands nothing over:
-  // the end's caption says how the run ended
+  // the end's words say how the run ended
   if (ended || stopped) {
     for (const s of steps) {
-      if (s.kind === 'ready' && !steps.some((x) => x.kind === 'verdict' && x.role === 'completion' && (x.start ?? x.t) >= s.t)) s.label = null;
+      if (s.kind === 'ready' && !steps.some((x) => x.kind === 'verdict' && x.role === 'completion' && (x.start ?? x.t) >= s.t)) s.captioned = false;
     }
   }
 

@@ -168,8 +168,8 @@ function prepare(story, hover) {
   for (let i = 1; i < colT.length && colsOrdered; i++) if (!(colT[i] >= colT[i - 1])) colsOrdered = false;
 
   const N = rows.length;
-  const hasAbove = !hover && drawn.some((s) => rowStep.get(s.id) === 0 && s.label);
-  const hasBelow = !hover && drawn.some((s) => rowStep.get(s.id) === N - 1 && s.label);
+  const hasAbove = !hover && drawn.some((s) => rowStep.get(s.id) === 0 && s.captioned);
+  const hasBelow = !hover && drawn.some((s) => rowStep.get(s.id) === N - 1 && s.captioned);
   return { rowList, rows, RI, MAIN, rowStep, drawn, drawnSet, stepsOfRow, links, vspan, cols, colOf, colT, colsOrdered, N, hasAbove, hasBelow,
     spans: new Map() };
 }
@@ -263,6 +263,15 @@ function layoutAt(story, opts, hover, fitAll, level, base, G) {
     for (let w = CAPW; w <= CAPW * 1.8; w += 6) { const r = wrapTokens(tokens, w, f, most); if (r) return r; }
     return wrapTokens(tokens, 1e9, f, 1);
   };
+  // A story step's title: one line if it is short, else two lines as even as they come in a measure up to 1.6 times
+  // the usual one, and only a title longer than that wraps as other words do.
+  const storyLines = (text, f) => {
+    const full = measure(text, f), wide = CAPW * 1.6;
+    if (full <= CAPW * 0.8) return [text];
+    const tokens = String(text).split(/\s+/).filter(Boolean);
+    for (let w = Math.max(60, Math.ceil(full / 2)); w <= wide; w += 3) { const r = wrapTokens(tokens, w, f, 2); if (r) return r; }
+    return balanced(text, f);
+  };
   const blocks = new Map();
   const inlines = new Map();
   for (const s of drawn) {
@@ -278,10 +287,12 @@ function layoutAt(story, opts, hover, fitAll, level, base, G) {
       continue;  // the compression mark is its arrows only: its words are in its hover card and details
     }
     if (hover || s.kind === 'substart') continue;  // a subagent's name is in the left column
-    // Only the steps that tell the story are captioned, with one short line and no time (the times are on the
-    // axis at the top and in the panel); every other step says itself on hover and in the panel.
-    if (!s.label) continue;
-    const lines = [s.label], time = null, tag = null, color = D.captionStrong, weight = 500;
+    // Only the steps that tell the story have words, their title and its time, in at most two lines where there is
+    // room; every other step says itself on hover and in the panel.
+    if (!s.captioned) continue;
+    const lines = storyLines(s.caption, isMilestone(s) ? F.capM : F.cap);
+    const color = isMilestone(s) ? D.captionStrong : D.caption, weight = isMilestone(s) ? 500 : 400;
+    const time = label(s.kind === 'verdict' && s.live && s.start != null ? s.start : s.t), tag = s.tag || null;
     const lw = lines.map((ln) => measure(ln, weight === 500 ? F.capM : F.cap));
     const tw = (time ? measure(time, F.time) : 0) + (time && tag ? 7 : 0) + (tag ? measure(tag, F.tag) : 0);
     blocks.set(s.id, { lines, time, tag, color, weight, w: Math.ceil(Math.max(0, ...lw, tw)), h: lines.length * G.LH + (time || tag ? G.TH : 0),
@@ -329,7 +340,9 @@ function layoutAt(story, opts, hover, fitAll, level, base, G) {
       if (!ch.sides.length) { ch.side = null; continue; }
       if (ch.sides.length === 1) { ch.side = ch.sides[0]; x = Math.max(x, need(ch, ch.side)); continue; }
       const a = Math.max(x, need(ch, ch.sides[0])), b = Math.max(x, need(ch, ch.sides[1]));
-      ch.side = a <= b + ALT ? ch.sides[0] : ch.sides[1];
+      // the steps that tell the story keep their side (all the supervisor's words above its row, say), however far
+      // their column has to move for it; other words take the other side when that saves room
+      ch.side = ch.s.captioned || a <= b + ALT ? ch.sides[0] : ch.sides[1];
       x = Math.max(x, need(ch, ch.side));
     }
     X[ci] = x;
