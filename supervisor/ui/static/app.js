@@ -7,6 +7,7 @@
 
 import { clock, el, hexA, humanDur, isBusy, isPausedReplay, isStopped, kTok, num, savingsRecorded, timeText } from './fmt.js';
 import { GraphView } from './graph.js';
+import { attachMascot } from './mascot.js';
 import { icon } from './icons.js';
 import { MapModel } from './model.js';
 import { Off, motion, run as everyFrame, still } from './motion.js';
@@ -29,7 +30,7 @@ let stagesAt = 0;             // the time the stages were last moved for
 let stagesBack = 0;           // how far left of their place the stages wait until a shorter sentence has stood
 let stagesTimer = 0;          // the timer of that wait
 let stagesPlaced = false;     // whether the stages' places are known since they last came to rest
-let graph, term, panel, source = null, refreshSettings = null;
+let graph, term, panel, source = null, refreshSettings = null, mascot = null;
 let wrote = false;            // the header's words changed while it was written
 
 async function api(path, options) {
@@ -593,6 +594,7 @@ function applySettings() {
   if (state.sel && (narrated || timed || state.sel.kind === 'mark')) panel.render(true);
   if (term.query) term.setQuery(term.query);
   if (narrated) renderHeader();
+  if (mascot) mascot.setShow(settings.get('mascot'));
   if (refreshSettings) refreshSettings();
 }
 
@@ -867,6 +869,7 @@ async function boot() {
     setCaptions: (mode) => settings.set('captions', mode),
     timeLabel: (sec) => timeText(model, (model.run.started != null ? model.run.started : 0) + sec),
   });
+  mascot = attachMascot(graph, settings.get('mascot'));
   term = new TerminalView(model, {
     root: $('term'), body: $('termBody'), inner: $('termInner'), search: $('termSearch'),
     count: $('termCount'), latest: $('latestBtn'), size: $('termSize'), empty: $('termEmpty'),
@@ -917,7 +920,8 @@ async function boot() {
     findNode: (text) => (model.rows.find((n) => (n.t || '').includes(text) || model.title(n).includes(text)) || {}).id,
     geometry: () => graph.geometry(),
     story: () => graph.story,
-    settled: () => graph.settled() && term.settled() && !stagesMove(),
+    settled: () => graph.settled() && term.settled() && !stagesMove() && (!mascot || mascot.settled()),
+    mascot: () => mascot,
   };
   atOnce();
   onModel();

@@ -5,8 +5,8 @@
 // the page closes. Every read and write is wrapped, and stored values are checked against a
 // fixed list. They are display settings only: nothing in them is private.
 //
-// The graph's captions ("story" or "hover") are each viewer's own choice: they are kept in
-// localStorage only, never in the shared cookie.
+// The graph's captions ("story" or "hover") and the mascot switch are each viewer's own choice:
+// they are kept in localStorage only, never in the shared cookie.
 
 import { el } from './fmt.js';
 
@@ -40,6 +40,15 @@ function writeCaptions(value) {
     if (store) store.setItem(CAPTIONS_KEY, value);
     return !!store;
   } catch (err) { return false; }
+}
+
+// The mascot switch: shown unless this viewer turned it off.
+const MASCOT_KEY = 'bello.runMap.mascot.v1';
+function readMascot() {
+  try { const store = window.localStorage; return !(store && store.getItem(MASCOT_KEY) === 'off'); } catch (err) { return true; }
+}
+function writeMascot(on) {
+  try { const store = window.localStorage; if (store) store.setItem(MASCOT_KEY, on ? 'on' : 'off'); } catch (err) { /* kept until the page closes */ }
 }
 
 // Only known keys with known values survive; anything else falls back to the default.
@@ -114,13 +123,21 @@ export class Settings {
     }
     this.values = clean(raw);
     this.captions = readCaptions();
+    this.mascot = readMascot();
   }
 
   get stored() { return !!this.where; }
 
-  get(key) { return key === 'captions' ? this.captions : this.values[key]; }
+  get(key) { return key === 'captions' ? this.captions : key === 'mascot' ? this.mascot : this.values[key]; }
 
   set(key, value) {
+    if (key === 'mascot') {
+      if (!!value === this.mascot) return;
+      this.mascot = !!value;
+      writeMascot(this.mascot);
+      for (const fn of this.listeners) fn(key, value);
+      return;
+    }
     if (key === 'captions') {
       if (!CAPTIONS.includes(value) || value === this.captions) return;
       this.captions = value;
@@ -152,6 +169,8 @@ const GRAPH_OPTIONS = [
   { key: 'captions', name: 'Captions', choices: [['story', 'Story'], ['hover', 'On hover']],
     hint: 'Story: the steps that tell the story are written on the graph, with their times. On hover: no words on the graph; '
       + 'hover a step to read it, click it to open it. Kept for you in this browser.' },
+  { key: 'mascot', name: 'Show the mascot',
+    hint: 'A tiny Bello that goes to the step Bello deals with and sits there. Kept for you in this browser.' },
 ];
 const PAGE_OPTIONS = [
   { key: 'narration', name: 'Model descriptions',

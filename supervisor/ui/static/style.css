@@ -457,3 +457,11 @@ fieldset.setRow .setSeg { grid-column: 2; grid-row: 1 / span 2; }
 .cardName { flex-wrap: wrap; min-width: 0; }
 .cardLabel, .cardModel, .linkTitle, .agentText { overflow-wrap: anywhere; min-width: 0; }
 .setNarr { display: block; margin-top: 4px; color: var(--sec); }
+
+/* The mascot (mascot.js): its own small layer over the graph, under the names' column, never in a pointer's way;
+   its line at the top of the step panel when it sits on the open step. */
+.mascot { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; will-change: transform; }
+.mascotNote { display: flex; align-items: center; gap: 8px; margin: 2px 0 6px; padding: 4px 10px 4px 6px; align-self: flex-start; width: fit-content;
+  border: 1px solid #1E3A40; border-radius: 10px; background: #0F1A1D; color: #A9DDE4; font-size: 12px; }
+.mascotPic { display: inline-flex; flex: none; }
+.mascotSprite { display: block; image-rendering: pixelated; }
