@@ -585,14 +585,18 @@ def test_a_smart_execution_batch_is_one_step_and_its_commands_are_listed(browser
         assert len([n for n in geo["nodes"] if n["agent"] == "coder"]) == 2, "the task and the batch"
         page.eval(MARK_PANEL)
         page.click(_reveal(page, batch))
-        page.wait_for(f"{PANEL_OPEN} && {PANEL_REDRAWN} && !!document.querySelector('#panel [data-list=\"batch\"]')", message="the batch's panel")
-        listed = page.eval("[...document.querySelectorAll('#panel [data-list=\"batch\"] .plistItem')].map((li) => li.textContent)")
-        assert len(listed) == 5 and sum("waited 3 s" in text for text in listed) == 1 and all(text.endswith("ok") for text in listed), listed
-        assert page.eval("[...document.querySelectorAll('#panel .h3')].map((h) => h.textContent)").count("Ran at the same time (5)") == 1
+        page.wait_for(f"{PANEL_OPEN} && {PANEL_REDRAWN} && !!document.querySelector('#panel .spCmds')", message="the batch's panel")
+        page.click("#panel .spTab[data-tab='details']")
+        listed = page.eval("[...document.querySelectorAll('#panel .spCmd > summary')].map((s) => s.textContent)")
+        assert len(listed) == 5 and sum("waited 3 s" in text for text in listed) == 1 and all("worked" in text for text in listed), listed
+        assert page.eval("[...document.querySelectorAll('#panel .h3')].map((h) => h.textContent)").count("Commands (5)") == 1
         assert "Side by side" not in page.eval(PANEL_TEXT), "one list of the commands, not two"
-        # A command in the list opens its own row.
+        # An opened command line shows its whole command, read from its own record, and opens its own row.
+        page.click("#panel .spCmds li:nth-child(2) .spCmd > summary")
+        page.wait_for("/^\\$ python3 tools\\/check\\.py part\\d/.test(document.querySelector('#panel .spCmds li:nth-child(2) .spRaw').textContent)",
+                      message="the command's whole line")
         page.eval(MARK_PANEL)
-        page.click("#panel [data-list='batch'] .plistItem:nth-child(2) .plistText")
+        page.click("#panel .spCmds li:nth-child(2) .spCmdOpen")
         page.wait_for(f"{PANEL_REDRAWN} && /^(Re)?run python3 tools\\/check\\.py/i.test({PANEL_TITLE})", message="the command's own details")
     # A recording that ends while one command still runs: that one has no result, and nothing says "all passed".
     unfinished, items = queued_run(tmp_path / "unfinished")
@@ -605,9 +609,10 @@ def test_a_smart_execution_batch_is_one_step_and_its_commands_are_listed(browser
             "5 commands in parallel · 1 without a result · one waited 3 s"
         page.eval(MARK_PANEL)
         page.click(_reveal(page, batch))
-        page.wait_for(f"{PANEL_REDRAWN} && !!document.querySelector('#panel [data-list=\"batch\"]')", message="the batch's panel")
-        notes = page.eval("[...document.querySelectorAll('#panel [data-list=\"batch\"] .plistItem')].map((li) => li.lastChild.textContent)")
-        assert notes == ["ok", "ok", "ok", "ok", "no result"], notes
+        page.wait_for(f"{PANEL_REDRAWN} && !!document.querySelector('#panel .spCmds')", message="the batch's panel")
+        notes = page.eval("[...document.querySelectorAll('#panel .spCmdResult')].map((e) => e.textContent)")
+        assert notes == ["worked", "worked", "worked", "worked", "no result"], notes
+        assert "all passed" not in page.eval(f"{SUMMARY_TAB}.innerText").lower()
 
 
 def test_a_distilled_log_stays_off_the_graph_and_activity_marks_open_to_their_actions(browser: Browser, tmp_path: Path) -> None:
@@ -1654,15 +1659,17 @@ def test_descriptions_name_the_steps_the_subagents_and_the_task_and_a_setting_hi
         fetch = _line_for(page, "Fetch spec.example.org")
         text = page.eval(f"document.querySelector({_js(fetch)}).textContent")
         assert "Fetch spec.example.org" in text and "Spec page fetched" not in text and "Renderer survey" in text, text
-        # The panel: the summary first, who wrote it and Bello's title; HTML in it is text.
+        # The panel: the describer's summary on the Summary tab (after the page's plain words, as it names a
+        # command), who wrote it and Bello's title on the Details tab; HTML in it is text.
         page.eval(MARK_PANEL)
         page.click(_show(page, "First test run fails two checks"))
         page.wait_for(f"{PANEL_OPEN} && {PANEL_REDRAWN} && {PANEL_TITLE} === 'First test run fails two checks'", message="the panel")
-        facts = page.eval("""(() => ({summary: document.querySelector('#panel .nsum').textContent,
-            note: document.querySelector('#panel .nnote').textContent,
+        facts = page.eval("""(() => ({summary: document.querySelector('#panel .spSummary .spMore').textContent,
+            shown: document.querySelector('#panel .spSummary').innerText,
+            note: document.querySelector('#panel .spDetails .spSource').textContent,
             bad: document.querySelectorAll('#panel img, #panel script, #panel [onerror]').length}))()""")
         assert facts["summary"].startswith("The coder ran npm test.") and '<img src=x onerror="window.__narrXss = 1">' in facts["summary"]
-        assert facts["note"] == "Described by claude-haiku-5-5 · Bello's title: Run npm test"
+        assert facts["note"] == "Described by claude-haiku-5-5Bello's title: Run npm test" and "Described by" not in facts["shown"]
         assert facts["bad"] == 0 and page.eval("window.__narrXss === undefined")
         page.eval("window.__belloMap.closePanel(); 0")
         # Settings: the line about this run's descriptions, then the setting turns them off everywhere.
@@ -3307,13 +3314,15 @@ LAID_OUT = """((selector) => { const box = document.querySelector(selector), pla
 
 def test_the_details_that_fade_away_stand_as_they_stood_also_where_a_scrollbar_takes_room(browser: Browser, tmp_path: Path) -> None:
     project, sample = _project("activity-story", tmp_path)
-    with serving(project, sample=sample) as url, opened(browser, url) as page:
+    with serving(project, sample=sample) as url, opened(browser, url, height=640) as page:
         page.wait_for(f"{STATUS} === 'Finished' && {AT_REST}", message="the finished run")
         # scrollbars that take room, as on a system that always shows them (the tests' browser lays its own over the text)
         page.eval("(() => { const sheet = document.styleSheets[0]; sheet.insertRule('::-webkit-scrollbar { width: 15px; height: 15px; }', sheet.cssRules.length); })(); 0")
         step = _node_id(page, "Run npm test")
         page.eval(f"window.__belloMap.select('node', {_js(step)}, {{}}); 0")
         page.wait_for(f"{PANEL_OPEN} && {PANEL_TITLE} === 'Run npm test' && {AT_REST}", message="the details of a command")
+        page.click("#panel .spTab[data-tab='details']")
+        page.wait_for("!document.querySelector('#panel .spDetails').hidden", message="the Details tab")
         page.eval("document.getElementById('panel').scrollTop = 120; 0")
         shown = page.eval(f"{LAID_OUT}('#panel')")
         assert shown["scrolls"] and shown["bar"] >= 15 and shown["top"] == 120 and len(shown["texts"]) > 5, shown
@@ -3321,3 +3330,115 @@ def test_the_details_that_fade_away_stand_as_they_stood_also_where_a_scrollbar_t
         copy = page.eval(f"(() => {{ window.__belloMap.closePanel(); return {LAID_OUT}('.panel.ghost'); }})()")
         assert copy == shown
         page.wait_for(f"!({PANEL_OPEN}) && {AT_REST}", message="the details gone")
+
+
+# --------------------------------------------------------------------------------------------- the step panel
+
+SUMMARY_TAB = "document.querySelector('#panel .spSummary')"
+DETAILS_TAB = "document.querySelector('#panel .spDetails')"
+SHOWN_TEXT = "((sel) => { const e = document.querySelector(sel); return e && !e.closest('[hidden]') ? e.innerText : ''; })"
+
+
+def _open_step(page: Browser, title: str, shown: str) -> None:
+    page.eval("window.__belloMap.closePanel(); 0")
+    page.eval(MARK_PANEL)
+    page.click(_show(page, title))
+    page.wait_for(f"{PANEL_OPEN} && {PANEL_REDRAWN} && {PANEL_TITLE} === {_js(shown)} && !!{SUMMARY_TAB}", message=f"the panel of {title!r}")
+
+
+def test_the_step_panel_shows_the_plain_summary_first_and_everything_technical_on_its_details_tab(browser: Browser, tmp_path: Path) -> None:
+    project, sample = _project("activity-story", tmp_path)
+    keys = NS.keys(project, sample=sample)
+    key_steps = [info for title, info in keys.items() if info["isKey"] and info["kind"] != "task"]
+    plain_titles = {info["key"]: f"Plain step number {index}" for index, info in enumerate(key_steps, start=1)}
+    test_key = keys["Run npm test"]["key"]
+    steps = [{"key": key, "title": title, "summary": "One sentence."} for key, title in plain_titles.items() if key != test_key]
+    steps.append({"key": test_key, "title": "First test run fails two checks", "summary": "The coder ran npm test.",
+                  "plain": {"summary": "The coder ran the project's tests.", "outcome": "Two of eight checks failed.",
+                            "why": "The failures show what is left to fix.",
+                            "facts": ["2 checks failed", "1 file read", "3 files read", "Output shortened"], "commands": ["Ran the tests"]}})
+    NS.write(project, *[NS.record(run=_run_id(project), steps=steps[at:at + 20]) for at in range(0, len(steps), 20)])
+    with serving(project, sample=sample) as url, opened(browser, url) as page:
+        _open_step(page, "Run npm test", "First test run fails two checks")
+        # Summary first and selected: plain words, outcome, why, the key facts.
+        assert page.eval("[...document.querySelectorAll('#panel .spTab')].map((t) => t.textContent + ':' + t.getAttribute('aria-selected'))") == \
+            ["Summary:true", "Details:false"]
+        assert page.eval(f"{SHOWN_TEXT}('#panel .spLead')") == "The coder ran the project's tests. Two of eight checks failed."
+        assert page.eval(f"{SHOWN_TEXT}('#panel .spWhy')") == "The failures show what is left to fix."
+        # The fact check: the title's count again is a repeat, another count of files a contradiction.
+        assert page.eval("[...document.querySelectorAll('#panel .spChip')].map((c) => c.textContent)") == ["1 file read", "Output shortened"]
+        summary = page.eval(f"{SUMMARY_TAB}.innerText")
+        assert "npm" not in summary and "Described by" not in summary and "$" not in summary, summary
+        assert page.eval(f"{DETAILS_TAB}.hidden") and "Connected" not in page.eval(PANEL_TEXT)
+        # Details: the command's plain label; its raw line only when the line is opened.
+        page.click("#panel .spTab[data-tab='details']")
+        page.wait_for(f"!{DETAILS_TAB}.hidden && {SUMMARY_TAB}.hidden", message="the Details tab")
+        assert page.eval("[...document.querySelectorAll('#panel .spCmdLabel')].map((e) => e.textContent)") == ["Ran the tests"]
+        assert page.eval("document.querySelector('#panel .spRaw').checkVisibility()") is False, "the raw command waits for a click"
+        assert "npm test" not in page.eval(f"{DETAILS_TAB}.innerText").split("RECORDED TEXT")[0].split("Recorded text")[0].replace("$ ", "")
+        page.click("#panel .spCmd > summary")
+        page.wait_for("document.querySelector('#panel .spRaw').checkVisibility()", message="the opened command")
+        assert page.eval("document.querySelector('#panel .spRaw').textContent").startswith("$ npm test")
+        # The log distiller's saving in plain words, who described the step and Bello's own title.
+        details = page.eval(f"{DETAILS_TAB}.innerText")
+        assert re.search(r"Bello shortened the command's output before the agent read it: [\d.,]+ [KkMG]?B to [\d.,]+ [KkMG]?B\.", details), details
+        assert "Described by claude-haiku-5-5" in details and "Bello's title: Run npm test" in details
+        # Previous / Next along the story show the plain titles, below both tabs.
+        nav = page.eval("[...document.querySelectorAll('#panel .spNav .spNavTitle')].map((e) => e.textContent)")
+        assert nav and all(re.fullmatch(r"Plain step number \d+|First test run fails two checks", t) for t in nav), nav
+        page.click("#panel .spTab[data-tab='summary']")
+        page.wait_for(f"!{SUMMARY_TAB}.hidden", message="the Summary tab again")
+        assert page.eval("document.querySelectorAll('#panel .spNav .spNavBtn').length") == len(nav)
+        page.eval(MARK_PANEL)
+        page.click("#panel .spNavBtn.next")
+        page.wait_for(f"{PANEL_REDRAWN} && {PANEL_TITLE} === {_js(nav[-1])}", message="the next step")
+
+
+def test_previous_and_next_titles_take_two_lines_and_never_break_a_word(browser: Browser, tmp_path: Path) -> None:
+    project, sample = _project("activity-story", tmp_path)
+    keys = NS.keys(project, sample=sample)
+    steps = [info["key"] for info in keys.values() if info["isKey"] and info["kind"] != "task"][:20]
+    titles = ["Coder reruns the checks", "Coder reruns every check after the fix", "Coder reruns every single check after the careful fix"]
+    NS.write(project, NS.record(run=_run_id(project), steps=[{"key": key, "title": titles[i % 3], "summary": "One."} for i, key in enumerate(steps)]))
+    measure = """[...document.querySelectorAll('#panel .spNavTitle')].map((e) => {
+        const r = document.createRange(); r.selectNodeContents(e); const style = getComputedStyle(e);
+        return {lines: new Set([...r.getClientRects()].map((x) => Math.round(x.top))).size, shown: Math.round(e.clientHeight / parseFloat(style.lineHeight)),
+                cut: e.scrollHeight > e.clientHeight + 1, wrap: style.overflowWrap + ' ' + style.wordBreak, text: e.textContent}; })"""
+    with serving(project, sample=sample) as url, opened(browser, url) as page:
+        seen = []
+        for title in ("Run npm test", "Result from Subagent 1", "Spawn 2 subagents"):
+            page.eval("window.__belloMap.closePanel(); 0")
+            page.eval(MARK_PANEL)
+            page.click(_show(page, title))
+            page.wait_for(f"{PANEL_OPEN} && {PANEL_REDRAWN} && !!document.querySelector('#panel .spNavTitle')", message=f"the panel of {title!r}")
+            seen += page.eval(measure)
+        seen = [item for item in seen if item["text"] in titles]
+        assert seen, "the neighbours show the describer's titles"
+        for item in seen:
+            # Whole words only; at most two lines shown; cut (with an ellipsis) only when the title needs more.
+            assert item["wrap"] == "normal normal" and item["shown"] <= 2, item
+            assert item["cut"] == (item["lines"] > 2), item
+        assert any(item["lines"] == 2 for item in seen), "a title on two lines"
+
+
+def test_a_run_with_only_v1_descriptions_still_gets_a_summary_tab_with_the_title_and_the_old_summary(browser: Browser, tmp_path: Path) -> None:
+    project, sample = _project("activity-story", tmp_path)
+    keys = NS.keys(project, sample=sample)
+    NS.write(project, NS.record(run=_run_id(project), steps=[
+        {"key": keys["Run npm test"]["key"], "title": "First test run fails two checks",
+         "summary": "The coder ran npm test in tests/table.test.js. Two of eight checks failed."},
+        {"key": keys["Result from Subagent 1"]["key"], "title": "Renderer survey comes back",
+         "summary": "The survey of five renderers arrived. They agree on escaped pipes."}]))
+    with serving(project, sample=sample) as url, opened(browser, url) as page:
+        # A plain v1 summary is the summary.
+        _open_step(page, "Result from Subagent 1", "Renderer survey comes back")
+        assert page.eval(f"{SHOWN_TEXT}('#panel .spLead')").startswith("The survey of five renderers arrived. They agree on escaped pipes.")
+        # A technical one follows the page's own plain words.
+        _open_step(page, "Run npm test", "First test run fails two checks")
+        lead = page.eval(f"{SHOWN_TEXT}('#panel .spLead')")
+        assert lead.startswith("The coder ran the project's automatic tests") and "npm" not in lead, lead
+        assert page.eval(f"{SHOWN_TEXT}('#panel .spMore')") == "The coder ran npm test in tests/table.test.js. Two of eight checks failed."
+        assert page.eval("document.querySelectorAll('#panel .spTab').length") == 2
+        page.click("#panel .spTab[data-tab='details']")
+        page.wait_for(f"!{DETAILS_TAB}.hidden", message="the Details tab")
+        assert page.eval("[...document.querySelectorAll('#panel .spCmdLabel')].map((e) => e.textContent)") == ["Ran the tests"]

@@ -173,3 +173,40 @@ def test_a_new_run_in_the_folder_clears_the_end_of_the_previous_one():
     assert builder.run["ended"] is not None
     builder.apply([{"kind": "run.config", "ts": 3.0, "cursor": "doc:2:3", "actor": None, "refs": {}, "data": {"status": "running"}}])
     assert builder.run["ended"] is None and builder.run["live"] is True
+
+
+# --------------------------------------------------------------------------------------------- describer-v2 plain texts
+
+def test_plain_texts_are_checked_part_by_part_and_a_bad_part_is_dropped_not_the_step():
+    plain = {"summary": "The coder ran the tests. They all passed.", "outcome": "All 413 tests passed.",
+             "why": "It shows the code works. Two sentences are too many.",
+             "facts": ["2 files changed", "<b>bold</b>", "one two three four five six seven", "No problems found", "fourth"],
+             "story": ["Ran the tests.", "x" * 200, "Read the result."],
+             "commands": ["Ran the tests", "one two three four five six seven", "Looked at the changes"]}
+    step = {"key": "item:a:b", "title": "All 413 tests pass", "summary": "One. Two.", "plain": plain}
+    parsed = N.parse_record(NS.record(steps=[step]))
+    out = parsed["steps"][0]["plain"]
+    assert out == {"summary": "The coder ran the tests. They all passed.", "outcome": "All 413 tests passed.",
+                   "facts": ["2 files changed", "No problems found", "fourth"], "story": ["Ran the tests.", "Read the result."],
+                   "commands": ["Ran the tests", "", "Looked at the changes"]}
+    assert "plain" not in N.parse_record(NS.record(steps=[{**step, "plain": {"facts": "x", "why": "<i>x</i>."}}]))["steps"][0]
+
+
+def test_the_fact_check_drops_a_fact_that_repeats_or_contradicts_the_title_or_an_earlier_fact():
+    # The same noun with another number: a contradiction, the later one goes.
+    assert N.check_facts(["5 checks at once", "4 checks ran together"]) == ["5 checks at once"]
+    # The same number of the same thing as the title: a repeat.
+    assert N.check_facts(["413 tests passed", "2 files changed"], "All 413 tests pass") == ["2 files changed"]
+    assert N.check_facts(["413 of 413 tests passed"], "All 413 tests pass again") == []
+    # Number words count as numbers; "code checks" and "checks" count the same thing.
+    assert N.check_facts(["5 code checks clean"], "Five checks run at once") == []
+    # Near-duplicate wording.
+    assert N.check_facts(["Work accepted", "413 tests still pass"], "Reviewer accepts the work") == ["413 tests still pass"]
+    assert N.check_facts(["All tests pass", "All the tests passed"]) == ["All tests pass"]
+    # Different things are kept, also with the same number.
+    assert N.check_facts(["4 small tests pass", "4 files checked", "Only built-in tools used"],
+                         "Helper reports its first part is done") == ["4 small tests pass", "4 files checked", "Only built-in tools used"]
+    # On read, too.
+    step = {"key": "item:a:b", "title": "Five code checks run at once", "summary": "One.",
+            "plain": {"facts": ["5 checks at once", "4 checks ran together", "All passed"]}}
+    assert N.parse_record(NS.record(steps=[step]))["steps"][0]["plain"] == {"facts": ["All passed"]}

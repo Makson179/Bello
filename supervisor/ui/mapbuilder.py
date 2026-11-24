@@ -3844,7 +3844,7 @@ class MapBuilder:
         update: dict[str, Any] = {}
         rows: dict[str, Any] = {}
         for step in data.get("steps") or []:
-            entry = {key: value for key, value in (("t", step.get("title")), ("s", step.get("summary")), ("b", by))
+            entry = {key: value for key, value in (("t", step.get("title")), ("s", step.get("summary")), ("p", step.get("plain")), ("b", by))
                      if value is not None}
             self.narr_steps[step["key"]] = entry
             node_id = self.key_row.get(step["key"])
