@@ -151,9 +151,12 @@ button { font: inherit; color: inherit; }
 .gEmpty { position: absolute; left: 24px; right: 24px; top: 120px; text-align: center; color: var(--muted); font-size: 13.5px; margin: 0; }
 
 /* the captions switch at the graph's bottom left */
-.gCaps { position: absolute; left: 14px; bottom: 12px; z-index: 8; display: flex; align-items: center; gap: 2px; padding: 4px 4px 4px 10px; border-radius: 11px;
+.gCaps { position: absolute; left: 10px; bottom: 12px; box-sizing: border-box; overflow: hidden; z-index: 8; display: flex; align-items: center; gap: 2px; padding: 4px 4px 4px 10px; border-radius: 11px;
   background: rgba(16, 19, 23, .94); border: 1px solid #232932; }
-.gCapsLabel { font-size: 11.5px; color: var(--muted); margin-right: 6px; }
+.gCapsLabel { font-size: 11.5px; color: var(--muted); margin-right: 6px; white-space: nowrap; }
+.gCaps.bare { padding-left: 4px; }
+.gCaps.bare .gCapsLabel { display: none; }
+.gBtn.seg { white-space: nowrap; }
 .gBtn.seg { font-size: 11.5px; color: #AEB6C1; padding: 0 9px; height: 28px; }
 .gBtn.seg.on { color: var(--strong); background: #1C232C; border-color: #2A3340; }
 

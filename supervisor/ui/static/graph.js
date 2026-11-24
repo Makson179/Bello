@@ -21,6 +21,7 @@ const HEAD_W = 172;        // the names' column: at least this wide, wider as it
 const HEAD_W_MAX = 236;
 const HEAD_W_PHONE = 86;
 const NAME_WRAP = 96;      // a subagent's name wider than this (plus 30) wraps onto a second line
+const CAPS_INSET = 10;     // the captions switch keeps this far from the names' column's edges
 const INDENT = 10;         // each level of subagent is indented this much under the agent that started it
 const SANS = 'Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif';
 const LIVE_MS = 1000;
@@ -339,6 +340,26 @@ export class GraphView {
     return Math.min(HEAD_W_MAX, Math.ceil(need));
   }
   captions() { return this.fit ? 'hover' : this.handlers.settings().captions; }
+
+  // The captions switch stands at the bottom of the names' column and stays inside it: where the column is too
+  // narrow for its "Captions" word, the word goes (the switch keeps it as its accessible name and title).
+  fitCaps(headW) {
+    const caps = this.caps;
+    if (!caps) return;
+    if (this.phone()) { caps.style.maxWidth = ''; caps.classList.remove('bare'); return; }
+    if (this.capsFull == null) {
+      const was = caps.classList.contains('bare');
+      caps.classList.remove('bare');
+      this.capsFull = caps.offsetWidth;
+      const label = caps.querySelector('.gCapsLabel');
+      this.capsLabel = label ? label.offsetWidth + 6 + 6 : 0;  // the word, its margin and the extra left padding
+      caps.classList.toggle('bare', was);
+      if (!this.capsFull) { this.capsFull = null; return; }  // not laid out yet (a hidden page): try at the next change
+    }
+    const room = headW - 2 * CAPS_INSET;
+    caps.classList.toggle('bare', this.capsFull > room);
+    caps.style.maxWidth = room + 'px';
+  }
   speed() { return this.handlers.speed ? this.handlers.speed() : 1; }
 
   // A replay that runs fast leaves less time between its steps: what moves takes less time too.
@@ -769,7 +790,7 @@ export class GraphView {
     this.size(this.canvas, 'canvasH', 'height', geo.totalH + 'px');
     this.size(this.heads, 'headsH', 'height', geo.totalH + 'px');
     // the width the names are laid out for: the column itself takes it in step(), and the graph beside it goes along
-    if (headW !== this.headsVar) { this.heads.style.setProperty('--heads-w', headW + 'px'); this.headsVar = headW; }
+    if (headW !== this.headsVar) { this.heads.style.setProperty('--heads-w', headW + 'px'); this.headsVar = headW; this.fitCaps(headW); }
     const w = String(geo.svgW), h = String(geo.totalH), viewBox = `0 0 ${geo.svgW} ${geo.totalH}`;
     if (svg.getAttribute('width') !== w) svg.setAttribute('width', w);
     if (svg.getAttribute('height') !== h) svg.setAttribute('height', h);
