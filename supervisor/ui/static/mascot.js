@@ -484,7 +484,17 @@ class Mascot {
       this.geo = geo;
       this.net = network(geo);
       this.capList = this.obstacles();
-      if (this.seatAt && this.net.byId.has(this.seatAt.id)) this.seatAt = this.chooseSeat(this.net.byId.get(this.seatAt.id));
+      if (this.seatAt && this.net.byId.has(this.seatAt.id)) {
+        const was = this.seatAt;
+        this.seatAt = this.chooseSeat(this.net.byId.get(was.id));
+        // words came where it sits: it hops over to the free seat rather than jumping there
+        const moved = Math.abs(was.dx - this.seatAt.dx) + Math.abs(was.dy - this.seatAt.dy) > 2;
+        if (moved && this.mode === 'sit' && was.id === this.home && this.show && !still() && this.x != null) {
+          this.hop = { t0: performance.now(), from: null, fromXY: { x: this.x, y: this.y }, to: this.home, down: false };
+          this.mode = 'hop';
+          this.start();
+        }
+      }
       if (this.pos && had) this.remap(now);
     }
     if (!this.show) return;
@@ -814,7 +824,7 @@ class Mascot {
   hopStep(now) {
     const h = this.hop, u = this.unit(), p = clamp((now - h.t0) / HOP_MS, 0, 1), e = ease(p);
     let A, B;
-    if (h.down) { A = h.from; B = this.pt(h.to, now); } else { A = this.pt(h.from, now); B = this.seat(h.to, now) || A; }
+    if (h.down) { A = h.from; B = this.pt(h.to, now); } else { A = h.fromXY || this.pt(h.from, now); B = this.seat(h.to, now) || A; }
     this.x = A.x + (B.x - A.x) * e;
     this.y = A.y + (B.y - A.y) * e - Math.sin(Math.PI * p) * 5 * u;
     this.anchor = 'walk';
