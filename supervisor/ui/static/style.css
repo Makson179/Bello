@@ -116,9 +116,9 @@ button { font: inherit; color: inherit; }
 .gHead.sub .gHeadText { white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
 .gHeads.tight .gHeadState { display: none; }
 .gHeads.tight .gHead.sub .gHeadText { -webkit-line-clamp: 1; line-clamp: 1; }
-/* a subagent says so in words, next to its name */
-.gHeadTag { flex: none; font-size: 9.5px; font-weight: 500; line-height: 1.4; padding: 0 5px; border-radius: 4px; color: #B6C6D4; background: rgba(94, 200, 255, .1);
-  border: 1px solid rgba(94, 200, 255, .22); white-space: nowrap; }
+/* a subagent says so in small capitals above its name, at the same place on every row */
+.gHeadTag { align-self: flex-start; margin: 0 0 0 14px; font-size: 9px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; line-height: 1.2;
+  color: #6FB8E6; white-space: nowrap; }
 .gHeadState { display: block; padding-left: 14px; font-size: 11px; color: var(--muted); line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* the status line that was, fading out over the one that is */
 .gHeadGhost { position: absolute; right: 8px; bottom: 0; display: block; padding-left: 14px; font-size: 11px; color: var(--muted); line-height: 1.3; white-space: nowrap; overflow: hidden;
@@ -425,7 +425,7 @@ fieldset.setRow .setSeg { grid-column: 2; grid-row: 1 / span 2; }
   .gHead.sub .gHeadTag { margin-left: 11px; }
   .gHeadDot { width: 6px; height: 6px; margin-top: 4px; }
   .gHeadText { font-size: 11px; white-space: normal; line-height: 1.15; }
-  .gHeadTag { font-size: 9px; padding: 0 4px; }
+  .gHeadTag { font-size: 8.5px; }
   .gCaps { left: 6px; bottom: 52px; padding-left: 4px; }
   .gCapsLabel { display: none; }
   .gControls { right: 6px; bottom: 6px; }

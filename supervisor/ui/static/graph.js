@@ -20,7 +20,7 @@ const SVG_NS = 'http://www.w3.org/2000/svg';
 const HEAD_W = 172;        // the names' column: at least this wide, wider as its names and tags need
 const HEAD_W_MAX = 236;
 const HEAD_W_PHONE = 86;
-const NAME_WRAP = 96;      // a subagent's name wider than this wraps onto a second line beside its tag
+const NAME_WRAP = 96;      // a subagent's name wider than this (plus 30) wraps onto a second line
 const INDENT = 10;         // each level of subagent is indented this much under the agent that started it
 const SANS = 'Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif';
 const LIVE_MS = 1000;
@@ -331,7 +331,8 @@ export class GraphView {
       const sub = agent.role === 'subagent' && agent.startName && agent.startName !== agent.name;
       const left = 14 + Math.min(4, depth) * INDENT + 14, right = 8;
       const name = this.measure(agent.name, `600 ${nameSize}px ${SANS}`);
-      const line = sub ? Math.min(NAME_WRAP, name) + 6 + this.measure(agent.startName || '', '500 9.5px ' + SANS) + 12 : name;
+      // a subagent's "Subagent 1" stands above its name, so the name has the line to itself
+      const line = sub ? Math.min(NAME_WRAP + 30, name) : name;
       const state = Math.min(150, this.measure(statusOf(agent, story), '400 11px ' + SANS));
       need = Math.max(need, left + Math.max(line, state) + right);
     }
@@ -884,7 +885,7 @@ export class GraphView {
       }
       if (rec.name !== name) { rec.text.textContent = name; rec.name = name; }
       if (rec.tagText !== tag) {
-        if (tag && !rec.tag) { rec.tag = el('span', { class: 'gHeadTag' }); rec.line.appendChild(rec.tag); }
+        if (tag && !rec.tag) { rec.tag = el('span', { class: 'gHeadTag' }); head.insertBefore(rec.tag, rec.line); }
         if (!tag && rec.tag) { rec.tag.remove(); rec.tag = null; }
         if (rec.tag) rec.tag.textContent = tag;
         rec.tagText = tag;
@@ -951,9 +952,9 @@ export class GraphView {
     }
     const dot = el('span', { class: 'gHeadDot' });
     dot.style.background = rec.color;
-    const line = el('span', { class: 'gHeadName' }, dot, el('span', { class: 'gHeadText', text: rec.name }),
-      rec.tagText ? el('span', { class: 'gHeadTag', text: rec.tagText }) : null);
-    const was = el('button', { type: 'button', class: rec.cls + ' gHeadWas', tabindex: '-1', 'aria-hidden': 'true', inert: true }, line,
+    const line = el('span', { class: 'gHeadName' }, dot, el('span', { class: 'gHeadText', text: rec.name }));
+    const was = el('button', { type: 'button', class: rec.cls + ' gHeadWas', tabindex: '-1', 'aria-hidden': 'true', inert: true },
+      rec.tagText ? el('span', { class: 'gHeadTag', text: rec.tagText }) : null, line,
       rec.status != null ? el('span', { class: 'gHeadState', text: rec.status }) : null);
     was._gone = true;
     was.style.top = rec.top;
