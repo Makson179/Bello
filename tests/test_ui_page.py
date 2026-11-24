@@ -380,16 +380,19 @@ def test_subagents_sit_under_the_agent_that_started_them_with_a_subagent_tag(bro
         heads = "[...document.querySelectorAll('#gHeads .gHead')].map((h) => [h.querySelector('.gHeadText').textContent, (h.querySelector('.gHeadTag') || {}).textContent || '', parseFloat(h.style.paddingLeft), h.classList.contains('sub')])"
         page.wait_for(f"{heads}.some((h) => h[0] === 'Renderer survey')", message="the describer's names")
         shown = {h[0]: h for h in page.eval(heads)}
-        # The describer's name, and beside it the word itself: "Subagent 1".
+        # The describer's name, and above it the word itself: "Subagent 1".
         assert shown["Renderer survey"][1] == "Subagent 1" and shown["Width rules"][1] == "Subagent 2", shown
         assert shown["Coder"][1] == "" and not shown["Coder"][3]
         # Indented under the coder; each level of nesting further.
         assert shown["Renderer survey"][2] == shown["Width rules"][2] == shown["Coder"][2] + 10, shown
-        tag_box = page.eval("""(() => { const h = [...document.querySelectorAll('#gHeads .gHead.sub')][0];
+        # The tag stands above the name, starting where the name starts, at the same place on every subagent row,
+        # inside the names' column.
+        tags = page.eval("""[...document.querySelectorAll('#gHeads .gHead.sub')].map((h) => {
             const n = h.querySelector('.gHeadText').getBoundingClientRect(), t = h.querySelector('.gHeadTag').getBoundingClientRect();
-            return {beside: t.left > n.left && Math.abs((t.top + t.bottom) / 2 - (n.top + n.top + 18) / 2) < 12, right: t.right,
-                    column: document.getElementById('gHeads').getBoundingClientRect().right}; })()""")
-        assert tag_box["beside"] and tag_box["right"] <= tag_box["column"], tag_box
+            return {above: t.bottom <= n.top + 1, dx: Math.round(t.left - n.left), left: Math.round(t.left), right: t.right,
+                    column: document.getElementById('gHeads').getBoundingClientRect().right}; })""")
+        assert len(tags) == 2 and all(t["above"] and abs(t["dx"]) <= 1 and t["right"] <= t["column"] for t in tags), tags
+        assert tags[0]["left"] == tags[1]["left"], tags
         # The hover card and the panel say whose subagent it is.
         start = _show(page, "Width rules starts")
         _hover_step(page, start)
@@ -542,7 +545,9 @@ def test_a_compaction_series_is_one_mark_with_its_count_and_the_panel_lists_each
         series = [m for m in marks if m[1] == 5]
         assert len(series) == 1, marks
         mark = series[0][0]
-        assert page.eval(f"{GEO}.captions.find((c) => c.id === {_js(mark)}).tag") == "context compressed ×5"
+        # The mark is its arrows only: no words on the graph; its hover card still says how many.
+        assert page.eval(f"!{GEO}.captions.some((c) => c.id === {_js(mark)})"), "the compression mark has no caption"
+        assert page.eval(f"window.__belloMap.story().stepById.get({_js(mark)}).title") == "Context compressed 5 times"
         # The panel: each compression with its tokens before -> after.
         page.eval(MARK_PANEL)
         page.click(_reveal(page, mark))
@@ -605,14 +610,19 @@ def test_a_smart_execution_batch_is_one_step_and_its_commands_are_listed(browser
         assert notes == ["ok", "ok", "ok", "ok", "no result"], notes
 
 
-def test_a_distilled_log_is_a_tag_on_its_command_and_activity_marks_open_to_their_actions(browser: Browser, tmp_path: Path) -> None:
+def test_a_distilled_log_stays_off_the_graph_and_activity_marks_open_to_their_actions(browser: Browser, tmp_path: Path) -> None:
     project, sample = _project("activity-story", tmp_path)
     with serving(project, sample=sample) as url, opened(browser, url) as page:
         page.wait_for(ENDED, message="the run")
         command = _node_id(page, "Run npm test")
+        # The log distiller's saving is kept on the step (for its details), never written on the graph.
+        assert page.eval(f"window.__belloMap.story().stepById.get({_js(command)}).distill") == "log 31.2 KB → 4.1 KB"
         tag = page.eval(f"({GEO}.captions.find((c) => c.id === {_js(command)}) || {{}}).tag")
-        assert tag == "log 31.2 KB → 4.1 KB", tag
-        assert page.eval(f"{GEO}.nodes.filter((n) => n.kind === 'distill').length") == 0, "a tag, not a step"
+        assert not tag, tag
+        words = page.eval("[...document.querySelectorAll('#gSvg text')].map((t) => t.textContent).join(' | ')")
+        assert "log " not in words and "KB →" not in words and "B →" not in words, words
+        assert page.eval(f"{GEO}.nodes.filter((n) => n.kind === 'distill').length") == 0, "not a step either"
+        assert "log distiller" not in (page.eval(f"window.__belloMap.story().stepById.get({_js(command)}).explain") or "").lower()
     project, sample = _project("legacy-codex", tmp_path / "codex")
     with serving(project, sample=sample) as url, opened(browser, url) as page:
         page.wait_for(ENDED, message="the run")
@@ -1311,13 +1321,21 @@ def test_the_legend_opens_on_demand_and_closes_three_ways(browser: Browser, tmp_
         page.click("#railHelp")
         page.wait_for(f"{legend} && document.getElementById('railHelp').getAttribute('aria-expanded') === 'true'", message="the legend")
         text = page.eval("document.getElementById('legend').textContent")
-        for words in ("How to read the graph", "Working", "Waiting for someone else", "Subagent 1", "A step of the story", "A test run",
-                      "did not happen", "Smart Execution", "log distiller", "No Need For Context", "one mark with their count",
-                      "Now", "next:", "The end of the run", "Captions can be switched off"):
+        for words in ("How to read the graph", "is working", "Dashed: waiting", "Subagent 1", "Key steps", "Flag: the coder says the work is ready",
+                      "Shield: the completion review", "Crosshair: the adversary", "Funnel: the findings checker", "An empty ring: this check is still running",
+                      "Lightning: Bello stepped in", "Dashed amber: a review that did not happen", "Smart Execution", "Small steps", "Filled dot: a test run",
+                      "Red dot: some tests fail", "Three dots and a number", "Arrows inward", "Links between rows", "Dashed link", "next:",
+                      "The end. Green check", "Grey square", "White ring: the step you opened"):
             assert words in text, words
-        for gone in ("Coming next", "Cheap triage: one tick", "glows", "Band around the line"):
+        for gone in ("Coming next", "Cheap triage: one tick", "glows", "Band around the line", "log distiller", "log 2.3"):
             assert gone not in text, gone
-        assert page.eval("document.querySelectorAll('#legend svg').length") >= 10
+        assert page.eval("document.querySelectorAll('#legend .legendRow').length") >= 35
+        # Every sign the graph puts inside a big ring is in the legend, drawn with the graph's own icon.
+        missing = page.wait_for("""import('/static/icons.js').then((I) => {
+            const shown = new Set([...document.querySelectorAll('#legend .legendIcon svg svg')].map((s) => s.innerHTML));
+            return JSON.stringify(['task', 'spawn', 'ready', 'batch', 'review', 'attack', 'funnel', 'bolt', 'restart', 'revision', 'skip', 'nnfc',
+              'ok', 'alert', 'error', 'stop'].filter((name) => !shown.has(I.icon(name).innerHTML))); })""", message="the legend's icons")
+        assert json.loads(missing) == [], missing
         page.click("#railHelp")
         page.wait_for(f"!{legend}", message="? again to close it")
         page.eval("document.activeElement && document.activeElement.blur(); 0")
@@ -1330,6 +1348,40 @@ def test_the_legend_opens_on_demand_and_closes_three_ways(browser: Browser, tmp_
         box = page.rect("#gScroll")
         page.click_at(box["x"] + 300, box["y"])
         page.wait_for(f"!{legend}", message="a click outside to close it")
+
+
+CAPS_FIT = """(() => { const c = document.getElementById('gCaps').getBoundingClientRect(), h = document.getElementById('gHeads').getBoundingClientRect();
+    const names = [...document.querySelectorAll('#gHeads .gHead')].map((e) => e.getBoundingClientRect());
+    const ctl = document.getElementById('gControls').getBoundingClientRect();
+    return {left: c.left - h.left, right: h.right - c.right, below: Math.min(...names.map((n) => c.top - n.bottom).filter((d) => d > -60)),
+            clearOfControls: c.right <= ctl.left || c.top >= ctl.bottom || c.bottom <= ctl.top, word: getComputedStyle(document.querySelector('.gCapsLabel')).display !== 'none',
+            buttons: [...document.querySelectorAll('#gCaps [data-captions]')].every((b) => b.getBoundingClientRect().right <= c.right + 0.5)}; })()"""
+
+
+def test_the_captions_switch_stays_inside_the_names_column(browser: Browser, tmp_path: Path) -> None:
+    # Subagent tags above their names (a narrow column), long names (a wide one), at a large and a small window.
+    project, sample = _project("activity-story", tmp_path)
+    long = tmp_path / "long"
+    write_run(long)
+    subs = NS.agents(long)
+    NS.write(long, NS.record(agents=[{"key": subs["Subagent 1"], "name": "Tableformatteredgecasereviewer"},
+                                     {"key": subs["Subagent 2"], "name": "Column width alignment rules"}], steps=[]))
+    for run, kwargs in ((project, {"sample": sample}), (long, {})):
+        for width, height in ((1440, 900), (1024, 768)):
+            with serving(run, **kwargs) as url, opened(browser, url, width=width, height=height) as page:
+                page.wait_for(f"{ENDED} && document.querySelectorAll('#gHeads .gHead.sub').length >= 2", message="the run and its subagents")
+                page.wait_for(AT_REST, message="at rest")
+                # A short window scrolls the rows: scrolled to the bottom, the lowest name stands clear above the switch.
+                page.eval("document.getElementById('gScroll').scrollTop = 1e6; 0")
+                page.wait_for(NEXT_FRAMES)
+                fit = page.eval(CAPS_FIT)
+                assert fit["left"] >= 8 and fit["right"] >= 8 and fit["buttons"], (run.name, width, fit)
+                assert fit["below"] >= 0 and fit["clearOfControls"], (run.name, width, fit)
+    # Where the column has room, the switch keeps its word.
+    with serving(long) as url, opened(browser, url) as page:
+        page.wait_for(ENDED, message="the run")
+        page.eval("document.getElementById('gHeads').style.setProperty('--heads-w', '0'); window.__belloMap.graph.fitCaps(300); 0")
+        assert page.eval(CAPS_FIT)["word"], "a wide column shows the word Captions"
 
 
 def test_long_names_and_titles_wrap_inside_the_names_column_and_the_panel(browser: Browser, tmp_path: Path) -> None:
@@ -1799,7 +1851,7 @@ def test_what_is_drawn_keeps_its_element_while_the_run_goes_on(browser: Browser,
         assert kept["loose"] == []
         # What is gone was taken away because it is no longer shown: a ruler time, a terminal line out of view.
         assert set(kinds(kept["gone"])) <= {"time", "line"}, kept["gone"]
-        for kind, least in (("step", 15), ("words", 10), ("name", 5), ("connector", 6), ("stage", 5), ("line", 1)):
+        for kind, least in (("step", 15), ("words", 8), ("name", 5), ("connector", 6), ("stage", 5), ("line", 1)):
             assert count(kept["same"], kind) >= least, (kind, kept["same"])
         assert all(key in kept["same"] for key in ("#gSvg", "#gHeads", "#termInner", "#stepper"))
         # What came is new: three agents, their steps, words and connectors, and the terminal's new lines.
@@ -2337,8 +2389,10 @@ def test_a_burst_of_changes_takes_what_moves_on_from_where_it_is_and_ends_as_the
                 "the view's goal changed while it was on its way"
         # A glide ends where it was going, or where the graph ends when that got narrower meanwhile (as it does when
         # the run ends: the view is then moved by the browser, and no glide of the page's own takes it there).
+        # (A graph that never got wider than its view gives Follow nothing to glide to.)
         ended = [frame for prev, frame in zip(frames, frames[1:]) if prev["gliding"] and not frame["gliding"]]
-        assert ended and all(abs(frame["left"] - min(frame["goal"], frame["end"])) <= 1 for frame in ended), ended
+        if any(frame["end"] > 1 for frame in frames):
+            assert ended and all(abs(frame["left"] - min(frame["goal"], frame["end"])) <= 1 for frame in ended), ended
         if kind == "fanout" and not rows:
             assert frames[-1]["left"] > 300 and abs(frames[-1]["left"] - frames[-1]["end"]) <= 1, "the view went with the run"
         # The page that was watched is the page drawn at once.
