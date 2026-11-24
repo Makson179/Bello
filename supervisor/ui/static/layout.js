@@ -154,8 +154,8 @@ function prepare(story, hover) {
   for (let i = 1; i < colT.length && colsOrdered; i++) if (!(colT[i] >= colT[i - 1])) colsOrdered = false;
 
   const N = rows.length;
-  const hasAbove = !hover && drawn.some((s) => rowStep.get(s.id) === 0 && s.caption);
-  const hasBelow = !hover && drawn.some((s) => rowStep.get(s.id) === N - 1 && (s.caption || s.tag));
+  const hasAbove = !hover && drawn.some((s) => rowStep.get(s.id) === 0 && s.label);
+  const hasBelow = !hover && drawn.some((s) => rowStep.get(s.id) === N - 1 && s.label);
   return { rowList, rows, RI, MAIN, rowStep, drawn, drawnSet, stepsOfRow, links, vspan, cols, colOf, colT, colsOrdered, N, hasAbove, hasBelow,
     spans: new Map() };
 }
@@ -264,16 +264,10 @@ function layoutAt(story, opts, hover, fitAll, level, base, G) {
       continue;  // the compression mark is its arrows only: its words are in its hover card and details
     }
     if (hover || s.kind === 'substart') continue;  // a subagent's name is in the left column
-    let lines = [], time = null, tag = null, color = D.caption, weight = 400;
-    if (s.kind === 'batch' && s.minor) tag = s.short || s.caption;
-    else if (s.caption) {
-      lines = balanced(s.caption, isMilestone(s) ? F.capM : F.cap);
-      color = isMilestone(s) ? D.captionStrong : D.caption;
-      weight = isMilestone(s) ? 500 : 400;
-      time = label(s.kind === 'verdict' && s.live && s.start != null ? s.start : s.t);
-      tag = s.tag || null;
-    } else if (s.tag) tag = s.tag;
-    else continue;
+    // Only the steps that tell the story are captioned, with one short line and no time (the times are on the
+    // axis at the top and in the panel); every other step says itself on hover and in the panel.
+    if (!s.label) continue;
+    const lines = [s.label], time = null, tag = null, color = D.captionStrong, weight = 500;
     const lw = lines.map((ln) => measure(ln, weight === 500 ? F.capM : F.cap));
     const tw = (time ? measure(time, F.time) : 0) + (time && tag ? 7 : 0) + (tag ? measure(tag, F.tag) : 0);
     blocks.set(s.id, { lines, time, tag, color, weight, w: Math.ceil(Math.max(0, ...lw, tw)), h: lines.length * G.LH + (time || tag ? G.TH : 0),

@@ -120,6 +120,8 @@ LINE_CHARS = 200
 FACTS, FACT_WORDS, FACT_CHARS = 3, 6, 48
 STORY_ITEMS, STORY_CHARS = 5, 140
 COMMAND_LABELS, COMMAND_WORDS, COMMAND_CHARS = 12, 6, 48
+# The step's caption on the graph: one line of at most four words (the panel keeps the longer title).
+LABEL_WORDS, LABEL_CHARS = 4, 32
 
 
 def _sentence(value: Any, limit: int, most: int) -> str | None:
@@ -241,6 +243,9 @@ def clean_plain(value: Any, title: str | None = None) -> dict[str, Any] | None:
         out["story"] = story
     if any(labels):
         out["commands"] = labels
+    label = _short(value.get("label"), LABEL_CHARS, LABEL_WORDS)
+    if label:
+        out["label"] = label
     return out or None
 
 

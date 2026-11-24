@@ -41,6 +41,50 @@ const STAGE_ORDER = ['Coding', 'Review', 'Adversary', 'Follow-up', 'Done'];
 export const CHECK_KINDS = new Set(['review', 'attack', 'check', 'triage', 'alert']);
 
 // One sentence each: what this step is, said for someone who has never seen Bello.
+// The steps that tell the story, the only ones with a caption on the graph: the task, the split into helpers,
+// the coder saying the work is ready, each check's verdict, each time Bello steps in, and the end.
+export const CAPTIONED = new Set(['task', 'split', 'ready', 'verdict', 'intervene', 'restart', 'end']);
+export const LABEL_WORDS = 4;
+const ARTICLES = new Set(['the', 'a', 'an']);
+const TRAILING = new Set(['so', 'to', 'and', 'or', 'of', 'for', 'with', 'in', 'on', 'at', 'by', 'into', 'from', 'that', 'its', 'their']);
+
+// A text as a caption, when it says itself in at most four words once "the", "a" and "an" are left out.
+export function fitLabel(text) {
+  const words = String(text || '').replace(/[.…:;,!]+$/, '').split(/\s+/).filter((w) => w && !ARTICLES.has(w.toLowerCase()));
+  if (!words.length || words.length > LABEL_WORDS) return null;
+  const out = words.join(' ');
+  return out.charAt(0).toUpperCase() + out.slice(1);
+}
+
+// The first words of a text, up to four, never ending on a small word ("Implement textkit functions so" -> "... functions").
+function cutLabel(text) {
+  const words = String(text || '').replace(/[.…:;,!]+$/, '').split(/\s+/).filter((w) => w && !ARTICLES.has(w.toLowerCase())).slice(0, LABEL_WORDS);
+  while (words.length > 1 && TRAILING.has(words[words.length - 1].toLowerCase())) words.pop();
+  const out = words.join(' ');
+  return out ? out.charAt(0).toUpperCase() + out.slice(1) : '';
+}
+
+// A step's caption: the describer's label; else its title when that fits in four words; else Bello's own short
+// words for the step (a check still running says only that it runs).
+export function labelOf(s, taskTitle = '') {
+  const role = s.role === 'completion' ? 'Review' : s.role === 'adversary' ? 'Adversary' : 'Checker';
+  if (s.kind === 'verdict' && s.live) return s.role === 'adversary' ? 'Adversary attacking…' : role + ' checking…';
+  if (s.narrLabel) return s.narrLabel;
+  const fit = s.kind === 'task' ? fitLabel(taskTitle) : fitLabel(s.narrTitle);
+  if (fit) return fit;
+  if (s.kind === 'task') return cutLabel(taskTitle) || 'The task';
+  if (s.kind === 'split') return s.count === 1 ? 'One helper starts' : 'Work split in ' + countWord(s.count || 0);
+  if (s.kind === 'ready') return (s.nth || 1) > 1 ? 'Ready again' : 'Work is ready';
+  if (s.kind === 'intervene') return 'Bello steps in';
+  if (s.kind === 'restart') return s.icon === 'revision' ? 'Bello starts a revision' : 'Bello restarts the coder';
+  if (s.kind === 'end') return s.color === 'ok' ? 'Run complete' : s.color === 'fail' ? 'Run failed' : 'Run ended';
+  const v = String(s.verdict || '');
+  if (s.role === 'completion') return v === 'accepted' ? 'Review accepts the work' : v === 'sent back' ? 'Review sends work back' : 'Review done';
+  if (s.role === 'adversary') return /^no findings/.test(v) ? 'No defects found' : /possible/.test(v) ? 'Possible defects found' : /claimed/.test(v) ? 'Adversary claims defects' : 'Adversary reports';
+  const kept = /^(\d+) kept/.exec(v);
+  return /^no findings kept/.test(v) ? 'No findings kept' : kept ? kept[1] + (kept[1] === '1' ? ' finding kept' : ' findings kept') : 'Checker done';
+}
+
 export const EXPLAIN = {
   task: 'The task Bello was given. Everything on this graph happened to get it done.',
   split: (n) => (n === 'one'
@@ -132,7 +176,7 @@ export function storyOf(model, nowAbs) {
     const narr = model.narrOf(r);
     const narrT = (narr || {}).t || null;
     const plain = (fallback) => (narrT && !COMMANDISH.test(narrT) ? narrT : fallback);
-    const base = { row: r.id, agent: a, t: t0, t1, title, belloTitle: r.t, live };
+    const base = { row: r.id, agent: a, t: t0, t1, title, belloTitle: r.t, live, narrTitle: narrT, narrLabel: (narr && narr.p && narr.p.label) || null };
     if (r.k === 'task') {
       add({ ...base, agent: 'coder', kind: 'task', milestone: true, icon: 'task', color: 'worker',
         caption: shorten(model.taskTitle() || title.replace(/^Task: /, ''), 64), explain: EXPLAIN.task });
@@ -187,7 +231,7 @@ export function storyOf(model, nowAbs) {
       add({ ...base, kind: 'compress1', icon: 'nnfc', color: 'node', before: r.nb || null, after: live ? null : (r.na || null), skipped, explain: EXPLAIN.compress });
     } else if (r.k === 'ready') {
       readyCount += 1;
-      add({ ...base, kind: 'ready', milestone: true, icon: 'ready', color: 'worker',
+      add({ ...base, kind: 'ready', milestone: true, icon: 'ready', color: 'worker', nth: readyCount,
         caption: plain(readyCount > 1 ? 'The coder says it is ready again' : 'The coder says the work is ready'), explain: EXPLAIN.ready });
     } else if (r.k === 'review' || r.k === 'attack' || r.k === 'check') {
       const role = r.k === 'review' ? 'completion' : r.k === 'attack' ? 'adversary' : 'checker';
@@ -272,6 +316,17 @@ export function storyOf(model, nowAbs) {
       add({ ...base, kind: 'user', icon: 'think', color: 'node', caption: plain(belloPlain(r.t)), explain: EXPLAIN.user });
     } else if (r.key && !r.bt && !['send', 'phase'].includes(r.k)) {
       add({ ...base, kind: 'step', icon: r.i || 'unknown', color: 'node', caption: null, explain: EXPLAIN.step });
+    }
+  }
+
+  // The graph's captions: one short line on the steps that tell the story, and on no other step.
+  const taskTitle = model.taskTitle ? model.taskTitle() : '';
+  for (const s of steps) if (CAPTIONED.has(s.kind)) s.label = labelOf(s, taskTitle);
+  // a "ready" that no review followed (the review budget was used up and the run ended) hands nothing over:
+  // the end's caption says how the run ended
+  if (ended || stopped) {
+    for (const s of steps) {
+      if (s.kind === 'ready' && !steps.some((x) => x.kind === 'verdict' && x.role === 'completion' && (x.start ?? x.t) >= s.t)) s.label = null;
     }
   }
 
