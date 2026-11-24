@@ -1360,7 +1360,9 @@ CAPS_FIT = """(() => { const c = document.getElementById('gCaps').getBoundingCli
     const ctl = document.getElementById('gControls').getBoundingClientRect();
     return {left: c.left - h.left, right: h.right - c.right, below: Math.min(...names.map((n) => c.top - n.bottom).filter((d) => d > -60)),
             clearOfControls: c.right <= ctl.left || c.top >= ctl.bottom || c.bottom <= ctl.top, word: getComputedStyle(document.querySelector('.gCapsLabel')).display !== 'none',
-            buttons: [...document.querySelectorAll('#gCaps [data-captions]')].every((b) => b.getBoundingClientRect().right <= c.right + 0.5)}; })()"""
+            buttons: [...document.querySelectorAll('#gCaps [data-captions]')].every((b) => b.getBoundingClientRect().right <= c.right + 0.5),
+            title: document.getElementById('gCaps').title,
+            names: [...document.querySelectorAll('#gCaps [data-captions]')].map((b) => b.getAttribute('aria-label') || b.textContent)}; })()"""
 
 
 def test_the_captions_switch_stays_inside_the_names_column(browser: Browser, tmp_path: Path) -> None:
@@ -1382,11 +1384,16 @@ def test_the_captions_switch_stays_inside_the_names_column(browser: Browser, tmp
                 fit = page.eval(CAPS_FIT)
                 assert fit["left"] >= 8 and fit["right"] >= 8 and fit["buttons"], (run.name, width, fit)
                 assert fit["below"] >= 0 and fit["clearOfControls"], (run.name, width, fit)
-    # Where the column has room, the switch keeps its word.
+                # Without its word the switch still says what it switches: on hover and to a screen reader.
+                if not fit["word"]:
+                    assert fit["title"] == "Captions on the graph", fit
+                    assert fit["names"] == ["Captions on the graph: Story", "Captions on the graph: On hover"], fit
+    # Where the column has room, the switch keeps its word (and needs no tooltip).
     with serving(long) as url, opened(browser, url) as page:
         page.wait_for(ENDED, message="the run")
         page.eval("document.getElementById('gHeads').style.setProperty('--heads-w', '0'); window.__belloMap.graph.fitCaps(300); 0")
-        assert page.eval(CAPS_FIT)["word"], "a wide column shows the word Captions"
+        fit = page.eval(CAPS_FIT)
+        assert fit["word"] and fit["title"] == "" and fit["names"] == ["Story", "On hover"], fit
 
 
 def test_long_names_and_titles_wrap_inside_the_names_column_and_the_panel(browser: Browser, tmp_path: Path) -> None:
@@ -3365,8 +3372,8 @@ def test_the_step_panel_shows_the_plain_summary_first_and_everything_technical_o
             ["Summary:true", "Details:false"]
         assert page.eval(f"{SHOWN_TEXT}('#panel .spLead')") == "The coder ran the project's tests. Two of eight checks failed."
         assert page.eval(f"{SHOWN_TEXT}('#panel .spWhy')") == "The failures show what is left to fix."
-        # The fact check: the title's count again is a repeat, another count of files a contradiction.
-        assert page.eval("[...document.querySelectorAll('#panel .spChip')].map((c) => c.textContent)") == ["1 file read", "Output shortened"]
+        # A test run's key facts come from Bello's own record of it, not from the model's facts.
+        assert page.eval("[...document.querySelectorAll('#panel .spChip')].map((c) => c.textContent)") == ["7 of 9 passed"]
         summary = page.eval(f"{SUMMARY_TAB}.innerText")
         assert "npm" not in summary and "Described by" not in summary and "$" not in summary, summary
         assert page.eval(f"{DETAILS_TAB}.hidden") and "Connected" not in page.eval(PANEL_TEXT)
@@ -3552,3 +3559,84 @@ def test_the_mascot_never_turns_round_in_a_hurry_or_jumps_while_the_graph_grows(
             if {a["mode"], b["mode"]} & {"fade", "sit"}:
                 continue  # a fade is the one way to leave a place at once; sitting, it goes with its step
             assert math.hypot(b["x"] - a["x"], b["y"] - a["y"]) < 40, (a, b)
+
+
+def test_the_summary_leaves_out_an_outcome_it_already_says_and_the_page_checks_its_own_facts(browser: Browser, tmp_path: Path) -> None:
+    project, sample = _project("activity-story", tmp_path)
+    with serving(project, sample=sample) as url, opened(browser, url) as page:
+        page.wait_for(ENDED, message="the run")
+        got = json.loads(page.wait_for("""import('/static/steppanel.js').then((P) => JSON.stringify({
+            near: P.repeats('The coder started five code checks together. All five finished without errors.', 'All five checks finished without errors.'),
+            exact: P.repeats('It reran the tests. All 413 tests passed.', 'All 413 tests passed.'),
+            other: P.repeats('The coder started five code checks together.', 'All five checks finished without errors.'),
+            across: P.repeats('Five checks ran. They finished. No errors came up.', 'All five checks finished without errors.'),
+            facts: P.checkFacts(['5 checks at once', '4 checks ran together', '413 tests passed', 'Output shortened', 'output was shortened'], 'All 413 tests pass'),
+            skipped: P.skippedText('25,837 tokens, compression skipped (not reducing)'),
+          }))""", message="the panel's checks"))
+        # Nearly the same words in one sentence of the summary: a repeat; the same words spread over sentences: not.
+        assert got["near"] and got["exact"] and not got["other"] and not got["across"], got
+        # The page's own fact check, as narration.py's: another count of checks, the title's count again, nearly the same words.
+        assert got["facts"] == ["5 checks at once", "Output shortened"], got
+        # A compression Bello skipped says how large the memory was, never a bare number cut at its comma.
+        assert got["skipped"] == "Once Bello left it as it was: the memory held 25,837 tokens, and compressing it would not have made it smaller.", got
+
+
+def test_a_batch_shows_the_key_facts_of_bellos_own_record_not_the_models(browser: Browser, tmp_path: Path) -> None:
+    run, items = queued_run(tmp_path / "queued")
+    finish_queued_run(run, items)
+    run.at(12).note("item/completed", {"threadId": CODER, "turnId": run.turn, "item": {
+        "type": "commandExecution", "command": "python3 tools/check.py part4", "cwd": "/w", "id": items[4],
+        "exitCode": 0, "aggregatedOutput": "ok\n", "status": "completed", "durationMs": 3000}}, thread=CODER, turn=run.turn, item=items[4])
+    run.at(13)
+    keys = NS.keys(run.project)
+    batch = next(info for info in keys.values() if info["kind"] == "batch")
+    NS.write(run.project, NS.record(run=_run_id(run.project), steps=[{"key": batch["key"], "title": "Five checks ran side by side", "summary": "Checks.",
+        "plain": {"summary": "The coder started five code checks. Four ran at once and one waited for a free slot. All five finished without errors.",
+                  "outcome": "All five checks finished without errors.", "why": "The code passed its checks.",
+                  "facts": ["5 at once", "no errors"], "commands": []}}]))
+    with serving(run.project) as url, opened(browser, url) as page:
+        page.wait_for(f"{GEO}.nodes.some((n) => n.kind === 'batch')", message="the batch")
+        batch_id = page.eval(f"{GEO}.nodes.find((n) => n.kind === 'batch').id")
+        page.eval(MARK_PANEL)
+        page.click(_reveal(page, batch_id))
+        page.wait_for(f"{PANEL_OPEN} && {PANEL_REDRAWN} && !!{SUMMARY_TAB}", message="the batch's panel")
+        # The outcome says again what the summary's last sentence says: it is left out.
+        assert page.eval(f"{SHOWN_TEXT}('#panel .spLead')").count("finished without errors") == 1
+        chips = page.eval("[...document.querySelectorAll('#panel .spChip')].map((c) => c.textContent)")
+        page.click("#panel .spTab[data-tab='details']")
+        page.wait_for(f"!{DETAILS_TAB}.hidden", message="the Details tab")
+        details = page.eval(f"{DETAILS_TAB}.innerText")
+        # This (older) Bello wrote no batch record: the commands' own times say one waited for a slot.
+        waits = len(re.findall(r"waited [\d.]+ s for a free slot", details))
+        assert waits == 1, details
+        # The facts are Bello's: four at once, one waited, all passed; never the model's "5 at once".
+        assert "5 at once" not in chips and "no errors" not in chips, chips
+        assert chips == ["4 at once", "1 waited for a free slot", "all passed"], chips
+        # Where Bello did write its record, the facts come from it.
+        recorded = json.loads(page.wait_for("""import('/static/steppanel.js').then((P) => JSON.stringify(P.batchFacts(
+            {blocks: [{type: 'kv', label: "Bello's batch record", items: [['Most at once', 3], ['Waited for a slot', 2]]}]},
+            [{ok: true, plain: 'Ran the style check'}, {ok: true, plain: 'Ran the type check'}, {ok: true, plain: 'Ran the docs check'},
+             {ok: true, plain: 'Ran the size check'}, {ok: true, plain: 'Ran the imports check'}])))""", message="facts from a batch record"))
+        assert recorded == ["3 at once", "2 waited for a free slot", "all passed"], recorded
+
+
+def test_when_words_come_where_the_mascot_sits_it_hops_to_its_new_seat(browser: Browser, tmp_path: Path) -> None:
+    project, sample = _project("activity-story", tmp_path)
+    with serving(project, sample=sample) as url, opened(browser, url) as page:
+        page.wait_for(f"{ENDED} && window.__belloMap.graph.mascot && window.__belloMap.graph.mascot.mode === 'sit'", message="the mascot on its seat")
+        page.wait_for(AT_REST, message="at rest")
+        # Its seat as it was moves 30 px away; the next layout finds the free seat again: it hops there, it does not jump.
+        frames = json.loads(page.wait_for("""new Promise((done) => {
+            const g = window.__belloMap.graph, m = g.mascot, out = [];
+            m.seatAt = Object.assign({}, m.seatAt, {dx: m.seatAt.dx + 30});
+            m.x += 30; m.place();
+            m.geo = Object.assign({}, g.geo);
+            m.sync(performance.now());
+            const t0 = performance.now();
+            const tick = () => { out.push([m.x, m.y, m.mode]); if (performance.now() - t0 < 700) requestAnimationFrame(tick); else done(JSON.stringify(out)); };
+            requestAnimationFrame(tick); })""", message="the hop"))
+        assert any(mode == "hop" for _x, _y, mode in frames), "it hopped"
+        assert frames[-1][2] == "sit", frames[-1]
+        steps = [math.dist(a[:2], b[:2]) for a, b in zip(frames, frames[1:])]
+        assert max(steps) <= 8, max(steps)
+        assert abs(frames[0][0] - frames[-1][0]) >= 20, "it went over to the other seat"
