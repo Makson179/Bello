@@ -567,3 +567,41 @@ def test_the_describer_uses_the_cheapest_effort_the_model_offers(tmp_path):
 def test_input_tokens_are_counted_once_for_every_engine():
     assert D._input_total("claude-code/claude-haiku-5-5", {"input": 2, "cached_input": 700, "cache_write": 3000}) == 3702
     assert D._input_total("gpt-5.6-luna", {"input": 4000, "cached_input": 3000}) == 4000
+
+
+# --------------------------------------------------------------------------------------------- describer-v2
+
+def test_v2_asks_for_plain_texts_shows_the_next_step_and_keeps_the_plain_object(tmp_path):
+    def answer(steps, subs, prompt):
+        return json.dumps({"task_title": "", "subagents": [], "steps": [
+            {"id": s, "title": "All 4 tests pass", "summary": "The coder ran the tests.", "outcome": "All 4 tests passed.",
+             "why": "It shows the code works.", "facts": ["4 tests passed", "2 files changed", "3 files changed"],
+             "story": ["Ran the tests.", "Read the result."], "commands": ["Ran the tests"]} for s in steps]})
+
+    project = _story(tmp_path)
+    model = FakeModel(answer=answer)
+    describer = _describer(project, model, lambda: 10_000.0)
+    asyncio.run(describer.describe_once(final=True))
+    prompt = model.prompts[0]
+    assert D.PROMPT_VERSION == "describer-v2" and "for a person who does not program" in prompt
+    assert '"commands": one plain label per command' in prompt and "NEXT on the map: " in prompt
+    # Every step but the last key step of the run shows what came next.
+    steps = re.split(r"\n(?=\d+\. \[)", prompt.split("STEPS:\n", 1)[1])
+    assert sum("NEXT on the map: " in step for step in steps) >= len(steps) - 1
+    record = _records(project)[0]
+    assert record["v"] == 1 and record["by"]["prompt"] == "describer-v2"
+    plain = record["steps"][0]["plain"]
+    # The fact check: the title's count is a repeat, "3 files" contradicts "2 files".
+    assert plain == {"summary": "The coder ran the tests.", "outcome": "All 4 tests passed.", "why": "It shows the code works.",
+                     "facts": ["2 files changed"], "story": ["Ran the tests.", "Read the result."], "commands": ["Ran the tests"]}
+    step_schema = D.OUTPUT_SCHEMA["properties"]["steps"]["items"]
+    assert set(step_schema["required"]) == set(step_schema["properties"]) == {"id", "title", *D.PLAIN_FIELDS}
+
+
+def test_a_batch_shows_the_model_each_member_s_full_command_line_and_result():
+    node = {"k": "batch", "bm": ["m1", "m2"]}
+    details = {"m1": {"blocks": [{"type": "command", "cmd": "python3 tools/check.py style", "result": "exit 0"}]},
+               "m2": {"blocks": []}}
+    view = SimpleNamespace(engine=SimpleNamespace(node_details=lambda node_id: details[node_id]),
+                           builder=SimpleNamespace(nodes={"m2": {"t": "Rerun python3 tools/check.py"}}))
+    assert D.RunView.batch_commands(view, node) == ["$ python3 tools/check.py style · exit 0", "Rerun python3 tools/check.py"]

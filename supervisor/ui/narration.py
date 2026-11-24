@@ -112,6 +112,137 @@ def clean_task_title(value: Any) -> str | None:
     return text.rstrip(".").rstrip() or None
 
 
+# describer-v2: plain texts for the step panel's Summary tab, and a plain label per command for its
+# Details tab. Optional per step ("plain"); each part is checked on its own and a bad part is dropped,
+# not the step.
+PLAIN_SENTENCES, PLAIN_CHARS = 3, 420
+LINE_CHARS = 200
+FACTS, FACT_WORDS, FACT_CHARS = 3, 6, 48
+STORY_ITEMS, STORY_CHARS = 5, 140
+COMMAND_LABELS, COMMAND_WORDS, COMMAND_CHARS = 12, 6, 48
+
+
+def _sentence(value: Any, limit: int, most: int) -> str | None:
+    text = _plain(value, limit, marks=True)
+    return text if text is not None and not _ANGLE.search(text) and 1 <= sentences(text) <= most else None
+
+
+def _short(value: Any, limit: int, most_words: int) -> str | None:
+    text = _plain(value, limit, marks=True)
+    if text is None or _ANGLE.search(text) or words(text) > most_words:
+        return None
+    return text.rstrip(".").rstrip() or None
+
+
+# ---- The fact check: a key fact that repeats or contradicts the title or an earlier fact is dropped.
+# The page runs the same check on the facts it derives itself (steppanel.js checkFacts).
+_NUMBER_WORDS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8,
+                 "nine": 9, "ten": 10, "eleven": 11, "twelve": 12}
+_STOP = frozenset("a an the of at in on to and or by for with as is are was were be all every each it its its "
+                  "their them this that than then so up out once again still only no not".split())
+_TOKEN = re.compile(r"[a-z]+|\d+(?:[.,]\d+)?")
+
+
+def _stem(word: str) -> str:
+    for suffix in ("ing", "ed", "es", "s"):
+        if word.endswith(suffix) and len(word) - len(suffix) >= 3 and not (suffix == "s" and word.endswith("ss")):
+            return word[: -len(suffix)]
+    return word
+
+
+def _tokens(text: str) -> list[str]:
+    return _TOKEN.findall(text.lower().replace(",", ""))
+
+
+def _number(token: str) -> float | None:
+    if token in _NUMBER_WORDS:
+        return float(_NUMBER_WORDS[token])
+    try:
+        return float(token)
+    except ValueError:
+        return None
+
+
+def _counts(text: str) -> list[tuple[float, frozenset[str]]]:
+    """Each number with the nouns it counts: "5 code checks at once" -> (5, {code, check})."""
+
+    tokens = _tokens(text)
+    out = []
+    for at, token in enumerate(tokens):
+        value = _number(token)
+        if value is None:
+            continue
+        nouns = []
+        for word in tokens[at + 1:]:
+            if _number(word) is not None or word in _STOP:
+                continue
+            nouns.append(_stem(word))
+            if len(nouns) == 2:
+                break
+        if nouns:
+            out.append((value, frozenset(nouns)))
+    return out
+
+
+def _content(text: str) -> set[str]:
+    return {_stem(word) for word in _tokens(text) if word not in _STOP and _number(word) is None}
+
+
+def fact_clash(fact: str, other: str) -> bool:
+    """``fact`` repeats or contradicts ``other``: the same count of the same thing, a different count of
+    it ("5 checks at once" / "4 checks ran together"), or nearly the same words."""
+
+    mine, theirs = _counts(fact), _counts(other)
+    for value, nouns in mine:
+        for other_value, other_nouns in theirs:
+            if nouns & other_nouns:
+                return True  # same number: a repeat; a different one: a contradiction
+    words_in = _content(fact)
+    if not words_in:
+        return False
+    shared = len(words_in & _content(other))
+    return shared / len(words_in) >= 0.75 and (shared >= 2 or len(words_in) == 1)
+
+
+def check_facts(facts: list[str], title: str | None = None) -> list[str]:
+    """The facts that neither repeat nor contradict the title or a fact kept before them."""
+
+    kept: list[str] = []
+    for fact in facts:
+        if any(fact_clash(fact, other) for other in ([title] if title else []) + kept):
+            continue
+        kept.append(fact)
+    return kept
+
+
+def clean_plain(value: Any, title: str | None = None) -> dict[str, Any] | None:
+    """describer-v2's ``plain`` object, checked part by part; ``title``: the step's title, for the fact check."""
+
+    if not isinstance(value, dict):
+        return None
+    out: dict[str, Any] = {}
+    for name, limit, most in (("summary", PLAIN_CHARS, PLAIN_SENTENCES), ("outcome", LINE_CHARS, 1), ("why", LINE_CHARS, 1)):
+        text = _sentence(value.get(name), limit, most)
+        if text:
+            out[name] = text
+
+    def items(key: str, cap: int) -> list[Any]:
+        found = value.get(key)
+        return found[:cap] if isinstance(found, list) else []
+
+    facts = check_facts([fact for fact in (_short(item, FACT_CHARS, FACT_WORDS) for item in items("facts", FACTS)) if fact], title)
+    story = [line for line in (_sentence(item, STORY_CHARS, 1) for item in items("story", STORY_ITEMS)) if line]
+    # Command labels keep their places (one per command, in order): a bad one becomes "".
+    labels = [_short(item, COMMAND_CHARS, COMMAND_WORDS) or "" for item in items("commands", COMMAND_LABELS)]
+    if facts:
+        out["facts"] = facts
+    if story:
+        out["story"] = story
+    if any(labels):
+        out["commands"] = labels
+    return out or None
+
+
 def _label(value: Any, limit: int = 120) -> str | None:
     if isinstance(value, str) and _LABEL.fullmatch(value) and len(value) <= limit:
         return value
@@ -178,7 +309,11 @@ def parse_record(data: Any) -> dict[str, Any] | None:
         summary = clean_summary(entry.get("summary"))
         if key is None or (title is None and summary is None):
             continue
-        steps.append({"key": key, "title": title, "summary": summary})
+        entry_out = {"key": key, "title": title, "summary": summary}
+        plain = clean_plain(entry.get("plain"), title)
+        if plain:
+            entry_out["plain"] = plain
+        steps.append(entry_out)
     agents = []
     for entry in (data.get("agents") or [])[:MAX_AGENTS_PER_RECORD] if isinstance(data.get("agents"), list) else []:
         if not isinstance(entry, dict):
