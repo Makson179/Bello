@@ -12,9 +12,9 @@ from supervisor.project_config import (DescriberConfig, ProjectConfig, ProjectCo
 
 
 def test_describer_config_defaults_round_trip_and_strict_shape(tmp_path):
-    assert ProjectConfig().describer == DescriberConfig(enabled=True, model=None, effort="low")
+    assert ProjectConfig().describer == DescriberConfig(enabled=True, model=None, effort="medium")
     payload = ProjectConfig().to_json_data()
-    assert payload["describer"] == {"enabled": True, "model": None, "effort": "low"}
+    assert payload["describer"] == {"enabled": True, "model": None, "effort": "medium"}
     assert _config_from_payload(payload, path=Path("c.json")).describer == DescriberConfig()
     # A config written before the describer existed has it on (the default).
     del payload["describer"]
@@ -63,12 +63,13 @@ def test_the_one_run_flag_changes_the_settings_line_but_never_the_saved_describe
     controller.initialize_state()
     assert "describer=off " in controller._runtime_settings_summary()
     saved = json.loads((tmp_path / ".supervisor" / "config.json").read_text())
-    assert saved["describer"] == {"enabled": True, "model": None, "effort": "low"}
+    assert saved["describer"] == {"enabled": True, "model": None, "effort": "medium"}
     controller.describer = None
     # It runs only next to the run map.
     assert "describer=off(no-map) " in controller._runtime_settings_summary()
     monkeypatch.setenv("BELLO_UI_URL", "http://127.0.0.1:1/#t=x")
-    assert "describer=on(claude-code/claude-haiku-5-5/low) " in controller._runtime_settings_summary()
+    # with Claude Code the describer's default is Sonnet at medium, whatever model the runtime uses
+    assert "describer=on(claude-code/claude-sonnet-5-5/medium) " in controller._runtime_settings_summary()
     own = ProjectConfig(task="TASK.md", describer=DescriberConfig(model="gpt-5.6-luna", effort="medium"))
     controller.project_config = own
     assert "describer=on(gpt-5.6-luna/medium) " in controller._runtime_settings_summary()
@@ -81,12 +82,13 @@ def test_bello_config_lists_the_describer_rows_and_edits_them(tmp_path, monkeypa
     config = ProjectConfig(runtime_mod="claude-code/claude-haiku-5-5", runtime_intelligence="low")
     rows = {row.key: row for row in E.parameter_defs(config, ("claude-code/claude-haiku-5-5", "claude-code/claude-sonnet-5-5"))}
     assert rows["describer_enabled"].value == "true" and rows["describer_enabled"].help_text
-    assert rows["describer_mod"].value.startswith("same as runtime")
-    assert rows["describer_mod"].options[0].label == "same as runtime" and rows["describer_mod"].options[0].value is None
-    assert rows["describer_intelligence"].value == "low"
+    # unless chosen, the describer's model is its default: with Claude Code, Sonnet (not the runtime's Haiku)
+    assert rows["describer_mod"].value.startswith("default (") and "sonnet" in rows["describer_mod"].value
+    assert rows["describer_mod"].options[0].label == "default" and rows["describer_mod"].options[0].value is None
+    assert rows["describer_intelligence"].value == "medium"
     assert E._option_matches_current(config, rows["describer_mod"], rows["describer_mod"].options[0])
     chosen = E._replace_config_field(config, "describer_mod", "claude-code/claude-sonnet-5-5")
-    assert chosen.describer.model == "claude-code/claude-sonnet-5-5" and chosen.describer.effort == "low"
+    assert chosen.describer.model == "claude-code/claude-sonnet-5-5" and chosen.describer.effort == "medium"
     off = E._replace_config_field(config, "describer_enabled", False)
     off_rows = [row.key for row in E.parameter_defs(off, ("claude-code/claude-haiku-5-5",))]
     assert "describer_enabled" in off_rows and "describer_mod" not in off_rows and "describer_intelligence" not in off_rows
@@ -101,7 +103,7 @@ def test_bello_config_lists_the_describer_rows_and_edits_them(tmp_path, monkeypa
     monkeypatch.setattr("supervisor.main.run_config_editor", lambda root: config)
     output = CliRunner().invoke(cli, ["config"]).output
     assert "describer: true (runs with the run map)" in output
-    assert "describer-mod: runtime model (claude-code/claude-haiku-5-5)" in output and "describer-intelligence: low" in output
+    assert "describer-mod: default (claude-code/claude-sonnet-5-5)" in output and "describer-intelligence: medium" in output
 
 
 def test_validation_warns_about_the_describer_but_never_blocks(tmp_path):
@@ -187,7 +189,8 @@ def test_the_describer_follows_the_model_the_run_would_use(tmp_path):
     assert D.resolve_settings(tmp_path).model == expected.describer.effective_model(expected.runtime_mod)
     path.write_text(json.dumps({"review_limit_format": "explicit", "model": "gpt-5.5"}))
     assert D.resolve_settings(tmp_path).model == "gpt-5.5"
-    assert D.resolve_settings(tmp_path, runtime_model="claude-code/claude-haiku-5-5").model == "claude-code/claude-haiku-5-5"
+    # with Claude Code the describer has its own default, Sonnet, whatever model the runtime uses
+    assert D.resolve_settings(tmp_path, runtime_model="claude-code/claude-haiku-5-5").model == "claude-code/claude-sonnet-5-5"
     assert D.resolve_settings(tmp_path, async_tools=False).async_tools is False
 
 

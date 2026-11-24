@@ -771,7 +771,8 @@ def _model_family_label(model: str) -> str:
 def _describer_parameters(
     config: ProjectConfig, available_models: tuple[str, ...], catalog: ModelCatalog | None = None,
 ) -> tuple[EditorParameter, ...]:
-    """The run map's describer: on/off, then its model (the runtime model unless chosen) and effort."""
+    """The run map's describer: on/off, then its model (unless chosen: claude-sonnet-5-5 with Claude Code, else the
+    runtime model) and effort."""
     from supervisor import config_editor as _editor
 
     describer = config.describer
@@ -780,27 +781,28 @@ def _describer_parameters(
         "describer",
         _editor._format_bool(describer.enabled),
         (_editor.EditorOption("true", "describer_enabled", True), _editor.EditorOption("false", "describer_enabled", False)),
-        help_text=("While the run map is on (--ui or BELLO_UI=1), a cheap model gives the map's key steps and "
-                   "subagents short plain names and descriptions, beside the run and never in its way. "
+        help_text=("While the run map is on (--ui or BELLO_UI=1), a model gives the map's key steps and "
+                   "subagents short plain names and concrete descriptions, beside the run and never in its way. "
                    "bello describe adds them to a finished run. --no-describer turns it off for one run."),
     )
     if not describer.enabled:
         return (toggle,)
     model = describer.effective_model(config.runtime_mod)
     model_rows = list(_editor._model_parameters("describer", "describer_mod", model, available_models, catalog))
-    runtime_option = _editor.EditorOption("same as runtime", "describer_mod", None)
+    default_option = _editor.EditorOption("default", "describer_mod", None)
     first = model_rows[0]
     model_rows[0] = _editor.replace(
-        first, value=("same as runtime (" + first.value + ")") if describer.model is None else first.value,
-        options=(runtime_option, *first.options),
-        help_text="'same as runtime' follows the runtime model. " + first.help_text)
+        first, value=("default (" + first.value + ")") if describer.model is None else first.value,
+        options=(default_option, *first.options),
+        help_text="'default' is claude-sonnet-5-5 when the runtime runs on Claude Code, else the runtime model. " + first.help_text)
     choices = _editor.intelligence_choices_for_model(model)
     effort = _editor.EditorParameter(
         "describer_intelligence",
         "describer-intelligence",
         describer.effort,
         tuple(_editor.EditorOption(value, "describer_intelligence", value) for value in choices),
-        help_text=(f"Reasoning effort sent to the {_editor.ROLE_PURPOSES['describer']}. low keeps it cheap; "
+        help_text=(f"Reasoning effort sent to the {_editor.ROLE_PURPOSES['describer']}. medium keeps a review's reasons "
+                   "concrete; low is cheaper; "
                    "changing the model keeps a supported effort, otherwise the nearest lower one."),
     )
     return (toggle, *model_rows, effort)

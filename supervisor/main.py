@@ -871,7 +871,8 @@ def config_command() -> None:
         click.echo(f"distiller-model: {config.log_distiller.model_path or 'published model (automatic cache)'}")
     click.echo(f"describer: {str(config.describer.enabled).lower()} (runs with the run map)")
     if config.describer.enabled:
-        click.echo(f"describer-mod: {config.describer.model or 'runtime model (' + config.runtime_mod + ')'}")
+        default = 'default (' + config.describer.effective_model(config.runtime_mod) + ')'
+        click.echo(f"describer-mod: {config.describer.model or default}")
         click.echo(f"describer-intelligence: {config.describer.effort}")
 
 
