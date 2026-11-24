@@ -251,7 +251,6 @@ function layoutAt(story, opts, hover, fitAll, level, base, G) {
   };
   const blocks = new Map();
   const inlines = new Map();
-  const labelledRow = new Set();
   for (const s of drawn) {
     const row = rowStep.get(s.id);
     if (s.kind === 'activity') {
@@ -260,14 +259,9 @@ function layoutAt(story, opts, hover, fitAll, level, base, G) {
       continue;
     }
     if (s.kind === 'compress') {
-      const multi = (s.count || 0) >= 2 || !!s.live;
       const text = hover && (s.count || 0) >= 2 ? '×' + s.count : '';
       inlines.set(s.id, { text, w: text ? measure(text, F.tag) : 0, dx: text ? 10 * k + 2 : 2 });
-      if (!hover && (multi || !labelledRow.has(row))) {
-        if (!multi) labelledRow.add(row);
-        blocks.set(s.id, { lines: [], time: null, tag: s.tag, color: D.caption, weight: 400, w: Math.ceil(measure(s.tag, F.tag)), h: G.TH, lo: -Math.min(rc, 6) });
-      }
-      continue;
+      continue;  // the compression mark is its arrows only: its words are in its hover card and details
     }
     if (hover || s.kind === 'substart') continue;  // a subagent's name is in the left column
     let lines = [], time = null, tag = null, color = D.caption, weight = 400;

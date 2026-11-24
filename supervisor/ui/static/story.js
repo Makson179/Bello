@@ -159,8 +159,8 @@ export function storyOf(model, nowAbs) {
       }
       if (tp && agents.get(a) && agents.get(a).role === 'subagent') subResultTests.set(a, tp);
       add({ ...base, kind: tp ? 'test' : 'command', icon: 'exec', color: tp ? (tp.ok ? 'ok' : 'fail') : (r.st === 'fail' ? 'fail' : 'node'), caption,
-        result: tp ? tp.text : null, tag: distill,
-        explain: distill ? EXPLAIN.distill(...distill.replace(/^log /, '').split(' → ')) : (tp ? EXPLAIN.test : EXPLAIN.command) });
+        result: tp ? tp.text : null, distill,  // the log distiller's saving: in the step's details, not on the graph
+        explain: tp ? EXPLAIN.test : EXPLAIN.command });
     } else if (r.k === 'batch') {
       const members = (r.bm || []).map((id) => model.byId.get(id)).filter(Boolean);
       const n = members.length;
@@ -317,7 +317,6 @@ export function storyOf(model, nowAbs) {
     s.caption = s.live && !n ? 'compressing context…' : n > 1 ? `context compressed ×${n}` : n === 1 ? 'context compressed' : 'compression skipped';
     s.title = n > 1 ? `Context compressed ${n} times` : s.caption[0].toUpperCase() + s.caption.slice(1);
     if (s.live) s.caption = n ? `context compressed ×${n} · compressing…` : 'compressing context…';
-    s.tag = s.caption;
   }
 
   // consecutive results from subagents: one caption on the last of them
