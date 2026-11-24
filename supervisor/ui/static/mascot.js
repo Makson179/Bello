@@ -647,6 +647,8 @@ class Mascot {
     const s = this.pos.e.kind === 'h' ? Math.sign(E.x - P.x) || this.face : this.face;
     const w = this.wayAfter(way, now, s);
     this.after = w.turn ? 0 : w.len;
+    // a new goal far away: the trip's speed is set again for the whole way from here
+    if (!this.wander) this.speedFor(now, end, key);
   }
 
   // Stops to turn first when the next piece leads back; never two turns within TURN_GAP.
@@ -670,6 +672,8 @@ class Mascot {
     const goal = this.goalKey();
     if (!goal) { this.jumpTo(this.goal || this.main); return; }
     if (key === goal) { this.arriveAt(now, key); return; }
+    // the goal moved far away (or out of view) while it walked: at this corner it fades over instead
+    if (!this.wander && this.tooFar(now, goal)) { this.jumpTo(this.goal); return; }
     const way = this.route(key, goal, now);
     if (!way || way.length < 2) { this.jumpTo(this.goal || this.main); return; }
     const e = this.net.edges.get(way[0] < way[1] ? way[0] + '~' + way[1] : way[1] + '~' + way[0]);
