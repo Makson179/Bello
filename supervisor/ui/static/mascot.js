@@ -283,6 +283,7 @@ const WALK = 62, STROLL = 34, CLIMB = 36, SLIDE = 210;   // px/s
 const ACCEL = 330, BRAKE = 300, SLIDE_ACCEL = 420;         // px/s²: ~0.19 s to walking speed and back to a stop
 const HOP_MS = 260, TURN_MS = 220, FADE_MS = 160, TURN_GAP = 2000;
 const WANDER_AFTER = 9000, NAP_AFTER = 60000, NAP_DONE = 5000, NAP_ENDED = 6000;
+const STROLLS = 2;                                          // short walks around one step before it only sits and naps
 const STRIDE = 4;                                           // units of walking per frame of the walk cycle
 
 const ease = (p) => (p <= 0 ? 0 : p >= 1 ? 1 : p * p * (3 - 2 * p));
@@ -927,7 +928,7 @@ class Mascot {
       if (this.mode === 'sit' && this.openStep && this.openStep === this.home) { this.later(4000); return; }
       if (this.wander) { this.strollOn(); return; }
       const quiet = performance.now() - this.lastEvent;
-      if (this.mode === 'sit' && this.moving() && this.wandered !== this.home && quiet < this.times.nap * 2 / 3 && !still()) { this.stroll(); return; }
+      if (this.mode === 'sit' && this.moving() && (this.wandered !== this.home || this.strolls < STROLLS) && quiet < this.times.nap * 2 / 3 && !still()) { this.stroll(); return; }
       if (this.mode === 'sit' && this.moving() && quiet < this.times.nap - 500) { this.later(this.times.nap - quiet); return; }
       this.nap();
     }, ms);
@@ -947,6 +948,7 @@ class Mascot {
   stroll() {
     if (!this.net.nodePt.get(this.home)) { this.nap(); return; }
     const first = Math.random() < 0.5 ? -1 : 1;
+    this.strolls = this.wandered === this.home ? (this.strolls || 0) + 1 : 1;
     this.wandered = this.home;
     this.wander = { legs: [first, -first, first], i: 0, home: this.home, key: '', e: '', f: 0 };
     this.strollOn();
