@@ -46,7 +46,6 @@ export const CHECK_KINDS = new Set(['review', 'attack', 'check', 'triage', 'aler
 export const CAPTIONED = new Set(['task', 'split', 'ready', 'verdict', 'intervene', 'restart', 'end']);
 export const LABEL_WORDS = 4;
 const ARTICLES = new Set(['the', 'a', 'an']);
-const TRAILING = new Set(['so', 'to', 'and', 'or', 'of', 'for', 'with', 'in', 'on', 'at', 'by', 'into', 'from', 'that', 'its', 'their']);
 
 // A text as a caption, when it says itself in at most four words once "the", "a" and "an" are left out.
 export function fitLabel(text) {
@@ -54,14 +53,6 @@ export function fitLabel(text) {
   if (!words.length || words.length > LABEL_WORDS) return null;
   const out = words.join(' ');
   return out.charAt(0).toUpperCase() + out.slice(1);
-}
-
-// The first words of a text, up to four, never ending on a small word ("Implement textkit functions so" -> "... functions").
-function cutLabel(text) {
-  const words = String(text || '').replace(/[.…:;,!]+$/, '').split(/\s+/).filter((w) => w && !ARTICLES.has(w.toLowerCase())).slice(0, LABEL_WORDS);
-  while (words.length > 1 && TRAILING.has(words[words.length - 1].toLowerCase())) words.pop();
-  const out = words.join(' ');
-  return out ? out.charAt(0).toUpperCase() + out.slice(1) : '';
 }
 
 // A step's caption: the describer's label; else its title when that fits in four words; else Bello's own short
@@ -72,12 +63,12 @@ export function labelOf(s, taskTitle = '') {
   if (s.narrLabel) return s.narrLabel;
   const fit = s.kind === 'task' ? fitLabel(taskTitle) : fitLabel(s.narrTitle);
   if (fit) return fit;
-  if (s.kind === 'task') return cutLabel(taskTitle) || 'The task';
+  if (s.kind === 'task') return 'The task';
   if (s.kind === 'split') return s.count === 1 ? 'One helper starts' : 'Work split in ' + countWord(s.count || 0);
   if (s.kind === 'ready') return (s.nth || 1) > 1 ? 'Ready again' : 'Work is ready';
   if (s.kind === 'intervene') return 'Bello steps in';
   if (s.kind === 'restart') return s.icon === 'revision' ? 'Bello starts a revision' : 'Bello restarts the coder';
-  if (s.kind === 'end') return s.color === 'ok' ? 'Run complete' : s.color === 'fail' ? 'Run failed' : 'Run ended';
+  if (s.kind === 'end') return s.color === 'ok' ? 'Run complete' : s.color === 'warn' ? 'Handed to a person' : s.color === 'fail' ? 'Run failed' : 'Run stopped';
   const v = String(s.verdict || '');
   if (s.role === 'completion') return v === 'accepted' ? 'Review accepts the work' : v === 'sent back' ? 'Review sends work back' : 'Review done';
   if (s.role === 'adversary') return /^no findings/.test(v) ? 'No defects found' : /possible/.test(v) ? 'Possible defects found' : /claimed/.test(v) ? 'Adversary claims defects' : 'Adversary reports';

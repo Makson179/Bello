@@ -343,11 +343,14 @@ export class GraphView {
 
   // The mascot sits on a step (mascot.js): the step's words above it make room for it, and go back down when it
   // leaves. The words glide there as any caption does when its place changes.
-  setLift(id, height) {
+  setLift(id, height, instant = false) {
     const key = id ? id + ':' + Math.round(height) : '';
     if (key === (this.liftKey || '')) return;
     this.liftKey = key;
     this.lift = id ? { id, height } : null;
+    // the mascot's first seat (the page's first drawing), a hidden page, or a seat taken right after a drawing
+    // shown at once (a tab shown again, a jump in time): the words are where they belong at once
+    if (instant || still() || this.jumped || (this.syncing && !this.syncMoves)) this.liftAtOnce = true;
     this.schedule(true);
   }
 
@@ -800,7 +803,9 @@ export class GraphView {
       this.layers = { lines: layer('dLines'), links: layer('dLinks'), marks: layer('dMarks'), nodes: layer('dNodes'), words: layer('dWords'), over: layer('dOver') };
       svg.replaceChildren(this.layers.lines, this.layers.links, this.layers.marks, this.layers.nodes, this.layers.words, this.layers.over);
     }
+    if (this.liftAtOnce) { this.instant = true; this.liftAtOnce = false; }
     const moves = this.shown && !this.instant && !still();
+    this.syncing = true; this.syncMoves = moves;
     if (!moves) this.finish();
     // a drawing made in a frame moves things for the frame's own time, as the frames between two drawings do:
     // the time the story and the layout took is no part of anything's way
@@ -857,6 +862,7 @@ export class GraphView {
     if (geo.nodes.length) this.shown = true;
     this.jumped = !moves;
     this.instant = false;
+    this.syncing = false;
     if (this.mascot) this.mascot.sync(now);  // the mascot (mascot.js): the new layout, before the frame that starts the glides
     if (this.step(now)) this.start();
   }

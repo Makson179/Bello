@@ -183,7 +183,7 @@ function heightAt(base, opts, hover, FIT) {
     const capH = lines * LH + TH;
     const top = 16 + (hover ? R + 22 : (hasAbove ? capH + R + 14 : R + 24));
     // the lowest row's name (up to three lines, centred on its row) stays clear of the controls below it
-    const bottom = CONTROLS + Math.max(opts.phone ? 0 : 26, hover ? R + 6 : hasBelow ? capH + R + 10 : R + 10);
+    const bottom = CONTROLS + Math.max(opts.phone ? 0 : 34, hover ? R + 6 : hasBelow ? capH + R + 10 : R + 10);
     const minPitch = hover ? 2 * R + 26 : R + capH + 18;
     const pitch = N > 1 ? (avail - top - bottom) / (N - 1) : Infinity;
     return { k, lines, R, LH, TH, capH, top, bottom, minPitch, pitch, avail };

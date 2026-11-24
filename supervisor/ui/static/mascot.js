@@ -947,16 +947,18 @@ class Mascot {
 
   // Sitting on a step: what it does there; in a run that goes on, later a few short walks, then a nap.
   // Its step's words make room above it while it is there (or on its way onto it); none when it is away.
-  lift(id) {
-    if (this.graph.setLift) this.graph.setLift(this.show ? id : '', id ? this.height() : 0);
+  lift(id, instant = false) {
+    if (this.graph.setLift) this.graph.setLift(this.show ? id : '', id ? this.height() : 0, instant);
   }
 
   // How tall it stands on a step, hat and all.
   height() { return (13 + (this.hat ? HAT_ROWS : 0)) * this.unit(); }
 
   settle(id, instant) {
+    const first = !this.placed;
+    this.placed = true;
     this.mode = 'sit'; this.home = id; this.goal = id; this.pos = null; this.hop = null; this.fade = null; this.v = 0;
-    this.lift(id);
+    this.lift(id, first || instant);  // placed at once (first, after a fade, on a still page): its room is made at once too
     const n = this.net ? this.net.byId.get(id) : null;
     if (n) this.seatAt = this.chooseSeat(n);
     const p = this.seat(id, performance.now());
