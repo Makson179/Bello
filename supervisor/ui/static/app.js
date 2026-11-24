@@ -415,49 +415,100 @@ function sample(draw) {
 }
 const sampleLine = (color, dashed) => sample((add) => add('path', Object.assign({ d: 'M4 10H52', stroke: color, 'stroke-width': dashed ? '1.5' : '2', fill: 'none' },
   dashed ? { 'stroke-dasharray': '4 3.5', 'stroke-opacity': '.55' } : { 'stroke-linecap': 'round' })));
-const sampleNode = (color, { big = false, dashed = false, filled = false } = {}) => sample((add) => add('circle', Object.assign(
-  { cx: '28', cy: '10', r: big ? '8' : (filled ? '4' : '5'), fill: filled ? color : D.bg, stroke: color, 'stroke-width': '2' },
-  dashed ? { 'stroke-dasharray': '3 2.4' } : {})));
 const sampleLink = () => sample((add) => add('path', { d: 'M8 3V11Q8 17 14 17H50', stroke: D.worker, 'stroke-width': '1.6', fill: 'none' }));
-const sampleMark = () => sample((add) => {
-  add('rect', { x: '20', y: '5', width: '16', height: '10', rx: '5', fill: D.bg, stroke: D.reviewer, 'stroke-opacity': '.6', 'stroke-width': '1' });
-  for (const x of [24.5, 28, 31.5]) add('circle', { cx: String(x), cy: '10', r: '1.5', fill: D.reviewer });
-});
-const sampleSkip = () => sample((add) => {
-  add('path', { d: 'M4 17H18V9', stroke: D.link, 'stroke-width': '1.5', 'stroke-dasharray': '2.5 3', fill: 'none' });
-  add('circle', { cx: '28', cy: '9', r: '7', fill: D.bg, stroke: D.warn, 'stroke-width': '2', 'stroke-dasharray': '3 2.4' });
-});
-const sampleEnd = () => sample((add) => {
-  add('circle', { cx: '28', cy: '10', r: '8', fill: D.bg, stroke: D.ok, 'stroke-width': '2.4' });
-  add('path', { d: 'M24.5 10.2l2.4 2.4 4.6-4.8', stroke: D.ok, 'stroke-width': '1.8', fill: 'none', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' });
-});
-const sampleNow = () => sample((add) => add('path', { d: 'M28 1V19', stroke: D.worker, 'stroke-opacity': '.6', 'stroke-width': '1', fill: 'none' }));
-const sampleIcon = (name) => { const box = el('span', { class: 'legendGlyph' }, icon(name, 14)); box.style.color = D.muted; return box; };
 const sampleWords = (text, cls) => el('span', { class: cls, text });
 
+// A key step: a ring in the row's or the outcome's colour with an icon inside (graph.js drawNode, isMilestone).
+const sampleKey = (color, name, { dashed = false, hollow = false, end = false, line = null } = {}) => sample((add) => {
+  if (line) add('path', { d: 'M2 10H54', stroke: line, 'stroke-width': '2', fill: 'none' });
+  add('circle', Object.assign({ cx: '28', cy: '10', r: end ? '9' : '8', fill: D.bg, stroke: color, 'stroke-width': end ? '2.4' : '2' },
+    dashed ? { 'stroke-dasharray': '3.2 2.4' } : {}));
+  if (!hollow) {
+    const glyph = icon(name, end ? 13 : 12);
+    glyph.setAttribute('x', end ? '21.5' : '22'); glyph.setAttribute('y', end ? '3.5' : '4'); glyph.setAttribute('color', color); glyph.style.color = color;
+    add('g', {}).appendChild(glyph);
+  }
+});
+const sampleSmall = (color, { filled = false, line = D.worker } = {}) => sample((add) => {
+  add('path', { d: 'M2 10H54', stroke: line, 'stroke-width': '2', fill: 'none' });
+  add('circle', { cx: '28', cy: '10', r: filled ? '4' : '5', fill: filled ? color : D.bg, stroke: color, 'stroke-width': '2' });
+});
+const sampleCompress = () => sample((add) => {
+  add('path', { d: 'M2 10H54', stroke: D.worker, 'stroke-width': '2', fill: 'none' });
+  add('circle', { cx: '28', cy: '10', r: '7', fill: D.bg });
+  const glyph = icon('nnfc', 12); glyph.setAttribute('x', '22'); glyph.setAttribute('y', '4'); glyph.style.color = D.muted;
+  add('g', {}).appendChild(glyph);
+});
+const sampleActivity = (n) => sample((add) => {
+  add('path', { d: 'M2 10H54', stroke: D.reviewer, 'stroke-width': '2', fill: 'none' });
+  add('rect', { x: '12', y: '5', width: '16', height: '10', rx: '5', fill: D.bg, stroke: D.reviewer, 'stroke-opacity': '.6', 'stroke-width': '1' });
+  for (const x of [16.5, 20, 23.5]) add('circle', { cx: String(x), cy: '10', r: '1.5', fill: D.reviewer });
+  add('rect', { x: '30', y: '3', width: '14', height: '14', fill: D.bg });
+  const t = add('text', { x: '31', y: '14', 'font-size': '10.5', fill: D.muted }); t.textContent = String(n);
+});
+const sampleLinkDown = () => sample((add) => add('path', { d: 'M8 17V9Q8 3 14 3H50', stroke: D.reviewer, 'stroke-width': '1.6', fill: 'none' }));
+const sampleDashedLink = () => sample((add) => add('path', { d: 'M8 17V9Q8 3 14 3H50', stroke: D.link, 'stroke-width': '1.5', 'stroke-dasharray': '2.5 3', fill: 'none' }));
+const sampleRuler = () => sample((add) => { const t = add('text', { x: '6', y: '14', 'font-size': '10.5', fill: D.dim, 'font-family': 'ui-monospace, monospace' }); t.textContent = '01:28'; });
+const sampleSel = () => sample((add) => {
+  add('circle', { cx: '28', cy: '10', r: '5', fill: D.bg, stroke: D.worker, 'stroke-width': '2' });
+  add('circle', { cx: '28', cy: '10', r: '8.5', fill: 'none', stroke: '#FFFFFF', 'stroke-width': '1.6' });
+});
+const sampleNowNext = () => sample((add) => {
+  add('path', { d: 'M12 1V19', stroke: D.worker, 'stroke-opacity': '.6', 'stroke-width': '1', fill: 'none' });
+  const t = add('text', { x: '16', y: '13', 'font-size': '9.5', fill: D.muted }); t.textContent = 'next: …';
+});
+const legendGroup = (title, ...rows) => el('section', { class: 'legendGroup' }, el('h3', { class: 'legendGroupTitle', text: title }), ...rows);
+
+// The legend: every mark the graph draws, grouped by kind, each drawn with the graph's own shapes and icons.
 function buildLegend() {
   return el('div', { class: 'legendCard' },
     el('div', { class: 'legendHead' }, el('h2', { class: 'legendTitle', text: 'How to read the graph' }),
       el('button', { type: 'button', class: 'closeBtn small', 'aria-label': 'Close', onclick: () => toggleLegend(false) }, icon('close', 14))),
-    el('p', { class: 'legendText', text: 'Each row is one agent, named on the left with what it does or did. A row appears when its agent first acts. '
-      + 'Steps run left to right, evenly spaced, not to scale: the times on top and under the captions say when.' }),
-    el('div', { class: 'legendGrid' },
-      legendRow(sampleLine(D.worker), 'Working (blue: the coder and its subagents; grey: the reviewers; amber: Bello\'s supervision)'),
-      legendRow(sampleLine(D.worker, true), 'Waiting for someone else: its subagents, its commands, the reviews'),
-      legendRow(sampleWords('Subagent 1', 'gHeadTag'), 'A subagent, indented under the agent that started it'),
-      legendRow(sampleNode(D.worker, { big: true }), 'A step of the story: the task, a split into subagents, ready, a verdict'),
-      legendRow(sampleNode(D.worker), 'Another step of its own'),
-      legendRow(sampleNode(D.ok, { filled: true }), 'A test run: green when all pass, red when some fail'),
-      legendRow(sampleLink(), 'Something passes from one agent to another: work to a subagent, a result, a verdict'),
-      legendRow(sampleSkip(), 'A review that did not happen (dashed amber), or Bello stepping in (amber)'),
-      legendRow(sampleNode(D.muted, { big: true }), 'Smart Execution: commands that ran at the same time are one step'),
-      legendRow(sampleWords('log 2.3 → 1.4 KB', 'legendTag'), 'Under a command: the log distiller shortened what the agent read'),
-      legendRow(sampleIcon('nnfc'), 'Context compressed (No Need For Context); "×5": five times in a row'),
-      legendRow(sampleMark(), 'Many actions of one agent (reads, edits, commands, messages) as one mark with their count'),
-      legendRow(sampleNow(), 'Now (while the run goes); "next:" says which stage comes next'),
-      legendRow(sampleEnd(), 'The end of the run: green when it completed')),
-    el('p', { class: 'legendText', text: 'Hover a step for what it is; click it for everything recorded about it. '
-      + 'Captions can be switched off in the corner of the graph or in the settings. Every action of every agent is in the terminal below.' }));
+    el('p', { class: 'legendText', text: 'One row per agent, its steps left to right in the order they happened (evenly spaced, not to scale). '
+      + 'Big rings are the steps that tell the story; small dots are everything else. Hover a step to read it, click it to open it.' }),
+    el('div', { class: 'legendCols' },
+      el('div', { class: 'legendCol' },
+        legendGroup('Rows and lines',
+          legendRow(sampleLine(D.worker), 'Blue line: the coder or one of its subagents is working'),
+          legendRow(sampleLine(D.reviewer), 'Grey line: a reviewer is working (completion review, adversary, findings checker)'),
+          legendRow(sampleLine(D.warn), 'Amber: Bello itself, supervising'),
+          legendRow(sampleLine(D.worker, true), 'Dashed: waiting (for subagents, for commands, for the reviews)'),
+          legendRow(sampleWords('Subagent 1', 'gHeadTag'), 'A helper the coder started; its row sits under the coder')),
+        legendGroup('Key steps: a big ring with a sign inside',
+          legendRow(sampleKey(D.worker, 'task'), 'The task: where the run starts'),
+          legendRow(sampleKey(D.worker, 'spawn'), 'The coder splits the work between subagents'),
+          legendRow(sampleKey(D.worker, 'ready'), 'Flag: the coder says the work is ready, and the reviews start'),
+          legendRow(sampleKey(D.muted, 'batch'), 'Stack: several commands ran at the same time (Smart Execution)'),
+          legendRow(sampleKey(D.ok, 'review'), 'Shield: the completion review. Green: accepted; red: sent back'),
+          legendRow(sampleKey(D.ok, 'attack'), 'Crosshair: the adversary tried to break the work. Green: found nothing'),
+          legendRow(sampleKey(D.ok, 'funnel'), 'Funnel: the findings checker kept only what it could confirm'),
+          legendRow(sampleKey(D.reviewer, '', { hollow: true }), 'An empty ring: this check is still running'),
+          legendRow(sampleKey(D.warn, 'bolt'), 'Lightning: Bello stepped in to steer the coder'),
+          legendRow(sampleKey(D.warn, 'triage'), 'Amber funnel: a quick check decided to wake Bello'),
+          legendRow(sampleKey(D.warn, 'restart'), 'Arrow round: Bello restarted the coder with a fresh memory'),
+          legendRow(sampleKey(D.warn, 'skip', { dashed: true }), 'Dashed amber: a review that did not happen (no budget left)'))),
+      el('div', { class: 'legendCol' },
+        legendGroup('Small steps',
+          legendRow(sampleSmall(D.worker), 'An ordinary step: a command, a message, a result handed back'),
+          legendRow(sampleSmall(D.fail), 'Red ring: a command that failed'),
+          legendRow(sampleSmall(D.ok, { filled: true }), 'Filled dot: a test run. Green: all pass'),
+          legendRow(sampleSmall(D.fail, { filled: true }), 'Red dot: some tests fail'),
+          legendRow(sampleActivity(12), 'Three dots and a number: many small actions of one agent as one mark'),
+          legendRow(sampleCompress(), 'Arrows inward: Bello compressed this agent\'s memory so it could keep going')),
+        legendGroup('Links between rows',
+          legendRow(sampleLink(), 'Something passes to another agent: work to a subagent, a result back'),
+          legendRow(sampleLinkDown(), 'Grey link up: the work goes to a reviewer, the verdict comes back'),
+          legendRow(sampleDashedLink(), 'Dashed link: to or from a review that did not happen')),
+        legendGroup('Now and the end',
+          legendRow(sampleNowNext(), 'Now (while the run goes); "next:" says which stage comes next'),
+          legendRow(sampleKey(D.ok, 'ok', { end: true }), 'The end. Green check: the run completed'),
+          legendRow(sampleKey(D.warn, 'alert', { end: true }), 'Amber end: handed to a person'),
+          legendRow(sampleKey(D.fail, 'error', { end: true }), 'Red end: stuck or failed'),
+          legendRow(sampleKey(D.muted, 'stop', { end: true }), 'Grey square: stopped before an outcome')),
+        legendGroup('Words and marks',
+          legendRow(sampleRuler(), 'Times on top and under captions: minutes since the start'),
+          legendRow(sampleWords('Ready', 'legendCapStrong'), 'Bold words: a key step; plain words: another step worth reading'),
+          legendRow(sampleSel(), 'White ring: the step you opened')))));
 }
 
 function toggleLegend(open = !state.legend, { focus = false } = {}) {
