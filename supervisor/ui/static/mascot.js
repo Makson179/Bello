@@ -416,7 +416,9 @@ class Mascot {
   clearOf(x, y) {
     // the body below its ears against the words' own box (the obstacles' 2 px margin given back): the line under
     // words written above a step passes close under their times, and that alone does not hide it
-    const u = this.unit(), bx0 = x - 6 * u + 2, bx1 = x + 6 * u - 2, by0 = y - 11 * u + 2, by1 = y + 2;
+    // on a pole its arms reach out to the sides: they count too, so no hand touches a letter
+    const u = this.unit(), hw = (this.anchor === 'pole' ? 8.5 : 6) * u;
+    const bx0 = x - hw + 2, bx1 = x + hw - 2, by0 = y - 11 * u + 2, by1 = y + 2;
     let op = 1;
     for (const c of this.capList) {
       if (c[0] > bx1 || c[2] < bx0 || c[1] > by1 || c[3] < by0) continue;
