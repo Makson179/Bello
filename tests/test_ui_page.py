@@ -2169,7 +2169,7 @@ def test_a_description_that_arrives_crossfades_the_words_in_place(browser: Brows
     with serving(project, live=True) as url, opened(browser, url) as page:
         step = _node_id(page, "Spawn 2 subagents")
         page.wait_for(AT_REST, message="the page at rest")
-        assert page.eval(f"window.__belloMap.graph.capRecs.get({_js(step)}).g.textContent").startswith("The coder splits the work")
+        assert page.eval(f"window.__belloMap.graph.capRecs.get({_js(step)}).g.textContent").startswith("The coder splits")  # (lines join without a space)
         page.eval(f"window.__kept = {ELEMENTS}; 0")
         _record(page, WORDS.replace("STEP", _js(step)))
         NS.write(project, NS.record(steps=[{"key": keys["Spawn 2 subagents"]["key"], "title": "The coder hands out two parts",
@@ -2177,10 +2177,10 @@ def test_a_description_that_arrives_crossfades_the_words_in_place(browser: Brows
         page.wait_for(f"{STEP_TITLE}({_js(step)}) === 'The coder hands out two parts' && {AT_REST}", timeout=10, message="the new words, arrived")
         frames = _recorded(page)
         assert all(frame["kept"] for frame in frames), "the step and its words keep their elements"
-        pairs = [(float(ghost[1]), _opacity(frame["words"][1])) for frame in frames for ghost in frame["ghosts"] if "splits the work" in ghost[0]]
+        pairs = [(float(ghost[1]), _opacity(frame["words"][1])) for frame in frames for ghost in frame["ghosts"] if "splits" in ghost[0]]
         _assert_crossfade(pairs, "the words")
-        assert all("hands out" in frame["words"][0] for frame in frames if frame["ghosts"]), "the new words stand where the old ones fade"
-        assert frames[-1]["ghosts"] == [] and frames[-1]["words"][1] == "" and "hands out" in frames[-1]["words"][0]
+        assert all("The coder hands" in frame["words"][0] for frame in frames if frame["ghosts"]), "the new words stand where the old ones fade"
+        assert frames[-1]["ghosts"] == [] and frames[-1]["words"][1] == "" and "The coder hands" in frames[-1]["words"][0]
 
 
 # The completion review's step as its verdict comes: the step's old look, its old words, its agent's old status
