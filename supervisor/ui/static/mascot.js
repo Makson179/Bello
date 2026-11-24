@@ -1050,10 +1050,12 @@ class Mascot {
       this.start();
       return;
     }
-    // back to its step, and a nap there a minute after the last news
+    // back to its step, and a nap there a while after the last news; a stroll that found nowhere to go never left
+    // its seat: the next one is tried after the usual pause
     this.wander = null;
     this.goal = w.home;
     this.boost = 1;
+    if (this.mode === 'sit' && this.home === w.home) { this.later(this.times.wander); return; }
     this.start();
   }
 
