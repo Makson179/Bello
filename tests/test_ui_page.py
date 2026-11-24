@@ -304,7 +304,8 @@ def test_the_graph_draws_a_row_per_agent_that_acted_and_the_terminal_lists_every
         page.click("#panel .closeBtn")
         page.wait_for(f"!({PANEL_OPEN}) && {SELECTED} === ''", message="the close button to close the panel")
         page.wait_for(f"document.getElementById('gScroll').clientWidth === {width_before}", message="the graph back to full width")
-        # A caption opens its step too.
+        # A caption opens its step too (picked once nothing moves: words that make room for the mascot glide).
+        page.wait_for(AT_REST, message="at rest")
         caption = page.eval("""(() => { const c = [...document.querySelectorAll('#gSvg .dCap')].find((e) => {
             const b = e.getBoundingClientRect(); return b.width > 20 && b.left > 300 && b.right < innerWidth - 60 && b.top > 70 && b.bottom < innerHeight - 200; });
             return c && c.dataset.step; })()""")
@@ -606,7 +607,7 @@ def test_a_smart_execution_batch_is_one_step_and_its_commands_are_listed(browser
     with serving(unfinished.project) as url, opened(browser, url) as page:
         page.wait_for("document.getElementById('statusText').textContent === 'Recording ends'", message="the end of the recording")
         batch = page.eval(f"{GEO}.nodes.find((n) => n.kind === 'batch').id")
-        assert " ".join(page.eval(f"{GEO}.captions.find((c) => c.id === {_js(batch)}).lines")) == \
+        assert page.eval(f"window.__belloMap.story().stepById.get({_js(batch)}).caption") == \
             "5 commands in parallel · 1 without a result · one waited 3 s"
         page.eval(MARK_PANEL)
         page.click(_reveal(page, batch))

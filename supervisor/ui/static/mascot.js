@@ -770,7 +770,8 @@ class Mascot {
       this.hop = { t0: now, from: { x: this.x, y: this.y }, to: from, down: true };
       this.mode = 'hop';
       this.home = '';
-      this.lift('');
+      // a stroll comes back: the words stay where they made room; a trip elsewhere lets them back down
+      if (!this.wander) this.lift('');
       this.refreshPanel();
       return;
     }
