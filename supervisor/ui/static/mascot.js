@@ -416,13 +416,14 @@ class Mascot {
     // the body below its ears against the words' own box (the obstacles' 2 px margin given back): the line under
     // words written above a step passes close under their times, and that alone does not hide it
     const u = this.unit(), bx0 = x - 6 * u + 2, bx1 = x + 6 * u - 2, by0 = y - 11 * u + 2, by1 = y + 2;
-    let gap = Infinity;
+    let op = 1;
     for (const c of this.capList) {
-      if (c[0] > bx1 + 8 || c[2] < bx0 - 8 || c[1] > by1 + 8 || c[3] < by0 - 8) continue;
-      const dx = Math.max(c[0] - bx1, bx0 - c[2], 0), dy = Math.max(c[1] - by1, by0 - c[3], 0);
-      gap = Math.min(gap, Math.max(dx, dy));
+      if (c[0] > bx1 || c[2] < bx0 || c[1] > by1 || c[3] < by0) continue;
+      // how deep it is in the words' box: gone 4 px in
+      const depth = Math.min(bx1 - c[0], c[2] - bx0, by1 - c[1], c[3] - by0);
+      op = Math.min(op, clamp(1 - depth / 4, 0, 1));
     }
-    return gap === Infinity ? 1 : clamp(gap / 6, 0, 1);
+    return op;
   }
 
   // A seat with room: on top of the step, else on the line just before or after it, so its words stay readable;
@@ -521,6 +522,7 @@ class Mascot {
     }
     if (this.mode === 'hop' || this.mode === 'fade') return;
     this.pending = true;
+    this.start();
   }
 
   // The graph's frame (graph.js step): what sits or stands goes along with the graph; a trip that waits starts
@@ -770,7 +772,8 @@ class Mascot {
       const off = this.wander ? !!this.wander.key : this.goal && this.goal !== this.home;
       if (!off) { this.running = false; return false; }
       // a trip starts only when the graph is at rest
-      if (!this.wander && !this.layoutAtRest()) { this.pending = true; this.running = false; return false; }
+      if (!this.wander && !this.layoutAtRest()) { this.pending = true; this.follow(now); return true; }
+      this.pending = false;
       this.setOff(now);
       if (this.mode === 'fade' || this.mode === 'hop' || this.mode === 'pause') return true;
     }
@@ -1052,7 +1055,7 @@ export function attachMascot(graph, show = true) {
   if (mascot) return mascot;
   mascot = new Mascot(graph);
   mascot.show = !!show;
-  graph.mascot = mascot;
+  Object.defineProperty(graph, 'mascot', { value: mascot, enumerable: false });  // out of the way of a by-value read of the graph
   return mascot;
 }
 
