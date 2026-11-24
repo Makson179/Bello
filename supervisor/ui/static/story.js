@@ -266,8 +266,12 @@ export function storyOf(model, nowAbs) {
       const status = String(run.status || '');
       const good = status === 'complete';
       const tone = { completion: 'ok', warn: 'warn', fail: 'fail', muted: 'muted' }[r.c] || (good ? 'ok' : 'muted');
+      // A completed run whose end title says more than "Done" keeps those words ("Review budget used up; the last
+      // changes were not reviewed"): "The run is complete" alone would hide them.
+      const more = good ? String(r.t || '').replace(/^Done:\s*/, '') : '';
       add({ ...base, agent: 'bello', kind: 'end', milestone: true, icon: !r.i || r.i === 'done' ? 'ok' : r.i, color: tone,
-        caption: plain(good ? 'The run is complete' : (r.t || `The run ended: ${status || 'stopped'}`)),
+        caption: plain(good ? (more && more !== r.t ? more.charAt(0).toUpperCase() + more.slice(1) : 'The run is complete')
+          : (r.t || `The run ended: ${status || 'stopped'}`)),
         explain: EXPLAIN.end });
     } else if (r.k === 'restart' || r.k === 'revision') {
       add({ ...base, kind: 'restart', milestone: true, icon: r.k, color: 'warn', caption: plain(belloPlain(r.t)), explain: EXPLAIN.restart });

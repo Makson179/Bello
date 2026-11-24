@@ -687,6 +687,20 @@ def test_the_end_says_how_the_run_ended(browser: Browser, tmp_path: Path) -> Non
             assert facts["stroke"] == color and facts["icon"] == icon, facts
 
 
+def test_a_completed_run_whose_end_title_says_more_keeps_those_words_in_its_caption(browser: Browser, tmp_path: Path) -> None:
+    run = RealRun(tmp_path / "budget")
+    run.at(2).note("turn/started", {"threadId": CODER, "turn": {"id": run.turn, "status": "inProgress"}}, thread=CODER, turn=run.turn)
+    run.at(4).command("python3 -m unittest", output="Ran 4 tests in 0.1s\n\nOK", exit_code=0, took=0.2)
+    run.at(8).finish("complete", "completed normally")
+    with serving(run.project) as url, opened(browser, url) as page:
+        page.wait_for(f"{GEO}.nodes.some((n) => n.kind === 'end')", message="the end of the run")
+        facts = page.eval(f"""(() => {{ const g = {GEO}, end = g.nodes.find((n) => n.kind === 'end'), m = window.__belloMap.model;
+            return {{words: g.captions.find((c) => c.id === end.id).lines.join(' '), title: m.title(m.endRow())}}; }})()""")
+        # Bello's "Done: review budget used up" says why it ended: the caption keeps it, not "The run is complete"
+        assert facts["title"].startswith("Done: review budget used up"), facts
+        assert facts["words"] == "R" + facts["title"][len("Done: r"):], facts
+
+
 def test_none_of_the_old_decorations_are_drawn(browser: Browser, tmp_path: Path) -> None:
     """No glow, pulse, stripes, strands with command words, travelling dots, context bands, NNFC rings,
     triage ticks, wake checks, coming-next circles or stage bands."""
