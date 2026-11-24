@@ -305,7 +305,10 @@ function metaLine(model, d, node) {
 
 function summaryPart(plain) {
   const box = el('div', { class: 'spSummary', role: 'tabpanel' });
-  const text = [plain.summary, plain.outcome].filter(Boolean).join(' ');
+  // the outcome after the summary, unless the summary already says it (word for word, give or take case and stops)
+  const flat = (t) => String(t || '').toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
+  const said = plain.outcome && flat(plain.summary).includes(flat(plain.outcome));
+  const text = [plain.summary, said ? '' : plain.outcome].filter(Boolean).join(' ');
   if (text) box.appendChild(el('p', { class: 'spLead', text }));
   if (plain.why) box.appendChild(el('p', { class: 'spWhy', text: plain.why }));
   if (plain.more) box.appendChild(el('p', { class: 'spMore', text: plain.more }));
