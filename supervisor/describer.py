@@ -416,7 +416,10 @@ was wrong, or what worked and how we know), and what happens next. Take these fr
 reviewer's reason and findings, the supervisor's reason and its message to the coder, the test counts, what \
 the coder was told to do. Use everyday words for the concrete thing ("the final test run is missing", \
 "the version number in the package", "two tests still fail", "the report claims a test run that never \
-happened"). Plain words are not vague words.
+happened"). Plain words are not vague words. Be exact: a claim is never wider than the record. Say "the \
+only change to the package's start file is the version line", not "the only change is the version line"; when \
+a report mentions one run that is not in the record, say that this run never happened, not that all the \
+runs it mentions never happened.
 
 For every step under STEPS write:
 - "title": at most {N.TITLE_WORDS} words: what happened and its point ("Review sends work back: final test \
@@ -424,7 +427,9 @@ run missing", "Supervisor lets the coder add the version line", "All 129 tests p
 - "summary": 2 to 4 short sentences, at most 70 words: who did what, what exactly came out, the concrete \
 reason, and what happens next (who must now do what). Write it for this step only.
 - "outcome": 1 short sentence: the result ("The work was sent back.", "All 129 tests passed.").
-- "why": "" unless one short sentence adds a point the summary does not already make.
+- "why": "" unless one short sentence adds a concrete point the summary does not already make (the \
+reason behind the result, in plain words). Never a vague restatement such as "the process and the report \
+do not match the record".
 - "facts": 0 to {N.FACTS} key facts, each at most 5 words, plain, with a number or a clear yes/no \
 ("129 tests pass", "1 of 2 final runs done"). Do not repeat the title or each other.
 - "story": 2 to {N.STORY_ITEMS} short sentences in order, each one thing the agent did ("Ran all the tests.", \
@@ -1333,13 +1338,14 @@ def _summary(totals: Totals, model: str) -> str:
 
 @click.command("describe", context_settings={"help_option_names": ["-h", "--help"]})
 @click.argument("path", type=click.Path(file_okay=False, exists=True, path_type=Path))
-@click.option("--model", default=None, help="Model to use (default: the describer's saved model, else the run's runtime model).")
-@click.option("--effort", default=None, help="Reasoning effort (default: the saved describer effort, low).")
+@click.option("--model", default=None, help=("Model to use (default: the describer's saved model, else claude-sonnet-5-5 with "
+                    "Claude Code, else the run's runtime model)."))
+@click.option("--effort", default=None, help="Reasoning effort (default: the saved describer effort, medium).")
 @click.option("--again", is_flag=True, help="Describe every key step anew, also those that already have descriptions.")
 def describe_command(path: Path, model: str | None, effort: str | None, again: bool) -> None:
     """Write run-map descriptions for a finished run (a project or a recording folder).
 
-    A cheap model gives the map's key steps short plain titles and descriptions, names the
+    A model gives the map's key steps short plain titles and concrete descriptions, names the
     subagents and titles the task. They are kept in PATH/.supervisor/narration.jsonl and
     `bello ui` shows them. Spends model calls only when you run it.
     """

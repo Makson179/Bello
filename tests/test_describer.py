@@ -616,6 +616,8 @@ def test_v3_asks_for_the_concrete_reason_result_and_next_step_with_examples():
     for phrase in ("checked the work", "did not match the steps", "process gaps", "found no problems"):
         assert phrase in text, phrase
     assert "exit code 0 came from tail" in text and "Never describe how a command was typed" in text
+    # exact, never wider than the record; a "why" only when it adds a concrete point
+    assert "a claim is never wider than the record" in text and "Never a vague restatement" in text
     # good and bad examples for the main kinds of step
     for kind in ("A review that sends the work back", "A review that accepts", "The adversary's attack", "The findings checker",
                  "A supervisor stepping in", "A coder step with test runs", "The end of the run"):

@@ -220,3 +220,12 @@ def test_a_key_fact_that_is_only_bellos_machinery_is_dropped():
     four = "The reviewer sent the work back. The code passes all 129 tests. The final run is missing. The coder must run it."
     assert N.clean_plain({"summary": four})["summary"] == four
 
+
+def test_a_why_that_only_says_something_did_not_match_is_dropped():
+    vague = ["The code is fine; the required process and the coder's report do not match the record.",
+             "The test runs didn't match the steps.", "There were process gaps.", "The reviewer found no problems."]
+    for why in vague:
+        assert "why" not in (N.clean_plain({"summary": "The reviewer sent the work back.", "why": why}) or {}), why
+    for concrete in ("The coder's report mentions a second test run that is not in the record.",
+                     "The rendered text did not match the expected HTML for nested loops."):
+        assert N.clean_plain({"summary": "The reviewer sent the work back.", "why": concrete})["why"] == concrete

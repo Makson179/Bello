@@ -216,6 +216,10 @@ def check_facts(facts: list[str], title: str | None = None) -> list[str]:
 
 
 _MACHINERY = re.compile(r"^decision\b|\bexit (code|value|status)\b|\btook \d+(\.\d+)? s(ec(ond)?s?)?\b", re.IGNORECASE)
+# A "why" that only says something did not match the record (or the steps, the task, the report), or another empty
+# phrase, tells a reader nothing: it is dropped. "The output did not match the expected HTML" says something: it stays.
+_EMPTY_WHY = re.compile(r"\b(do|does|did)(n['’]t| not) match (the )?(record|ledger|steps?|task|process|report|requirements?)\b"
+                        r"|\bprocess gaps?\b|\bfound (some|no) (issues|problems)\b", re.IGNORECASE)
 
 
 def clean_plain(value: Any, title: str | None = None) -> dict[str, Any] | None:
@@ -226,7 +230,7 @@ def clean_plain(value: Any, title: str | None = None) -> dict[str, Any] | None:
     out: dict[str, Any] = {}
     for name, limit, most in (("summary", PLAIN_CHARS, PLAIN_SENTENCES), ("outcome", LINE_CHARS, 1), ("why", LINE_CHARS, 1)):
         text = _sentence(value.get(name), limit, most)
-        if text:
+        if text and not (name == "why" and _EMPTY_WHY.search(text)):
             out[name] = text
 
     def items(key: str, cap: int) -> list[Any]:

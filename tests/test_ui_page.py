@@ -3584,6 +3584,29 @@ def test_the_mascot_never_turns_round_in_a_hurry_or_jumps_while_the_graph_grows(
             assert math.hypot(b["x"] - a["x"], b["y"] - a["y"]) < 40, (a, b)
 
 
+def test_a_supervisor_or_triage_step_never_reads_as_a_review_that_sends_the_work_back(browser: Browser, tmp_path: Path) -> None:
+    project, sample = _project("activity-story", tmp_path)
+    keys = NS.keys(project, sample=sample)
+    alert, triage = "Runtime steps in (wake #236)", "Triage: repeated failure, wake the runtime"
+    NS.write(project, NS.record(run=_run_id(project), steps=[
+        {"key": keys[alert]["key"], "title": "Supervisor steps in: read the failures first", "summary": "The supervisor stepped in.",
+         "plain": {"summary": "The supervisor saw two tests still failing and told the coder to read each failure first.",
+                   "facts": ["2 tests still fail"]}},
+        {"key": keys[triage]["key"], "title": "Triage wakes the supervisor", "summary": "Triage woke the supervisor.",
+         "plain": {"summary": "Triage saw the same failure twice and woke the supervisor."}}]))
+    with serving(project, sample=sample) as url, opened(browser, url) as page:
+        page.wait_for(ENDED, message="the run")
+        chips = "[...document.querySelectorAll('#panel .spChip')].map((c) => c.textContent)"
+        # Bello's record holds a decision for both, but neither is a review: no "Sent back", no reviewer's reason.
+        _open_step(page, alert, "Supervisor steps in: read the failures first")
+        assert page.eval(chips) == ["2 tests still fail"]
+        assert page.eval(f"{SHOWN_TEXT}('#panel .spWhy')") == "" and "reviewer" not in page.eval(f"{SUMMARY_TAB}.innerText")
+        # Without facts of the model's own, the one fact is what Bello's record decided.
+        _open_step(page, triage, "Triage wakes the supervisor")
+        assert page.eval(chips) == ["Supervisor woken"]
+        assert page.eval(f"{SHOWN_TEXT}('#panel .spWhy')") == "" and "Sent back" not in page.eval(f"{SUMMARY_TAB}.innerText")
+
+
 def test_the_summary_leaves_out_an_outcome_it_already_says_and_the_page_checks_its_own_facts(browser: Browser, tmp_path: Path) -> None:
     project, sample = _project("activity-story", tmp_path)
     with serving(project, sample=sample) as url, opened(browser, url) as page:

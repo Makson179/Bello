@@ -157,7 +157,7 @@ function derive(model, node, d, step, commands) {
     const waited = commands.filter((c) => c.waited).length;
     out.record = true;
     out.story = [someone + ' asked for ' + commands.length + ' checks in one go.', 'Bello started them side by side' + (waited ? '; ' + waited + ' waited a moment for a free slot.' : '.'), ...commands.filter((c) => c.plain).map((c) => c.plain + '.')];
-  } else if (kind === 'verdict' || decision) {
+  } else if (node.k === 'review') {
     const accept = decision && /accept|pass|ok/i.test(decision.decision || '');
     const g = grouped(commands);
     const checked = [...new Set(g.map((x) => x.label))].map((x) => (x === 'Ran a few commands in a row' ? 'ran a few more commands' : x === 'Read a file' ? 'read the files' : x.charAt(0).toLowerCase() + x.slice(1)));
@@ -172,6 +172,14 @@ function derive(model, node, d, step, commands) {
     else if (files && files.items) out.facts.push(files.items.length + (files.more || 0) + ' files checked');
     out.record = !!decision;
     out.story = ['Read the task and the finished work.', ...g.map((x) => x.label + (x.n > 1 ? ' (' + x.n + ' times)' : '') + '.')];
+  } else if (kind === 'verdict' || decision) {
+    // the adversary, the findings checker, triage and the supervisor stepping in: no review verdict and no reviewer's
+    // reason; what Bello's record decided is a fact, and the describer's own facts go first
+    const said = decision && { intervene: 'Stepped in', escalate: 'Supervisor woken', noop: 'No action needed', restart: 'Restarted',
+      deny: 'Denied' }[String(decision.decision || '')];
+    out.summary = (step && step.explain) || '';
+    if (said) out.facts.push(said);
+    out.story = grouped(commands).map((x) => x.label + (x.n > 1 ? ' (' + x.n + ' times)' : '') + '.');
   } else if (kind === 'merge' || node.k === 'recv') {
     const helper = model.agents.get((blockOf(d, 'links') || { items: [{}] }).items[0].agent);
     const name = helper ? model.agentLabel(helper) : 'a helper';
@@ -325,7 +333,9 @@ function plainOf(model, node, d, step, commands, title) {
   let out;
   if (p) {
     out = {
-      summary: p.summary || (narr.s && plainEnough(narr.s) ? narr.s : base.summary), outcome: p.outcome || base.outcome, why: p.why || base.why,
+      summary: p.summary || (narr.s && plainEnough(narr.s) ? narr.s : base.summary), outcome: p.outcome || base.outcome,
+      // under the describer's own summary the page adds no general "why" of its own
+      why: p.why || (p.summary ? '' : base.why),
       // where Bello has its own record of the numbers (a batch, a test run, a review) the facts come from it
       facts: base.record || !(p.facts && p.facts.length) ? base.facts : p.facts, labels: p.commands || null, more: '',
     };
