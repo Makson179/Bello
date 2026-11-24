@@ -1,0 +1,453 @@
+// The step panel: what one step of the run did, in two tabs.
+//
+//   Summary (shown first): plain words for someone who does not program: the headline, what happened, what
+//     came out of it and why it matters, and at most three key facts (no commands, file paths, code, token
+//     counts or model names).
+//   Details: everything technical: each command with a plain label (its raw command line shows when the line
+//     is opened), output, files, the log distiller's saving and context compression in plain words, the model
+//     and effort, the wake number, the review packet, the recorded text, who described the step and Bello's
+//     own title.
+// Previous / next buttons along the story stay below both tabs. The plain texts come from the describer
+// (narration "p", describer-v2) when it wrote them; otherwise the page derives them here from the data the
+// panel already has, so a run described by describer-v1, or not at all, reads plainly too. Nothing here
+// animates or asks for frames.
+
+import { dur, el, num, timeText } from './fmt.js';
+import { agentColor, subagentOf, displayName } from './palette.js';
+import { secs } from './story.js';
+
+// ---- Commands in plain words ----------------------------------------------------------------
+const COMMAND_RULES = [
+  [/\b(unittest|pytest|py\.test|tox|nox|jest|vitest|mocha|go test|cargo test|npm (run )?test)\b/i, 'Ran the tests'],
+  [/\b(check\.py|lint|ruff|flake8|pylint|mypy|pyright|eslint|black|prettier|tsc)\b/i, 'Ran the code checks'],
+  [/\bgit (diff|show)\b/i, 'Looked at the changes'],
+  [/\bgit status\b/i, 'Checked which files changed'],
+  [/\bgit log\b/i, 'Looked at the history of changes'],
+  [/\bgit (add|commit|apply|checkout|restore|stash)\b/i, 'Saved or restored changes'],
+  [/\b(pip|npm|yarn|pnpm|uv|poetry) (install|add|sync)\b/i, 'Installed what the code needs'],
+  [/^(read|cat|sed|head|tail|less|more|nl|cut|wc|jq)\b/i, 'Read a file'],
+  [/^(grep|rg|ag|find|fd)\b/i, 'Searched the files'],
+  [/^(ls|tree|stat)\b/i, 'Listed files'],
+  [/shell loop|^for\b|^while\b/i, 'Ran a few commands in a row'],
+  [/^(python3?|node)\s+-(c|e)\b/i, 'Ran a short script'],
+  [/^(python3?|node|bash|sh)\b/i, 'Ran a program'],
+  [/^(edit|write|apply_patch|patch)\b/i, 'Changed a file'],
+];
+
+export function commandLabel(text) {
+  const cmd = String(text || '').replace(/^(re)?run\s+/i, '').replace(/\s·\s.*$/, '').trim();
+  for (const [pattern, label] of COMMAND_RULES) if (pattern.test(cmd)) return label;
+  return 'Ran a command';
+}
+
+// "exit 0 · 413 of 413 pass" -> { ok: true, word: 'worked' }; a title "Run git diff · exit 0" too.
+function resultOf(text, ok) {
+  const s = String(text || '');
+  const code = /exit (\d+)/.exec(s);
+  if (code) return { ok: code[1] === '0', word: code[1] === '0' ? 'worked' : 'failed' };
+  if (ok === true) return { ok: true, word: 'worked' };
+  if (ok === false) return { ok: false, word: 'failed' };
+  return { ok: null, word: '' };
+}
+
+// Every command a step stands for: a single command block, a batch's members, a check's "What it ran" list.
+function commandsOf(d, step) {
+  const out = [];
+  for (const b of d.blocks || []) {
+    if (b.type === 'command') {
+      const r = resultOf(b.result, b.resultColor === 'ok' ? true : b.resultColor === 'bad' ? false : null);
+      out.push({ raw: b.cmd || '', label: commandLabel(b.cmd), ok: r.ok, word: r.word, note: b.result || '' });
+    }
+  }
+  if (step && step.kind === 'batch' && step.members) {
+    for (const x of step.members) {
+      const r = resultOf(x.result, x.t1 == null ? null : !!x.ok);
+      const bello = x.bello || x.title || '';
+      out.push({ raw: String(bello).replace(/^(re)?run\s+/i, ''), label: commandLabel(bello), plain: x.title !== bello && plainEnough(x.title) ? x.title : '', ok: r.ok, word: r.word,
+        note: x.t1 != null && x.t1 - x.t >= 0.05 ? 'took ' + secs(x.t1 - x.t) : '', waited: x.waited || 0, row: x.row });
+    }
+  } else {
+    for (const b of d.blocks || []) {
+      if (b.type !== 'members' || !/ran/i.test(b.label || '')) continue;
+      for (const m of b.items || []) {
+        const r = resultOf(m.title);
+        out.push({ raw: String(m.title || '').replace(/^(re)?run\s+/i, '').replace(/\s·\s.*$/, ''), label: commandLabel(m.title),
+          ok: r.ok, word: r.word, note: '' });
+      }
+    }
+  }
+  return out;
+}
+
+// Consecutive commands with the same label as one line: "Ran the code checks (5 times)".
+function grouped(commands) {
+  const out = [];
+  for (const c of commands) {
+    const last = out[out.length - 1];
+    if (last && last.label === c.label) { last.n += 1; last.ok = last.ok === false || c.ok === false ? false : last.ok && c.ok; }
+    else out.push({ label: c.label, n: 1, ok: c.ok });
+  }
+  return out;
+}
+
+// ---- Plain texts derived in the page (a fallback for steps the describer did not write them for) ----
+const TESTS = /(\d+) of (\d+) pass/i;
+const TESTS_TEXT = /(\d+) tests?(?:,| passed| pass|\)|:)?\s*(?:OK|pass)/i;
+
+function testsOf(d) {
+  for (const b of d.blocks || []) {
+    const m = b.type === 'command' ? TESTS.exec(b.result || '') : null;
+    if (m) return { passed: +m[1], total: +m[2] };
+  }
+  const m = TESTS.exec(d.text || '');
+  if (m) return { passed: +m[1], total: +m[2] };
+  const n = /\((\d+) tests?\)|(\d+) tests? (?:pass|OK)/i.exec(d.text || '');
+  if (n && /\bOK\b|pass/i.test(d.text || '')) return { passed: +(n[1] || n[2]), total: +(n[1] || n[2]) };
+  const q = (d.blocks || []).find((b) => b.type === 'quote');
+  const t = TESTS_TEXT.exec((q && q.text) || d.text || '');
+  return t ? { passed: +t[1], total: +t[1] } : null;
+}
+
+function blockOf(d, type) { return (d.blocks || []).find((b) => b.type === type) || null; }
+
+// The words a plain summary may not have: commands, paths, code, model names, token counts.
+const TECHNICAL = /`|\/|\.(py|js|ts|md|json|jsonl|txt)\b|\b(python3?|git|unittest|pytest|npm|nfkd|stdlib|tok(ens)?|claude|sonnet|haiku|gpt|codex)\b|\b[a-z]+_[a-z_]+\b|\(\)/i;
+const plainEnough = (text) => !!text && !TECHNICAL.test(text);
+
+function who(model, node) {
+  const agent = model.agents.get(node.a);
+  if (!agent) return 'The agent';
+  if (agent.role === 'subagent') return 'The helper "' + model.agentLabel(agent) + '"';
+  if (agent.role === 'completion') return 'The reviewer';
+  if (agent.role === 'adversary') return 'The adversary';
+  if (agent.role === 'coder') return 'The coder';
+  return displayName(model, agent);
+}
+
+function derive(model, node, d, step, commands) {
+  const tests = testsOf(d);
+  const decision = blockOf(d, 'decision');
+  const bars = (d.blocks || []).filter((b) => b.type === 'bars');
+  const files = blockOf(d, 'files');
+  const kind = step ? step.kind : node.k;
+  const out = { summary: '', outcome: '', why: '', facts: [], story: [] };
+  const someone = who(model, node);
+  const allOk = commands.length && commands.every((c) => c.ok !== false);
+  if (kind === 'test' || (tests && commands.length === 1)) {
+    const all = tests && tests.passed === tests.total;
+    out.summary = someone + ' ran the project\'s automatic tests, small programs that check the code does what the task asks.';
+    out.outcome = tests ? (all ? 'All ' + num(tests.total) + ' tests passed.' : num(tests.passed) + ' of ' + num(tests.total) + ' tests passed; the others still fail.')
+      : (allOk ? 'The tests ran without errors.' : 'Some tests failed.');
+    out.why = all ? 'Passing tests are the run\'s main proof that the code works.' : 'The failing tests show what is still left to do.';
+    if (tests) out.facts.push((all ? num(tests.total) + ' tests passed' : num(tests.passed) + ' of ' + num(tests.total) + ' passed'));
+    out.story = ['Started the project\'s automatic tests.', 'Read the result.'];
+  } else if (kind === 'batch') {
+    const g = grouped(commands);
+    const kinds = commands.map((c) => (/^(\w+) check/i.exec(c.plain || '') || [])[1]).filter(Boolean).map((w) => w.toLowerCase());
+    const what = kinds.length === commands.length ? commands.length + ' code checks (' + listWords(kinds) + ')'
+      : g.length === 1 ? g[0].label.replace(/^Ran /, '').toLowerCase() + ', ' + commands.length + ' runs' : commands.length + ' commands';
+    out.summary = someone + ' ran ' + what + ' at the same time. Bello ran them side by side instead of one after another, which saves waiting time.';
+    out.outcome = allOk ? 'All ' + commands.length + ' passed.' : 'Some of them failed.';
+    out.why = allOk ? 'The code passed its checks, so the coder could go on.' : 'A failed run means the coder has something to fix.';
+    out.facts.push(commands.length + ' at once', allOk ? 'all passed' : 'some failed');
+    const waited = commands.filter((c) => c.waited).length;
+    if (waited) out.facts.push(waited + ' waited for a free slot');
+    out.story = [someone + ' asked for ' + commands.length + ' checks in one go.', 'Bello started them side by side' + (waited ? '; ' + waited + ' waited a moment for a free slot.' : '.'), ...commands.filter((c) => c.plain).map((c) => c.plain + '.')];
+  } else if (kind === 'verdict' || decision) {
+    const accept = decision && /accept|pass|ok/i.test(decision.decision || '');
+    const g = grouped(commands);
+    const checked = [...new Set(g.map((x) => x.label))].map((x) => (x === 'Ran a few commands in a row' ? 'ran a few more commands' : x === 'Read a file' ? 'read the files' : x.charAt(0).toLowerCase() + x.slice(1)));
+    out.summary = someone + ', a separate AI agent, checked the finished work against the task' + (checked.length ? ': it ' + listWords(checked) + '.' : '.');
+    out.outcome = decision ? (accept ? 'It accepted the work.' : 'It sent the work back to the coder with what to fix.') : '';
+    out.why = accept ? 'The work is checked against the task; next, the adversary tries to break it.' : 'The coder has to fix what the reviewer found before the run can finish.';
+    if (decision) out.facts.push(accept ? 'Accepted' : 'Sent back');
+    if (tests) out.facts.push(num(tests.total) + ' tests passed');
+    if (files && files.items) out.facts.push(files.items.length + (files.more || 0) + ' files checked');
+    out.story = ['Read the task and the finished work.', ...g.map((x) => x.label + (x.n > 1 ? ' (' + x.n + ' times)' : '') + '.')];
+  } else if (kind === 'merge' || node.k === 'recv') {
+    const helper = model.agents.get((blockOf(d, 'links') || { items: [{}] }).items[0].agent);
+    const name = helper ? model.agentLabel(helper) : 'a helper';
+    out.summary = 'The helper "' + name + '" finished its part of the work and reported back to the coder.';
+    out.outcome = tests ? 'Its ' + num(tests.total) + ' tests pass.' : 'Its part is done.';
+    out.why = 'The coder puts this part together with the other helpers\' parts.';
+    out.facts.push('Part done');
+    if (tests) out.facts.push(num(tests.total) + ' tests passed');
+    out.story = ['The helper "' + name + '" got one part of the task from the coder.', 'It wrote that part and tested it.', 'It sent its result back to the coder.'];
+  } else if (commands.length) {
+    const g = grouped(commands);
+    out.summary = someone + ' ' + listWords(g.map((x) => x.label.charAt(0).toLowerCase() + x.label.slice(1))) + '.';
+    out.outcome = allOk ? 'It worked.' : 'It failed.';
+    out.story = g.map((x) => x.label + '.');
+  } else {
+    out.summary = (step && step.explain) || '';
+  }
+  return out;
+}
+
+function listWords(items) {
+  if (items.length <= 1) return items.join('');
+  return items.slice(0, -1).join(', ') + ' and ' + items[items.length - 1];
+}
+
+// ---- The fact check (as supervisor/ui/narration.py check_facts) ------------------------------------
+// A key fact that repeats or contradicts the title or a fact before it is dropped: the same count of the
+// same thing ("413 tests passed" under "All 413 tests pass"), another count of it ("4 checks ran together"
+// after "5 checks at once"), or nearly the same words.
+const NUMBER_WORDS = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12 };
+const STOP = new Set(('a an the of at in on to and or by for with as is are was were be all every each it its '
+  + 'their them this that than then so up out once again still only no not').split(' '));
+
+function stem(word) {
+  for (const suffix of ['ing', 'ed', 'es', 's']) {
+    if (word.endsWith(suffix) && word.length - suffix.length >= 3 && !(suffix === 's' && word.endsWith('ss'))) return word.slice(0, -suffix.length);
+  }
+  return word;
+}
+const tokens = (text) => String(text || '').toLowerCase().replace(/,/g, '').match(/[a-z]+|\d+(?:\.\d+)?/g) || [];
+const numberOf = (token) => (token in NUMBER_WORDS ? NUMBER_WORDS[token] : /^\d/.test(token) ? +token : null);
+
+function counts(text) {
+  const list = tokens(text);
+  const out = [];
+  list.forEach((token, at) => {
+    const value = numberOf(token);
+    if (value == null) return;
+    const nouns = [];
+    for (const word of list.slice(at + 1)) {
+      if (numberOf(word) != null || STOP.has(word)) continue;
+      nouns.push(stem(word));
+      if (nouns.length === 2) break;
+    }
+    if (nouns.length) out.push(nouns);
+  });
+  return out;
+}
+const content = (text) => new Set(tokens(text).filter((w) => !STOP.has(w) && numberOf(w) == null).map(stem));
+
+export function factClash(fact, other) {
+  const theirs = counts(other);
+  for (const nouns of counts(fact)) if (theirs.some((o) => o.some((n) => nouns.includes(n)))) return true;
+  const mine = content(fact);
+  if (!mine.size) return false;
+  const shared = [...mine].filter((w) => content(other).has(w)).length;
+  return shared / mine.size >= 0.75 && (shared >= 2 || mine.size === 1);
+}
+
+export function checkFacts(facts, title) {
+  const kept = [];
+  for (const fact of facts) {
+    if (!fact || (title && factClash(fact, title)) || kept.some((k) => factClash(fact, k))) continue;
+    kept.push(fact);
+  }
+  return kept.slice(0, 3);
+}
+
+// ---- What the Summary tab says ------------------------------------------------------------------
+// describer-v2's plain texts over the page's own, part by part. A step with only describer-v1 texts (or none):
+// v1's summary is shown when it is plain; when it is full of technical words, the page's plain summary comes
+// first and v1's follows it, so the describer's words stay on the Summary tab either way.
+function plainOf(model, node, d, step, commands, title) {
+  const base = derive(model, node, d, step, commands);
+  const narr = model.narrOf(node);
+  const p = narr && narr.p;
+  let out;
+  if (p) {
+    out = {
+      summary: p.summary || (narr.s && plainEnough(narr.s) ? narr.s : base.summary), outcome: p.outcome || base.outcome, why: p.why || base.why,
+      facts: p.facts && p.facts.length ? p.facts : base.facts, labels: p.commands || null, more: '',
+    };
+  } else if (narr && narr.s) {
+    const plain = plainEnough(narr.s);
+    out = { ...base, summary: plain || !base.summary ? narr.s : base.summary, more: plain || !base.summary ? '' : narr.s, labels: null };
+  } else {
+    out = { ...base, more: '', labels: null };
+  }
+  out.facts = checkFacts(out.facts || [], title);
+  return out;
+}
+
+// ---- The view ----------------------------------------------------------------------------------
+export function stepView(panel, node, d) {
+  const model = panel.model;
+  const step = panel.storyStep(node.id);
+  const commands = commandsOf(d, step);
+  const title = panel.nodeTitle(node, d);
+  const plain = plainOf(model, node, d, step, commands, title);
+  if (plain.labels) plain.labels.forEach((label, i) => { if (commands[i] && label) { commands[i].label = label; commands[i].plain = ''; } });
+  const stack = el('div', { class: 'stack node stepPanel' });
+  const agent = model.agents.get(node.a);
+  stack.appendChild(el('div', { class: 'panelHead' }, el('span', { class: 'headLine' },
+    panel.head(agent ? model.agentLabel(agent) : (d.agentName || ''), agentColor(model, node.a), agent ? () => panel.handlers.onAgent(agent.id) : null),
+    el('span', { class: 'kindLabel', text: [subagentOf(model, agent), d.kindLabel || ''].filter(Boolean).join(' · ') })), panel.closeButton()));
+  stack.appendChild(el('h2', { class: 'ptitle', text: title }));
+  stack.appendChild(metaLine(model, d, node));
+  if (d.error) stack.appendChild(el('p', { class: 'partialNote', text: 'Could not load the details: ' + d.error }));
+  stack.appendChild(tabs(summaryPart(plain), detailsPart(panel, node, d, step, commands)));
+  stack.appendChild(neighbours(panel, step));
+  return stack;
+}
+
+function metaLine(model, d, node) {
+  const t0 = d.t0 != null ? d.t0 : node.t0;
+  const t1 = d.t1 != null ? d.t1 : node.t1;
+  const parts = [];
+  const lasted = t0 != null && t1 != null && t1 - t0 >= 1;
+  if (t0 != null) parts.push(lasted ? timeText(model, t0) + ' to ' + timeText(model, t1) : timeText(model, t0));
+  if (lasted) parts.push(dur(t1 - t0));
+  return el('div', { class: 'spMeta', text: parts.join(' · ') });
+}
+
+function summaryPart(plain) {
+  const box = el('div', { class: 'spSummary', role: 'tabpanel' });
+  const text = [plain.summary, plain.outcome].filter(Boolean).join(' ');
+  if (text) box.appendChild(el('p', { class: 'spLead', text }));
+  if (plain.why) box.appendChild(el('p', { class: 'spWhy', text: plain.why }));
+  if (plain.more) box.appendChild(el('p', { class: 'spMore', text: plain.more }));
+  if (plain.facts.length) {
+    box.appendChild(el('div', { class: 'spChips' }, ...plain.facts.map((f) => el('span', { class: 'spChip' + (/fail|sent back/i.test(f) ? ' bad' : ''), text: f }))));
+  }
+  if (!box.childNodes.length) box.appendChild(el('p', { class: 'spWhy', text: 'Nothing more was recorded for this step. Its details are on the Details tab.' }));
+  return box;
+}
+
+// Two tabs, Summary first. Switching shows one, hides the other; no animation.
+function tabs(summary, details) {
+  const wrap = el('div', { class: 'spTabs' });
+  const bar = el('div', { class: 'spTabBar', role: 'tablist' });
+  const pages = [summary, details];
+  const buttons = ['Summary', 'Details'].map((name, i) => el('button', { type: 'button', class: 'spTab', role: 'tab',
+    'data-tab': name.toLowerCase(), onclick: () => pick(i) }, name));
+  function pick(i) {
+    buttons.forEach((b, j) => { b.setAttribute('aria-selected', i === j ? 'true' : 'false'); b.tabIndex = i === j ? 0 : -1; });
+    pages.forEach((page, j) => { page.hidden = i !== j; });
+  }
+  bar.addEventListener('keydown', (event) => {
+    if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
+    const i = buttons.indexOf(document.activeElement);
+    if (i < 0) return;
+    const j = (i + (event.key === 'ArrowRight' ? 1 : buttons.length - 1)) % buttons.length;
+    pick(j);
+    buttons[j].focus();
+    event.preventDefault();
+  });
+  bar.append(...buttons);
+  wrap.append(bar, summary, details);
+  pick(0);
+  return wrap;
+}
+
+// "log 751 B → 635 B" (the story step's distill) -> "751 B to 635 B".
+function distillWords(text) {
+  const m = /^log\s+(.+?)\s*→\s*(.+)$/.exec(String(text || ''));
+  return m ? m[1] + ' to ' + m[2] : '';
+}
+
+// Everything technical: the Details tab.
+function detailsPart(panel, node, d, step, commands) {
+  const model = panel.model;
+  const inner = el('div', { class: 'spDetails', role: 'tabpanel' });
+  if (commands.length) {
+    const list = el('ul', { class: 'spCmds' });
+    for (const c of commands) {
+      const raw = el('code', { class: 'spRaw', text: '$ ' + c.raw });
+      const line = el('details', { class: 'spCmd' }, el('summary', null,
+        el('span', { class: 'spCmdLabel', text: c.plain || c.label }),
+        c.word ? el('span', { class: 'spCmdResult ' + (c.ok ? 'ok' : c.ok === false ? 'bad' : ''), text: c.word }) : '',
+        c.note ? el('span', { class: 'spCmdNote', text: c.note }) : '',
+        c.waited ? el('span', { class: 'spCmdNote warn', text: 'waited ' + secs(c.waited) + ' for a free slot' }) : ''),
+      raw,
+      c.row ? el('button', { type: 'button', class: 'spCmdOpen linkish', onclick: () => panel.handlers.onJump(c.row) }, 'Open this command\'s step') : '');
+      // A batch member's own record holds its whole command line: read when the line is opened, once.
+      if (c.row && panel.handlers.fetchNode) {
+        line.addEventListener('toggle', async () => {
+          if (!line.open || line.dataset.full) return;
+          line.dataset.full = '1';
+          try {
+            const detail = await panel.handlers.fetchNode(c.row);
+            const cmd = ((detail.blocks || []).find((b) => b.type === 'command') || {}).cmd;
+            if (cmd) raw.textContent = '$ ' + cmd;
+          } catch (_) { /* the short form stays */ }
+        });
+      }
+      list.appendChild(el('li', null, line));
+    }
+    inner.appendChild(section(commands.length === 1 ? 'Command' : 'Commands (' + commands.length + ')', list));
+  }
+  const distilled = distillWords(step && step.row === node.id ? step.distill : '');
+  if (distilled) {
+    inner.appendChild(section('Shorter output', el('p', { class: 'spNote', text: 'Bello shortened the command\'s output before the agent read it: ' + distilled + '.' })));
+  }
+  // The story's other lists (a compression series, results that came together); a batch's list is the commands above.
+  for (const view of panel.storyLists(node)) if (view.dataset.list !== 'batch') inner.appendChild(view);
+  for (const b of d.blocks || []) {
+    if (b.type === 'command' || b.type === 'links' || b.type === 'decision') continue;
+    if (b.type === 'members' && (/ran|side by side/i.test(b.label || '') || (step && step.kind === 'batch'))) continue;
+    if (b.type === 'bars' && /distiller/i.test(b.label || '')) {
+      if (distilled) continue;
+      inner.appendChild(section('Shorter output', el('p', { class: 'spNote', text: 'Bello shortened the command\'s output before the agent read it: '
+        + num(b.a) + ' B to ' + num(b.b) + ' B.' })));
+      continue;
+    }
+    if (b.type === 'bars' && /context/i.test(b.label || '')) {
+      inner.appendChild(section('Memory made smaller', el('p', { class: 'spNote', text: 'Bello compressed the agent\'s memory (its context): '
+        + num(b.a) + ' to ' + num(b.b) + ' tokens.' })));
+      continue;
+    }
+    if (b.type === 'checklist' && /no need for context/i.test(b.label || '')) {
+      inner.appendChild(section('Memory made smaller', el('ul', { class: 'spPlainList' }, ...(b.items || []).map((x) => el('li', {
+        text: /skipped/.test(x.text) ? 'Once skipped: compressing would not have made it smaller (' + x.text.replace(/,.*$/, '') + ')'
+          : 'Bello compressed the reviewer\'s memory: ' + x.text })))));
+      continue;
+    }
+    if (b.type === 'agent') {
+      inner.appendChild(section('Agent', el('div', { class: 'grid2' },
+        el('span', { class: 'gk', text: 'Model' }), el('span', { class: 'gv mono', text: b.model || 'not recorded' }),
+        el('span', { class: 'gk', text: 'Effort' }), el('span', { class: 'gv', text: b.effort || 'not recorded' }),
+        el('span', { class: 'gk', text: 'Memory in use' }), el('span', { class: 'gv mono', text: b.ctx != null ? num(b.ctx) + ' tokens' : 'not recorded' }))));
+      continue;
+    }
+    if (b.type === 'kv' && b.items) {
+      inner.appendChild(panel.block({ ...b, items: b.items.map(([k, v, mono]) => [k === 'Wake' ? 'Wake number' : k, v, mono]) }));
+      continue;
+    }
+    const view = panel.block(b);
+    if (view) inner.appendChild(view);
+  }
+  const decision = blockOf(d, 'decision');
+  if (decision) inner.appendChild(panel.block(decision));
+  if (d.text) {
+    const block = panel.textBlock('Recorded text', node.ra ? model.named(d.text) : d.text);
+    if (node.ra) block.dataset.role = 'named';
+    inner.appendChild(block);
+  }
+  const narr = model.narrOf(node);
+  const by = narr ? model.describedBy(narr) : '';
+  const bello = (d && d.title) || node.t || '';
+  const notes = [narr ? 'Described by ' + (by || 'a model') : 'Plain texts written by the page from the record', bello ? 'Bello\'s title: ' + bello : ''];
+  inner.appendChild(el('div', { class: 'spSource' }, ...notes.filter(Boolean).map((t) => el('p', { text: t }))));
+  return inner;
+}
+
+function section(label, body) {
+  return el('div', { class: 'block' }, el('h3', { class: 'h3', text: label }), body);
+}
+
+// Previous and next step along the story (the map's own order), skipping memory compressions, review wake-ups
+// and activity marks; each shows that step's plain title (the describer's, else the story's).
+function neighbours(panel, step) {
+  const story = panel.handlers.story ? panel.handlers.story() : null;
+  const row = el('nav', { class: 'spNav', 'aria-label': 'Steps along the story' });
+  if (!story || !step) return row;
+  const list = story.steps.filter((s) => s.row && !['compress', 'wake', 'anchor', 'activity'].includes(s.kind));
+  const at = list.findIndex((s) => s.id === step.id);
+  if (at < 0) return row;
+  const model = panel.model;
+  const titleOf = (s) => { const n = model.node(s.row); const narr = n ? model.narrOf(n) : null; return (narr && narr.t) || s.title || (n ? model.title(n) : ''); };
+  const button = (s, dir) => {
+    const text = titleOf(s);
+    return el('button', { type: 'button', class: 'spNavBtn btBtn ' + dir, title: text, 'data-dir': dir, onclick: () => panel.handlers.onJump(s.row) },
+      el('span', { class: 'spNavDir', text: dir === 'prev' ? '← Previous' : 'Next →' }), el('span', { class: 'spNavTitle', text }));
+  };
+  row.append(at > 0 ? button(list[at - 1], 'prev') : el('span'), at < list.length - 1 ? button(list[at + 1], 'next') : el('span'));
+  return row;
+}

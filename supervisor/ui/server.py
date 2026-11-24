@@ -34,6 +34,7 @@ STATIC_FILES = {
     "graph.js": "text/javascript; charset=utf-8",
     "motion.js": "text/javascript; charset=utf-8",
     "panel.js": "text/javascript; charset=utf-8",
+    "steppanel.js": "text/javascript; charset=utf-8",
     "fmt.js": "text/javascript; charset=utf-8",
     "icons.js": "text/javascript; charset=utf-8",
     "markdown.js": "text/javascript; charset=utf-8",

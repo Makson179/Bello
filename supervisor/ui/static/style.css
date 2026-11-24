@@ -457,3 +457,52 @@ fieldset.setRow .setSeg { grid-column: 2; grid-row: 1 / span 2; }
 .cardName { flex-wrap: wrap; min-width: 0; }
 .cardLabel, .cardModel, .linkTitle, .agentText { overflow-wrap: anywhere; min-width: 0; }
 .setNarr { display: block; margin-top: 4px; color: var(--sec); }
+
+/* ---- The step panel (steppanel.js): Summary and Details tabs, previous / next along the story ---- */
+.stepPanel { gap: 14px; }
+.spMeta { margin-top: -8px; font-size: 12px; color: var(--muted); }
+.spTabs { display: flex; flex-direction: column; gap: 14px; }
+.spTabBar { display: flex; gap: 4px; border-bottom: 1px solid var(--b2); }
+.spTab { padding: 6px 12px; border: 0; border-bottom: 2px solid transparent; margin-bottom: -1px; background: transparent; color: var(--sec);
+  font-size: 13px; cursor: pointer; }
+.spTab:hover { color: var(--text); }
+.spTab[aria-selected="true"] { color: var(--strong); border-bottom-color: var(--accent); }
+.spSummary, .spDetails { display: flex; flex-direction: column; }
+.spSummary { gap: 10px; }
+.spDetails { gap: 14px; }
+.spSummary[hidden], .spDetails[hidden] { display: none; }
+.spLead { margin: 0; font-size: 14.5px; line-height: 1.6; color: var(--text); }
+.spWhy { margin: 0; font-size: 13.5px; line-height: 1.55; color: var(--sec); }
+.spMore { margin: 0; font-size: 13px; line-height: 1.55; color: var(--body); }
+.spChips { display: flex; flex-wrap: wrap; gap: 6px; }
+.spChip { padding: 3px 10px; border-radius: 999px; border: 1px solid #24463A; background: #12221C; color: #9BE8BF; font-size: 12px; line-height: 18px; }
+.spChip.bad { border-color: #4A2A2A; background: #241515; color: #FF9C9C; }
+.spCmds { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.spCmds > li { border-bottom: 1px solid var(--b1); }
+.spCmd > summary { display: flex; flex-wrap: wrap; gap: 2px 10px; align-items: baseline; padding: 6px 0; cursor: pointer; font-size: 13px; color: var(--body); list-style: none; }
+.spCmd > summary::-webkit-details-marker { display: none; }
+.spCmd > summary::before { content: "▸"; color: var(--muted); font-size: 10px; }
+.spCmd[open] > summary::before { content: "▾"; }
+.spCmdLabel { flex: 1 1 180px; min-width: 0; }
+.spCmdResult, .spCmdNote { white-space: nowrap; }
+.spCmdResult { font-size: 12px; color: var(--sec); }
+.spCmdResult.ok { color: #7BE3AA; }
+.spCmdResult.bad { color: #FF8A8A; }
+.spCmdNote { font-size: 11.5px; color: var(--muted); }
+.spCmdNote.warn { color: #FFD08A; }
+.spRaw { display: block; margin: 0 0 8px 16px; padding: 6px 8px; border-radius: 6px; background: var(--card); font-family: var(--mono); font-size: 11.5px;
+  color: var(--body); overflow-wrap: anywhere; white-space: pre-wrap; }
+.spCmdOpen { align-self: flex-start; margin: 0 0 8px 16px; padding: 0; border: 0; background: transparent; color: var(--accent); font-size: 12px; cursor: pointer; }
+.spNote { margin: 0; font-size: 13px; line-height: 1.5; color: var(--body); }
+.spPlainList { margin: 0; padding-left: 18px; font-size: 13px; line-height: 1.5; color: var(--body); }
+.spSource { display: flex; flex-direction: column; gap: 2px; }
+.spSource p { margin: 0; font-size: 11.5px; color: var(--muted); overflow-wrap: anywhere; }
+.spNav { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding-top: 4px; border-top: 1px solid var(--b1); }
+.spNavBtn { display: flex; flex-direction: column; gap: 2px; padding: 7px 10px; border-radius: 9px; border: 1px solid var(--b2); background-color: var(--card);
+  color: var(--body); text-align: left; cursor: pointer; min-width: 0; }
+.spNavBtn.next { text-align: right; }
+.spNavBtn:hover { background: #1A1F26; }
+.spNavDir { font-size: 11px; color: var(--muted); }
+/* A title takes up to two lines, broken between words; only beyond that an ellipsis. */
+.spNavTitle { font-size: 12.5px; line-height: 1.35; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+  overflow-wrap: normal; word-break: normal; hyphens: none; }

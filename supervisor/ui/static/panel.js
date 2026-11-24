@@ -13,6 +13,7 @@ import { hasMarkup, renderMarkdown } from './markdown.js';
 import { still } from './motion.js';
 import { agentColor, agentName, displayName, roleColor, subagentOf } from './palette.js';
 import { CHECK_KINDS, kTokShort, secs } from './story.js';
+import { stepView } from './steppanel.js';
 
 export class Panel {
   constructor(model, root, handlers) {
@@ -317,6 +318,13 @@ export class Panel {
   }
 
   nodeView(node, d) {
+    // A step: the Summary / Details panel (steppanel.js). The task and a check still running keep the view below.
+    if (node.k !== 'task' && !this.runningCheck(node, d)) {
+      this.shownId = node.id;
+      this.shownDetail = d;
+      this.narrStamp = this.model.showNarr + '|' + this.model.narr.v;
+      return stepView(this, node, d);
+    }
     const model = this.model;
     const color = agentColor(model, node.a);
     const stack = el('div', { class: 'stack node' });
