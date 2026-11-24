@@ -187,7 +187,7 @@ def test_plain_texts_are_checked_part_by_part_and_a_bad_part_is_dropped_not_the_
     parsed = N.parse_record(NS.record(steps=[step]))
     out = parsed["steps"][0]["plain"]
     assert out == {"summary": "The coder ran the tests. They all passed.", "outcome": "All 413 tests passed.",
-                   "facts": ["2 files changed"], "story": ["Ran the tests.", "Read the result."],
+                   "facts": ["2 files changed", "No problems found", "fourth"], "story": ["Ran the tests.", "Read the result."],
                    "commands": ["Ran the tests", "", "Looked at the changes"]}
     assert "plain" not in N.parse_record(NS.record(steps=[{**step, "plain": {"facts": "x", "why": "<i>x</i>."}}]))["steps"][0]
 

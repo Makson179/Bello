@@ -460,7 +460,7 @@ fieldset.setRow .setSeg { grid-column: 2; grid-row: 1 / span 2; }
 
 /* ---- The step panel (steppanel.js): Summary and Details tabs, previous / next along the story ---- */
 .stepPanel { gap: 14px; }
-.spMeta { margin-top: -8px; font-size: 12px; color: var(--muted); }
+.spMeta { margin-top: -8px; }
 .spTabs { display: flex; flex-direction: column; gap: 14px; }
 .spTabBar { display: flex; gap: 4px; border-bottom: 1px solid var(--b2); }
 .spTab { padding: 6px 12px; border: 0; border-bottom: 2px solid transparent; margin-bottom: -1px; background: transparent; color: var(--sec);

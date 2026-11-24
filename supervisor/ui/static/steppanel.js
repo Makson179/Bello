@@ -12,7 +12,7 @@
 // panel already has, so a run described by describer-v1, or not at all, reads plainly too. Nothing here
 // animates or asks for frames.
 
-import { dur, el, num, timeText } from './fmt.js';
+import { PILL, dur, el, num, timeText } from './fmt.js';
 import { agentColor, subagentOf, displayName } from './palette.js';
 import { secs } from './story.js';
 
@@ -51,7 +51,7 @@ function resultOf(text, ok) {
 }
 
 // Every command a step stands for: a single command block, a batch's members, a check's "What it ran" list.
-function commandsOf(d, step) {
+function commandsOf(d, step, over) {
   const out = [];
   for (const b of d.blocks || []) {
     if (b.type === 'command') {
@@ -61,7 +61,7 @@ function commandsOf(d, step) {
   }
   if (step && step.kind === 'batch' && step.members) {
     for (const x of step.members) {
-      const r = resultOf(x.result, x.t1 == null ? null : !!x.ok);
+      const r = x.t1 == null ? { ok: null, word: over ? 'no result' : 'running' } : resultOf(x.result, !!x.ok);
       const bello = x.bello || x.title || '';
       out.push({ raw: String(bello).replace(/^(re)?run\s+/i, ''), label: commandLabel(bello), plain: x.title !== bello && plainEnough(x.title) ? x.title : '', ok: r.ok, word: r.word,
         note: x.t1 != null && x.t1 - x.t >= 0.05 ? 'took ' + secs(x.t1 - x.t) : '', waited: x.waited || 0, row: x.row });
@@ -132,12 +132,14 @@ function derive(model, node, d, step, commands) {
   const kind = step ? step.kind : node.k;
   const out = { summary: '', outcome: '', why: '', facts: [], story: [] };
   const someone = who(model, node);
-  const allOk = commands.length && commands.every((c) => c.ok !== false);
+  const allOk = commands.length > 0 && commands.every((c) => c.ok === true);
+  const failed = commands.filter((c) => c.ok === false).length;
+  const open = commands.filter((c) => c.ok == null).length;  // no result (yet)
   if (kind === 'test' || (tests && commands.length === 1)) {
     const all = tests && tests.passed === tests.total;
     out.summary = someone + ' ran the project\'s automatic tests, small programs that check the code does what the task asks.';
     out.outcome = tests ? (all ? 'All ' + num(tests.total) + ' tests passed.' : num(tests.passed) + ' of ' + num(tests.total) + ' tests passed; the others still fail.')
-      : (allOk ? 'The tests ran without errors.' : 'Some tests failed.');
+      : (allOk ? 'The tests ran without errors.' : failed ? 'Some tests failed.' : 'The result was not recorded.');
     out.why = all ? 'Passing tests are the run\'s main proof that the code works.' : 'The failing tests show what is still left to do.';
     if (tests) out.facts.push((all ? num(tests.total) + ' tests passed' : num(tests.passed) + ' of ' + num(tests.total) + ' passed'));
     out.story = ['Started the project\'s automatic tests.', 'Read the result.'];
@@ -147,9 +149,9 @@ function derive(model, node, d, step, commands) {
     const what = kinds.length === commands.length ? commands.length + ' code checks (' + listWords(kinds) + ')'
       : g.length === 1 ? g[0].label.replace(/^Ran /, '').toLowerCase() + ', ' + commands.length + ' runs' : commands.length + ' commands';
     out.summary = someone + ' ran ' + what + ' at the same time. Bello ran them side by side instead of one after another, which saves waiting time.';
-    out.outcome = allOk ? 'All ' + commands.length + ' passed.' : 'Some of them failed.';
-    out.why = allOk ? 'The code passed its checks, so the coder could go on.' : 'A failed run means the coder has something to fix.';
-    out.facts.push(commands.length + ' at once', allOk ? 'all passed' : 'some failed');
+    out.outcome = allOk ? 'All ' + commands.length + ' passed.' : failed ? failed + ' of them failed.' : open + ' of them had no result yet.';
+    out.why = allOk ? 'The code passed its checks, so the coder could go on.' : failed ? 'A failed run means the coder has something to fix.' : '';
+    out.facts.push(commands.length + ' at once', allOk ? 'all passed' : failed ? failed + ' failed' : open + ' without a result');
     const waited = commands.filter((c) => c.waited).length;
     if (waited) out.facts.push(waited + ' waited for a free slot');
     out.story = [someone + ' asked for ' + commands.length + ' checks in one go.', 'Bello started them side by side' + (waited ? '; ' + waited + ' waited a moment for a free slot.' : '.'), ...commands.filter((c) => c.plain).map((c) => c.plain + '.')];
@@ -176,7 +178,7 @@ function derive(model, node, d, step, commands) {
   } else if (commands.length) {
     const g = grouped(commands);
     out.summary = someone + ' ' + listWords(g.map((x) => x.label.charAt(0).toLowerCase() + x.label.slice(1))) + '.';
-    out.outcome = allOk ? 'It worked.' : 'It failed.';
+    out.outcome = failed ? 'It failed.' : allOk ? 'It worked.' : '';
     out.story = g.map((x) => x.label + '.');
   } else {
     out.summary = (step && step.explain) || '';
@@ -270,7 +272,8 @@ function plainOf(model, node, d, step, commands, title) {
 export function stepView(panel, node, d) {
   const model = panel.model;
   const step = panel.storyStep(node.id);
-  const commands = commandsOf(d, step);
+  const story = panel.handlers.story ? panel.handlers.story() : null;
+  const commands = commandsOf(d, step, !!story && (story.ended || story.stopped));
   const title = panel.nodeTitle(node, d);
   const plain = plainOf(model, node, d, step, commands, title);
   if (plain.labels) plain.labels.forEach((label, i) => { if (commands[i] && label) { commands[i].label = label; commands[i].plain = ''; } });
@@ -290,11 +293,14 @@ export function stepView(panel, node, d) {
 function metaLine(model, d, node) {
   const t0 = d.t0 != null ? d.t0 : node.t0;
   const t1 = d.t1 != null ? d.t1 : node.t1;
-  const parts = [];
   const lasted = t0 != null && t1 != null && t1 - t0 >= 1;
-  if (t0 != null) parts.push(lasted ? timeText(model, t0) + ' to ' + timeText(model, t1) : timeText(model, t0));
-  if (lasted) parts.push(dur(t1 - t0));
-  return el('div', { class: 'spMeta', text: parts.join(' · ') });
+  const meta = el('div', { class: 'pmeta spMeta' });
+  if (t0 != null) meta.appendChild(el('span', { text: timeText(model, t0) + (lasted ? ' → ' + timeText(model, t1) : '') }));
+  if (lasted) meta.appendChild(el('span', { text: dur(t1 - t0) }));
+  // Progress and trouble are said; "done" is not (as the task panel's line).
+  const status = d.statusText || (t1 == null && node.st === 'run' ? 'in progress' : 'done');
+  if (status !== 'done' && status !== 'noted') meta.appendChild(el('span', { style: { color: d.statusColor ? (PILL[d.statusColor] || d.statusColor) : '#FFD08A' }, text: status }));
+  return meta;
 }
 
 function summaryPart(plain) {
@@ -352,7 +358,7 @@ function detailsPart(panel, node, d, step, commands) {
       const raw = el('code', { class: 'spRaw', text: '$ ' + c.raw });
       const line = el('details', { class: 'spCmd' }, el('summary', null,
         el('span', { class: 'spCmdLabel', text: c.plain || c.label }),
-        c.word ? el('span', { class: 'spCmdResult ' + (c.ok ? 'ok' : c.ok === false ? 'bad' : ''), text: c.word }) : '',
+        c.word ? el('span', { class: 'spCmdResult ' + (c.ok ? 'ok' : c.ok === false ? 'bad' : c.word === 'running' ? 'warn' : ''), text: c.word }) : '',
         c.note ? el('span', { class: 'spCmdNote', text: c.note }) : '',
         c.waited ? el('span', { class: 'spCmdNote warn', text: 'waited ' + secs(c.waited) + ' for a free slot' }) : ''),
       raw,

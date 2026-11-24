@@ -230,7 +230,8 @@ def clean_plain(value: Any, title: str | None = None) -> dict[str, Any] | None:
         found = value.get(key)
         return found[:cap] if isinstance(found, list) else []
 
-    facts = check_facts([fact for fact in (_short(item, FACT_CHARS, FACT_WORDS) for item in items("facts", FACTS)) if fact], title)
+    # A few more than shown are read, so a fact the check drops can make room for the next one.
+    facts = check_facts([fact for fact in (_short(item, FACT_CHARS, FACT_WORDS) for item in items("facts", 2 * FACTS)) if fact], title)[:FACTS]
     story = [line for line in (_sentence(item, STORY_CHARS, 1) for item in items("story", STORY_ITEMS)) if line]
     # Command labels keep their places (one per command, in order): a bad one becomes "".
     labels = [_short(item, COMMAND_CHARS, COMMAND_WORDS) or "" for item in items("commands", COMMAND_LABELS)]
