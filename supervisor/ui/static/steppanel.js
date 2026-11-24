@@ -142,6 +142,7 @@ function derive(model, node, d, step, commands) {
       : (allOk ? 'The tests ran without errors.' : failed ? 'Some tests failed.' : 'The result was not recorded.');
     out.why = all ? 'Passing tests are the run\'s main proof that the code works.' : 'The failing tests show what is still left to do.';
     if (tests) out.facts.push((all ? num(tests.total) + ' tests passed' : num(tests.passed) + ' of ' + num(tests.total) + ' passed'));
+    out.record = !!tests;
     out.story = ['Started the project\'s automatic tests.', 'Read the result.'];
   } else if (kind === 'batch') {
     const g = grouped(commands);
@@ -151,9 +152,10 @@ function derive(model, node, d, step, commands) {
     out.summary = someone + ' ran ' + what + ' at the same time. Bello ran them side by side instead of one after another, which saves waiting time.';
     out.outcome = allOk ? 'All ' + commands.length + ' passed.' : failed ? failed + ' of them failed.' : open + ' of them had no result yet.';
     out.why = allOk ? 'The code passed its checks, so the coder could go on.' : failed ? 'A failed run means the coder has something to fix.' : '';
-    out.facts.push(commands.length + ' at once', allOk ? 'all passed' : failed ? failed + ' failed' : open + ' without a result');
+    // the key facts from Bello's own batch record (how many, most at once, how many waited), never the model's
+    out.facts.push(...batchFacts(d, commands));
     const waited = commands.filter((c) => c.waited).length;
-    if (waited) out.facts.push(waited + ' waited for a free slot');
+    out.record = true;
     out.story = [someone + ' asked for ' + commands.length + ' checks in one go.', 'Bello started them side by side' + (waited ? '; ' + waited + ' waited a moment for a free slot.' : '.'), ...commands.filter((c) => c.plain).map((c) => c.plain + '.')];
   } else if (kind === 'verdict' || decision) {
     const accept = decision && /accept|pass|ok/i.test(decision.decision || '');
@@ -162,9 +164,13 @@ function derive(model, node, d, step, commands) {
     out.summary = someone + ', a separate AI agent, checked the finished work against the task' + (checked.length ? ': it ' + listWords(checked) + '.' : '.');
     out.outcome = decision ? (accept ? 'It accepted the work.' : 'It sent the work back to the coder with what to fix.') : '';
     out.why = accept ? 'The work is checked against the task; next, the adversary tries to break it.' : 'The coder has to fix what the reviewer found before the run can finish.';
+    // the key facts from Bello's record of the review: its decision, which attempt, the tests it ran
+    const attempt = kvValue(d, 'Attempt');
     if (decision) out.facts.push(accept ? 'Accepted' : 'Sent back');
-    if (tests) out.facts.push(num(tests.total) + ' tests passed');
-    if (files && files.items) out.facts.push(files.items.length + (files.more || 0) + ' files checked');
+    if (attempt != null && Number(attempt) > 0) out.facts.push(Number(attempt) === 1 ? 'First attempt' : 'Attempt ' + attempt);
+    if (tests) out.facts.push(tests.passed === tests.total ? num(tests.total) + ' tests passed' : num(tests.passed) + ' of ' + num(tests.total) + ' tests passed');
+    else if (files && files.items) out.facts.push(files.items.length + (files.more || 0) + ' files checked');
+    out.record = !!decision;
     out.story = ['Read the task and the finished work.', ...g.map((x) => x.label + (x.n > 1 ? ' (' + x.n + ' times)' : '') + '.')];
   } else if (kind === 'merge' || node.k === 'recv') {
     const helper = model.agents.get((blockOf(d, 'links') || { items: [{}] }).items[0].agent);
@@ -184,6 +190,36 @@ function derive(model, node, d, step, commands) {
     out.summary = (step && step.explain) || '';
   }
   return out;
+}
+
+// A compression Bello skipped, in words: how large the memory was then, if the record says.
+export function skippedText(text) {
+  const m = /([\d][\d,.]*)\s*(k\b|tokens|tok\b)/i.exec(String(text || ''));
+  const size = m ? (m[2].toLowerCase() === 'k' ? m[1] + 'k' : m[1]) + ' tokens' : '';
+  return 'Once Bello left it as it was: ' + (size ? 'the memory held ' + size + ', and ' : '') + 'compressing it would not have made it smaller.';
+}
+
+// A batch's key facts from Bello's own record: the most at once, how many waited for a slot, and
+// how they ended. An older Bello wrote no batch record: then the commands' own waits say it.
+export function batchFacts(d, commands) {
+  const queued = kvValue(d, 'Waited for a slot');
+  const waited = queued != null ? Number(queued) || 0 : commands.filter((c) => c.waited).length;
+  const recorded = kvValue(d, 'Most at once'), most = recorded != null ? Number(recorded) : commands.length - waited;
+  const failed = commands.filter((c) => c.ok === false).length, open = commands.filter((c) => c.ok == null).length;
+  // (the title says how many there were: the facts say how they ran)
+  const facts = [most < commands.length ? most + ' at once' : 'all ' + commands.length + ' at once'];
+  if (waited) facts.push(waited + ' waited for a free slot');
+  facts.push(!failed && !open ? 'all passed' : failed ? failed + ' failed' : open + ' without a result');
+  return facts;
+}
+
+// A value Bello recorded in one of the step's key-value blocks ("Most at once", "Attempt"), or null.
+function kvValue(d, key) {
+  for (const b of (d && d.blocks) || []) {
+    if (b.type !== 'kv' || !b.items) continue;
+    for (const [k, v] of b.items) if (k === key && v != null && v !== '') return v;
+  }
+  return null;
 }
 
 function listWords(items) {
@@ -244,6 +280,18 @@ export function checkFacts(facts, title) {
   return kept.slice(0, 3);
 }
 
+// Whether a sentence (the outcome) only says again what one sentence of a text (the summary) says: nearly all of
+// its words (three in four, small words left out) are in that one sentence.
+export function repeats(text, sentence) {
+  const words = (t) => String(t || '').toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').split(/\s+/).filter((w) => w && !STOP.has(w));
+  const said = words(sentence);
+  if (!said.length) return !!String(sentence || '').trim() && String(text || '').toLowerCase().includes(String(sentence).toLowerCase().trim());
+  return String(text || '').split(/(?<=[.!?…])\s+/).some((part) => {
+    const have = new Set(words(part));
+    return said.filter((w) => have.has(w)).length / said.length >= 0.75;
+  });
+}
+
 // ---- What the Summary tab says ------------------------------------------------------------------
 // describer-v2's plain texts over the page's own, part by part. A step with only describer-v1 texts (or none):
 // v1's summary is shown when it is plain; when it is full of technical words, the page's plain summary comes
@@ -256,7 +304,8 @@ function plainOf(model, node, d, step, commands, title) {
   if (p) {
     out = {
       summary: p.summary || (narr.s && plainEnough(narr.s) ? narr.s : base.summary), outcome: p.outcome || base.outcome, why: p.why || base.why,
-      facts: p.facts && p.facts.length ? p.facts : base.facts, labels: p.commands || null, more: '',
+      // where Bello has its own record of the numbers (a batch, a test run, a review) the facts come from it
+      facts: base.record || !(p.facts && p.facts.length) ? base.facts : p.facts, labels: p.commands || null, more: '',
     };
   } else if (narr && narr.s) {
     const plain = plainEnough(narr.s);
@@ -305,9 +354,8 @@ function metaLine(model, d, node) {
 
 function summaryPart(plain) {
   const box = el('div', { class: 'spSummary', role: 'tabpanel' });
-  // the outcome after the summary, unless the summary already says it (word for word, give or take case and stops)
-  const flat = (t) => String(t || '').toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
-  const said = plain.outcome && flat(plain.summary).includes(flat(plain.outcome));
+  // the outcome after the summary, unless the summary already says it, word for word or nearly
+  const said = repeats(plain.summary, plain.outcome);
   const text = [plain.summary, said ? '' : plain.outcome].filter(Boolean).join(' ');
   if (text) box.appendChild(el('p', { class: 'spLead', text }));
   if (plain.why) box.appendChild(el('p', { class: 'spWhy', text: plain.why }));
@@ -404,8 +452,7 @@ function detailsPart(panel, node, d, step, commands) {
     }
     if (b.type === 'checklist' && /no need for context/i.test(b.label || '')) {
       inner.appendChild(section('Memory made smaller', el('ul', { class: 'spPlainList' }, ...(b.items || []).map((x) => el('li', {
-        text: /skipped/.test(x.text) ? 'Once skipped: compressing would not have made it smaller (' + x.text.replace(/,.*$/, '') + ')'
-          : 'Bello compressed the reviewer\'s memory: ' + x.text })))));
+        text: /skipped/.test(x.text) ? skippedText(x.text) : 'Bello compressed the reviewer\'s memory: ' + x.text })))));
       continue;
     }
     if (b.type === 'agent') {
