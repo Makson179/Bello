@@ -1091,7 +1091,8 @@ class Mascot {
   stand(now) {
     this.mode = 'idle';
     this.v = 0;
-    const P = this.posAt(now);
+    // (a stroll whose spot went away in a new layout ends where it stands, also before it was on a line)
+    const P = this.pos ? this.posAt(now) : { x: this.x, y: this.y };
     this.x = P.x; this.y = P.y; this.anchor = 'walk';
     this.setPose('stand');
     this.place();
