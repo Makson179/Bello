@@ -210,7 +210,10 @@ def _log_distiller_config(value: Any, *, path: Path) -> LogDistillerConfig:
         raise ProjectConfigError(f"{path}: {exc}") from exc
 
 
-DEFAULT_DESCRIBER_EFFORT = "low"
+DEFAULT_DESCRIBER_EFFORT = "medium"
+# The describer's model when the project names none: with Claude Code, a model that keeps the concrete reasons
+# of a review or of the supervisor's step in its descriptions; with another backend, the run's runtime model.
+CLAUDE_CODE_DESCRIBER = "claude-code/claude-sonnet-5-5"
 
 
 @dataclass(frozen=True)
@@ -218,7 +221,7 @@ class DescriberConfig:
     """The run map's describer: a cheap model that names the map's key steps in plain words.
 
     It runs only next to a run whose map is on (``--ui`` or ``BELLO_UI=1``), or on demand
-    with ``bello describe``. ``model`` None means the run's runtime model. The describer
+    with ``bello describe``. ``model`` None means claude-sonnet-5-5 with Claude Code, else the run's runtime model. The describer
     picks the cheapest effort the model offers when ``effort`` is not offered.
 
     The section never changes or blocks a run: a saved section Bello cannot use is read
@@ -241,7 +244,9 @@ class DescriberConfig:
             raise ProjectConfigError("describer.effort must be a reasoning effort name")
 
     def effective_model(self, runtime_mod: str) -> str:
-        return self.model or runtime_mod
+        if self.model:
+            return self.model
+        return CLAUDE_CODE_DESCRIBER if str(runtime_mod).startswith("claude-code/") else runtime_mod
 
     def to_json_data(self) -> dict[str, Any]:
         return {"enabled": self.enabled, "model": self.model, "effort": self.effort}

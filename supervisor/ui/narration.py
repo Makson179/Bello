@@ -21,7 +21,7 @@ FORMAT_VERSION = 1
 
 # What the page shows, and the limits the model is held to.
 TITLE_WORDS, TITLE_CHARS = 8, 80
-SUMMARY_SENTENCES, SUMMARY_CHARS = 3, 420
+SUMMARY_SENTENCES, SUMMARY_CHARS = 4, 600
 NAME_WORDS, NAME_CHARS = 4, 40
 TASK_WORDS, TASK_CHARS = 6, 60
 
@@ -115,7 +115,7 @@ def clean_task_title(value: Any) -> str | None:
 # describer-v2: plain texts for the step panel's Summary tab, and a plain label per command for its
 # Details tab. Optional per step ("plain"); each part is checked on its own and a bad part is dropped,
 # not the step.
-PLAIN_SENTENCES, PLAIN_CHARS = 3, 420
+PLAIN_SENTENCES, PLAIN_CHARS = 4, 600
 LINE_CHARS = 200
 FACTS, FACT_WORDS, FACT_CHARS = 3, 6, 48
 STORY_ITEMS, STORY_CHARS = 5, 140
@@ -215,6 +215,9 @@ def check_facts(facts: list[str], title: str | None = None) -> list[str]:
     return kept
 
 
+_MACHINERY = re.compile(r"^decision\b|\bexit (code|value|status)\b|\btook \d+(\.\d+)? s(ec(ond)?s?)?\b", re.IGNORECASE)
+
+
 def clean_plain(value: Any, title: str | None = None) -> dict[str, Any] | None:
     """describer-v2's ``plain`` object, checked part by part; ``title``: the step's title, for the fact check."""
 
@@ -230,8 +233,10 @@ def clean_plain(value: Any, title: str | None = None) -> dict[str, Any] | None:
         found = value.get(key)
         return found[:cap] if isinstance(found, list) else []
 
-    # A few more than shown are read, so a fact the check drops can make room for the next one.
-    facts = check_facts([fact for fact in (_short(item, FACT_CHARS, FACT_WORDS) for item in items("facts", 2 * FACTS)) if fact], title)[:FACTS]
+    # A few more than shown are read, so a fact the check drops can make room for the next one. A "fact" that is only
+    # Bello's machinery ("Decision: escalate", "Exit code 0") tells a reader nothing and is dropped.
+    facts = check_facts([fact for fact in (_short(item, FACT_CHARS, FACT_WORDS) for item in items("facts", 2 * FACTS))
+                         if fact and not _MACHINERY.search(fact)], title)[:FACTS]
     story = [line for line in (_sentence(item, STORY_CHARS, 1) for item in items("story", STORY_ITEMS)) if line]
     # Command labels keep their places (one per command, in order): a bad one becomes "".
     labels = [_short(item, COMMAND_CHARS, COMMAND_WORDS) or "" for item in items("commands", COMMAND_LABELS)]

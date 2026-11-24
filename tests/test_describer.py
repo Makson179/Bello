@@ -139,7 +139,7 @@ def test_answers_are_checked_and_anything_malformed_or_too_long_is_dropped(tmp_p
         out = []
         for index, step in enumerate(steps):
             title = ["Tests pass", "one two three four five six seven eight nine", "<i>markup</i>", "Fine"][index % 4]
-            summary = ["One. Two.", "One.", "One. Two. Three. Four.", "x" * 600][index % 4]
+            summary = ["One. Two.", "One.", "One. Two. Three. Four. Five.", "x" * 700][index % 4]
             out.append({"id": step, "title": title, "summary": summary})
         out.append({"id": "99", "title": "Unknown id", "summary": "Never asked."})
         return json.dumps({"task_title": "far too many words for a short task title here",
@@ -213,7 +213,8 @@ def test_disabled_means_no_describer_at_all(tmp_path, monkeypatch):
     command = started[0][0]
     # Outside the project and with -P: nothing in the project can be imported in Bello's place.
     assert command[:5] == [D.sys.executable, "-P", "-m", "supervisor.describer", "follow"]
-    assert command[command.index("--model") + 1] == "claude-code/claude-haiku-5-5"
+    # with Claude Code the describer uses claude-sonnet-5-5 unless the project names another model
+    assert command[command.index("--model") + 1] == "claude-code/claude-sonnet-5-5"
 
 
 def test_the_sidecar_keeps_the_map_link_from_model_processes(tmp_path, monkeypatch):
@@ -583,13 +584,13 @@ def test_v2_asks_for_plain_texts_shows_the_next_step_and_keeps_the_plain_object(
     describer = _describer(project, model, lambda: 10_000.0)
     asyncio.run(describer.describe_once(final=True))
     prompt = model.prompts[0]
-    assert D.PROMPT_VERSION == "describer-v2" and "for a person who does not program" in prompt
+    assert D.PROMPT_VERSION == "describer-v3" and "for a person who does not program" in prompt
     assert '"commands": one plain label per command' in prompt and "NEXT on the map: " in prompt
     # Every step but the last key step of the run shows what came next.
     steps = re.split(r"\n(?=\d+\. \[)", prompt.split("STEPS:\n", 1)[1])
     assert sum("NEXT on the map: " in step for step in steps) >= len(steps) - 1
     record = _records(project)[0]
-    assert record["v"] == 1 and record["by"]["prompt"] == "describer-v2"
+    assert record["v"] == 1 and record["by"]["prompt"] == "describer-v3"
     plain = record["steps"][0]["plain"]
     # The fact check: the title's count is a repeat, "3 files" contradicts "2 files".
     assert plain == {"summary": "The coder ran the tests.", "outcome": "All 4 tests passed.", "why": "It shows the code works.",
@@ -605,3 +606,34 @@ def test_a_batch_shows_the_model_each_member_s_full_command_line_and_result():
     view = SimpleNamespace(engine=SimpleNamespace(node_details=lambda node_id: details[node_id]),
                            builder=SimpleNamespace(nodes={"m2": {"t": "Rerun python3 tools/check.py"}}))
     assert D.RunView.batch_commands(view, node) == ["$ python3 tools/check.py style · exit 0", "Rerun python3 tools/check.py"]
+
+
+def test_v3_asks_for_the_concrete_reason_result_and_next_step_with_examples():
+    text = D.INSTRUCTIONS
+    # concrete: who did what, what came out, the concrete reason, what happens next; 2 to 4 sentences
+    assert "the concrete reason" in text and "what happens next" in text and "2 to 4 short sentences" in text
+    # empty phrases are named and forbidden; technical findings go into everyday words
+    for phrase in ("checked the work", "did not match the steps", "process gaps", "found no problems"):
+        assert phrase in text, phrase
+    assert "exit code 0 came from tail" in text and "Never describe how a command was typed" in text
+    # good and bad examples for the main kinds of step
+    for kind in ("A review that sends the work back", "A review that accepts", "The adversary's attack", "The findings checker",
+                 "A supervisor stepping in", "A coder step with test runs", "The end of the run"):
+        assert f"- {kind}." in text, kind
+    assert text.count("Bad: ") >= 7 and text.count("Good: ") >= 7
+
+
+def test_a_reviews_whole_reason_reaches_the_model_and_the_default_is_sonnet_at_medium():
+    from supervisor.project_config import DescriberConfig
+    assert D.REASON_EXCERPT >= 6000 and D.STEP_EXCERPT >= 2500 and D.MAX_PROMPT_CHARS >= 48000
+    assert {"review", "attack", "check", "alert", "end"} <= D.REASON_KINDS
+    assert DescriberConfig().effective_model("claude-code/claude-opus-5-5") == "claude-code/claude-sonnet-5-5"
+    assert DescriberConfig().effective_model("codex/gpt-5.5") == "codex/gpt-5.5", "another backend keeps its runtime model"
+    assert DescriberConfig(model="claude-code/claude-haiku-5-5").effective_model("claude-code/claude-opus-5-5") == "claude-code/claude-haiku-5-5"
+    assert DescriberConfig().effort == "medium" and D.DEFAULT_EFFORT == "medium"
+    # a long reason is kept whole, up to REASON_EXCERPT, not cut at the ordinary step's limit
+    reason = "The reviewer's reason. " * 200
+    detail = {"text": reason, "blocks": [{"type": "decision", "decision": "return", "reason": "short", "message": "Do the final run."}]}
+    text = D.excerpt(detail, D.REASON_EXCERPT)
+    assert len(text) > D.STEP_EXCERPT and "Do the final run." in text
+

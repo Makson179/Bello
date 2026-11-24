@@ -97,8 +97,8 @@ def test_narration_records_are_checked_again_on_the_way_to_the_page():
     assert N.parse_record({**good, "by": {"model": "<script>"}}) is None
     bad_steps = [{"key": "item:a:b", "title": "one two three four five six seven eight nine", "summary": "x"},
                  {"key": "bad key with spaces", "title": "Fine", "summary": "Fine."},
-                 {"key": "item:c:d", "title": "<b>bold</b>", "summary": "One. Two. Three. Four."},
-                 {"key": "item:e:f", "title": "Line\nbreak‮and bidi", "summary": "A" * 500}]
+                 {"key": "item:c:d", "title": "<b>bold</b>", "summary": "One. Two. Three. Four. Five."},
+                 {"key": "item:e:f", "title": "Line\nbreak‮and bidi", "summary": "A" * 700}]
     parsed = N.parse_record({**good, "steps": bad_steps, "agents": [{"key": "sub:x", "name": "Subagent 1"},
                                                                     {"key": "sub:y", "name": "a b c d e"}], "task": {"title": "x " * 10}})
     assert parsed["steps"] == [{"key": "item:a:b", "title": None, "summary": "x"},
@@ -210,3 +210,13 @@ def test_the_fact_check_drops_a_fact_that_repeats_or_contradicts_the_title_or_an
     step = {"key": "item:a:b", "title": "Five code checks run at once", "summary": "One.",
             "plain": {"facts": ["5 checks at once", "4 checks ran together", "All passed"]}}
     assert N.parse_record(NS.record(steps=[step]))["steps"][0]["plain"] == {"facts": ["All passed"]}
+
+
+def test_a_key_fact_that_is_only_bellos_machinery_is_dropped():
+    out = N.clean_plain({"summary": "The supervisor stepped in. It told the coder to read the failures.",
+                         "facts": ["Decision: escalate", "Exit code 0", "Took 5.3 seconds", "2 tests still fail"]})
+    assert out["facts"] == ["2 tests still fail"], out
+    # four sentences fit now (who did what, what came out, the reason, what happens next)
+    four = "The reviewer sent the work back. The code passes all 129 tests. The final run is missing. The coder must run it."
+    assert N.clean_plain({"summary": four})["summary"] == four
+
