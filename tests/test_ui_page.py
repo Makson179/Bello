@@ -434,7 +434,7 @@ def test_the_captions_switch_writes_the_story_or_nothing_and_is_kept_per_viewer(
         page.wait_for(f"{caps} > 5", message="captions by default")
         assert page.eval(pressed) == ["story=true", "hover=false"]
         times = page.eval(f"{GEO}.captions.filter((c) => c.time).map((c) => c.time)")
-        assert times == [], times
+        assert times and all(":" in t for t in times), times
         assert page.eval("document.querySelector('#gCaps .gCapsLabel').textContent") == "Captions"
         # "On hover": no words on the canvas at all.
         page.click("#gCaps [data-captions='hover']")
@@ -683,9 +683,7 @@ def test_the_end_says_how_the_run_ended(browser: Browser, tmp_path: Path) -> Non
             facts = page.eval(f"""(() => {{ const g = {GEO}, end = g.nodes.find((n) => n.kind === 'end'), m = window.__belloMap.model;
                 return {{words: g.captions.find((c) => c.id === end.id).lines.join(' '), title: m.title(m.endRow()), icon: window.__belloMap.story().stepById.get(end.id).icon,
                   stroke: document.querySelector({_js(_step_sel("@"))}.replace('"@"', JSON.stringify(end.id)) + ' circle').getAttribute('stroke')}}; }})()""")
-            # the end's caption says how it ended in a few words; the full sentence is its hover card's and panel's
-            assert facts["words"] in ("Handed to a person", "Run failed", "Run stopped") and len(facts["words"].split()) <= 4, facts
-            assert page.eval(f"window.__belloMap.story().stepById.get({GEO}.nodes.find((n) => n.kind === 'end').id).caption") == facts["title"], facts
+            assert facts["words"] == facts["title"] and "running" not in facts["words"] and facts["words"] != "The run is complete", facts
             assert facts["stroke"] == color and facts["icon"] == icon, facts
 
 
@@ -781,7 +779,7 @@ def _assert_only_checking(page: Browser) -> None:
     review_row = page.eval("window.__belloMap.model.rows.find((r) => r.k === 'review').id")
     step = page.eval(f"window.__belloMap.graph.nodeForRow({_js(review_row)})")
     graph_words = page.eval(f"[{CAPTIONS}.join(' | '), [...document.querySelectorAll('#gHeads .gHead')].map((h) => h.textContent).join(' | ')]")
-    assert "Review checking…" in graph_words[0] and "Completion reviewchecking" in graph_words[1], graph_words
+    assert "The completion review is checking…" in graph_words[0] and "Completion reviewchecking" in graph_words[1], graph_words
     assert not any(word in " ".join(graph_words).lower() for word in ("accept", "sent back", "passed")), graph_words
     # The step is a hollow ring: no outcome icon, no outcome colour.
     assert page.eval(f"document.querySelectorAll({_js(_step_sel(step))} + ' svg').length") == 0
@@ -808,10 +806,10 @@ def test_a_running_check_never_shows_its_outcome_early_in_a_replay(browser: Brow
         _assert_only_checking(page)
         # Played on, the verdict arrives with its record.
         page.click("#replayPlay")
-        page.wait_for(f"{CAPTIONS}.some((c) => c === 'Review accepts the work')", timeout=20, message="the verdict, once recorded")
+        page.wait_for(f"{CAPTIONS}.some((c) => c.startsWith('The completion review accepts'))", timeout=20, message="the verdict, once recorded")
     # The whole recording at once: the review accepted.
     with serving(run.project) as url, opened(browser, url) as page:
-        page.wait_for(f"{CAPTIONS}.some((c) => c === 'Review accepts the work')", message="the verdict")
+        page.wait_for(f"{CAPTIONS}.some((c) => c.startsWith('The completion review accepts'))", message="the verdict")
 
 
 def test_a_running_check_never_shows_its_outcome_early_in_a_live_run(browser: Browser, tmp_path: Path) -> None:
@@ -821,7 +819,7 @@ def test_a_running_check_never_shows_its_outcome_early_in_a_live_run(browser: Br
         page.wait_equal("document.getElementById('statusText').textContent", "Running", message="a live run")
         _assert_only_checking(page)
         answer()
-        page.wait_for(f"{CAPTIONS}.some((c) => c === 'Review accepts the work')", timeout=15, message="the verdict, once recorded")
+        page.wait_for(f"{CAPTIONS}.some((c) => c.startsWith('The completion review accepts'))", timeout=15, message="the verdict, once recorded")
         page.wait_for("document.getElementById('statusText').textContent === 'Finished'", timeout=15, message="the end")
 
 
@@ -2171,18 +2169,18 @@ def test_a_description_that_arrives_crossfades_the_words_in_place(browser: Brows
     with serving(project, live=True) as url, opened(browser, url) as page:
         step = _node_id(page, "Spawn 2 subagents")
         page.wait_for(AT_REST, message="the page at rest")
-        assert page.eval(f"window.__belloMap.graph.capRecs.get({_js(step)}).g.textContent") == "Work split in two"
+        assert page.eval(f"window.__belloMap.graph.capRecs.get({_js(step)}).g.textContent").startswith("The coder splits the work")
         page.eval(f"window.__kept = {ELEMENTS}; 0")
         _record(page, WORDS.replace("STEP", _js(step)))
         NS.write(project, NS.record(steps=[{"key": keys["Spawn 2 subagents"]["key"], "title": "The coder hands out two parts",
-                                            "summary": "The coder gave two helpers a part each.", "plain": {"label": "Renderer helpers start"}}]))
+                                            "summary": "The coder gave two helpers a part each."}]))
         page.wait_for(f"{STEP_TITLE}({_js(step)}) === 'The coder hands out two parts' && {AT_REST}", timeout=10, message="the new words, arrived")
         frames = _recorded(page)
         assert all(frame["kept"] for frame in frames), "the step and its words keep their elements"
-        pairs = [(float(ghost[1]), _opacity(frame["words"][1])) for frame in frames for ghost in frame["ghosts"] if "Work split" in ghost[0]]
+        pairs = [(float(ghost[1]), _opacity(frame["words"][1])) for frame in frames for ghost in frame["ghosts"] if "splits the work" in ghost[0]]
         _assert_crossfade(pairs, "the words")
-        assert all("Renderer" in frame["words"][0] for frame in frames if frame["ghosts"]), "the new words stand where the old ones fade"
-        assert frames[-1]["ghosts"] == [] and frames[-1]["words"][1] == "" and "Renderer" in frames[-1]["words"][0]
+        assert all("hands out" in frame["words"][0] for frame in frames if frame["ghosts"]), "the new words stand where the old ones fade"
+        assert frames[-1]["ghosts"] == [] and frames[-1]["words"][1] == "" and "hands out" in frames[-1]["words"][0]
 
 
 # The completion review's step as its verdict comes: the step's old look, its old words, its agent's old status
@@ -2460,12 +2458,10 @@ def test_eight_descriptions_at_once_crossfade_together_and_eight_more_mid_way_go
         page.wait_for(AT_REST, message="the page at rest")
         every = [_node_id(page, title) for title in DESCRIBED]
         assert len(set(every)) == 8
-        # (only the steps that tell the story have words on the graph, and Bello stepping in says Bello's own
-        # record: the others are described all the same)
+        # (only the steps that tell the story have words on the graph: the others are described all the same)
         index = {step: i for i, step in enumerate(every)}
-        steps = [step for step in every if page.eval(f"window.__belloMap.graph.capRecs.has({_js(step)}) && "
-                                                     f"!['intervene', 'restart', 'verdict', 'end'].includes(window.__belloMap.story().stepById.get({_js(step)}).kind)")]
-        assert len(steps) >= 2, steps
+        steps = [step for step in every if page.eval(f"window.__belloMap.graph.capRecs.has({_js(step)})")]
+        assert len(steps) >= 3, steps
         shows = lambda word: (f"{json.dumps(steps)}.every((id) => window.__belloMap.graph.capRecs.get(id).g.textContent"  # noqa: E731
                               f".includes({_js(word)} + {json.dumps(index)}[id]))")
         _slow(page, 4)  # a crossfade takes 0.8 s: the second batch finds the first mid-way for certain
@@ -3682,53 +3678,49 @@ CAPTION_INFO = """(() => { const g = window.__belloMap.graph, st = g.story;
     return g.geo.captions.map((c) => { const s = st.stepById.get(c.id) || {}; return {id: c.id, kind: s.kind, lines: c.lines, time: c.time, tag: c.tag}; }); })()"""
 
 
-def test_only_the_steps_that_tell_the_story_are_captioned_in_one_line_of_at_most_four_words(browser: Browser, tmp_path: Path) -> None:
+def test_only_the_steps_that_tell_the_story_are_captioned_with_their_title_in_at_most_two_lines(browser: Browser, tmp_path: Path) -> None:
     project, sample = _project("activity-story", tmp_path)
     with serving(project, sample=sample) as url, opened(browser, url) as page:
         page.wait_for(f"{ENDED} && {AT_REST}", message="the run")
         caps = page.eval(CAPTION_INFO)
-        kinds = {"task", "split", "ready", "verdict", "intervene", "restart", "end"}
+        kinds = {"split", "ready", "verdict", "intervene", "restart", "end"}
         assert caps and all(c["kind"] in kinds for c in caps), caps
-        # one line, at most four words, no time under it (the axis and the panel have the time), no tag
-        assert all(len(c["lines"]) == 1 and len(c["lines"][0].split()) <= 4 and not c["time"] and not c["tag"] for c in caps), caps
-        # ordinary steps (commands, test runs, batches, compressions, reads) say themselves on hover only
-        plain = page.eval("window.__belloMap.graph.story.steps.filter((s) => !s.hidden && ['command', 'test', 'batch', 'compress', 'activity'].includes(s.kind)).map((s) => s.id)")
+        # the step's title (the describer's, else Bello's), with its time; at most two lines where there is room
+        steps = page.eval("Object.fromEntries(window.__belloMap.graph.story.steps.map((s) => [s.id, s.caption || '']))")
+        assert all(" ".join(c["lines"]) == steps[c["id"]] and c["time"] and len(c["lines"]) <= 2 for c in caps), caps
+        # ordinary steps (commands, test runs, batches, compressions, reads) and the task say themselves elsewhere
+        plain = page.eval("window.__belloMap.graph.story.steps.filter((s) => !s.hidden && ['task', 'command', 'test', 'batch', 'compress', 'activity'].includes(s.kind)).map((s) => s.id)")
         assert plain and not set(plain) & {c["id"] for c in caps}
         assert len(caps) <= 12, len(caps)
-        words = page.eval("[...document.querySelectorAll('#gSvg .dCap text')].map((t) => t.textContent)")
-        assert not any(re.fullmatch(r"\d\d:\d\d", w) for w in words), words
+        # captions of the same kind stand on the same side: all of Bello's stepping in, say, above its row
+        sides = page.eval("window.__belloMap.graph.geo.captions.map((c) => [window.__belloMap.graph.story.stepById.get(c.id).kind, window.__belloMap.graph.story.stepById.get(c.id).row, c.side])")
+        by = {}
+        for kind, row, side in sides:
+            by.setdefault((kind, page.eval(f"window.__belloMap.graph.geo.nodes.find((n) => n.step.row === {_js(row)}).row") if row else None), set()).add(side)
+        assert all(len(v) == 1 for v in by.values()), by
 
 
-def test_a_caption_is_the_describers_label_else_a_title_that_fits_else_bellos_own_words(browser: Browser, tmp_path: Path) -> None:
+def test_a_caption_is_the_describers_title_and_a_quiet_checker_has_none(browser: Browser, tmp_path: Path) -> None:
     project, sample = _project("activity-story", tmp_path)
     keys = NS.keys(project, sample=sample)
     key_of = {info["kind"]: info["key"] for info in keys.values() if info["isKey"]}
-    steps = [{"key": key_of["spawn"], "title": "The coder hands the table work to two helpers", "summary": "Split.",
-              "plain": {"label": "Two helpers start", "summary": "The coder split the work."}},
+    steps = [{"key": key_of["spawn"], "title": "The coder hands table work to two helpers", "summary": "Split."},
              {"key": key_of["ready"], "title": "Ready for the review", "summary": "Ready."}]
     NS.write(project, NS.record(run=_run_id(project), steps=steps))
     with serving(project, sample=sample) as url, opened(browser, url) as page:
         page.wait_for(f"{ENDED} && {AT_REST}", message="the run")
         by_kind = {}
         for c in page.eval(CAPTION_INFO):
-            by_kind.setdefault(c["kind"], []).append(c["lines"][0])
-        assert by_kind["split"] == ["Two helpers start"], by_kind          # the describer's label
-        assert "Ready for review" in by_kind["ready"], by_kind              # the title, "the" left out, fits in four words
-        got = json.loads(page.wait_for("""import('/static/story.js').then((S) => JSON.stringify([
-            S.fitLabel('Completion review accepts the finished work'), S.fitLabel('The coder says the work is ready'),
-            S.labelOf({kind: 'end', color: 'ok'}), S.labelOf({kind: 'intervene', belloTitle: 'Runtime steps in (wake #81)', narrLabel: 'Supervisor sends a fix'}),
-            S.labelOf({kind: 'split', count: 3}),
-            S.labelOf({kind: 'verdict', role: 'completion', verdict: 'accepted', narrTitle: 'The completion review accepts the finished work in full'}),
-            S.labelOf({kind: 'verdict', role: 'adversary', live: true, narrLabel: 'Old words'}),
-            S.labelOf({kind: 'task'}, 'Implement textkit functions so tests pass')]))""", message="the label rules"))
-        assert got[:7] == [None, None, "Run complete", "Supervisor tells the coder", "Work split in three", "Review accepts the work",
-                           "Adversary attacking…"], got
-        # the end, Bello stepping in and the verdicts say Bello's own record, never the describer's words
-        more = json.loads(page.wait_for("""import('/static/story.js').then((S) => JSON.stringify([
-            S.labelOf({kind: 'end', color: 'ok', belloTitle: 'Done: review budget used up', narrLabel: 'Run ends normally'}),
-            S.labelOf({kind: 'intervene', belloTitle: 'Runtime approves: run the tests'}), S.labelOf({kind: 'intervene', belloTitle: 'Runtime denies: delete files'}),
-            S.labelOf({kind: 'verdict', role: 'completion', verdict: 'sent back', narrLabel: 'Review accepts'}), S.CAPTIONED.has('task')]))""", message="Bello's own words"))
-        assert more == ["Last change unreviewed", "Supervisor allows a request", "Supervisor denies a request", "Review sends work back", False], more
+            by_kind.setdefault(c["kind"], []).append(" ".join(c["lines"]))
+        assert by_kind["split"] == ["The coder hands table work to two helpers"], by_kind
+        assert "Ready for the review" in by_kind["ready"], by_kind
+        assert "task" not in by_kind, by_kind
+        # an adversary that found nothing says so; the findings checker that kept nothing after it has no words
+        quiet = page.eval("""(() => { const st = window.__belloMap.graph.story;
+            const a = st.steps.find((s) => s.kind === 'verdict' && s.role === 'adversary' && /^no findings/.test(s.verdict || ''));
+            const c = a && st.steps.find((s) => s.kind === 'verdict' && s.role === 'checker' && s.t >= a.t && /^no findings kept/.test(s.verdict || ''));
+            return a && c ? [a.captioned, c.captioned] : null; })()""")
+        assert quiet in (None, [True, False]), quiet
 
 
 def test_the_mascot_sits_on_its_step_and_the_words_above_make_room(browser: Browser, tmp_path: Path) -> None:
