@@ -346,7 +346,7 @@ export class GraphView {
   fitCaps(headW) {
     const caps = this.caps;
     if (!caps) return;
-    if (this.phone()) { caps.style.maxWidth = ''; caps.classList.remove('bare'); return; }
+    if (this.phone()) { caps.style.maxWidth = ''; caps.classList.remove('bare'); caps.title = ''; return; }
     if (this.capsFull == null) {
       const was = caps.classList.contains('bare');
       caps.classList.remove('bare');
@@ -356,9 +356,17 @@ export class GraphView {
       caps.classList.toggle('bare', was);
       if (!this.capsFull) { this.capsFull = null; return; }  // not laid out yet (a hidden page): try at the next change
     }
-    const room = headW - 2 * CAPS_INSET;
-    caps.classList.toggle('bare', this.capsFull > room);
+    const room = headW - 2 * CAPS_INSET, bare = this.capsFull > room;
+    caps.classList.toggle('bare', bare);
     caps.style.maxWidth = room + 'px';
+    // without its word the switch still says what it switches: on hover, and to a screen reader
+    caps.title = bare ? 'Captions on the graph' : '';
+    for (const button of caps.querySelectorAll('[data-captions]')) {
+      if (button.dataset.title == null) button.dataset.title = button.title || '';
+      const name = button.textContent.trim();
+      button.title = bare ? 'Captions on the graph: ' + name + '. ' + button.dataset.title : button.dataset.title;
+      if (bare) button.setAttribute('aria-label', 'Captions on the graph: ' + name); else button.removeAttribute('aria-label');
+    }
   }
   speed() { return this.handlers.speed ? this.handlers.speed() : 1; }
 
