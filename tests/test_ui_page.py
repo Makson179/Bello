@@ -3570,11 +3570,18 @@ def test_the_summary_leaves_out_an_outcome_it_already_says_and_the_page_checks_i
             exact: P.repeats('It reran the tests. All 413 tests passed.', 'All 413 tests passed.'),
             other: P.repeats('The coder started five code checks together.', 'All five checks finished without errors.'),
             across: P.repeats('Five checks ran. They finished. No errors came up.', 'All five checks finished without errors.'),
+            joined: P.summaryText('The coder started five code checks. All five finished without errors.', 'All five checks finished without errors.'),
+            number: P.summaryText('The coder ran the full set of tests. Every test passed.', 'All 413 tests passed.'),
+            both: P.summaryText("The coder ran the project's tests.", 'Two of eight checks failed.'),
             facts: P.checkFacts(['5 checks at once', '4 checks ran together', '413 tests passed', 'Output shortened', 'output was shortened'], 'All 413 tests pass'),
             skipped: P.skippedText('25,837 tokens, compression skipped (not reducing)'),
           }))""", message="the panel's checks"))
         # Nearly the same words in one sentence of the summary: a repeat; the same words spread over sentences: not.
         assert got["near"] and got["exact"] and not got["other"] and not got["across"], got
+        assert got["joined"] == "The coder started five code checks. All five finished without errors.", got
+        # The outcome with the number takes the place of the vaguer sentence that says the same.
+        assert got["number"] == "The coder ran the full set of tests. All 413 tests passed.", got
+        assert got["both"] == "The coder ran the project's tests. Two of eight checks failed.", got
         # The page's own fact check, as narration.py's: another count of checks, the title's count again, nearly the same words.
         assert got["facts"] == ["5 checks at once", "Output shortened"], got
         # A compression Bello skipped says how large the memory was, never a bare number cut at its comma.

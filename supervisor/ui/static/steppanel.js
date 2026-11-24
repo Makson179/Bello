@@ -281,15 +281,37 @@ export function checkFacts(facts, title) {
 }
 
 // Whether a sentence (the outcome) only says again what one sentence of a text (the summary) says: nearly all of
-// its words (three in four, small words left out) are in that one sentence.
-export function repeats(text, sentence) {
-  const words = (t) => String(t || '').toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').split(/\s+/).filter((w) => w && !STOP.has(w));
-  const said = words(sentence);
-  if (!said.length) return !!String(sentence || '').trim() && String(text || '').toLowerCase().includes(String(sentence).toLowerCase().trim());
-  return String(text || '').split(/(?<=[.!?…])\s+/).some((part) => {
-    const have = new Set(words(part));
-    return said.filter((w) => have.has(w)).length / said.length >= 0.75;
+// its words (two in three, small words left out, plurals as singulars) are in that one sentence. Returns that
+// sentence's index, or -1.
+const SENTENCES = /(?<=[.!?…])\s+/;
+function stems(t) {
+  return String(t || '').toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').split(/\s+/).filter((w) => w && !STOP.has(w))
+    .map((w) => (w.length > 3 && w.endsWith('s') && !w.endsWith('ss') ? w.slice(0, -1) : w));
+}
+function repeatOf(text, sentence) {
+  const said = stems(sentence);
+  if (!said.length) return -1;
+  return String(text || '').split(SENTENCES).findIndex((part) => {
+    const have = new Set(stems(part));
+    return said.filter((w) => have.has(w)).length / said.length >= 2 / 3;
   });
+}
+export function repeats(text, sentence) { return repeatOf(text, sentence) >= 0; }
+
+// The summary with the outcome after it, saying nothing twice: an outcome the summary already says is left out;
+// one that says it with a number the summary's sentence lacks ("All 413 tests passed." after "Every test
+// passed.") takes that sentence's place.
+export function summaryText(summary, outcome) {
+  summary = String(summary || '').trim(); outcome = String(outcome || '').trim();
+  if (!outcome) return summary;
+  const at = repeatOf(summary, outcome);
+  if (at < 0) return [summary, outcome].filter(Boolean).join(' ');
+  const parts = summary.split(SENTENCES);
+  const digits = (t) => new Set(String(t).match(/\d[\d,.]*/g) || []);
+  const theirs = digits(parts[at]);
+  if (![...digits(outcome)].some((n) => !theirs.has(n))) return summary;
+  parts.splice(at, 1);
+  return [...parts, outcome].join(' ');
 }
 
 // ---- What the Summary tab says ------------------------------------------------------------------
@@ -354,9 +376,8 @@ function metaLine(model, d, node) {
 
 function summaryPart(plain) {
   const box = el('div', { class: 'spSummary', role: 'tabpanel' });
-  // the outcome after the summary, unless the summary already says it, word for word or nearly
-  const said = repeats(plain.summary, plain.outcome);
-  const text = [plain.summary, said ? '' : plain.outcome].filter(Boolean).join(' ');
+  // the outcome after the summary, saying nothing twice
+  const text = summaryText(plain.summary, plain.outcome);
   if (text) box.appendChild(el('p', { class: 'spLead', text }));
   if (plain.why) box.appendChild(el('p', { class: 'spWhy', text: plain.why }));
   if (plain.more) box.appendChild(el('p', { class: 'spMore', text: plain.more }));
