@@ -416,7 +416,9 @@ export function storyOf(model, nowAbs) {
     if (to.kind === 'verdict') to = out.find((x) => x.id === to.row + ':wake') || to;
     const kind = e.g === 'spawn' ? 'spawn' : e.g === 'result' ? 'result' : e.g === 'ready' ? 'ready' : e.g === 'accept' || e.g === 'report' ? 'handoff'
       : e.g === 'deliver' ? 'deliver' : e.g === 'skipped' ? 'skipped' : e.g === 'trigger' ? 'trigger' : (e.g || e.k || 'link');
-    if (kind === 'trigger') continue;  // triage that woke nobody is not drawn
+    // what set off a quick check that woke Bello: the coder's step (a failure) up to the check; a check that woke
+    // nobody is not drawn at all
+    if (kind === 'trigger' && to.kind !== 'escalate') continue;
     links.push({ id: e.id, from: from.id, to: to.id, kind, dashed: kind === 'skipped' });
   }
 

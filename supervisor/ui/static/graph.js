@@ -11,7 +11,7 @@
 
 import { el } from './fmt.js';
 import { icon } from './icons.js';
-import { clockText, f1, isMilestone, layoutGraph, rowsOf } from './layout.js';
+import { arrowOf, clockText, f1, isMilestone, layoutGraph, rowsOf } from './layout.js';
 import { Off, run, still, stop } from './motion.js';
 import { D, displayName, subagentOf } from './palette.js';
 import { storyOf } from './story.js';
@@ -1625,7 +1625,8 @@ export class GraphView {
       const fy = rec.tf ? rec.tf.d : 0, ty = rec.tt ? rec.tt.d : 0;
       const p = rec.draw ? 1 - rec.draw.at(now) : 1;
       const d = fx || tx || fy || ty || kd || p < 1
-        ? linkPath(c.xf + fx, c.yf + fy, c.xt + tx, c.yt + ty, c.rf === c.rt, c.atSource, c.rr * kk, p) : c.d;
+        ? linkPath(c.xf + fx, c.yf + fy, c.xt + tx, c.yt + ty, c.rf === c.rt, c.atSource, c.rr * kk, p)
+          + (c.arrow && p >= 1 ? arrowOf(c.xf + fx, c.yf + fy, c.xt + tx, c.yt + ty, c.atSource, this.geo.k * kk) : '') : c.d;
       if (d !== rec.d) { rec.path.setAttribute('d', d); rec.d = d; }
       if (!on(rec.draw) && !on(post) && !kOn && !(from && on(from.dx)) && !(to && on(to.dx)) && !(rec.tf && on(rec.tf.off)) && !(rec.tt && on(rec.tt.off))) live.links.delete(rec);
     }

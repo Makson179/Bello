@@ -36,6 +36,20 @@ export function stepColor(step, agent) {
   return { worker: D.worker, ok: D.ok, fail: D.fail, warn: D.warn, muted: D.muted }[step.color] || (agent ? rowColor(agent) : D.muted);
 }
 
+// The way an escalation goes: the coder's failure up to the quick check (triage), the check up to Bello's
+// supervisor, the supervisor back down to the coder. Its connectors carry small arrowheads, so the order reads
+// without words.
+export const ESCALATION = new Set(['trigger', 'escalate', 'intervene']);
+
+// A small arrowhead (an open chevron, as a piece of the connector's own path) halfway along the connector's
+// upright part, pointing the way it goes.
+export function arrowOf(xf, yf, xt, yt, atSource, k = 1) {
+  if (Math.abs(yt - yf) < 18 * k) return '';
+  const x = atSource || Math.abs(xt - xf) < 1 ? xf : xt, dir = yt > yf ? 1 : -1, y = (yf + yt) / 2;
+  const w = 3 * k, h = 2.6 * k;
+  return `M${f1(x - w)} ${f1(y - dir * h)}L${f1(x)} ${f1(y + dir * h * 0.4)}L${f1(x + w)} ${f1(y - dir * h)}`;
+}
+
 export const isMilestone = (s) => !!s.milestone || (s.kind === 'batch' && !s.minor);
 
 // The rows: every agent that has acted, in a fixed order; a subagent under the agent that started it, the
@@ -477,7 +491,9 @@ function layoutAt(story, opts, hover, fitAll, level, base, G) {
       d = Math.abs(xt2 - xf) < 1 ? `M${f1(xt2)} ${f1(yf)}V${f1(yt)}`
         : `M${f1(xf)} ${f1(yf)}H${f1(xt2 - RR * Math.sign(xt2 - xf))}Q${f1(xt2)} ${f1(yf)} ${f1(xt2)} ${f1(yf + dir * RR)}V${f1(yt)}`;
     }
-    connectors.push({ from: kx.f.id, to: kx.t.id, kind: kx.l.kind, d, color, dashed: !!kx.l.dashed,
+    const arrow = ESCALATION.has(kx.l.kind) && kx.rf !== kx.rt;
+    if (arrow) d += arrowOf(xf, yf, xt2, yt, kx.at === kx.f, k);
+    connectors.push({ from: kx.f.id, to: kx.t.id, kind: kx.l.kind, d, color, dashed: !!kx.l.dashed, arrow,
       vx, vy0: Math.min(yf, yt), vy1: Math.max(yf, yt), hy: kx.at === kx.f ? yt : yf, hx0: Math.min(xf, xt2), hx1: Math.max(xf, xt2),
       id: kx.l.id, xf, yf, xt: xt2, yt, rf: kx.rf, rt: kx.rt, atSource: kx.at === kx.f, rr: RR });
   }
