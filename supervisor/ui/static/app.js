@@ -33,10 +33,11 @@ let stagesPlaced = false;     // whether the stages' places are known since they
 let graph, term, panel, source = null, refreshSettings = null, mascot = null;
 let wrote = false;            // the header's words changed while it was written
 
-async function api(path, options) {
+async function api(path, options, seen) {
   const response = await fetch(path, Object.assign({ credentials: 'same-origin', cache: 'no-store' }, options || {}));
   if (response.status === 401) throw new Error('unauthorized');
   if (!response.ok) throw new Error('HTTP ' + response.status);
+  if (seen) seen.headers = response.headers;
   return response.json();
 }
 
@@ -877,12 +878,6 @@ async function boot() {
   });
   mascot = attachMascot(graph, settings.get('mascot'));
   mascot.holiday.set(settings.get('holiday'));
-  // ask the mascot (mascot.js Ask): the map server's questions, and a click on a step the answer names opens it
-  mascot.ask.connect({
-    get: (path) => api(path),
-    post: (path, body) => api(path, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Bello-CSRF': '1' }, body: JSON.stringify(body) }),
-    select: (id) => select('node', id, { from: 'ask' }),
-  });
   term = new TerminalView(model, {
     root: $('term'), body: $('termBody'), inner: $('termInner'), search: $('termSearch'),
     count: $('termCount'), latest: $('latestBtn'), size: $('termSize'), empty: $('termEmpty'),
@@ -916,9 +911,10 @@ async function boot() {
   wireKeys();
   applySettings();
   model.on(onModel);
+  const seen = {};
   try {
     await openSession();
-    const snapshot = await api('/api/map');
+    const snapshot = await api('/api/map', null, seen);
     model.reset(snapshot);
     state.connected = true;
   } catch (err) {
@@ -941,6 +937,13 @@ async function boot() {
   graph.render(true);
   term.render();
   connectStream();
+  // ask the mascot (mascot.js Ask), once the session is open, when the map server takes questions: a click on a step
+  // the answer names opens it
+  mascot.ask.connect(seen.headers && seen.headers.get('X-Bello-Asks') === '1', {
+    get: (path) => api(path),
+    post: (path, body) => api(path, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Bello-CSRF': '1' }, body: JSON.stringify(body) }),
+    select: (id) => select('node', id, { from: 'ask' }),
+  });
 }
 
 boot();

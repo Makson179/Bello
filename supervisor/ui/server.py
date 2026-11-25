@@ -183,7 +183,9 @@ class _Handler(BaseHTTPRequestHandler):
             return
         if path == "/api/map":
             _epoch, _cursor, body = _snapshot(self.engine)
-            self._send(HTTPStatus.OK, body, "application/json; charset=utf-8", compress=True)
+            # A map that takes questions says so here: the page asks nothing of an older server (no 404 to log)
+            asks = [("X-Bello-Asks", "1")] if self.asker is not None else None
+            self._send(HTTPStatus.OK, body, "application/json; charset=utf-8", extra=asks, compress=True)
             return
         if path == "/api/stream":
             self._stream(query)

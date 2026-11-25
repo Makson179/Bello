@@ -135,8 +135,11 @@ def test_a_replay_answers_as_of_its_moment(tmp_path):
 
     engine = _replay(tmp_path, until=900)
     facts = A.facts(engine, alive=never)
-    assert facts["replay"] and facts["now"] == "15:00" and facts["bello_process_alive"] is None
+    # a recording has no process: Bello's was alive then, since the record goes on after this moment
+    assert facts["replay"] and facts["now"] == "15:00" and facts["bello_process_alive"] is True
     assert facts["facts_source"] == "the recording, as of the replay's moment"
+    helper = next(a for a in facts["agents"] if a["name"] == "Subagent 1")
+    assert helper["working"] and helper["process_alive"] is True and helper["waiting_for_model"] and helper["waiting_minutes"] == 1.5
     data = A.digest(engine)
     titles = [step["title"] for step in data["steps"]]
     assert "Spawn 2 subagents" in titles and "Rerun npm test" in titles
@@ -329,6 +332,7 @@ def test_the_maps_ask_endpoints(tmp_path):
     try:
         cookie = open_session(plain)
         assert call(plain, "GET", "/api/ask", headers={"Cookie": cookie}).status == 404, "an older map takes no questions"
+        assert call(plain, "GET", "/api/map", headers={"Cookie": cookie}).header("X-Bello-Asks") is None
     finally:
         stop_server(plain)
     server = MapServer(engine, port=0, asker=A.Asker(engine, runner=runner))
@@ -336,6 +340,7 @@ def test_the_maps_ask_endpoints(tmp_path):
     try:
         assert call(server, "GET", "/api/ask").status == 401
         cookie = open_session(server)
+        assert call(server, "GET", "/api/map", headers={"Cookie": cookie}).header("X-Bello-Asks") == "1", "the page asks only a map that takes questions"
         assert call(server, "GET", "/api/ask", headers={"Cookie": cookie}).json() == {"enabled": True, "busy": False, "asks": []}
         facts = call(server, "GET", "/api/facts", headers={"Cookie": cookie}).json()
         assert facts["ended"] and facts["replay"]

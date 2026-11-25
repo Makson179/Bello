@@ -31,6 +31,7 @@ import threading
 import warnings
 from collections.abc import Callable, Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -93,8 +94,10 @@ def browser() -> Iterator[Browser]:
 
 @contextlib.contextmanager
 def serving(project: Path, *, sample: bool = False, until: float | None = None, live: bool = False,
-            speed: float = 0, readers: list[ReplayReader] | None = None) -> Iterator[str]:
-    """Serve the run in ``project``; a replay's reader is added to ``readers`` (a test moves its clock)."""
+            speed: float = 0, readers: list[ReplayReader] | None = None,
+            asker: Callable[[Engine], Any] | None = None) -> Iterator[str]:
+    """Serve the run in ``project``; a replay's reader is added to ``readers`` (a test moves its clock); ``asker``
+    makes the map's questions (none: an older map that takes no questions)."""
 
     files = RunFiles.for_project(project)
     replay = None if live else ReplayReader(files, speed=speed, until=until)
@@ -102,7 +105,7 @@ def serving(project: Path, *, sample: bool = False, until: float | None = None, 
         readers.append(replay)
     engine = Engine(files, replay=replay, poll_seconds=0.05, sample_layout=sample)
     engine.start()
-    server = MapServer(engine, port=0)
+    server = MapServer(engine, port=0, asker=asker(engine) if asker else None)
     server.start()
     try:
         yield server.url
@@ -3497,7 +3500,7 @@ def test_a_run_with_only_v1_descriptions_still_gets_a_summary_tab_with_the_title
 # The mascot: where it is, what it does, and whether it is on its way.
 MASCOT = """(() => { const m = window.__belloMap.mascot(), e = document.getElementById('mascot');
     return {t: performance.now(), mode: m.mode, pose: m.pose, home: m.home, goal: m.goal, running: m.running, x: m.x, y: m.y, face: m.face,
-      tf: e ? e.style.transform : null, shown: !!e && getComputedStyle(e).display !== 'none' && e.firstChild.getBoundingClientRect().width > 4,
+      tf: e ? e.style.transform : null, shown: !!e && getComputedStyle(e).display !== 'none' && !!m.mover && m.mover.getBoundingClientRect().width > 4,
       rows: window.__belloMap.graph.geo.rows.length}; })()"""
 
 
@@ -4073,3 +4076,156 @@ def test_a_small_action_shows_what_a_newer_bello_records_lines_a_listing_and_the
         ran = summary("Run python3 -")
         assert "ran a short Python script" in ran["lead"] and "only the start" not in ran["lead"], ran
         assert ran["code"] == script, "the whole command line, the script fed through stdin included"
+
+
+# --------------------------------------------------------------------------- ask the mascot
+ASK = "window.__belloMap.mascot().ask"
+THE_MASCOT = "window.__belloMap.mascot()"
+
+
+def _ask_runner(jobs: list[dict[str, Any]], gate: threading.Event | None = None, replies: list[dict[str, Any]] | None = None):
+    def runner(job: dict[str, Any]) -> dict[str, Any]:
+        jobs.append(job)
+        if gate is not None:
+            gate.wait(20)
+        if replies:
+            return replies.pop(0)
+        refs = [step["id"] for step in job["steps"] if step["kind"] in {"spawn", "spawned"}][:3]
+        return {"ok": True, "answer": "Two helpers worked beside the coder.\n\nOne surveyed renderers; one listed edge cases.",
+                "refs": refs, "facts": ["2 helpers"], "where": refs[0], "usage": {"input_total": 21000, "output": 400}, "ms": 6100}
+    return runner
+
+
+def _asks(project: Path, runner) -> Callable[[Engine], Any]:
+    from supervisor.ui.ask import Asker
+
+    return lambda engine: Asker(engine, runner=runner)
+
+
+def test_ask_the_mascot_it_walks_there_reads_and_answers_with_numbered_steps_and_a_follow_up(browser: Browser, tmp_path: Path) -> None:
+    project, sample = _project("activity-story", tmp_path)
+    jobs: list[dict[str, Any]] = []
+    gate = threading.Event()
+    with serving(project, sample=sample, asker=_asks(project, _ask_runner(jobs, gate))) as url, opened(browser, url) as page:
+        page.wait_for(f"{ENDED} && {AT_REST} && {ASK}.enabled === true && !!document.querySelector('.mascotHit')", message="a map that takes questions")
+        page.eval(f"{THE_MASCOT}.halt(); {THE_MASCOT}.settle({THE_MASCOT}.target(window.__belloMap.graph.geo), true); 0")
+        page.click(".mascotHit")
+        page.wait_for("!!document.querySelector('.askInput') && document.activeElement === document.querySelector('.askInput .askText')",
+                      message="the input line by the mascot, ready to type")
+        assert page.eval("[...document.querySelectorAll('.askHint')].map((b) => b.textContent)") == [
+            "Is the run stuck?", "What is the coder doing?", "What did the helpers do?"]
+        page.type("What did the helpers do?")
+        page.key("Enter")
+        page.wait_for(f"!!{ASK}.pending && {THE_MASCOT}.asking === 'reading' && !document.querySelector('.askInput')", message="the question went")
+        where = page.eval(f"{ASK}.pending.where")
+        assert page.eval(f"window.__belloMap.graph.story.stepById.get({_js(where)}).title") == "Spawn 2 subagents"
+        page.wait_for(f"{THE_MASCOT}.mode === 'walk'", message="it walks there along the lines")
+        page.wait_for(f"{THE_MASCOT}.home === {_js(where)} && {THE_MASCOT}.mode === 'sit' && {THE_MASCOT}.pose === 'read'", timeout=30,
+                      message="it reads at the step the question is about")
+        page.wait_for("/^Reading the record · \\d+ s$/.test((document.querySelector('.askThink') || {}).textContent || '')", message="reading")
+        gate.set()
+        page.wait_for(f"{THE_MASCOT}.asking === 'ready' && !document.querySelector('.askThink')", timeout=15, message="the answer is ready")
+        assert page.eval(f"{THE_MASCOT}.aura.getAttribute('display') !== 'none' && {THE_MASCOT}.aura.getBoundingClientRect().width > 20"), "the yellow aura"
+        assert page.eval(f"{THE_MASCOT}.badge.getAttribute('display') !== 'none' && {THE_MASCOT}.badge.textContent.includes('!')"), "the ! mark"
+        page.click(".mascotHit")
+        page.wait_for("!!document.querySelector('.askPanel')", message="the answer panel")
+        got = page.eval("""(() => { const p = document.querySelector('.askPanel');
+            return {q: p.querySelector('h4').textContent, meta: p.querySelector('.askMeta').textContent,
+                    answer: [...p.querySelectorAll('.askAnswer')].map((e) => e.textContent), facts: [...p.querySelectorAll('.askFact')].map((e) => e.textContent),
+                    refs: [...p.querySelectorAll('.askRef')].map((e) => [e.querySelector('.askRefN').textContent, e.querySelector('.askRefT').textContent]),
+                    rings: [...document.querySelectorAll('.askRingN')].map((e) => e.textContent), docked: p.classList.contains('docked')}; })()""")
+        assert got["q"] == "What did the helpers do?" and got["meta"] == "asked at 35:02 · 6 s · 21k tokens", got
+        assert got["answer"] == ["Two helpers worked beside the coder.", "One surveyed renderers; one listed edge cases."]
+        assert got["facts"] == ["2 helpers"] and [n for n, _ in got["refs"]] == ["1", "2", "3"] and got["rings"] == ["1", "2", "3"]
+        assert got["refs"][0][1] == "Spawn 2 subagents" and not got["docked"], got
+        # a numbered step opens on a click
+        page.click(".askRef")
+        page.wait_for(f"(window.__belloMap.selected || {{}}).id === {_js(where)} || !!document.querySelector('#panel.open, .panel.open')",
+                      message="the step opens") if page.eval("'selected' in window.__belloMap") else None
+        # the next question goes from the field below the answer, with the first one as its context
+        page.wait_for("!!document.querySelector('.askPanel .askText')", message="the follow-up field")
+        page.eval("document.querySelector('.askPanel .askText').focus(); 0")
+        page.type("And which one finished first?")
+        page.key("Enter")
+        page.wait_for(f"{THE_MASCOT}.asking === 'ready'", timeout=15, message="the follow-up is answered")
+        assert jobs[1]["question"] == "And which one finished first?"
+        assert jobs[1]["history"] == [{"question": "What did the helpers do?", "answer": jobs and "Two helpers worked beside the coder.\n\nOne surveyed renderers; one listed edge cases."}]
+        page.key("Escape")
+
+
+def test_the_answer_docks_at_the_right_edge_and_waits_on_a_tab_when_the_mascot_is_off_screen(browser: Browser, tmp_path: Path) -> None:
+    project, sample = _project("activity-story", tmp_path)
+    jobs: list[dict[str, Any]] = []
+    end = [{"ok": True, "answer": "It ended accepted by the second completion review.", "facts": [], "usage": {}, "ms": 900}]
+
+    def runner(job: dict[str, Any]) -> dict[str, Any]:
+        ids = [step["id"] for step in job["steps"]]
+        return {**end[0], "refs": ids[-3:], "where": ids[-1]}
+
+    with serving(project, sample=sample, asker=_asks(project, runner)) as url, opened(browser, url, width=760) as page:
+        page.wait_for(f"{ENDED} && {AT_REST} && {ASK}.enabled === true && !!document.querySelector('.mascotHit')", message="a map that takes questions")
+        page.eval(f"{ASK}.submit('How did it end?'); 0")
+        page.wait_for(f"{THE_MASCOT}.asking === 'ready' && {THE_MASCOT}.mode === 'sit'", timeout=30, message="the answer is ready")
+        assert page.eval(f"window.__belloMap.graph.story.stepById.get({THE_MASCOT}.home).kind") == "end"
+        # off screen: a tab at the graph's edge, at the mascot's height, pointing its way
+        page.eval("window.__belloMap.graph.scroll.scrollLeft = 0; 0")
+        page.wait_for("!!document.querySelector('.askEdge')", message="the tab at the edge")
+        assert page.eval("document.querySelector('.askEdge').textContent") == "Bello has an answer →"
+        page.click(".askEdge")
+        page.wait_for(f"!!document.querySelector('.askPanel') && {THE_MASCOT}.inView(performance.now()) && !document.querySelector('.askEdge')",
+                      message="the view goes to the mascot and the answer opens")
+        page.click(".askPanel .askClose")
+        # the mascot close to the right edge: the panel docks there, and the rings stay on the steps
+        page.eval(f"(() => {{ const m = {THE_MASCOT}, v = m.view(); window.__belloMap.graph.scroll.scrollLeft += m.x - (v.x1 - 120); }})(); 0")
+        page.wait_for(f"{THE_MASCOT}.inView(performance.now())", message="the mascot in view")
+        page.eval(f"{ASK}.submit('How did it end?'); 0")
+        page.wait_for(f"{THE_MASCOT}.asking === 'ready'", timeout=30, message="answered again")
+        page.click(".mascotHit")
+        page.wait_for("!!document.querySelector('.askPanel')", message="the panel")
+        assert page.eval("document.querySelector('.askPanel').classList.contains('docked')")
+        box = page.eval("(() => { const p = document.querySelector('.askPanel').getBoundingClientRect(), a = document.getElementById('graphArea').getBoundingClientRect();"
+                        " return {right: a.right - p.right, top: p.top - a.top}; })()")
+        assert 0 <= box["right"] <= 20 and 0 <= box["top"] <= 20, box
+        assert page.eval("document.querySelectorAll('.askRing').length") == 3
+        page.click(".askPanel .askClose")
+        page.wait_for(f"!document.querySelector('.askPanel') && !document.querySelector('.askRing') && {THE_MASCOT}.asking === ''", message="closed")
+
+
+def test_a_failed_answer_says_why_and_try_again_asks_once_more(browser: Browser, tmp_path: Path) -> None:
+    project, sample = _project("activity-story", tmp_path)
+    jobs: list[dict[str, Any]] = []
+    replies = [{"ok": False, "error": "the model did not reply within 2 minutes"}]
+    with serving(project, sample=sample, asker=_asks(project, _ask_runner(jobs, replies=replies))) as url, opened(browser, url) as page:
+        page.wait_for(f"{ENDED} && {AT_REST} && {ASK}.enabled === true && !!document.querySelector('.mascotHit')", message="a map that takes questions")
+        page.eval(f"{ASK}.submit('Is the run stuck?'); 0")
+        page.wait_for(f"{THE_MASCOT}.asking === 'ready'", timeout=30, message="the failed answer is ready")
+        page.click(".mascotHit")
+        page.wait_for("!!document.querySelector('.askPanel .askFail')", message="the failure")
+        assert page.eval("document.querySelector('.askFail').textContent") == (
+            "I could not get an answer: the model did not reply within 2 minutes. Nothing was changed in the run.")
+        assert page.eval("[...document.querySelectorAll('.askPanel .askBtn')].map((b) => b.textContent)") == ["Try again", "Ask something else"]
+        page.click(".askPanel .askBtn.primary")
+        page.wait_for(f"{THE_MASCOT}.asking === 'ready' && {ASK}.ready && {ASK}.ready.state === 'answered'", timeout=30, message="asked once more")
+        assert [job["question"] for job in jobs] == ["Is the run stuck?", "Is the run stuck?"]
+
+
+def test_a_long_silence_shows_who_thinks_how_long_by_the_current_time_line(browser: Browser, tmp_path: Path) -> None:
+    project, sample = _project("activity-story", tmp_path)
+    # 13:00 into the recording: Subagent 1's last action ended 5 minutes before, and the record goes on after it
+    with serving(project, sample=sample, until=780, asker=_asks(project, _ask_runner([]))) as url, opened(browser, url) as page:
+        page.wait_for(f"{AT_REST} && {ASK}.enabled === true", message="a map that takes questions")
+        page.wait_for("!!document.querySelector('.askSilence')", timeout=20, message="the silence hint")
+        got = page.eval("""(() => { const p = document.querySelector('.askSilence'), g = window.__belloMap.graph;
+            return {text: p.textContent, gone: p.classList.contains('gone'), x: parseFloat(p.style.left), now: g.geo.now.x}; })()""")
+        assert got["text"] == "Subagent 1 thinking 5 min · process alive" and not got["gone"], got
+        assert abs(got["x"] - (got["now"] + 8)) < 1, "by the current-time line"
+
+
+def test_an_older_map_server_takes_no_questions_and_the_mascot_says_so(browser: Browser, tmp_path: Path) -> None:
+    project, sample = _project("activity-story", tmp_path)
+    with serving(project, sample=sample) as url, opened(browser, url) as page:
+        page.wait_for(f"{ENDED} && {AT_REST} && {ASK}.enabled === false && !!document.querySelector('.mascotHit')", message="no questions here")
+        page.click(".mascotHit")
+        page.wait_for("!!document.querySelector('.askTip')", message="the tip")
+        assert page.eval("document.querySelector('.askTip').textContent") == "This map server takes no questions: restart it to ask"
+        assert not page.eval("document.querySelector('.askInput')")

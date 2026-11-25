@@ -58,7 +58,14 @@ def facts(engine: Any, *, alive: Callable[[Any], bool | None] | None = None) -> 
         start = b.run.get("started")
         status = str(b.run.get("status") or "")
         ended = bool(b.end_node) or status in {"complete", "escalated", "stopped", "failed", "provider_failure", "stuck"}
-        controller = None if replay or ended else alive(b.run.get("pid"))
+        # Live: the OS says whether Bello's process is alive. A recording has no process: there it is alive while the
+        # record goes on after the replay's moment, as it did when this moment was live.
+        if ended:
+            controller = None
+        elif replay:
+            controller = True if engine.replay.end_ts > now + 1 else None
+        else:
+            controller = alive(b.run.get("pid"))
         by_agent: dict[str, list[tuple[str, dict[str, Any]]]] = {}
         for node_id, node in b.nodes.items():
             if node.get("h") in {"ph", "gap"} or not node.get("a"):

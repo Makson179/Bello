@@ -592,13 +592,13 @@ class Mascot {
 
   // Something new to deal with: a stroll stops at once and it goes there when the graph has come to rest (the
   // graph's next frame says so); on its way it takes the new goal at the next corner.
-  wake(id, now) {
+  wake(id, now, walk = false) {
     this.goal = id;
     const strolling = !!this.wander;
     this.wander = null;
     this.clearTimer();
-    // a paused replay (a jump in time) or less motion: it is there at once
-    if (still() || !this.moving()) { this.halt(); this.settle(id, true); return; }
+    // a paused replay (a jump in time) or less motion: it is there at once; a question's trip walks (``walk``)
+    if (still() || (!this.moving() && !walk)) { this.halt(); this.settle(id, true); return; }
     if (this.mode === 'walk') { if (strolling) this.boost = 1; this.replanAhead(now); return; }
     if (this.mode === 'pause' && this.pos) {
       // stopped at a corner to turn: plan again from the corner (a turn waits for the last one's gap)
@@ -1171,7 +1171,7 @@ class Mascot {
   askGo(id) {
     this.asking = 'reading';
     this.wander = null; this.clearTimer();
-    if (id && this.net && this.net.byId.has(id) && id !== this.home) { this.wake(id, performance.now()); return; }
+    if (id && this.net && this.net.byId.has(id) && id !== this.home) { this.wake(id, performance.now(), true); return; }
     if (this.mode === 'sit' && this.mover) { this.setPose('read'); this.place(); }
   }
 
@@ -1511,14 +1511,16 @@ class Ask {
   constructor(m) {
     this.m = m; this.api = null; this.enabled = null; this.pending = null; this.ready = null; this.open = null;
     this.els = {}; this.rings = []; this.facts = null; this.pollTimer = 0; this.factsTimer = 0; this.tick = 0;
+    this.silenceMin = SILENCE_MIN;
     document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && (this.els.input || this.open)) this.closeAll(); });
     document.addEventListener('visibilitychange', () => this.schedule());
   }
 
-  // Whether this map server takes questions: a 404 says it does not (an older server); anything else (the page's session
-  // not opened yet) is asked again a moment later.
-  connect(api, tries = 0) {
+  // Whether this map server takes questions: an older server does not (its /api/map says nothing of it, and a 404
+  // here says the same); anything else is asked again a moment later.
+  connect(takes, api, tries = 0) {
     this.api = api;
+    if (!takes) { this.enabled = false; return; }
     this.api.get('/api/ask').then((data) => {
       this.enabled = true;
       const last = (data.asks || []).slice(-1)[0];
@@ -1526,7 +1528,7 @@ class Ask {
       this.schedule();
     }).catch((err) => {
       if (/404/.test(String(err && err.message))) { this.enabled = false; return; }
-      if (tries < 20) window.setTimeout(() => this.connect(api, tries + 1), 1000 + 500 * tries);
+      if (tries < 20) window.setTimeout(() => this.connect(true, api, tries + 1), 1000 + 500 * tries);
     });
   }
 
@@ -1547,6 +1549,9 @@ class Ask {
       this.els.hit = hit;
     }
     if (this.els.hit.parentNode !== host) host.appendChild(this.els.hit);
+    // a scroll can take the mascot off screen (or bring it back) while an answer waits: the edge tab follows
+    const box = this.m.graph.scroll;
+    if (box && this.scrollBox !== box) { this.scrollBox = box; box.addEventListener('scroll', () => { if (this.ready || this.els.edge) this.edge(); }, { passive: true }); }
     return this.els.hit;
   }
 
@@ -1693,7 +1698,7 @@ class Ask {
   }
 
   // By the mascot, on the side away from most of the steps it names (they stay in view); docked at the right edge of
-  // the graph when there is no room by the mascot.
+  // the graph when the mascot stands too close to that edge for a panel at its right.
   placePanel() {
     const o = this.open, m = this.m, v = m.view(), p = this.spot();
     if (!o) return;
@@ -1701,7 +1706,7 @@ class Ask {
     const xs = (o.entry.refs || []).map((id) => m.nodeAt(id, now)).filter(Boolean).map((at) => at.x);
     const rightRoom = v ? v.x1 + 20 - (p.x + p.half + 26) : 0, leftRoom = v ? p.x - p.half - 26 - (v.x0 - 20) : 0;
     const refsRight = xs.filter((x) => x > p.x).length > xs.filter((x) => x < p.x).length;
-    const side = rightRoom >= width && (!refsRight || leftRoom < width) ? 'right' : leftRoom >= width ? 'left' : '';
+    const side = rightRoom < width ? '' : refsRight && leftRoom >= width ? 'left' : 'right';
     const docked = !side;
     const parent = docked ? this.area() : this.host();
     if (o.panel.parentNode !== parent) parent.appendChild(o.panel);
@@ -1773,7 +1778,7 @@ class Ask {
 
   silence() {
     const f = this.facts, geo = this.m.graph.geo, host = this.host();
-    const agent = f && !f.ended ? (f.agents || []).find((a) => a.working && a.waiting_for_model && (a.waiting_minutes || 0) >= SILENCE_MIN) : null;
+    const agent = f && !f.ended ? (f.agents || []).find((a) => a.working && a.waiting_for_model && (a.waiting_minutes || 0) >= this.silenceMin) : null;
     const row = agent && geo ? geo.rows.find((r) => r.agent.id === agent.id) : null;
     if (!agent || !row || !geo.now || !host) { if (this.els.silence) { this.els.silence.remove(); delete this.els.silence; } return; }
     let pill = this.els.silence;
