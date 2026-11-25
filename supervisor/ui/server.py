@@ -320,7 +320,9 @@ class _Handler(BaseHTTPRequestHandler):
         try:
             self.wfile.write(b"retry: 1500\n\n")
             self.wfile.flush()
-            while time.monotonic() - started < SSE_MAX_SECONDS:
+            # a stopped server ends its streams too: an open page then learns at once that the server is gone
+            closing = getattr(self.server, "closing", None)
+            while time.monotonic() - started < SSE_MAX_SECONDS and not (closing is not None and closing.is_set()):
                 new_epoch, new_cursor, ops, reset = self.engine.wait_ops(epoch, cursor, 1.0)
                 if reset:
                     epoch, cursor, body = _snapshot(self.engine)
@@ -368,6 +370,10 @@ class _LoopbackServer(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = False
     request_queue_size = 32
+
+    def __init__(self, *args: Any, **kwargs: Any):
+        self.closing = threading.Event()  # set by MapServer.stop(): open streams end
+        super().__init__(*args, **kwargs)
 
     def handle_error(self, request: Any, client_address: Any) -> None:
         # Clients that go away mid-response are normal; anything else is still reported.
@@ -424,6 +430,8 @@ class MapServer:
             self._threads.append(thread)
 
     def stop(self) -> None:
+        for server in self._servers:
+            server.closing.set()
         for server in self._servers:
             server.shutdown()
             server.server_close()

@@ -361,7 +361,11 @@ export class GraphView {
     if (!c || !n) return;
     const top = n.y - n.r - lift.height - 3;  // the mascot's head (and hat), with a little room
     const d = c.y1 - top;
-    if (d > 0) { c.y0 -= d; c.y1 -= d; c.lifted = d; }
+    if (d <= 0) return;
+    // a step near the top: lifted words would reach the time ruler, so they go under the step instead
+    const limit = geo.ruler.length ? geo.ruler[0].y + 8 : 0;
+    if (c.y0 - d < limit) { const h = c.y1 - c.y0; c.y0 = n.y + n.r + 6; c.y1 = c.y0 + h; c.lifted = -h; return; }
+    c.y0 -= d; c.y1 -= d; c.lifted = d;
   }
 
   // The captions switch stands at the bottom of the names' column and stays inside it: where the column is too

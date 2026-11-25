@@ -1181,6 +1181,14 @@ class Mascot {
     this.place();
   }
 
+  // The answer is open: read now, so no aura and no "!"; it stays by the panel until the panel closes.
+  askOpen() {
+    this.asking = 'open';
+    this.wander = null; this.clearTimer();
+    if (this.mode === 'sit' && this.mover) this.setPose('read');
+    this.place();
+  }
+
   askDone() {
     this.asking = '';
     this.place();
@@ -1523,6 +1531,7 @@ class Ask {
     if (!takes) { this.enabled = false; return; }
     this.api.get('/api/ask').then((data) => {
       this.enabled = true;
+      this.last = (data.asks || []).filter((a) => a.state === 'answered').slice(-1)[0] || this.last || null;
       const last = (data.asks || []).slice(-1)[0];
       if (last && last.state === 'reading' && !this.pending) { this.pending = last; this.m.askGo(last.where); this.poll(); }
       this.schedule();
@@ -1571,25 +1580,49 @@ class Ask {
     this.edge();
   }
 
+  // The part of the graph on screen, in its coordinates, a few pixels inside its edges.
+  seen() {
+    const v = this.m.view();
+    return v ? { x0: v.x0 - 18, x1: v.x1 + 18, y0: v.y0 - 18, y1: v.y1 + 18 } : { x0: 4, x1: Infinity, y0: 4, y1: Infinity };
+  }
+
+  // By the mascot and always wholly on screen: "up" goes above it, or below it when the mascot stands too high for that
+  // (the tail then points up); "right" goes at its right, or at its left near the right edge.
   placeBy(el, side) {
-    const p = this.spot();
-    if (side === 'right') { el.style.left = Math.round(p.x + p.half + 12) + 'px'; el.style.top = Math.round(p.top + (p.y - p.top) / 2 - el.offsetHeight / 2) + 'px'; }
-    else { el.style.left = Math.round(Math.max(4, p.x - el.offsetWidth / 2)) + 'px'; el.style.top = Math.round(p.top - el.offsetHeight - 12) + 'px';
-      el.style.setProperty('--tail', Math.round(p.x - Math.max(4, p.x - el.offsetWidth / 2)) + 'px'); }
+    const p = this.spot(), v = this.seen(), w = el.offsetWidth, hgt = el.offsetHeight;
+    const fit = (top) => Math.round(Math.max(v.y0, Math.min(v.y1 - hgt, top)));
+    if (side === 'right') {
+      const flip = p.x + p.half + 12 + w > v.x1 && p.x - p.half - 12 - w >= v.x0;
+      el.classList.toggle('left', !flip); el.classList.toggle('right', flip);
+      el.style.left = Math.round(flip ? p.x - p.half - 12 - w : p.x + p.half + 12) + 'px';
+      const top = fit(p.top + (p.y - p.top) / 2 - hgt / 2);
+      el.style.top = top + 'px'; el.style.setProperty('--tailY', Math.round(p.top + (p.y - p.top) / 2 - top) + 'px');
+      return;
+    }
+    const left = Math.round(Math.max(v.x0, Math.min(v.x1 - w, p.x - w / 2)));
+    const above = p.top - hgt - 12, below = p.y + 14;
+    const down = above < v.y0 && below + hgt <= v.y1;
+    el.classList.toggle('below', down);
+    el.style.left = left + 'px'; el.style.top = fit(down ? below : above) + 'px';
+    el.style.setProperty('--tail', Math.round(Math.max(12, Math.min(w - 12, p.x - left))) + 'px');
   }
 
   tip(on) {
     if (this.els.tip) { this.els.tip.remove(); delete this.els.tip; }
     if (!on || this.els.input || this.open || this.enabled === null) return;
-    const text = this.enabled === false ? 'This map server takes no questions: restart it to ask' : this.ready ? 'Bello has an answer: click to read it'
+    const lost = this.lost();
+    const text = lost === 'invalid' ? 'This page’s link is no longer valid: open the new one' : lost ? 'Not connected to the map server'
+      : this.enabled === false ? 'This map server takes no questions: restart it to ask' : this.ready ? 'Bello has an answer: click to read it'
       : this.pending ? 'Bello is looking into your question' : 'Ask me about this run';
     const tip = h('div', 'askBubble askTip', text);
     this.host().appendChild(tip); this.els.tip = tip; this.placeBy(tip, 'up');
   }
 
+  lost() { return this.api && this.api.lost ? this.api.lost() : ''; }
+
   clicked() {
     this.tip(false);
-    if (this.enabled === false || !this.api) { this.tip(true); return; }
+    if (this.enabled === false || !this.api || this.lost()) { this.tip(true); return; }
     if (this.ready) { this.showAnswer(this.ready); return; }
     if (this.pending) return;
     this.input();
@@ -1605,7 +1638,14 @@ class Ask {
     const hints = h('div', 'askHints');
     for (const q of ASK_HINTS) { const b = h('button', 'askHint', q); b.type = 'button'; b.addEventListener('click', () => this.submit(q, followUp)); hints.appendChild(b); }
     const note = h('div', 'askNote', 'Enter to ask · Esc to close · reads the run and the project, changes nothing');
-    box.append(field, hints, note);
+    box.append(field, hints);
+    if (this.last && !followUp) {
+      // the last answer stays reachable once read
+      const q = String(this.last.question || ''), again = h('button', 'askHint askLast', 'Last answer: ' + (q.length > 42 ? q.slice(0, 41) + '…' : q));
+      again.type = 'button'; again.addEventListener('click', () => this.showAnswer(this.last));
+      box.appendChild(again);
+    }
+    box.appendChild(note);
     const go = () => { if (input.value.trim()) this.submit(input.value.trim(), followUp); };
     input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); go(); } });
     send.addEventListener('click', go);
@@ -1657,6 +1697,11 @@ class Ask {
   // ---- the answer ----
   showAnswer(entry) {
     this.closeAll(true);
+    // opened: read, however the panel closes later (the aura and the "!" are for an answer not opened yet)
+    if (entry.state === 'answered') this.last = entry;
+    if (this.ready) this.ready = null;
+    this.m.askOpen();
+    this.edge();
     const panel = h('div', 'askBubble askPanel');
     const close = h('button', 'askClose', '✕'); close.type = 'button'; close.title = 'Close'; close.addEventListener('click', () => this.finish());
     panel.append(close, h('h4', null, entry.question));
@@ -1673,7 +1718,7 @@ class Ask {
     } else {
       if ((entry.facts || []).length) { const chips = h('div', 'askFacts'); for (const f of entry.facts) chips.appendChild(h('span', 'askFact', f)); panel.appendChild(chips); }
       for (const part of String(entry.answer || '').split(/\n\s*\n/)) if (part.trim()) panel.appendChild(h('p', 'askAnswer', part.trim()));
-      const refs = (entry.refs || []).filter((id) => this.m.net && this.m.net.byId.has(id));
+      const refs = this.drawnRefs(entry.refs || []);
       if (refs.length) {
         const list = h('div', 'askRefs');
         refs.forEach((id, i) => {
@@ -1693,8 +1738,19 @@ class Ask {
     input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); go(); } });
     send.addEventListener('click', go);
     field.append(input, send); panel.appendChild(field);
-    this.open = { entry, panel, docked: false };
+    this.open = { entry, panel, docked: false, refs: entry.state === 'answered' ? this.drawnRefs(entry.refs || []) : [] };
     this.placePanel();
+  }
+
+  // The steps an answer names, as drawn on the graph: a step inside a "…" group stands as its group, a helper's message as
+  // the step that received it, else the nearest drawn step of its row (graph.nodeForRow); each drawn step once, in order.
+  drawnRefs(ids) {
+    const net = this.m.net, g = this.m.graph, out = [];
+    for (const id of ids) {
+      const to = net && net.byId.has(id) ? id : (g.nodeForRow ? g.nodeForRow(id) : null);
+      if (to && net && net.byId.has(to) && !out.includes(to)) out.push(to);
+    }
+    return out;
   }
 
   // By the mascot (at its right, else at its left) or docked at the graph's top right: whichever hides fewest of the
@@ -1704,9 +1760,10 @@ class Ask {
     if (!o || !v) return;
     const host = this.host(), area = this.area();
     if (!o.panel.parentNode) host.appendChild(o.panel);
+    o.panel.style.maxHeight = Math.max(180, Math.round(v.y1 - v.y0 + 24)) + 'px';
     const width = 400, now = performance.now(), tall = o.panel.offsetHeight || 400;
     const hb = host.getBoundingClientRect(), ab = area.getBoundingClientRect();
-    const refs = (o.entry.refs || []).map((id) => m.nodeAt(id, now)).filter(Boolean).map((at) => ({ x: hb.left + at.x, y: hb.top + at.y }));
+    const refs = (o.refs || []).map((id) => m.nodeAt(id, now)).filter(Boolean).map((at) => ({ x: hb.left + at.x, y: hb.top + at.y }));
     const hides = (x0, y0) => refs.filter((q) => q.x >= x0 - 14 && q.x <= x0 + width + 14 && q.y >= y0 - 14 && q.y <= y0 + tall + 14).length;
     const top = Math.max(v.y0, Math.min(v.y1 - tall, p.top + (p.y - p.top) / 2 - tall * 0.55));
     const rightRoom = v.x1 + 20 - (p.x + p.half + 26), leftRoom = p.x - p.half - 26 - (v.x0 - 20);
@@ -1721,7 +1778,7 @@ class Ask {
     if (o.panel.parentNode !== parent) parent.appendChild(o.panel);
     o.docked = !side;
     o.panel.classList.toggle('docked', !side); o.panel.classList.toggle('left', side === 'right'); o.panel.classList.toggle('right', side === 'left');
-    if (!side) { o.panel.style.left = ''; o.panel.style.top = ''; return; }
+    if (!side) { o.panel.style.left = ''; o.panel.style.top = ''; o.panel.style.maxHeight = ''; return; }
     o.panel.style.left = Math.round(side === 'right' ? p.x + p.half + 26 : p.x - p.half - 26 - width) + 'px';
     o.panel.style.top = Math.round(top) + 'px';
     o.panel.style.setProperty('--tailY', Math.round(p.top + (p.y - p.top) / 2 - top) + 'px');
@@ -1761,16 +1818,18 @@ class Ask {
   }
 
   finish() {
-    const done = this.open || this.ready;
     this.closeAll();
     this.ready = null;
-    if (done) this.m.askDone();
+    if (!this.pending && this.m.asking) this.m.askDone();
     this.edge();
   }
 
   closeAll(keepReady = false) {
     for (const key of ['tip', 'input']) if (this.els[key]) { this.els[key].remove(); delete this.els[key]; }
-    if (this.open) { this.open.panel.remove(); this.open = null; this.unring(); }
+    if (this.open) {
+      this.open.panel.remove(); this.open = null; this.unring();
+      if (!this.pending && !this.ready && this.m.asking === 'open') this.m.askDone();
+    }
     if (!keepReady) this.edge();
   }
 
@@ -1801,7 +1860,7 @@ class Ask {
 
   // A new layout: rings, the pill and what stands by the mascot go along.
   synced() {
-    if (this.open && this.open.entry.refs) this.ring((this.open.entry.refs || []).filter((id) => this.m.net && this.m.net.byId.has(id)));
+    if (this.open && this.open.entry.refs) { this.open.refs = this.drawnRefs(this.open.entry.refs); this.ring(this.open.refs); }
     if (this.facts) this.silence();
     if (this.pending) this.think();
     this.follow();

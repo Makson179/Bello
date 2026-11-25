@@ -64,7 +64,44 @@ function connectStream() {
     model.apply(ops);
     if (cut > 0) { model.epoch = id.slice(0, cut); model.cursor = parseInt(id.slice(cut + 1), 10); }
   });
-  source.onerror = () => { /* EventSource reconnects with Last-Event-ID by itself */ };
+  source.onopen = () => { window.clearTimeout(lostTimer); lostTimer = 0; if (state.lost === 'lost') connLost(''); };
+  // EventSource tries again by itself (with Last-Event-ID) while the server is away; a server that refuses this page (it
+  // was restarted: the page's session is gone) closes the stream for good, so the page asks once what happened
+  source.onerror = () => {
+    if (source.readyState === EventSource.CLOSED) { checkLink(); return; }
+    if (!lostTimer) lostTimer = window.setTimeout(() => { lostTimer = 0; if (source.readyState !== EventSource.OPEN) connLost('lost'); }, LOST_AFTER);
+  };
+}
+
+// ---- the connection: a server gone, or restarted under an open page, is said plainly ------------------------------
+const LOST_AFTER = 4000;  // ms without the stream before the page says the connection is lost
+let lostTimer = 0;
+
+function checkLink() {
+  fetch('/api/node/-', { credentials: 'same-origin', cache: 'no-store' }).then((response) => {
+    if (response.status === 401) { connLost('invalid'); return; }
+    connLost('lost');
+    window.setTimeout(connectStream, 3000);  // the session holds: the stream is opened again
+  }).catch(() => { connLost('lost'); window.setTimeout(checkLink, 3000); });
+}
+
+function connLost(kind) {
+  if ((state.lost || '') === kind) return;
+  state.lost = kind;
+  let bar = document.getElementById('connBar');
+  if (kind && !bar) {
+    bar = document.createElement('div');
+    bar.id = 'connBar'; bar.className = 'connBar'; bar.setAttribute('role', 'alert');
+    $('graphArea').appendChild(bar);
+  }
+  if (bar && !kind) bar.remove();
+  else if (bar) {
+    bar.textContent = kind === 'invalid'
+      ? 'This page’s link is no longer valid: its map server was restarted. Open the new link the server printed.'
+      : 'The connection to the map server is lost: the map stopped at its last update. Trying again…';
+  }
+  renderHeader();
+  onModel();
 }
 
 // ---- run state -----------------------------------------------------------------------------
@@ -80,13 +117,14 @@ function nowSeconds() {
 // New steps can still come: a live run with its controller, or a replay before its end.
 function runCanMove() {
   const run = model.run;
-  return state.connected && !run.ended && !TERMINAL.has(run.status) && run.alive !== false && !(run.replay && run.replay.finished)
+  return state.connected && !state.lost && !run.ended && !TERMINAL.has(run.status) && run.alive !== false && !(run.replay && run.replay.finished)
     && !isPausedReplay(run);
 }
 
 function statusView() {
   const run = model.run;
   const gray = '#9AA3B2';
+  if (state.lost) return { text: state.lost === 'invalid' ? 'Link no longer valid' : 'Connection lost', color: '#F28B82' };
   if (!state.connected) return { text: state.failed ? 'Not connected' : 'Connecting', color: gray };
   if (TERMINAL.has(run.status)) {
     const words = { complete: ['Finished', '#7BE3AA'], escalated: ['Escalated', '#FFB547'], stuck: ['Stuck', '#FF8E9C'],
@@ -943,6 +981,7 @@ async function boot() {
     get: (path) => api(path),
     post: (path, body) => api(path, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Bello-CSRF': '1' }, body: JSON.stringify(body) }),
     select: (id) => select('node', id, { from: 'ask' }),
+    lost: () => state.lost || '',
   });
 }
 
