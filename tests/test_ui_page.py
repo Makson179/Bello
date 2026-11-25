@@ -142,8 +142,12 @@ def _goto(browser: Browser, url: str) -> None:
 
 @contextlib.contextmanager
 def opened(browser: Browser, url: str, *, width: int = 1440, height: int = 900, keep_cookies: bool = False,
-           keep_storage: bool = False) -> Iterator[Browser]:
+           keep_storage: bool = False, holiday: bool = False) -> Iterator[Browser]:
     browser.errors.clear()
+    # The New Year mood is on in its season: the tests start without it unless they ask for it.
+    if "holiday=" not in url:
+        base, _, frag = url.partition("#")
+        url = base + ("&" if "?" in base else "?") + ("holiday=on" if holiday else "holiday=off") + ("#" + frag if frag else "")
     browser.size(width, height)
     if not keep_cookies:
         # The settings cookie is shared by every port on 127.0.0.1: each test starts from the defaults.
@@ -1071,9 +1075,9 @@ def test_settings_offer_the_captions_and_the_page_options_and_persist(browser: B
         page.wait_for("!document.getElementById('settingsPop').hidden && document.getElementById('railSettings').getAttribute('aria-expanded') === 'true'",
                       message="the settings next to the gear")
         names = page.eval("[...document.querySelectorAll('#settingsPop .setName')].map((e) => e.textContent)")
-        # the holiday mood is offered only from November 15 to January 15 (the mascot's hat season)
+        # the New Year mood is offered only from November 15 to January 15 (the mascot's hat season)
         season = page.wait_for("import('/static/mascot.js').then((M) => String(M.hatSeason(new Date())))", message="the season") == "true"
-        assert names == ["Captions", "Show the mascot", *(["Holiday mood"] if season else []), "Model descriptions", "Terminal", "Time"], names
+        assert names == ["Captions", "Show the mascot", *(["New Year mood"] if season else []), "Model descriptions", "Terminal", "Time"], names
         assert page.eval("document.querySelector('#settingsPop .setTitle').textContent") == "Show on the graph"
         note = page.eval("document.querySelector('#settingsPop .setNote').textContent")
         assert note == COOKIE_NOTE, note
@@ -3939,31 +3943,61 @@ def test_the_mascot_roams_only_on_screen_along_its_row_and_now_and_then_to_anoth
         assert got["end"] == "end" and "nap" not in got["times"], got
 
 
-def test_the_holiday_mood_is_off_unless_chosen_only_in_the_season_and_never_over_words(browser: Browser, tmp_path: Path) -> None:
+def test_the_new_year_mood_is_on_in_its_season_quiet_and_never_over_words(browser: Browser, tmp_path: Path) -> None:
     project, sample = _project("activity-story", tmp_path)
-    with serving(project, sample=sample) as url, opened(browser, url) as page:
-        page.wait_for(f"{ENDED} && {AT_REST}", message="the run")
-        decorations = "document.querySelectorAll('.holidayLights, .holidaySnow, .holidayLayer').length"
-        assert page.eval("window.__belloMap.mascot().holiday.variant") == "off" and page.eval(decorations) == 0, "off unless chosen"
-        season = page.wait_for("import('/static/mascot.js').then((M) => String(M.hatSeason(new Date())))", message="the season")
-        page.eval("window.__belloMap.mascot().holiday.set('lights'); 0")
-        if season != "true":
+    decorations = "document.querySelectorAll('.holidayLights, .holidaySnow, .holidayLayer').length"
+    with serving(project, sample=sample, until=1462, speed=0.02) as url, opened(browser, url, holiday=True) as page:
+        _paused(page)
+        season = page.wait_for("import('/static/mascot.js').then((M) => String(M.hatSeason(new Date())))", message="the season") == "true"
+        if not season:
             assert page.eval(decorations) == 0, "nothing outside November 15 to January 15"
             return
-        assert page.eval("document.querySelectorAll('.holidayBulb').length") >= 4
-        # the lights stay above the header's words
-        got = page.eval("""(() => { const box = {bottom: Math.max(...[...document.querySelectorAll('.holidayBulb')].map((b) => b.getBoundingClientRect().bottom))};
-            const words = [...document.querySelectorAll('#top h1, #top .taskBtn, #top .stages, #top .runState')].map((e) => e.getBoundingClientRect());
-            return {bottom: box.bottom, top: Math.min(...words.filter((r) => r.height).map((r) => r.top))}; })()""")
-        assert got["bottom"] <= got["top"] + 1, got
-        # a finished run: the tree stands by the end mark, clear of every caption
-        page.eval("window.__belloMap.mascot().holiday.set('tree'); 0")
-        got = page.eval("""(() => { const t = window.__belloMap.mascot().holiday.tree, geo = window.__belloMap.graph.geo;
+        # on by default in its season: warm pixel bulbs along the header, white pixel snow behind the graph
+        got = page.eval("""(() => { const h = window.__belloMap.mascot().holiday, top = document.getElementById('top');
+            const bulbs = [...document.querySelectorAll('.holidayBulb')], words = [...top.querySelectorAll('h1, .taskBtn, .stages, .runState')]
+              .map((e) => e.getBoundingClientRect()).filter((r) => r.height);
+            return {on: h.on, bulbs: bulbs.length, paces: new Set(h.bulbs.map((b) => Math.round(b.period))).size,
+              bottom: Math.max(...bulbs.map((b) => b.getBoundingClientRect().bottom)), words: Math.min(...words.map((r) => r.top)),
+              snow: !!document.querySelector('#graphArea > canvas.holidaySnow'), flakes: h.flakes.length, setting: window.__belloMap.settings.get('holiday')}; })()""")
+        assert got["on"] and got["setting"] is True and got["bulbs"] >= 20 and got["paces"] >= 10, got
+        assert got["bottom"] <= got["words"] + 1, "the bulbs hang above the header's words"
+        assert got["snow"] and got["flakes"] >= 40, got
+        # the snow lies under the graph (the scroller paints over it), never over the agents' names or the steps' words
+        assert page.eval("(() => { const a = document.getElementById('graphArea'); return a.firstElementChild.classList.contains('holidaySnow'); })()")
+        # a paused replay: nothing moves; playing: the bulbs twinkle and the snow falls
+        drawn = "window.__belloMap.mascot().holiday.drawn"
+        before = page.eval(drawn)
+        page.wait_for(PAUSE.replace("MS", "1200"))
+        assert page.eval(drawn) == before, "a paused replay keeps it still"
+        _play(page)
+        page.wait_for(f"window.__belloMap.model.run.replay.playing && {drawn} > {before} + 5", timeout=10, message="the lights and the snow at work")
+        # a hidden page: nothing runs
+        page.eval("Object.defineProperty(document, 'hidden', {configurable: true, get: () => true}); document.dispatchEvent(new Event('visibilitychange')); 0")
+        hidden = page.eval(drawn)
+        page.wait_for(PAUSE.replace("MS", "1200"))
+        assert page.eval(drawn) == hidden, "nothing runs while the page is hidden"
+        page.eval("delete document.hidden; document.dispatchEvent(new Event('visibilitychange')); 0")
+        # the switch turns it all off
+        page.eval("window.__belloMap.settings.set('holiday', false); 0")
+        page.wait_for(f"{decorations} === 0", message="all of it gone")
+    # a finished run: the tree by the end mark, clear of every caption; nothing moves
+    with serving(project, sample=sample) as url, opened(browser, url, holiday=True) as page:
+        page.wait_for(f"{ENDED} && {AT_REST}", message="the run")
+        got = page.eval("""(() => { const h = window.__belloMap.mascot().holiday, t = h.tree, geo = window.__belloMap.graph.geo;
             if (!t) return null;
-            const [x, y] = (/translate\(([-\d.]+) ([-\d.]+)\)/.exec(t.getAttribute('transform')) || []).slice(1).map(Number), W = 38, H = 32;
+            const [x, y] = (/translate\\(([-\\d.]+) ([-\\d.]+)\\)/.exec(t.getAttribute('transform')) || []).slice(1).map(Number), W = 38, H = 32;
             const hit = geo.captions.filter((c) => c.x0 < x + W && c.x1 > x && c.y0 < y + H && c.y1 > y).map((c) => c.id);
-            return {tree: [x, y], hit: hit.length ? hit : false}; })()""")
-        assert got and not got["hit"], got
-        # off again: nothing left
-        page.eval("window.__belloMap.mascot().holiday.set('off'); 0")
-        assert page.eval(decorations) == 0
+            return {hit, moving: h.moving, caps: document.querySelectorAll('.holidayLayer > g').length}; })()""")
+        assert got and got["hit"] == [] and not got["moving"] and got["caps"] == 1, got
+    # less motion keeps everything still
+    with serving(project, sample=sample, until=1462, speed=0.02) as url, opened(browser, url, holiday=True) as page:
+        browser.call("Emulation.setEmulatedMedia", features=[{"name": "prefers-reduced-motion", "value": "reduce"}])
+        try:
+            _paused(page)
+            _play(page)
+            page.wait_for("window.__belloMap.model.run.replay.playing", message="playing")
+            before = page.eval("window.__belloMap.mascot().holiday.drawn")
+            page.wait_for(PAUSE.replace("MS", "1200"))
+            assert page.eval("window.__belloMap.mascot().holiday.drawn") == before, "less motion: still"
+        finally:
+            browser.call("Emulation.setEmulatedMedia", features=[])

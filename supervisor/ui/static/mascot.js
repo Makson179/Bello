@@ -1180,19 +1180,26 @@ class Mascot {
   }
 }
 
-// ---- a quiet New Year mood: proposals behind a switch (off unless chosen), only in the hat's season ------------
-// lights: a thin string of lights along the top edge of the header (one bulb changes now and then);
-// snow: light slow snow behind the graph (never over words, hidden under the agents' names);
-// caps: small pixel snow caps on the steps; tree: a pixel tree and a present beside the end of a finished run.
-// What moves stops when the page is hidden, the system asks for less motion, or the run is over.
-export const HOLIDAYS = ['off', 'lights', 'snow', 'caps', 'tree'];
-const HC = { g: '#4E9E68', G: '#347A4E', s: '#F2C46D', r: '#E07A7A', b: '#86BDEB', t: '#8A5E40', w: '#EEF7F8', W: '#BFD3D8', p: '#D9677A', y: '#F2C46D' };
+// ---- a New Year mood (M's choice): on in the hat's season, a settings switch turns it off ------------------------
+// A string of warm pixel lights along the top edge of the header, each bulb twinkling at its own slow pace; white
+// pixel snow falling slowly behind the graph (never over words, hidden under the agents' names); a pixel tree and a
+// present beside the end of a finished run. What moves runs only while the run goes on and the page is seen; less
+// motion keeps everything still.
+const HC = { g: '#4E9E68', G: '#347A4E', s: '#F2C46D', r: '#E07A7A', b: '#86BDEB', t: '#8A5E40', p: '#D9677A', y: '#F2C46D' };
 const TREE_PX = ['.....s.....', '....sss....', '.....g.....', '....ggg....', '...gggrg...', '....ggg....', '...ggggg...', '..gbggggg..',
   '...ggggg...', '..ggggrgg..', '.ggggggggb.', '..ggggggg..', '.ggrggggggg', 'gggggggggGg', '.....t.....', '.....t.....'];
 const GIFT_PX = ['..y.y..', '...y...', 'ppppppp', 'pppyppp', 'pppyppp', 'pppyppp'];
-const CAP_PX = ['..wwwww..', '.wwwwwww.', 'wwwwwwwww', 'W.ww.w.wW'];
-const LIGHT_COLORS = ['#F2C46D', '#E07A7A', '#7FC79A', '#86BDEB', '#FFE6B0'];
-const TWINKLE_MS = 1600, SNOW_MS = 100;  // one bulb changes every 1.6 s; snow moves at about 10 frames a second
+// warm bulbs: red, amber, gold, warm white, orange
+const BULBS = ['#FF5F4F', '#FFAE3D', '#FFD36A', '#FFF1CC', '#FF8A3D'];
+const BULB_PX = ['.kk.', '.bb.', 'bBbb', 'bbbb', '.bb.'];  // a socket, then the glass with a glint (B)
+const HOOK_GAP = 72, BULB_GAP = 24, SAG = 3.5, BULB_UNIT = 1.25;   // px
+const TWINKLE_MS = 400, LEVELS = [0.45, 0.72, 1];                  // one look at the bulbs every 400 ms; three brightnesses
+const SNOW_MS = 100;                                                 // snow moves at about 10 frames a second
+const FLAKES = [  // pixel flakes: far ones small, faint and slow; near ones bigger, whiter and a little faster
+  { px: [[0, 0]], unit: 2, a: [0.5, 0.7], v: [9, 14] },
+  { px: [[0, 0], [1, 0], [0, 1], [1, 1]], unit: 1.5, a: [0.65, 0.85], v: [12, 18] },
+  { px: [[1, 0], [0, 1], [1, 1], [2, 1], [1, 2]], unit: 1.5, a: [0.8, 0.95], v: [15, 22] },
+];
 
 function pixelGroup(rows, colors, unit) {
   const g = document.createElementNS(SVGNS, 'g');
@@ -1206,73 +1213,99 @@ function pixelGroup(rows, colors, unit) {
   return g;
 }
 
+const lerp = (a, b) => a + Math.random() * (b - a);
+
 class Holiday {
   constructor(graph) {
-    this.graph = graph; this.variant = 'off'; this.layer = null; this.lightsBox = null; this.canvas = null;
-    this.timer = 0; this.snowTimer = 0; this.flakes = []; this.caps = new Map(); this.tree = null; this.drawn = 0;
+    this.graph = graph; this.on = false; this.layer = null; this.lightsBox = null; this.canvas = null; this.bulbs = [];
+    this.timer = 0; this.snowTimer = 0; this.flakes = []; this.tree = null; this.drawn = 0; this.moving = false;
     document.addEventListener('visibilitychange', () => this.motion());
-    window.addEventListener('resize', () => { if (this.variant === 'lights') { this.clear(); this.draw(); } });
+    window.addEventListener('resize', () => { if (this.on) { this.clear(); this.draw(); } });
   }
 
-  set(variant) {
-    const v = HOLIDAYS.includes(variant) && hatSeason(new Date()) ? variant : 'off';
-    if (v === this.variant) return;
+  // On in the season unless switched off.
+  set(on) {
+    const want = !!on && hatSeason(new Date());
+    if (want === this.on) return;
     this.clear();
-    this.variant = v;
-    this.draw();
+    this.on = want;
+    if (want) this.draw();
   }
 
   ended() { const s = this.graph.story; return !!(s && (s.ended || s.stopped)); }
-  calm() { return document.hidden || reduced() || motion.off || this.ended(); }
+  going() { const h = this.graph.handlers; return !h || !h.moving || !!h.moving(); }
+  calm() { return document.hidden || reduced() || motion.off || this.ended() || !this.going(); }
 
   clear() {
-    window.clearInterval(this.timer); window.clearTimeout(this.snowTimer); this.timer = 0; this.snowTimer = 0; this.moving = false;
+    window.clearInterval(this.timer); if (this.snowTimer > 0) window.clearTimeout(this.snowTimer);
+    this.timer = 0; this.snowTimer = 0; this.moving = false;
     for (const el of [this.lightsBox, this.canvas, this.layer]) if (el) el.remove();
-    this.lightsBox = null; this.canvas = null; this.layer = null; this.caps.clear(); this.tree = null; this.flakes = [];
+    this.lightsBox = null; this.canvas = null; this.layer = null; this.tree = null; this.flakes = []; this.bulbs = [];
   }
 
-  draw() {
-    if (this.variant === 'lights') this.lights();
-    if (this.variant === 'snow') this.snow();
-    this.sync();
-  }
+  draw() { this.lights(); this.snow(); this.sync(); }
 
-  // ---- lights along the top edge of the header: a sagging wire, a bulb every 26 px ----
+  // ---- the lights: a wire that sags between hooks, a warm pixel bulb hanging every BULB_GAP px, a soft glow ----
   lights() {
     const top = document.getElementById('top');
     if (!top) return;
-    const w = top.clientWidth, n = Math.max(4, Math.floor(w / 26)), box = document.createElement('div');
+    const w = top.clientWidth, spans = Math.max(2, Math.round(w / HOOK_GAP)), span = w / spans;
+    const wireY = (x) => { const f = (x % span) / span; return 1.5 + SAG * 4 * f * (1 - f); };
+    const box = document.createElement('div');
     box.className = 'holidayLights';
     box.setAttribute('aria-hidden', 'true');
     const svg = document.createElementNS(SVGNS, 'svg');
-    svg.setAttribute('width', w); svg.setAttribute('height', 12);
+    svg.setAttribute('width', w); svg.setAttribute('height', 16);
+    const defs = document.createElementNS(SVGNS, 'defs');
+    BULBS.forEach((color, i) => {
+      const grad = document.createElementNS(SVGNS, 'radialGradient');
+      grad.setAttribute('id', 'holidayGlow' + i);
+      for (const [off, op] of [['0%', 0.55], ['100%', 0]]) {
+        const stop = document.createElementNS(SVGNS, 'stop');
+        stop.setAttribute('offset', off); stop.setAttribute('stop-color', color); stop.setAttribute('stop-opacity', op);
+        grad.appendChild(stop);
+      }
+      defs.appendChild(grad);
+    });
+    svg.appendChild(defs);
     const wire = document.createElementNS(SVGNS, 'path');
-    let d = 'M0 1';
-    for (let i = 0; i < n; i++) { const x0 = (i * w) / n, x1 = ((i + 1) * w) / n; d += ` Q${(x0 + x1) / 2} 6 ${x1} 1`; }
+    let d = 'M0 1.5';
+    for (let i = 0; i < spans; i++) d += ` Q${((i + 0.5) * span).toFixed(1)} ${(1.5 + 2 * SAG).toFixed(1)} ${((i + 1) * span).toFixed(1)} 1.5`;
     wire.setAttribute('d', d); wire.setAttribute('class', 'holidayWire');
     svg.appendChild(wire);
+    const n = Math.floor(w / BULB_GAP), u = BULB_UNIT;
     for (let i = 0; i < n; i++) {
-      const x = ((i + 0.5) * w) / n, c = document.createElementNS(SVGNS, 'circle');
-      c.setAttribute('cx', x.toFixed(1)); c.setAttribute('cy', '6.6'); c.setAttribute('r', '2.3');
-      c.setAttribute('fill', LIGHT_COLORS[i % LIGHT_COLORS.length]); c.setAttribute('class', 'holidayBulb');
-      svg.appendChild(c);
+      const x = (i + 0.5) * BULB_GAP, y = wireY(x), color = i % BULBS.length, c = BULBS[color];
+      const glow = document.createElementNS(SVGNS, 'circle');
+      glow.setAttribute('cx', x.toFixed(1)); glow.setAttribute('cy', (y + 4 * u).toFixed(1)); glow.setAttribute('r', '6');
+      glow.setAttribute('fill', `url(#holidayGlow${color})`); glow.setAttribute('class', 'holidayGlow');
+      const bulb = pixelGroup(BULB_PX, { k: '#2B3038', b: c, B: '#FFFBEF' }, u);
+      bulb.setAttribute('class', 'holidayBulb');
+      bulb.setAttribute('transform', `translate(${(x - 2 * u).toFixed(2)} ${y.toFixed(2)})`);
+      svg.appendChild(glow); svg.appendChild(bulb);
+      // each bulb at its own slow pace: 2.4 to 6 s a breath, from its own point in it
+      this.bulbs.push({ glow, bulb, period: lerp(2400, 6000), phase: Math.random() * 6.2832, level: -1 });
     }
     box.appendChild(svg);
     top.appendChild(box);
     this.lightsBox = box;
-    this.motion();
+    this.twinkle(performance.now(), true);
   }
 
-  twinkle() {
-    if (!this.lightsBox || this.calm()) return;
-    const bulbs = this.lightsBox.querySelectorAll('.holidayBulb');
-    for (const b of bulbs) b.classList.remove('dim');
-    const i = Math.floor(Math.random() * bulbs.length);
-    if (bulbs[i]) bulbs[i].classList.add('dim');
-    this.drawn += 1;
+  // One look at all the bulbs: only a bulb whose brightness moved to another of the three levels changes.
+  twinkle(now, all = false) {
+    for (const b of this.bulbs) {
+      const wave = 0.5 + 0.5 * Math.sin((now / b.period) * 6.2832 + b.phase);
+      const level = this.calm() && !all ? b.level : Math.min(LEVELS.length - 1, Math.floor(wave * LEVELS.length));
+      if (level === b.level) continue;
+      b.level = level;
+      b.glow.setAttribute('opacity', (0.25 + 0.75 * LEVELS[level]).toFixed(2));
+      b.bulb.setAttribute('opacity', LEVELS[level].toFixed(2));
+      this.drawn += all ? 0 : 1;
+    }
   }
 
-  // ---- snow behind the graph: a canvas under the transparent scroller, flakes a few px a second ----
+  // ---- the snow: white pixel flakes behind the graph, a slight sway, slow ----
   snow() {
     const area = document.getElementById('graphArea');
     if (!area) return;
@@ -1281,63 +1314,66 @@ class Holiday {
     c.setAttribute('aria-hidden', 'true');
     area.insertBefore(c, area.firstChild);
     this.canvas = c;
-    this.fit();
-    const count = Math.round((c.width * c.height) / (this.dpr * this.dpr) / 22000);
-    this.flakes = Array.from({ length: count }, () => ({ x: Math.random(), y: Math.random(), r: 0.7 + Math.random() * 1.5,
-      v: 6 + Math.random() * 10, a: 0.18 + Math.random() * 0.32, ph: Math.random() * 6.28 }));
+    // pixel flakes need no more than a CSS pixel: the canvas is drawn at that size and scaled up as pixels
+    this.dpr = 1;
+    c.width = area.clientWidth; c.height = area.clientHeight;
+    const count = Math.round((area.clientWidth * area.clientHeight) / 11000);
+    this.flakes = Array.from({ length: count }, () => {
+      const kind = FLAKES[Math.random() < 0.45 ? 0 : Math.random() < 0.65 ? 1 : 2];
+      return { kind, x: Math.random(), y: Math.random(), a: lerp(...kind.a), v: lerp(...kind.v), sway: lerp(3, 9), period: lerp(3000, 7000), ph: Math.random() * 6.2832 };
+    });
+    this.last = 0;
     this.paintSnow(performance.now());
-    this.motion();
-  }
-
-  fit() {
-    const c = this.canvas, area = c.parentNode;
-    this.dpr = Math.min(2, window.devicePixelRatio || 1);
-    c.width = Math.round(area.clientWidth * this.dpr); c.height = Math.round(area.clientHeight * this.dpr);
   }
 
   paintSnow(now) {
     const c = this.canvas;
     if (!c) return;
-    const ctx = c.getContext('2d'), W = c.width / this.dpr, H = c.height / this.dpr, dt = this.last ? Math.min(0.2, (now - this.last) / 1000) : 0;
+    const ctx = c.getContext('2d'), dpr = this.dpr, W = c.width / dpr, H = c.height / dpr;
+    const dt = this.last ? Math.min(0.25, (now - this.last) / 1000) : 0;
     this.last = now;
-    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-    ctx.clearRect(0, 0, W, H);
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, c.width, c.height);
+    ctx.fillStyle = '#FFFFFF';
     for (const f of this.flakes) {
       f.y += (f.v * dt) / H;
       if (f.y > 1.02) { f.y = -0.02; f.x = Math.random(); }
-      const x = f.x * W + Math.sin(now / 2400 + f.ph) * 6, y = f.y * H;
-      ctx.globalAlpha = f.a; ctx.fillStyle = '#DCEBF2';
-      ctx.beginPath(); ctx.arc(x, y, f.r, 0, 6.2832); ctx.fill();
+      // on whole device pixels: the flakes stay crisp pixels
+      const x = Math.round((f.x * W + Math.sin((now / f.period) * 6.2832 + f.ph) * f.sway) * dpr), y = Math.round(f.y * H * dpr);
+      const unit = Math.max(1, Math.round(f.kind.unit * dpr));
+      ctx.globalAlpha = f.a;
+      for (const [px, py] of f.kind.px) ctx.fillRect(x + px * unit, y + py * unit, unit, unit);
     }
     this.drawn += 1;
   }
 
-  // What moves runs only while nothing asks for calm; a page shown again picks it up. A new layout changes nothing
-  // unless the calm itself changed (the run ended).
+  // What moves runs only while the run goes on and the page is seen; a new layout changes nothing unless the calm
+  // itself changed (the run ended, the replay paused or played again).
   motion() {
     const on = !this.calm() && !!(this.lightsBox || this.canvas);
     if (on === this.moving && (!on || this.timer || this.snowTimer)) return;
     this.moving = on;
-    window.clearInterval(this.timer); if (this.snowTimer > 0) window.clearTimeout(this.snowTimer); this.timer = 0; this.snowTimer = 0;
+    window.clearInterval(this.timer); if (this.snowTimer > 0) window.clearTimeout(this.snowTimer);
+    this.timer = 0; this.snowTimer = 0;
     if (!on) return;
-    if (this.lightsBox) this.timer = window.setInterval(() => this.twinkle(), TWINKLE_MS);
+    if (this.bulbs.length) this.timer = window.setInterval(() => { if (!this.calm()) this.twinkle(performance.now()); else this.motion(); }, TWINKLE_MS);
     if (this.canvas) {
       this.last = 0;
       const step = () => {
-        if (!this.canvas || this.calm()) { this.snowTimer = 0; this.moving = false; return; }
+        if (!this.canvas || this.calm()) { this.snowTimer = 0; this.motion(); return; }
         this.snowTimer = -1;  // a frame is on its way
         requestAnimationFrame((now) => {
           if (this.snowTimer !== -1) return;
           this.paintSnow(now);
           this.snowTimer = this.calm() ? 0 : window.setTimeout(step, SNOW_MS);
-          if (!this.snowTimer) this.moving = false;
+          if (!this.snowTimer) this.motion();
         });
       };
       this.snowTimer = window.setTimeout(step, SNOW_MS);
     }
   }
 
-  // ---- caps and the tree: drawn in their own layer in the graph's coordinates, on each new layout ----
+  // ---- the tree: in its own layer in the graph's coordinates, beside the end of a finished run ----
   ensureLayer() {
     const svg = this.graph.svg;
     if (!svg || !svg.parentNode) return false;
@@ -1353,43 +1389,27 @@ class Holiday {
   }
 
   sync() {
+    if (!this.on) return;
+    this.motion();
     const geo = this.graph.geo;
-    if (this.canvas || this.lightsBox) this.motion();
-    if ((this.variant !== 'caps' && this.variant !== 'tree') || !geo || !this.ensureLayer()) return;
-    if (this.variant === 'caps') {
-      const seen = new Set();
-      for (const n of geo.nodes) {
-        if (!n.r || n.r < 6) continue;
-        seen.add(n.id);
-        let g = this.caps.get(n.id);
-        const unit = Math.max(1, Math.round(((2 * n.r) / 9) * 2) / 2);
-        if (!g || g.unit !== unit) {
-          if (g) g.el.remove();
-          g = { el: pixelGroup(CAP_PX, HC, unit), unit };
-          this.layer.appendChild(g.el); this.caps.set(n.id, g);
-        }
-        g.el.setAttribute('transform', `translate(${(n.x - 4.5 * unit).toFixed(1)} ${(n.y - n.r - 1.6 * unit).toFixed(1)})`);
-      }
-      for (const [id, g] of this.caps) if (!seen.has(id)) { g.el.remove(); this.caps.delete(id); }
-    } else {
-      const end = this.ended() ? geo.nodes.find((n) => n.step && n.step.kind === 'end') : null;
-      if (!end) { if (this.tree) { this.tree.remove(); this.tree = null; } return; }
-      if (!this.tree) {
-        this.tree = document.createElementNS(SVGNS, 'g');
-        const t = pixelGroup(TREE_PX, HC, 2), gift = pixelGroup(GIFT_PX, HC, 2);
-        gift.setAttribute('transform', 'translate(24 20)');
-        this.tree.appendChild(t); this.tree.appendChild(gift);
-        this.layer.appendChild(this.tree);
-      }
-      // by the end mark, on the first spot clear of every caption and step: below it, to the left, above (38 x 32 px)
-      const W = 38, H = 32, x = end.x, y = end.y, r = end.r;
-      const spots = [[x + r - 4, y + r + 8], [x - r - W + 4, y + r + 8], [x - r - W - 6, y - H / 2], [x - r - W + 4, y - r - H - 8],
-        [x + r - 4, y - r - H - 8], [x + r - 4, y + r + 48]];
-      const clear = ([x0, y0]) => !geo.captions.some((c) => c.x0 < x0 + W && c.x1 > x0 && c.y0 < y0 + H && c.y1 > y0)
-        && !geo.nodes.some((n) => n.x - n.r < x0 + W && n.x + n.r > x0 && n.y - n.r < y0 + H && n.y + n.r > y0);
-      const [tx, ty] = spots.find(clear) || spots[0];
-      this.tree.setAttribute('transform', `translate(${tx.toFixed(1)} ${ty.toFixed(1)})`);
+    if (!geo || !this.ensureLayer()) return;
+    const end = this.ended() ? geo.nodes.find((n) => n.step && n.step.kind === 'end') : null;
+    if (!end) { if (this.tree) { this.tree.remove(); this.tree = null; } return; }
+    if (!this.tree) {
+      this.tree = document.createElementNS(SVGNS, 'g');
+      const t = pixelGroup(TREE_PX, HC, 2), gift = pixelGroup(GIFT_PX, HC, 2);
+      gift.setAttribute('transform', 'translate(24 20)');
+      this.tree.appendChild(t); this.tree.appendChild(gift);
+      this.layer.appendChild(this.tree);
     }
+    // by the end mark, on the first spot clear of every caption and step: below it, to the left, above (38 x 32 px)
+    const W = 38, H = 32, x = end.x, y = end.y, r = end.r;
+    const spots = [[x + r - 4, y + r + 8], [x - r - W + 4, y + r + 8], [x - r - W - 6, y - H / 2], [x - r - W + 4, y - r - H - 8],
+      [x + r - 4, y - r - H - 8], [x + r - 4, y + r + 48]];
+    const clear = ([x0, y0]) => !geo.captions.some((c) => c.x0 < x0 + W && c.x1 > x0 && c.y0 < y0 + H && c.y1 > y0)
+      && !geo.nodes.some((n) => n.x - n.r < x0 + W && n.x + n.r > x0 && n.y - n.r < y0 + H && n.y + n.r > y0);
+    const [tx, ty] = spots.find(clear) || spots[0];
+    this.tree.setAttribute('transform', `translate(${tx.toFixed(1)} ${ty.toFixed(1)})`);
   }
 }
 
