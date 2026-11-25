@@ -3964,12 +3964,12 @@ def test_the_new_year_mood_is_on_in_its_season_quiet_and_never_over_words(browse
         assert got["snow"] and got["flakes"] >= 40, got
         # the snow lies under the graph (the scroller paints over it), never over the agents' names or the steps' words
         assert page.eval("(() => { const a = document.getElementById('graphArea'); return a.firstElementChild.classList.contains('holidaySnow'); })()")
-        # a paused replay: nothing moves; playing: the bulbs twinkle and the snow falls
+        # whenever the page is seen the bulbs twinkle and the snow falls: a paused replay too, and one that plays
         drawn = "window.__belloMap.mascot().holiday.drawn"
         before = page.eval(drawn)
-        page.wait_for(PAUSE.replace("MS", "1200"))
-        assert page.eval(drawn) == before, "a paused replay keeps it still"
+        page.wait_for(f"{drawn} > {before} + 5", timeout=10, message="the lights and the snow at work in a paused replay")
         _play(page)
+        before = page.eval(drawn)
         page.wait_for(f"window.__belloMap.model.run.replay.playing && {drawn} > {before} + 5", timeout=10, message="the lights and the snow at work")
         # a hidden page: nothing runs
         page.eval("Object.defineProperty(document, 'hidden', {configurable: true, get: () => true}); document.dispatchEvent(new Event('visibilitychange')); 0")
@@ -3980,15 +3980,32 @@ def test_the_new_year_mood_is_on_in_its_season_quiet_and_never_over_words(browse
         # the switch turns it all off
         page.eval("window.__belloMap.settings.set('holiday', false); 0")
         page.wait_for(f"{decorations} === 0", message="all of it gone")
-    # a finished run: the tree by the end mark, clear of every caption; nothing moves
+    # a finished run: the tree by the end mark, clear of every caption; the snow falls and the lights twinkle there too,
+    # and no flake ever shows inside any words of the map
     with serving(project, sample=sample) as url, opened(browser, url, holiday=True) as page:
         page.wait_for(f"{ENDED} && {AT_REST}", message="the run")
+        page.wait_for("window.__belloMap.mascot().holiday.drawn > 12", timeout=10, message="snow falling on the finished run")
+        # (looked at right after the snow's next frame: what that frame drew)
+        inside = json.loads(page.wait_for("""new Promise((done) => { const h = window.__belloMap.mascot().holiday, f0 = h.snowFrames;
+            const look = () => { const c = h.canvas, ctx = c.getContext('2d'), area = c.parentNode.getBoundingClientRect(); let lit = 0, boxes = 0;
+              for (const e of document.querySelectorAll('#gSvg text')) {
+                const r = e.getBoundingClientRect(); if (!r.width || !r.height) continue;
+                const x = Math.max(0, Math.floor(r.left - area.left)), y = Math.max(0, Math.floor(r.top - area.top));
+                const w = Math.min(c.width - x, Math.ceil(r.width)), hgt = Math.min(c.height - y, Math.ceil(r.height));
+                if (w <= 0 || hgt <= 0) continue;
+                boxes += 1;
+                const px = ctx.getImageData(x, y, w, hgt).data;
+                for (let i = 3; i < px.length; i += 4) if (px[i]) lit += 1;
+              }
+              return JSON.stringify({lit, boxes}); };
+            const wait = () => (h.snowFrames > f0 + 2 ? done(look()) : requestAnimationFrame(wait)); wait(); })""", message="the snow around the words"))
+        assert inside["boxes"] > 10 and inside["lit"] == 0, inside
         got = page.eval("""(() => { const h = window.__belloMap.mascot().holiday, t = h.tree, geo = window.__belloMap.graph.geo;
             if (!t) return null;
             const [x, y] = (/translate\\(([-\\d.]+) ([-\\d.]+)\\)/.exec(t.getAttribute('transform')) || []).slice(1).map(Number), W = 38, H = 32;
             const hit = geo.captions.filter((c) => c.x0 < x + W && c.x1 > x && c.y0 < y + H && c.y1 > y).map((c) => c.id);
             return {hit, moving: h.moving, caps: document.querySelectorAll('.holidayLayer > g').length}; })()""")
-        assert got and got["hit"] == [] and not got["moving"] and got["caps"] == 1, got
+        assert got and got["hit"] == [] and got["moving"] and got["caps"] == 1, got
     # less motion keeps everything still
     with serving(project, sample=sample, until=1462, speed=0.02) as url, opened(browser, url, holiday=True) as page:
         browser.call("Emulation.setEmulatedMedia", features=[{"name": "prefers-reduced-motion", "value": "reduce"}])
@@ -4001,3 +4018,24 @@ def test_the_new_year_mood_is_on_in_its_season_quiet_and_never_over_words(browse
             assert page.eval("window.__belloMap.mascot().holiday.drawn") == before, "less motion: still"
         finally:
             browser.call("Emulation.setEmulatedMedia", features=[])
+
+
+
+def test_the_mascot_roams_on_a_single_short_row_and_never_naps_while_the_run_goes_on(browser: Browser, tmp_path: Path) -> None:
+    project, sample = _project("activity-story", tmp_path)
+    with serving(project, sample=sample, until=60, speed=0.02) as url, opened(browser, url) as page:
+        _paused(page)
+        # a drawn row with no step to go with (as at the start of a live run): its line is walkable all the same
+        got = json.loads(page.wait_for("""import('/static/mascot.js').then((M) => { const geo = window.__belloMap.graph.geo;
+            const net = M.network({...geo, nodes: []}); return JSON.stringify({segs: geo.lineSegs.length, pts: net.pts.size, edges: net.edges.size}); })""",
+                                       message="the walking network"))
+        assert got["segs"] >= 1 and got["pts"] >= 2 and got["edges"] >= 1, got
+        _play(page)
+        page.wait_for("window.__belloMap.model.run.replay.playing", message="playing slowly")
+        page.eval("(() => { const m = window.__belloMap.mascot(); m.setPose('nap'); m.settle(m.home, false); })(); 0")
+        _record(page, MASCOT)
+        page.wait_for(PAUSE.replace("MS", "7000"), timeout=20)
+        frames = _recorded(page)
+        assert page.eval("window.__belloMap.graph.geo.rows.length") == 1, "one row only"
+        assert any(f["mode"] == "walk" for f in frames), "it roams on the one row"
+        assert all(f["pose"] != "nap" for f in frames[5:]), "awake while the run goes on"

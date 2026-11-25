@@ -204,7 +204,7 @@ export function spriteSvg(name, unit = 2, pad = 1, hat = hatSeason()) {
 // that row and that step just now, there it is.
 const q4 = (v) => Math.round(v * 4) / 4;
 
-function network(geo) {
+export function network(geo) {
   const pts = new Map(), adj = new Map(), edges = new Map();
   const byId = new Map(geo.nodes.map((n) => [n.id, n]));
   const rowNodes = geo.rows.map(() => []);
@@ -217,12 +217,11 @@ function network(geo) {
     for (const n of rowNodes[row].length ? rowNodes[row] : geo.nodes) if (!best || Math.abs(n.x - x) < Math.abs(best.x - x)) best = n;
     return best;
   };
+  // (no step drawn yet, as at the start of a run: a place on a drawn line stands where it is drawn)
   const place = (row, x, id) => {
-    const ref = refOf(row, x, id);
-    if (!ref) return null;
-    const agent = geo.rows[row].agent.id, delta = q4(x - ref.x);
-    const key = agent + '|' + ref.id + '|' + delta;
-    if (!pts.has(key)) { pts.set(key, { key, agent, row, ref: ref.id, delta, x: ref.x + delta, y: geo.rows[row].y }); adj.set(key, []); }
+    const ref = refOf(row, x, id), agent = geo.rows[row].agent.id;
+    const delta = q4(ref ? x - ref.x : x), key = agent + '|' + (ref ? ref.id : '@') + '|' + delta;
+    if (!pts.has(key)) { pts.set(key, { key, agent, row, ref: ref ? ref.id : '', delta, x: (ref ? ref.x : 0) + delta, y: geo.rows[row].y }); adj.set(key, []); }
     return key;
   };
   const link = (a, b, kind, conn) => {
@@ -436,7 +435,7 @@ class Mascot {
     return pt.y + (track && track.off ? track.off.at(now) : 0);
   }
 
-  pt(key, now) { const p = this.net.pts.get(key); return { x: this.nodeX(p.ref, now) + p.delta, y: this.rowY(p, now) }; }
+  pt(key, now) { const p = this.net.pts.get(key); return { x: (p.ref ? this.nodeX(p.ref, now) : 0) + p.delta, y: this.rowY(p, now) }; }
 
   nodeAt(id, now) {
     const n = this.net && this.net.byId.get(id);
@@ -795,7 +794,7 @@ class Mascot {
     this.clearTimer();
     if (!this.wander && this.tooFar(now, key)) { this.jumpTo(this.goal); return; }
     if (this.mode === 'sit') {
-      const from = this.net.nodePt.get(this.home);
+      const from = this.net.nodePt.get(this.home) || (this.wander ? this.nearestKey(now) : '');
       if (!from) { this.jumpTo(this.goal); return; }
       this.speedFor(now, from, key);
       this.hop = { t0: now, from: { x: this.x, y: this.y }, to: from, down: true };
@@ -1072,6 +1071,13 @@ class Mascot {
     return best ? best.id : '';
   }
 
+  // The place on the lines nearest to where it is (its step may not be on them).
+  nearestKey(now) {
+    let best = Infinity, key = '';
+    for (const k of this.net ? this.net.pts.keys() : []) { const P = this.pt(k, now), d = Math.hypot(P.x - this.x, P.y - this.y); if (d < best) { best = d; key = k; } }
+    return key;
+  }
+
   nearest(now) {
     let best = null, bd = Infinity;
     for (const n of this.geo ? this.geo.nodes : []) {
@@ -1084,11 +1090,13 @@ class Mascot {
 
   // The next spot: the middle part of a piece of a drawn row, on screen, ROAM_MIN to ROAM_REACH along the lines
   // from where it is; on its own row seven times in ten (when it can), else on another row (by a connector).
-  roamSpot() {
+  // (none such, as on a single short row at the start of a run: a second, looser look takes any spot on the lines
+  // drawn on screen at least 10 px away, also further along the piece it stands on)
+  roamSpot(loose = false) {
     const now = performance.now(), net = this.net, v = this.view();
-    const from = this.pos ? (this.pos.f < 0.5 ? this.pos.e.a : this.pos.e.b) : net.nodePt.get(this.home);
+    const from = this.pos ? (this.pos.f < 0.5 ? this.pos.e.a : this.pos.e.b) : net.nodePt.get(this.home) || this.nearestKey(now);
     if (!from || !v) return null;
-    const u = this.unit() / 1.35, reach = ROAM_REACH * u, least = ROAM_MIN * u, agent = net.pts.get(from).agent;
+    const u = this.unit() / 1.35, reach = ROAM_REACH * u, least = loose ? 10 : ROAM_MIN * u, agent = net.pts.get(from).agent;
     const dist = new Map([[from, 0]]), h = heap(), same = [], other = [];
     h.push(0, from);
     while (h.size) {
@@ -1097,9 +1105,14 @@ class Mascot {
       const P = this.pt(k, now);
       for (const e of net.adj.get(k) || []) {
         const to = e.a === k ? e.b : e.a, Q = this.pt(to, now), len = Math.hypot(Q.x - P.x, Q.y - P.y);
-        if (e.kind === 'h' && len > 20 && (!this.pos || e.id !== this.pos.e.id)) {
+        const mine = !!this.pos && e.id === this.pos.e.id;
+        if (e.kind === 'h' && len > (loose ? 8 : 20) && (!mine || loose)) {
           const g = 0.25 + Math.random() * 0.5, x = P.x + (Q.x - P.x) * g, y = P.y + (Q.y - P.y) * g;
-          if (d + len * g >= least && d + len * g <= reach && x >= v.x0 && x <= v.x1 && y >= v.y0 && y <= v.y1) {
+          if (mine) {
+            // further along its own piece, to the side with more room
+            const f = this.pos.f < 0.5 ? 0.85 : 0.15;
+            if (Math.abs(f - this.pos.f) * len >= least) same.push({ e: e.id, key: e.a, f });
+          } else if (d + len * g >= least && d + len * g <= reach && x >= v.x0 && x <= v.x1 && y >= v.y0 && y <= v.y1) {
             (net.pts.get(k).agent === agent ? same : other).push({ e: e.id, key: k, f: e.a === k ? g : 1 - g });
           }
         }
@@ -1108,7 +1121,8 @@ class Mascot {
       }
     }
     const pool = same.length && (Math.random() < 0.7 || !other.length) ? same : other;
-    return pool.length ? pool[Math.floor(Math.random() * pool.length)] : null;
+    if (pool.length) return pool[Math.floor(Math.random() * pool.length)];
+    return loose ? null : this.roamSpot(true);
   }
 
   // The next walk: to a new spot on screen; with none just now, a look round where it is and a try again soon.
@@ -1117,6 +1131,7 @@ class Mascot {
     if (!w || !this.net) return;
     const spot = this.roamSpot();
     if (spot) { w.e = spot.e; w.f = spot.f; w.key = spot.key; this.start(); return; }
+    if (this.mode === 'sit' && this.pose === 'nap') { this.setPose('look'); this.place(); }
     this.later(ROAM_LOOK + Math.random() * ROAM_LOOK_MORE);
   }
 
@@ -1182,9 +1197,9 @@ class Mascot {
 
 // ---- a New Year mood (M's choice): on in the hat's season, a settings switch turns it off ------------------------
 // A string of warm pixel lights along the top edge of the header, each bulb twinkling at its own slow pace; white
-// pixel snow falling slowly behind the graph (never over words, hidden under the agents' names); a pixel tree and a
-// present beside the end of a finished run. What moves runs only while the run goes on and the page is seen; less
-// motion keeps everything still.
+// pixel snow falling slowly behind the graph (never inside any words, hidden under the agents' names); a pixel tree
+// and a present beside the end of a finished run. What moves runs whenever the page is seen; a hidden page and less
+// motion keep everything still.
 const HC = { g: '#4E9E68', G: '#347A4E', s: '#F2C46D', r: '#E07A7A', b: '#86BDEB', t: '#8A5E40', p: '#D9677A', y: '#F2C46D' };
 const TREE_PX = ['.....s.....', '....sss....', '.....g.....', '....ggg....', '...gggrg...', '....ggg....', '...ggggg...', '..gbggggg..',
   '...ggggg...', '..ggggrgg..', '.ggggggggb.', '..ggggggg..', '.ggrggggggg', 'gggggggggGg', '.....t.....', '.....t.....'];
@@ -1218,7 +1233,7 @@ const lerp = (a, b) => a + Math.random() * (b - a);
 class Holiday {
   constructor(graph) {
     this.graph = graph; this.on = false; this.layer = null; this.lightsBox = null; this.canvas = null; this.bulbs = [];
-    this.timer = 0; this.snowTimer = 0; this.flakes = []; this.tree = null; this.drawn = 0; this.moving = false;
+    this.timer = 0; this.snowTimer = 0; this.flakes = []; this.tree = null; this.drawn = 0; this.snowFrames = 0; this.moving = false;
     document.addEventListener('visibilitychange', () => this.motion());
     window.addEventListener('resize', () => { if (this.on) { this.clear(); this.draw(); } });
   }
@@ -1233,8 +1248,8 @@ class Holiday {
   }
 
   ended() { const s = this.graph.story; return !!(s && (s.ended || s.stopped)); }
-  going() { const h = this.graph.handlers; return !h || !h.moving || !!h.moving(); }
-  calm() { return document.hidden || reduced() || motion.off || this.ended() || !this.going(); }
+  // (whenever the page is seen: while a run goes on, on a finished run, in a replay paused or not)
+  calm() { return document.hidden || reduced() || motion.off; }
 
   clear() {
     window.clearInterval(this.timer); if (this.snowTimer > 0) window.clearTimeout(this.snowTimer);
@@ -1314,6 +1329,17 @@ class Holiday {
     c.setAttribute('aria-hidden', 'true');
     area.insertBefore(c, area.firstChild);
     this.canvas = c;
+    const scroller = document.getElementById('gScroll');
+    // a scroll moves the words under the snow: read them again and paint the snow at once (in the same frame), so no
+    // flake stands inside a word even for a moment
+    if (scroller && !this.scrollHooked) {
+      scroller.addEventListener('scroll', () => {
+        if (this.canvas && !this.scrollPaint && !document.hidden) {
+          this.scrollPaint = requestAnimationFrame((now) => { this.scrollPaint = 0; if (this.canvas) this.paintSnow(now, true); });
+        }
+      }, { passive: true });
+      this.scrollHooked = true;
+    }
     // pixel flakes need no more than a CSS pixel: the canvas is drawn at that size and scaled up as pixels
     this.dpr = 1;
     c.width = area.clientWidth; c.height = area.clientHeight;
@@ -1326,29 +1352,44 @@ class Holiday {
     this.paintSnow(performance.now());
   }
 
-  paintSnow(now) {
+  paintSnow(now, still = false) {
     const c = this.canvas;
     if (!c) return;
     const ctx = c.getContext('2d'), dpr = this.dpr, W = c.width / dpr, H = c.height / dpr;
-    const dt = this.last ? Math.min(0.25, (now - this.last) / 1000) : 0;
-    this.last = now;
+    const dt = this.last && !still ? Math.min(0.25, (now - this.last) / 1000) : 0;
+    if (!still) this.last = now;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, c.width, c.height);
     ctx.fillStyle = '#FFFFFF';
+    const words = this.wordBoxes();
     for (const f of this.flakes) {
       f.y += (f.v * dt) / H;
       if (f.y > 1.02) { f.y = -0.02; f.x = Math.random(); }
       // on whole device pixels: the flakes stay crisp pixels
       const x = Math.round((f.x * W + Math.sin((now / f.period) * 6.2832 + f.ph) * f.sway) * dpr), y = Math.round(f.y * H * dpr);
-      const unit = Math.max(1, Math.round(f.kind.unit * dpr));
+      const unit = Math.max(1, Math.round(f.kind.unit * dpr)), size = 3 * unit;
+      // never inside any words of the map: a flake that would touch them is not drawn there
+      if (words.some((b) => x < b[2] && x + size > b[0] && y < b[3] && y + size > b[1])) continue;
       ctx.globalAlpha = f.a;
       for (const [px, py] of f.kind.px) ctx.fillRect(x + px * unit, y + py * unit, unit, unit);
     }
-    this.drawn += 1;
+    this.drawn += 1; this.snowFrames += 1;
   }
 
-  // What moves runs only while the run goes on and the page is seen; a new layout changes nothing unless the calm
-  // itself changed (the run ended, the replay paused or played again).
+  // The words on the map, in the snow's own coordinates with a few px of room: captions and their times, the
+  // counts of the groups, the ruler, the now line's time, a tooltip (the agents' names lie over the snow already).
+  // Read at every frame of the snow, so a flake never lands where words have just moved to.
+  wordBoxes() {
+    const area = this.canvas.parentNode.getBoundingClientRect(), out = [];
+    for (const e of document.querySelectorAll('#gSvg text, #gTip:not([hidden])')) {
+      const r = e.getBoundingClientRect();
+      if (r.width && r.height) out.push([r.left - area.left - 4, r.top - area.top - 4, r.right - area.left + 4, r.bottom - area.top + 4]);
+    }
+    return out;
+  }
+
+  // What moves runs whenever the page is seen; a new layout changes nothing unless the calm itself changed (the page
+  // hidden or shown again, less motion asked for).
   motion() {
     const on = !this.calm() && !!(this.lightsBox || this.canvas);
     if (on === this.moving && (!on || this.timer || this.snowTimer)) return;

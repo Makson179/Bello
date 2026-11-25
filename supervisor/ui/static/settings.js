@@ -198,7 +198,7 @@ const GRAPH_OPTIONS = [
   // only from November 15 to January 15 (the mascot's hat season)
   ...(hatSeason() ? [{ key: 'holiday', name: 'New Year mood',
     hint: 'Warm lights along the top, slow snow behind the graph and a little tree beside the end of a finished run, '
-      + 'from November 15 to January 15. Nothing moves while the page is hidden, a replay is paused or the run is over. Kept for you in this browser.' }] : []),
+      + 'from November 15 to January 15. Nothing moves while the page is hidden or less motion is asked for. Kept for you in this browser.' }] : []),
 ];
 const PAGE_OPTIONS = [
   { key: 'narration', name: 'Model descriptions',
