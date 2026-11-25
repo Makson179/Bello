@@ -6,7 +6,8 @@ facts (each agent's state, its last action, whether Bello waits for the model, w
 the supervisor's step-ins) and a digest of the run as of now: in a replay, as of the replay's moment, since the
 engine's map holds only what happened up to then. The map never calls a model itself: the answer comes from
 ``python -m supervisor.asker``, a process of its own that may read the project's files, read only. Answers are kept
-in ``.supervisor/ask.jsonl``: a reload shows them, and they never leave this machine.
+in ``.supervisor/ask.jsonl`` (a reload goes on with a question still being answered); they never leave this
+machine.
 """
 
 from __future__ import annotations
@@ -29,6 +30,7 @@ MAX_QUESTION = 500           # characters of a question
 MAX_KEPT = 40                # questions kept and shown
 TASK_CHARS = 3000            # of the task in the digest
 RECENT_ACTIONS = 25          # last actions of each agent in the digest
+VERDICT_KINDS = frozenset({"review", "attack", "check"})  # shown on the map at their end, as a verdict
 REASON_KINDS = frozenset({"review", "attack", "check", "alert", "finish", "end", "restart", "triage"})
 
 # ---- Bello's direct facts ----------------------------------------------------------------------------------------
@@ -132,6 +134,8 @@ def digest(engine: Any) -> dict[str, Any]:
             continue
         step = {"id": node_id, "at": _clock((node.get("t0") or start) - start), "who": names.get(node.get("a") or "", node.get("a") or "Bello"),
                 "kind": node.get("k"), "title": node.get("t") or ""}
+        if node.get("k") in VERDICT_KINDS and node.get("t1") and node.get("t0") and node["t1"] - node["t0"] >= 1:
+            step.update(at=_clock(node["t1"] - start), began=_clock(node["t0"] - start))
         narr = described.get(node_id)
         if isinstance(narr, dict) and narr.get("t"):
             told = narr.get("p", {}).get("summary") if isinstance(narr.get("p"), dict) else None
@@ -147,6 +151,13 @@ def digest(engine: Any) -> dict[str, Any]:
     recent = [{"who": names.get(agent_id, agent_id), "steps": items[-RECENT_ACTIONS:]} for agent_id, items in by_agent.items()]
     return {"project": str(engine.files.project_root), "task": task[:TASK_CHARS], "steps": steps, "recent": recent,
             "recent_limit": RECENT_ACTIONS}
+
+
+def files_known(engine: Any) -> bool:
+    """Whether the model may read the files: not in a replay stopped before its end (they hold the run's future)."""
+
+    replay = getattr(engine, "replay", None)
+    return replay is None or replay.current_ts() >= replay.end_ts - 1
 
 
 def digest_ids(data: dict[str, Any]) -> set[str]:
@@ -325,7 +336,7 @@ class Asker:
     def _answer(self, entry: dict[str, Any]) -> None:
         job: dict[str, Any] = {}
         try:
-            job = {"question": entry["question"], **digest(self.engine), "facts": facts(self.engine),
+            job = {"question": entry["question"], **digest(self.engine), "facts": facts(self.engine), "files": files_known(self.engine),
                    "history": [{"question": e["question"], "answer": e.get("answer", "")} for e in self._history(entry)]}
             reply = self.runner(job)
         except Exception as exc:  # noqa: BLE001 - every failure is a failed answer with a plain reason

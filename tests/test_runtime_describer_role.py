@@ -64,14 +64,16 @@ def test_the_asker_role_reads_the_project_and_does_nothing_else(tmp_path):
         client.configure_run(runtime_enabled=True, async_tools=True)
         await client.start()
         try:
-            await client.thread_start({"belloRole": "asker", "cwd": str(work), "runtimeWorkspaceRoots": [str(work)],
-                                       "sandbox": "read-only", "approvalPolicy": "never",
-                                       "model": "claude-code/claude-sonnet-5-5", "effort": "medium",
-                                       "config": {"agents": {"enabled": False}}})
+            for role in ("asker", "asker_at_moment"):
+                await client.thread_start({"belloRole": role, "cwd": str(work), "runtimeWorkspaceRoots": [str(work)],
+                                           "sandbox": "read-only", "approvalPolicy": "never",
+                                           "model": "claude-code/claude-sonnet-5-5", "effort": "medium",
+                                           "config": {"agents": {"enabled": False}}})
         finally:
             await client.stop()
 
     asyncio.run(main())
-    (start,) = [entry for entry in seen if entry["method"] == "thread/start"]
+    start, at_moment = [entry for entry in seen if entry["method"] == "thread/start"]
     assert sorted(tool["name"] for tool in start["tools"]) == ["list_directory", "read_file", "search"]
     assert start["asyncTools"] is False and start["networkAccess"] is False
+    assert at_moment["tools"] == [], "a replay before its end: its files hold the future, so nothing to read"

@@ -136,6 +136,9 @@ def test_a_replay_answers_as_of_its_moment(tmp_path):
         raise AssertionError("a recording has no process to look up")
 
     engine = _replay(tmp_path, until=900)
+    assert A.files_known(engine) is False, "before its end a replay's files hold its future: no reads"
+    (tmp_path / "whole").mkdir()
+    assert A.files_known(_replay(tmp_path / "whole")) is True and A.files_known(SimpleNamespace(replay=None)) is True
     facts = A.facts(engine, alive=never)
     # a recording has no process: Bello's was alive then, since the record goes on after this moment
     assert facts["replay"] and facts["now"] == "15:00" and facts["bello_process_alive"] is True
@@ -160,7 +163,7 @@ def test_the_whole_replay_digest_and_step_ins(tmp_path):
     assert facts["ended"] and facts["now"] == "35:02" and facts["supervisor_step_ins"]["count"] == 1
     assert facts["supervisor_step_ins"]["last"]["step"] == "n27"
     text, _ = K.digest_text(A.digest(engine))
-    assert "[n39] 24:29 Completion · review: Completion review: accept, attempt 1" in text
+    assert "[n39] 24:54 (began 24:29) Completion · review: Completion review: accept, attempt 1" in text, "at its end, as on the map"
     assert "\n    record: " in text, "the review's reason is in the digest"
 
 
@@ -299,8 +302,9 @@ def test_answer_job_never_raises():
         def __init__(self, reply=None, error=None):
             self.reply, self.error, self.prompts = reply, error, []
 
-        async def answer(self, prompt):
+        async def answer(self, prompt, *, files=True):
             self.prompts.append(prompt)
+            self.files = files
             if self.error:
                 raise self.error
             return self.reply, {"input_total": 20000, "output": 300}, 4100
@@ -309,6 +313,10 @@ def test_answer_job_never_raises():
     out = asyncio.run(K.answer_job(_job(), good))
     assert out["ok"] and out["refs"] == ["n3"] and out["usage"]["output"] == 300 and out["model"] == good.label
     assert out["ms"] == 4100 and out["prompt_chars"] == len(good.prompts[0])
+    assert good.files is True and "you may read the project's files" in good.prompts[0]
+    blind = Model('{"answer": "As of 32:00, no.", "refs": [], "facts": [], "where": ""}')
+    assert asyncio.run(K.answer_job(_job(files=False), blind))["ok"] and blind.files is False
+    assert "you have no file tools" in blind.prompts[0] and "you may read" not in blind.prompts[0]
     assert asyncio.run(K.answer_job(_job(), Model(error=asyncio.TimeoutError())))["error"] == "the model did not reply within 2 minutes"
     assert asyncio.run(K.answer_job(_job(), Model(error=KeyError("x"))))["error"] == "the model call failed (KeyError)"
     assert asyncio.run(K.answer_job(_job(), Model("nope")))["error"] == "the model's answer had no text"

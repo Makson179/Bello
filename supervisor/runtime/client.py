@@ -30,9 +30,10 @@ from supervisor.runtime.transport import WorkerTransport
 
 _IS_WINDOWS = os.name == "nt"
 # Roles that never get Smart Execution or context compaction.
-_PLAIN_ROLES = frozenset({"runtime", "describer", "asker"})
-# The run map's describer (supervisor/describer.py) gets no tools at all: it only reads its prompt.
-_NO_TOOL_ROLES = frozenset({"describer"})
+_PLAIN_ROLES = frozenset({"runtime", "describer", "asker", "asker_at_moment"})
+# The run map's describer (supervisor/describer.py) gets no tools at all: it only reads its prompt; so do the map's
+# questions about a replay stopped before its end (the files on disk hold the run's future).
+_NO_TOOL_ROLES = frozenset({"describer", "asker_at_moment"})
 # The run map's questions (supervisor/ui/ask.py) may read the project's files, and do nothing else.
 _READ_TOOL_ROLES = frozenset({"asker"})
 _READ_TOOLS = frozenset({"read_file", "search", "list_directory"})

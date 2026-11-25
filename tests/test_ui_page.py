@@ -4144,8 +4144,7 @@ def test_ask_the_mascot_it_walks_there_reads_and_answers_with_numbered_steps_and
         assert hidden == 0, "the panel stands where it hides none of the steps it names"
         # a numbered step opens on a click
         page.click(".askRef")
-        page.wait_for(f"(window.__belloMap.selected || {{}}).id === {_js(where)} || !!document.querySelector('#panel.open, .panel.open')",
-                      message="the step opens") if page.eval("'selected' in window.__belloMap") else None
+        page.wait_for(f"{PANEL_OPEN} && {SELECTED} === {_js(where)}", message="the first numbered step opens")
         # the next question goes from the field below the answer, with the first one as its context
         page.wait_for("!!document.querySelector('.askPanel .askText')", message="the follow-up field")
         page.eval("document.querySelector('.askPanel .askText').focus(); 0")
