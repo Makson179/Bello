@@ -4137,7 +4137,11 @@ def test_ask_the_mascot_it_walks_there_reads_and_answers_with_numbered_steps_and
         assert got["q"] == "What did the helpers do?" and got["meta"] == "asked at 35:02 · 6 s · 21k tokens", got
         assert got["answer"] == ["Two helpers worked beside the coder.", "One surveyed renderers; one listed edge cases."]
         assert got["facts"] == ["2 helpers"] and [n for n, _ in got["refs"]] == ["1", "2", "3"] and got["rings"] == ["1", "2", "3"]
-        assert got["refs"][0][1] == "Spawn 2 subagents" and not got["docked"], got
+        assert got["refs"][0][1] == "Spawn 2 subagents", got
+        hidden = page.eval("""(() => { const p = document.querySelector('.askPanel').getBoundingClientRect();
+            return [...document.querySelectorAll('.askRing, .askRingN')].filter((r) => { const b = r.getBoundingClientRect();
+              return b.right > p.left && b.left < p.right && b.bottom > p.top && b.top < p.bottom; }).length; })()""")
+        assert hidden == 0, "the panel stands where it hides none of the steps it names"
         # a numbered step opens on a click
         page.click(".askRef")
         page.wait_for(f"(window.__belloMap.selected || {{}}).id === {_js(where)} || !!document.querySelector('#panel.open, .panel.open')",

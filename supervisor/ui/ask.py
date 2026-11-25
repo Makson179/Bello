@@ -33,9 +33,11 @@ REASON_KINDS = frozenset({"review", "attack", "check", "alert", "finish", "end",
 
 # ---- Bello's direct facts ----------------------------------------------------------------------------------------
 def _clock(seconds: float | None) -> str:
+    """Time since the start as the page writes it (fmt.clock): rounded seconds, mm:ss or h:mm:ss."""
+
     if seconds is None:
         return "?"
-    seconds = max(0, int(seconds))
+    seconds = max(0, int(seconds + 0.5))
     hours, rest = divmod(seconds, 3600)
     return f"{hours}:{rest // 60:02d}:{rest % 60:02d}" if hours else f"{rest // 60:02d}:{rest % 60:02d}"
 
@@ -80,7 +82,8 @@ def facts(engine: Any, *, alive: Callable[[Any], bool | None] | None = None) -> 
             done = [(i, n) for i, n in steps if n.get("st") != "run"]
             last = done[-1] if done else None
             last_end = (last[1].get("t1") or last[1].get("t0")) if last else None
-            working = not agent.closed and not ended
+            # at work: not closed, and not one of Bello's roles that is idle or has done its part (a review, the adversary)
+            working = not agent.closed and not ended and agent.state not in {"idle", "done", "closed"}
             waiting = bool(working and agent.turn_active and running is None)
             agents.append({
                 "id": agent.id, "name": (b.narr_agents.get(agent.id) or {}).get("n") or agent.name, "role": agent.role, "state": agent.state, "doing": agent.doing,

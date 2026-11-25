@@ -1697,24 +1697,32 @@ class Ask {
     this.placePanel();
   }
 
-  // By the mascot, on the side away from most of the steps it names (they stay in view); docked at the right edge of
-  // the graph when the mascot stands too close to that edge for a panel at its right.
+  // By the mascot (at its right, else at its left) or docked at the graph's top right: whichever hides fewest of the
+  // steps it names (by the mascot when even); always docked when the mascot stands too close to the right edge.
   placePanel() {
     const o = this.open, m = this.m, v = m.view(), p = this.spot();
-    if (!o) return;
-    const width = 400, now = performance.now();
-    const xs = (o.entry.refs || []).map((id) => m.nodeAt(id, now)).filter(Boolean).map((at) => at.x);
-    const rightRoom = v ? v.x1 + 20 - (p.x + p.half + 26) : 0, leftRoom = v ? p.x - p.half - 26 - (v.x0 - 20) : 0;
-    const refsRight = xs.filter((x) => x > p.x).length > xs.filter((x) => x < p.x).length;
-    const side = rightRoom < width ? '' : refsRight && leftRoom >= width ? 'left' : 'right';
-    const docked = !side;
-    const parent = docked ? this.area() : this.host();
+    if (!o || !v) return;
+    const host = this.host(), area = this.area();
+    if (!o.panel.parentNode) host.appendChild(o.panel);
+    const width = 400, now = performance.now(), tall = o.panel.offsetHeight || 400;
+    const hb = host.getBoundingClientRect(), ab = area.getBoundingClientRect();
+    const refs = (o.entry.refs || []).map((id) => m.nodeAt(id, now)).filter(Boolean).map((at) => ({ x: hb.left + at.x, y: hb.top + at.y }));
+    const hides = (x0, y0) => refs.filter((q) => q.x >= x0 - 14 && q.x <= x0 + width + 14 && q.y >= y0 - 14 && q.y <= y0 + tall + 14).length;
+    const top = Math.max(v.y0, Math.min(v.y1 - tall, p.top + (p.y - p.top) / 2 - tall * 0.55));
+    const rightRoom = v.x1 + 20 - (p.x + p.half + 26), leftRoom = p.x - p.half - 26 - (v.x0 - 20);
+    const docked = { side: '', hidden: hides(ab.right - 12 - width, ab.top + 12) + 0.5 };
+    let best = docked;
+    if (rightRoom >= width) {
+      const choices = [{ side: 'right', hidden: hides(hb.left + p.x + p.half + 26, hb.top + top) }];
+      if (leftRoom >= width) choices.push({ side: 'left', hidden: hides(hb.left + p.x - p.half - 26 - width, hb.top + top) });
+      best = [...choices, docked].reduce((a, b) => (b.hidden < a.hidden ? b : a));
+    }
+    const side = best.side, parent = side ? host : area;
     if (o.panel.parentNode !== parent) parent.appendChild(o.panel);
-    o.docked = docked;
-    o.panel.classList.toggle('docked', docked); o.panel.classList.toggle('left', side === 'right'); o.panel.classList.toggle('right', side === 'left');
-    if (docked) { o.panel.style.left = ''; o.panel.style.top = ''; return; }
+    o.docked = !side;
+    o.panel.classList.toggle('docked', !side); o.panel.classList.toggle('left', side === 'right'); o.panel.classList.toggle('right', side === 'left');
+    if (!side) { o.panel.style.left = ''; o.panel.style.top = ''; return; }
     o.panel.style.left = Math.round(side === 'right' ? p.x + p.half + 26 : p.x - p.half - 26 - width) + 'px';
-    const top = Math.max(v.y0, Math.min(v.y1 - o.panel.offsetHeight, p.top + (p.y - p.top) / 2 - o.panel.offsetHeight * 0.55));
     o.panel.style.top = Math.round(top) + 'px';
     o.panel.style.setProperty('--tailY', Math.round(p.top + (p.y - p.top) / 2 - top) + 'px');
   }

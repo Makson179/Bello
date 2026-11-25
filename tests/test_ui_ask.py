@@ -66,8 +66,8 @@ def _thinking_coder(tmp_path: Path, **extra: Any) -> SimpleNamespace:
         "n4": {"k": "write", "a": "sub:a", "t": "Write strings.py", "t0": START + 90, "t1": START + 95, "st": "ok"},
         "n5": {"k": "alert", "a": "runtime", "t": "Runtime steps in (wake #3)", "t0": START + 130, "t1": START + 131, "st": "ok", "key": True},
     }
-    agents = [_agent("coder", "coder", "Coder", turn_active=True), _agent("runtime", "runtime", "Runtime"),
-              _agent("sub:a", "subagent", "Subagent 1", closed=True)]
+    agents = [_agent("coder", "coder", "Coder", turn_active=True), _agent("runtime", "runtime", "Runtime", state="idle"),
+              _agent("completion", "completion", "Completion", state="done"), _agent("sub:a", "subagent", "Subagent 1", closed=True)]
     details = {"n5": {"blocks": [{"type": "decision", "decision": "steer", "message": "Run the failing test alone first."}]}}
     return _live(tmp_path, now=START + 112 + 8 * 60, nodes=nodes, agents=agents, details=details, **extra)
 
@@ -86,6 +86,8 @@ def test_a_long_silence_is_a_coder_waiting_for_the_model_with_its_process_alive_
     assert coder["last_action"] == {"step": "n3", "title": "Run python -m unittest", "ended": "01:52", "minutes_ago": 8.0}
     helper = next(a for a in facts["agents"] if a["id"] == "sub:a")
     assert helper["working"] is False and helper["process_alive"] is None and helper["waiting_for_model"] is False
+    idle = [a for a in facts["agents"] if a["id"] in {"runtime", "completion"}]
+    assert [(a["working"], a["process_alive"]) for a in idle] == [(False, None)] * 2, "a role that has done its part is not at work"
     assert facts["supervisor_step_ins"] == {"count": 1, "last": {"step": "n5", "at": "02:10", "message": "Run the failing test alone first."}}
     gone = A.facts(_thinking_coder(tmp_path), alive=lambda pid: False)
     assert gone["bello_process_alive"] is False and next(a for a in gone["agents"] if a["id"] == "coder")["process_alive"] is False
