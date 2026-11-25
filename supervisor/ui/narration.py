@@ -336,6 +336,11 @@ def parse_record(data: Any) -> dict[str, Any] | None:
         if key is None or (title is None and summary is None):
             continue
         entry_out = {"key": key, "title": title, "summary": summary}
+        # Bello's own title of the step when it was described: a step whose title has changed since (a split that
+        # went from one helper to four) is described again, and its old texts are not shown meanwhile
+        source = _plain(entry.get("from"), 300) if isinstance(entry.get("from"), str) else None
+        if source:
+            entry_out["from"] = source
         plain = clean_plain(entry.get("plain"), title)
         if plain:
             entry_out["plain"] = plain

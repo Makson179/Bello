@@ -155,7 +155,10 @@ export class MapModel {
   // The description of a key step, when there is one and the setting shows it.
   narrOf(node) {
     if (!this.showNarr || !node || !node.key) return null;
-    return this.narr.rows.get(node.id) || null;
+    const narr = this.narr.rows.get(node.id) || null;
+    // written for an older title of the step (a split of one helper that became four): not shown until described again
+    if (narr && narr.f && node.t && narr.f !== node.t) return null;
+    return narr;
   }
 
   // The title a row shows: the describer's for a described key step, else Bello's, with

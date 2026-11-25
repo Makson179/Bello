@@ -548,13 +548,50 @@ The coder's last change was copied into the project without another review."
 Also:
 - "task_title": if TASK says "title wanted", the task in at most {N.TASK_WORDS} words; otherwise "".
 - "subagents": for every subagent under SUBAGENTS, {{"id", "name"}}: a name of at most {N.NAME_WORDS} \
-words saying what it works on, from the task its parent gave it, for example "Slug function".
+words saying what this subagent alone works on: the part or the file that is only its own (its own files and \
+the files it wrote are listed), for example "Slug function" or "Strings module". Never words that would fit \
+every subagent ("Parallel module", "TOML parser module"); no two subagents get the same name.
 
 Answer with JSON only: {{"task_title", "subagents", "steps": [{{"id", "title", "summary", "outcome", \
 "why", "facts", "story", "commands"}}]}}."""
 
 
-def build_prompt(task: dict[str, Any] | None, subagents: list[dict[str, Any]], steps: list[dict[str, Any]]) -> str:
+_FILE_NAME = re.compile(r"[\w./-]*\w\.(?:py|pyi|js|mjs|ts|tsx|jsx|go|rs|rb|java|kt|c|h|cc|cpp|hpp|cs|swift|md|toml|json|yaml|yml|sql|sh)\b")
+
+
+def _task_ends(text: str) -> str:
+    """The start and the end of a helper's task: helpers' tasks often begin alike and say their own part last."""
+
+    if len(text) <= SUBAGENT_EXCERPT:
+        return text
+    half = SUBAGENT_EXCERPT // 2
+    return text[:half].rstrip() + " … " + text[-half:].lstrip()
+
+
+def _own_files(task: str, siblings: list[str]) -> list[str]:
+    """Files a helper's task names that no other helper's task names."""
+
+    mine = list(dict.fromkeys(_FILE_NAME.findall(task or "")))
+    others = set(name for text in siblings for name in _FILE_NAME.findall(text or ""))
+    return [name for name in mine if name not in others][:6]
+
+
+def _written_files(builder: Any, agent_id: str) -> list[str]:
+    """Files an agent wrote, as short paths, in the order it first wrote them."""
+
+    out: list[str] = []
+    for node_id, node in builder.nodes.items():
+        if node.get("a") != agent_id or node.get("k") != "write":
+            continue
+        for path in (builder.details.get(node_id) or {}).get("files") or []:
+            short = str(path).rsplit("/workspace/", 1)[-1]
+            if short not in out:
+                out.append(short)
+    return out[:8]
+
+
+def build_prompt(task: dict[str, Any] | None, subagents: list[dict[str, Any]], steps: list[dict[str, Any]],
+                 taken: list[str] | tuple[str, ...] = ()) -> str:
     lines = [INSTRUCTIONS, "", "RUN CONTENT", ""]
     if task is not None:
         lines.append("TASK" + (" (title wanted)" if task.get("want") else " (no title wanted)") + ":")
@@ -562,9 +599,15 @@ def build_prompt(task: dict[str, Any] | None, subagents: list[dict[str, Any]], s
         lines.append("")
     if subagents:
         lines.append("SUBAGENTS:")
+        if taken:
+            lines.append("Names other subagents already have (never give them again): " + ", ".join(taken))
         for entry in subagents:
             lines.append(f"{entry['id']} (started by {entry['parent']}). Its task from the parent:")
             lines.append(entry.get("text") or "(not recorded)")
+            if entry.get("own"):
+                lines.append("Files named in its task and in no other subagent's: " + ", ".join(entry["own"]))
+            if entry.get("wrote"):
+                lines.append("Files it wrote: " + ", ".join(entry["wrote"]))
             lines.append("")
     if steps:
         lines.append("STEPS:")
@@ -863,14 +906,15 @@ class NarrationWriter:
 
 
 def described_keys(files: RunFiles, *, run_ids: set[str] | frozenset[str] = frozenset(),
-                   task_of: str | None = None) -> tuple[set[str], set[str], bool]:
-    """Keys of steps and agents that already have texts on this map, and whether this task has a title.
+                   task_of: str | None = None) -> tuple[dict[str, str | None], set[str], bool]:
+    """Keys of steps (with Bello's title they were described from) and agents that already have texts on this map,
+    and whether this task has a title.
 
     The same rules as the map: texts of another run (``run_ids``) do not count, nor a task
     title written for another task text (``task_of``).
     """
 
-    steps: set[str] = set()
+    steps: dict[str, str | None] = {}
     agents: set[str] = set()
     task = False
     try:
@@ -886,7 +930,7 @@ def described_keys(files: RunFiles, *, run_ids: set[str] | frozenset[str] = froz
             continue
         if record["run"] and record["run"] not in run_ids:
             continue
-        steps.update(step["key"] for step in record["steps"])
+        steps.update({step["key"]: step.get("from") for step in record["steps"]})
         agents.update(agent["key"] for agent in record["agents"])
         task = task or bool(record["task"] and (not record["taskOf"] or record["taskOf"] == task_of))
     return steps, agents, task
@@ -927,9 +971,10 @@ class Describer:
         self.pending: dict[str, Step] = {}
         self.order: list[str] = []
         builder = view.builder
-        steps, agents, task = (set(), set(), False) if again else described_keys(
+        steps, agents, task = ({}, set(), False) if again else described_keys(
             view.files, run_ids=set(builder.run_ids), task_of=builder.task_hash)
-        self.done: set[str] = set(steps)
+        # described steps and Bello's title they were described from (None: never described again)
+        self.done: dict[str, str | None] = dict(steps)
         self.named: set[str] = set(agents)
         self.task_done = task
         self.task_tries = 0
@@ -951,7 +996,8 @@ class Describer:
             self.pending.pop(key, None)  # no longer a key step (or a new map): it may come back
         self.order = [key for key in self.order if key in self.pending]
         for node_id, key in current:
-            if key in self.done:
+            # described, unless Bello's own title has changed since (a split that went from one helper to four)
+            if key in self.done and (self.done[key] is None or self.done[key] == self.view.builder.nodes.get(node_id, {}).get("t")):
                 continue
             step = self.pending.get(key)
             if step is None:
@@ -967,7 +1013,10 @@ class Describer:
         for agent_id, agent in builder.agents.items():
             if agent.role != "subagent" or agent_id in self.named or self.name_tries.get(agent_id, 0) >= MAX_ATTEMPTS:
                 continue
-            if agent.task:
+            # named once it wrote a file or delivered its result (or the run ended): its own files say what it alone
+            # works on, where helpers' tasks begin alike
+            ready = agent.result_delivered or agent.closed or bool(_written_files(builder, agent_id)) or self.view.ended()
+            if agent.task and ready:
                 wanted.append(agent_id)
         return wanted
 
@@ -1013,8 +1062,10 @@ class Describer:
             agent = builder.agents[agent_id]
             parent = view.agent_label(agent.parent or "coder")
             labels[agent.name] = f"subagent S{index}"
+            siblings = [a.task or "" for a in builder.agents.values() if a.role == "subagent" and a.id != agent_id]
             subagents.append({"id": f"S{index}", "parent": "the coder" if agent.parent in {None, "coder", "revision"}
-                              else parent, "text": _clip(_tidy(agent.task or "", view.files.project_root), SUBAGENT_EXCERPT)})
+                              else parent, "text": _task_ends(_tidy(agent.task or "", view.files.project_root)),
+                              "own": _own_files(agent.task or "", siblings), "wrote": _written_files(builder, agent_id)})
             sub_ids[f"S{index}"] = agent_id
         for agent_id, name in self.names.items():
             agent = builder.agents.get(agent_id)
@@ -1039,7 +1090,8 @@ class Describer:
             step_ids[material["id"]] = step.key
         if not steps and not subagents and not (task and task["want"]):
             return None
-        return {"prompt": build_prompt(task, subagents, steps), "steps": step_ids, "subagents": sub_ids,
+        taken = [name for key, name in self.names.items() if key not in sub_ids.values()] if subagents else []
+        return {"prompt": build_prompt(task, subagents, steps, taken), "steps": step_ids, "subagents": sub_ids,
                 "want_task": bool(task and task["want"])}
 
     async def describe_once(self, *, final: bool = False, timeout: float | None = None) -> bool:
@@ -1076,7 +1128,7 @@ class Describer:
                     step.attempts += 1
                     if step.attempts >= MAX_ATTEMPTS:
                         self.pending.pop(key, None)
-                        self.done.add(key)  # it keeps its template title
+                        self.done[key] = None  # it keeps its template title
             reason = str(exc) if isinstance(exc, DescriberError) else "the model's answer was not valid JSON"
             self.log(f"call {self.totals.calls} failed: {reason}")
             if self.failures >= MAX_FAILURES:
@@ -1084,6 +1136,16 @@ class Describer:
             return True
         self.failures = 0
         self._count(result)
+        # Two helpers never share a name: a name already given (or given twice here) is dropped, and asked again.
+        taken = {name.casefold() for name in self.names.values()}
+        unique = []
+        for agent in answer.agents:
+            if agent["name"].casefold() in taken:
+                answer.dropped += 1
+                continue
+            taken.add(agent["name"].casefold())
+            unique.append(agent)
+        answer.agents = unique
         # The folder may hold a new run by now (a describer outliving its run): read it again first.
         try:
             await asyncio.to_thread(self.view.poll)
@@ -1093,6 +1155,11 @@ class Describer:
             self.log("a new run started in this folder: the answer is dropped")
             return True
         task = {"title": answer.task, "of": self.view.builder.task_hash} if answer.task else None
+        nodes = self.view.builder.nodes
+        sources = {key: nodes.get(self.pending[key].node, {}).get("t") for key in batch["steps"].values() if key in self.pending}
+        for entry in answer.steps:
+            if sources.get(entry["key"]):
+                entry["from"] = sources[entry["key"]]
         record = {"v": N.FORMAT_VERSION, "kind": "describe", "ts": round(time.time(), 3), "run": run_id,
                   "by": {"model": self.model.label, "effort": self.model.effort, "prompt": PROMPT_VERSION},
                   "usage": result.usage, "ms": result.ms, "call": self.totals.calls,
@@ -1104,7 +1171,7 @@ class Describer:
                 step.attempts += 1
                 if described or step.attempts >= MAX_ATTEMPTS:
                     self.pending.pop(key, None)
-                    self.done.add(key)
+                    self.done[key] = sources.get(key) if described else None
         self.titles.update({entry["key"]: entry["title"] for entry in answer.steps if entry.get("title")})
         self.named.update(agent["key"] for agent in answer.agents)
         self.names.update({agent["key"]: agent["name"] for agent in answer.agents})

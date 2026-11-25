@@ -180,7 +180,7 @@ def test_a_model_error_a_timeout_or_bad_json_never_reaches_the_map_and_the_descr
         batch = retry.next_batch(final=True)
         first_keys = first_keys or set(batch["steps"].values())
         asyncio.run(retry.describe_once(final=True))
-    assert first_keys <= retry.done and not (first_keys & set(retry.pending))
+    assert first_keys <= retry.done.keys() and not (first_keys & set(retry.pending))
 
 
 def test_the_task_and_names_are_asked_once_and_existing_descriptions_are_kept(tmp_path):
@@ -670,3 +670,86 @@ def test_the_adversarys_own_report_reaches_the_model_found_by_its_hash(tmp_path)
     logged("0" * 64)
     assert D.RunView.adversary_report(view, "n1") == ""
     assert D.REPORT_EXCERPT >= 6400, "a report like live-1124t's (6,359 characters) arrives whole"
+
+
+# --------------------------------------------------------------------------------------------- a step that changes, helpers' names
+
+def test_a_step_whose_title_changes_is_described_again(tmp_path):
+    # Live, "Spawn 1 subagent" became "Spawn 4 subagents" a minute later: its text "hands one part to a helper" was stale.
+    project = _story(tmp_path)
+    describer = _describer(project, FakeModel(), lambda: 10_000.0)
+    asyncio.run(describer.flush())
+    spawn = next(key for key in describer.done if key.startswith("spawn:"))
+    node = next(node_id for node_id, node in describer.view.builder.nodes.items() if node.get("k") == "spawn")
+    assert describer.done[spawn] == "Spawn 2 subagents"
+    assert next(s for r in _records(project) for s in r.get("steps") or [] if s["key"] == spawn)["from"] == "Spawn 2 subagents"
+    describer.collect()
+    assert spawn not in describer.pending, "an unchanged title is not described again"
+    describer.view.builder.nodes[node]["t"] = "Spawn 3 subagents"
+    describer.collect()
+    assert spawn in describer.pending
+    # After a restart too: the record says which title a text was written for.
+    restarted = _describer(project, FakeModel(), lambda: 10_000.0)
+    restarted.view.builder.nodes[node]["t"] = "Spawn 3 subagents"
+    restarted.collect()
+    assert list(restarted.pending) == [spawn]
+    # A text from before this check (no "from") is kept as it is.
+    old = [json.loads(line) for line in (project / ".supervisor" / "narration.jsonl").read_text().splitlines()]
+    for record in old:
+        for step in record.get("steps") or []:
+            step.pop("from", None)
+    (project / ".supervisor" / "narration.jsonl").write_text("".join(json.dumps(r) + "\n" for r in old))
+    older = _describer(project, FakeModel(), lambda: 10_000.0)
+    older.view.builder.nodes[node]["t"] = "Spawn 3 subagents"
+    older.collect()
+    assert not older.pending
+
+
+def test_the_map_hides_a_text_written_for_an_older_title(tmp_path):
+    from supervisor.ui.engine import Engine
+
+    project = _story(tmp_path)
+    asyncio.run(_describer(project, FakeModel(), lambda: 10_000.0).flush())
+    engine = Engine(RunFiles.for_project(project))
+    engine.step()
+    rows = engine.snapshot()["narr"]["rows"]
+    spawn = next(row for node_id, row in rows.items() if engine.builder.nodes[node_id].get("k") == "spawn")
+    assert spawn["f"] == "Spawn 2 subagents", "the page compares it with the step's title (model.js narrOf)"
+
+
+def test_helpers_are_named_once_they_wrote_a_file_and_the_prompt_shows_what_is_only_theirs(tmp_path):
+    project = _story(tmp_path)
+    describer = _describer(project, FakeModel(), lambda: 10_000.0)
+    builder = describer.view.builder
+    subs = [agent for agent in builder.agents.values() if agent.role == "subagent"]
+    assert [D._written_files(builder, agent.id) for agent in subs] == [["notes/renderer-survey.md"], ["notes/edge-cases.md"]]
+    describer.view.ended = lambda: False
+    for agent in subs:
+        agent.closed = agent.result_delivered = False
+    for node in builder.nodes.values():
+        if node.get("a") == subs[0].id and node.get("k") == "write":
+            node["k"] = "think"  # this one has written nothing yet
+    assert describer._names_wanted() == [subs[1].id], "a helper is named from its own work, not its task's first lines"
+    batch = describer.next_batch(final=True)
+    assert "Files it wrote: notes/edge-cases.md" in batch["prompt"]
+    assert "no two subagents get the same name" in batch["prompt"]
+    assert D._own_files("Write strings.py; read SPEC.md and tests/test_all.py.",
+                        ["Write scalars.py; read SPEC.md and tests/test_all.py."]) == ["strings.py"]
+    long = "You are one of four agents. " * 40 + "Your module: values.py."
+    assert D._task_ends(long).endswith("Your module: values.py.") and len(D._task_ends(long)) <= D.SUBAGENT_EXCERPT + 3
+
+
+def test_two_helpers_never_get_the_same_name(tmp_path):
+    project = _story(tmp_path)
+
+    def same(steps, subs, prompt):
+        return json.dumps({"task_title": "", "subagents": [{"id": s, "name": "Parallel module"} for s in subs],
+                           "steps": [{"id": s, "title": f"Step {s}", "summary": "It happened."} for s in steps]})
+
+    model = FakeModel(answer=same)
+    describer = _describer(project, model, lambda: 10_000.0)
+    asyncio.run(describer.describe_once(final=True))
+    assert sorted(describer.names.values()) == ["Parallel module"], "the second one is dropped"
+    assert len(describer._names_wanted()) == 1, "and asked again"
+    batch = describer.next_batch(final=True)
+    assert "Names other subagents already have (never give them again): Parallel module" in batch["prompt"]
