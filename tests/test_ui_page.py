@@ -1071,7 +1071,9 @@ def test_settings_offer_the_captions_and_the_page_options_and_persist(browser: B
         page.wait_for("!document.getElementById('settingsPop').hidden && document.getElementById('railSettings').getAttribute('aria-expanded') === 'true'",
                       message="the settings next to the gear")
         names = page.eval("[...document.querySelectorAll('#settingsPop .setName')].map((e) => e.textContent)")
-        assert names == ["Captions", "Show the mascot", "Model descriptions", "Terminal", "Time"], names
+        # the holiday mood is offered only from November 15 to January 15 (the mascot's hat season)
+        season = page.wait_for("import('/static/mascot.js').then((M) => String(M.hatSeason(new Date())))", message="the season") == "true"
+        assert names == ["Captions", "Show the mascot", *(["Holiday mood"] if season else []), "Model descriptions", "Terminal", "Time"], names
         assert page.eval("document.querySelector('#settingsPop .setTitle').textContent") == "Show on the graph"
         note = page.eval("document.querySelector('#settingsPop .setNote').textContent")
         assert note == COOKIE_NOTE, note

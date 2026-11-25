@@ -551,6 +551,8 @@ class Mascot {
         }
       }
       if (this.pos && had) this.remap(now);
+      // a new scale changes its size: the room its step's words make changes with it
+      if (this.mode === 'sit' && this.home && this.liftH && Math.abs(this.liftH - this.height()) > 0.25) this.lift(this.home, still() || !this.moving());
     }
     if (!this.show) return;
     const main = this.target(geo), first = main || (geo.nodes[0] ? geo.nodes[0].id : '');
@@ -578,7 +580,8 @@ class Mascot {
     const strolling = !!this.wander;
     this.wander = null;
     this.clearTimer();
-    if (still()) { this.halt(); this.settle(id, true); return; }
+    // a paused replay (a jump in time) or less motion: it is there at once
+    if (still() || !this.moving()) { this.halt(); this.settle(id, true); return; }
     if (this.mode === 'walk') { if (strolling) this.boost = 1; this.replanAhead(now); return; }
     if (this.mode === 'pause' && this.pos) {
       // stopped at a corner to turn: plan again from the corner (a turn waits for the last one's gap)
@@ -977,7 +980,8 @@ class Mascot {
   // Sitting on a step: what it does there; in a run that goes on, later a few short walks, then a nap.
   // Its step's words make room above it while it is there (or on its way onto it); none when it is away.
   lift(id, instant = false) {
-    if (this.graph.setLift) this.graph.setLift(this.show ? id : '', id ? this.height() : 0, instant);
+    this.liftH = id ? this.height() : 0;
+    if (this.graph.setLift) this.graph.setLift(this.show ? id : '', this.liftH, instant);
   }
 
   // How tall it stands on a step, hat and all.
