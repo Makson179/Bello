@@ -513,3 +513,12 @@ fieldset.setRow .setSeg { grid-column: 2; grid-row: 1 / span 2; }
   border: 1px solid #1E3A40; border-radius: 10px; background: #0F1A1D; color: #A9DDE4; font-size: 12px; }
 .mascotPic { display: inline-flex; flex: none; }
 .mascotSprite { display: block; image-rendering: pixelated; }
+
+/* A quiet New Year mood (mascot.js Holiday): behind a switch, off unless chosen */
+.top { position: relative; }
+.holidayLights { position: absolute; left: 0; right: 0; top: 0; height: 12px; pointer-events: none; z-index: 1; opacity: 0.85; }
+.holidayLights svg { display: block; overflow: visible; }
+.holidayWire { fill: none; stroke: #3A424C; stroke-width: 1; }
+.holidayBulb.dim { opacity: 0.35; }
+.holidaySnow { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.holidayLayer { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }

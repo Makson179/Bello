@@ -510,7 +510,7 @@ function buildLegend() {
           legendRow(sampleKey(D.fail, 'error', { end: true }), 'Red end: stuck or failed'),
           legendRow(sampleKey(D.muted, 'stop', { end: true }), 'Grey square: stopped before an outcome')),
         legendGroup('The mascot',
-          legendRow(sampleMascot(), 'Bello, the supervisor: it goes to the step Bello is dealing with, and strolls or naps in between')),
+          legendRow(sampleMascot(), 'Bello, the supervisor: it roams the graph while the run goes on, goes to each step Bello itself takes (a review, the adversary, the checker, a step-in, the end) and naps when the run ends or the replay pauses')),
         legendGroup('Words and marks',
           legendRow(sampleRuler(), 'Times on top and under captions: minutes since the start'),
           legendRow(sampleWords('Ready', 'legendCapStrong'), 'Bold words: a key step; plain words: another step worth reading'),
@@ -600,6 +600,7 @@ function applySettings() {
   if (term.query) term.setQuery(term.query);
   if (narrated) renderHeader();
   if (mascot) mascot.setShow(settings.get('mascot'));
+  if (mascot && mascot.holiday) mascot.holiday.set(settings.get('holiday'));
   if (refreshSettings) refreshSettings();
 }
 
@@ -875,6 +876,7 @@ async function boot() {
     timeLabel: (sec) => timeText(model, (model.run.started != null ? model.run.started : 0) + sec),
   });
   mascot = attachMascot(graph, settings.get('mascot'));
+  mascot.holiday.set(settings.get('holiday'));
   term = new TerminalView(model, {
     root: $('term'), body: $('termBody'), inner: $('termInner'), search: $('termSearch'),
     count: $('termCount'), latest: $('latestBtn'), size: $('termSize'), empty: $('termEmpty'),

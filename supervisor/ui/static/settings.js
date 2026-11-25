@@ -9,6 +9,7 @@
 // they are kept in localStorage only, never in the shared cookie.
 
 import { el } from './fmt.js';
+import { HOLIDAYS, hatSeason } from './mascot.js';
 
 const COOKIE = 'bello_map_settings';
 const STORAGE_KEY = 'bello.runMap.settings.v1';
@@ -40,6 +41,20 @@ function writeCaptions(value) {
     if (store) store.setItem(CAPTIONS_KEY, value);
     return !!store;
   } catch (err) { return false; }
+}
+
+// The holiday mood (mascot.js HOLIDAYS): off unless this viewer chose one; a link may ask for one (?holiday=lights).
+const HOLIDAY_KEY = 'bello.runMap.holiday.v1';
+function readHoliday() {
+  try {
+    const asked = new URLSearchParams(window.location.search).get('holiday');
+    if (HOLIDAYS.includes(asked)) return asked;
+    const store = window.localStorage, kept = store && store.getItem(HOLIDAY_KEY);
+    return HOLIDAYS.includes(kept) ? kept : 'off';
+  } catch (err) { return 'off'; }
+}
+function writeHoliday(value) {
+  try { const store = window.localStorage; if (store) store.setItem(HOLIDAY_KEY, value); } catch (err) { /* kept until the page closes */ }
 }
 
 // The mascot switch: shown unless this viewer turned it off.
@@ -124,13 +139,21 @@ export class Settings {
     this.values = clean(raw);
     this.captions = readCaptions();
     this.mascot = readMascot();
+    this.holiday = readHoliday();
   }
 
   get stored() { return !!this.where; }
 
-  get(key) { return key === 'captions' ? this.captions : key === 'mascot' ? this.mascot : this.values[key]; }
+  get(key) { return key === 'captions' ? this.captions : key === 'mascot' ? this.mascot : key === 'holiday' ? this.holiday : this.values[key]; }
 
   set(key, value) {
+    if (key === 'holiday') {
+      if (!HOLIDAYS.includes(value) || value === this.holiday) return;
+      this.holiday = value;
+      writeHoliday(value);
+      for (const fn of this.listeners) fn(key, value);
+      return;
+    }
     if (key === 'mascot') {
       if (!!value === this.mascot) return;
       this.mascot = !!value;
@@ -170,7 +193,11 @@ const GRAPH_OPTIONS = [
     hint: 'Story: the steps that tell the story are written on the graph, with their times. On hover: no words on the graph; '
       + 'hover a step to read it, click it to open it. Kept for you in this browser.' },
   { key: 'mascot', name: 'Show the mascot',
-    hint: 'A tiny Bello that goes to the step Bello deals with and sits there. Kept for you in this browser.' },
+    hint: 'A tiny Bello that roams the graph and goes to each step Bello itself takes. Kept for you in this browser.' },
+  // only from November 15 to January 15 (the mascot's hat season)
+  ...(hatSeason() ? [{ key: 'holiday', name: 'Holiday mood', choices: [['off', 'Off'], ['lights', 'Lights'], ['snow', 'Snow'], ['caps', 'Snow caps'], ['tree', 'Tree']],
+    hint: 'A quiet New Year touch: a string of lights along the top, slow snow behind the graph, snow caps on the steps, '
+      + 'or a little tree beside the end of a finished run. Nothing moves while the page is hidden or the run is over. Kept for you in this browser.' }] : []),
 ];
 const PAGE_OPTIONS = [
   { key: 'narration', name: 'Model descriptions',

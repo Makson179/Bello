@@ -124,6 +124,115 @@ function who(model, node) {
   return displayName(model, agent);
 }
 
+// ---- A small action in the words of its record (no model call): what it did, what came out ----------------------
+const SMALL = new Set(['list', 'read', 'write', 'search', 'exec', 'web', 'think', 'send']);
+// a line of a listing: one file or folder name, no spaces
+const LISTED = /^[\w.@+\-/]+\/?$/;
+
+// What a shell command line did, in words, part by part ("listed minisql", "printed minisql/errors.py",
+// "searched SPEC.md for "Internal layout""); what a pipe feeds into only shortens the output and is left out.
+export function shellWords(line) {
+  const out = [];
+  // a here-document's body is the script it feeds in, not commands of the line: only its first line stays
+  const text = String(line || '').replace(/<<-?\s*['"]?(\w+)['"]?[^\n]*\n[\s\S]*?(\n\s*\1\s*(?=\n|$)|$)/g, (m) => m.split('\n')[0]);
+  for (let part of text.split(/\s*(?:;|&&|\|\||\n)\s*/)) {
+    part = part.replace(/^(do|then|else)\s+/, '');
+    const stage = part.split(/\s+\|\s+|\|/)[0].trim();
+    const words = stage.match(/"[^"]*"|'[^']*'|\S+/g) || [];
+    if (!words.length) continue;
+    const name = words[0].replace(/^.*\//, ''), unq = (w) => w.replace(/^["']|["']$/g, '');
+    const to = words.findIndex((w) => /^>>?$/.test(w) || /^>>?\S/.test(w));
+    const target = to < 0 ? '' : unq(words[to].replace(/^>>?/, '') || words[to + 1] || '');
+    const args = words.slice(1, to < 0 ? undefined : to).filter((w) => !/^-/.test(w) && !/[<>]/.test(w)).map(unq)
+      .filter((w) => w && !/^\d+$/.test(w)).map((w) => (/^\$/.test(w) ? 'each file' : w));
+    const files = (list) => listWords(list.slice(0, 2)) + (list.length > 2 ? ' and ' + (list.length - 2) + ' more' : '');
+    if (['cd', 'echo', 'true', 'done', 'fi', 'esac', 'set', 'export'].includes(name)) continue;
+    if (name === 'for') { const i = words.indexOf('in'); out.push('went through ' + (i > 0 && words.length > i + 1 ? files(words.slice(i + 1).map(unq)) : 'a list') + ' one by one'); continue; }
+    if (name === 'while' || name === 'if') { out.push(name === 'while' ? 'ran a loop' : 'checked a condition'); continue; }
+    if (target && (name === 'cat' || name === 'echo' || name === 'printf' || name === 'tee')) { out.push('wrote ' + target); continue; }
+    if (name === 'ls') out.push('listed ' + (args.length ? files(args) : 'the folder'));
+    else if (name === 'cat') out.push('printed ' + (args.length ? files(args) : 'a file'));
+    else if (name === 'head' || name === 'tail') out.push('printed the ' + (name === 'head' ? 'start' : 'end') + ' of ' + (args[0] || 'a file'));
+    else if (name === 'grep' || name === 'rg') out.push('searched ' + (args.length > 1 ? files(args.slice(1)) : 'the files') + (args[0] ? ' for "' + args[0] + '"' : ''));
+    else if (name === 'sed' || name === 'nl') out.push('printed lines of ' + (args[args.length - 1] || 'a file'));
+    else if (name === 'find') out.push('looked for files' + (args[0] && args[0] !== '.' ? ' in ' + args[0] : ''));
+    else if (name === 'wc') out.push('counted the ' + (/\s-c\b/.test(stage) ? 'characters' : /\s-l\b/.test(stage) ? 'lines' : 'lines and words') + ' of ' + (args.length ? files(args) : 'files'));
+    else if (name === 'rm') out.push('removed ' + (args.length ? files(args) : 'a file'));
+    else if (name === 'mkdir') out.push('made the folder ' + (args[0] || ''));
+    else if (/^python3?$/.test(name) && /\s-m\s+(unittest|pytest)\b/.test(stage)) out.push('ran the tests');
+    else if (/^python3?$/.test(name) && (/\s-c\s/.test(stage) || /\s-(\s|$)/.test(stage + ' ') || !args.length)) out.push('ran a short Python script');
+    else if (/^python3?$/.test(name)) out.push('ran ' + args[0]);
+    else if (name === 'pytest' || (name === 'npm' && /^(test|t)$/.test(args[0] || ''))) out.push('ran the tests');
+    else if (name === 'npm' && args[0] === 'run' && args[1]) out.push('ran the ' + args[1] + ' script');
+    else if (['node', 'bash', 'sh', 'ruby', 'perl', 'deno', 'bun'].includes(name) && args[0]) out.push('ran ' + args[0]);
+    else out.push('ran ' + name);
+  }
+  return [...new Set(out)];
+}
+
+// A message as plain words: no Markdown marks, one line, clipped at a word.
+function plainWords(text, n) {
+  const t = String(text || '').replace(/`+/g, '').replace(/\*\*|__/g, '').replace(/^\s*[-*]\s+/gm, '').replace(/\s+/g, ' ').trim();
+  if (t.length <= n) return t;
+  const cut = t.slice(0, n), at = cut.lastIndexOf(' ');
+  return (at > n * 0.6 ? cut.slice(0, at) : cut).replace(/[\s,;:.-]+$/, '') + '…';
+}
+
+function clipLine(text, n = 160) { text = String(text || '').trim(); return text.length > n ? text.slice(0, n - 1).trimEnd() + '…' : text; }
+
+// A small action's Summary from its record: which files a listing showed, which file was read and how long it
+// is, which file was written, what a command was for, its result and its error, what a message said; and plainly
+// what the record does not keep.
+function smallAction(someone, node, d, commands) {
+  const out = { summary: '', facts: [], record: true };
+  const said = (d.blocks || []).find((b) => b.type === 'quote' && b.text);
+  const files = blockOf(d, 'files'), block = blockOf(d, 'command'), output = blockOf(d, 'output');
+  const names = files && files.items ? files.items : [];
+  const fileList = () => listWords(names.slice(0, 3)) + (names.length > 3 || files.more ? ' and ' + (names.length - 3 + (files.more || 0)) + ' more' : '');
+  const parts = [];
+  if ((node.k === 'think' || node.k === 'send') && said) {
+    parts.push(someone + ' said: "' + plainWords(said.text, 600) + '"');
+  } else if (node.k === 'read' && names.length && !block) {
+    const n = files.chars;
+    parts.push(someone + ' read ' + fileList() + (n ? ' (' + num(n) + ' characters' + (names.length > 1 ? ' in all' : '') + ').' : '.'));
+    if (!n) parts.push('Bello’s record does not say how long ' + (names.length > 1 ? 'they are.' : 'it is.'));
+    if (n) out.facts.push(num(n) + ' characters read');
+  } else if (node.k === 'write' && names.length && !block) {
+    const kinds = files.changes || [], made = kinds.filter((k) => k === 'add').length;
+    const how = !kinds.length ? '' : made === kinds.length ? (names.length > 1 ? ' (new files)' : ' (a new file)')
+      : !made ? (names.length > 1 ? ' (files that were already there)' : ' (a file that was already there)') : '';
+    parts.push(someone + ' wrote ' + fileList() + how + '.');
+    parts.push('Bello’s record keeps no count of the lines it changed.');
+    if (kinds.length) out.facts.push(made === kinds.length ? 'New file' + (names.length > 1 ? 's' : '') : !made ? 'Changed' : made + ' new, ' + (kinds.length - made) + ' changed');
+  } else if (block) {
+    const did = shellWords(block.cmd), c = commands[0] || {};
+    parts.push(someone + ' ' + (did.length ? listWords(did) : (c.label || 'Ran a command').replace(/^./, (x) => x.toLowerCase())) + '.');
+    if (/…$/.test(String(block.cmd || '').trim())) parts.push('Bello’s record keeps only the start of the command line.');
+    const lines = output && output.text ? String(output.text).split('\n').map((l) => l.trim()).filter(Boolean) : [];
+    const listing = lines.length >= 2 && lines.every((l) => LISTED.test(l)) ? lines : null;
+    if (c.ok === false) {
+      const err = [...lines].reverse().find((l) => /error|exception|failed|not found|no such|denied|traceback/i.test(l)) || lines[lines.length - 1];
+      parts.push('It failed' + (block.result ? ' (' + block.result + ')' : '') + (err ? ': "' + clipLine(err) + '"' : '; Bello’s record keeps no output of it') + '.');
+      out.facts.push('Failed');
+    } else if (listing) {
+      const shown = listing.filter((l) => l !== '__pycache__' && l !== '__pycache__/');
+      parts.push('It worked. The listing showed ' + shown.length + ' entr' + (shown.length === 1 ? 'y' : 'ies') + ': ' + listWords(shown.slice(0, 8)) + (shown.length > 8 ? ' and ' + (shown.length - 8) + ' more' : '') + '.');
+      out.facts.push(shown.length + ' entries');
+    } else {
+      parts.push(c.ok === true ? 'It worked.' : 'Its result is not recorded.');
+      if (node.k === 'list' && /\bls\b/.test(block.cmd || '')) {
+        parts.push(lines.length ? 'Bello’s record keeps only the last lines of its output, and they come from a later part of the command, so which files it listed is not recorded.'
+          : 'Bello’s record keeps no output of it, so which files it listed is not recorded.');
+      } else if (lines.length) parts.push('The last line of its output: "' + clipLine(lines[lines.length - 1]) + '".');
+      else parts.push('Bello’s record keeps no output of it.');
+    }
+  } else if (said) {
+    parts.push(someone + ' said: "' + plainWords(said.text, 600) + '"');
+  } else return null;
+  out.summary = parts.join(' ');
+  return out;
+}
+
 function derive(model, node, d, step, commands) {
   const tests = testsOf(d);
   const decision = blockOf(d, 'decision');
@@ -189,6 +298,8 @@ function derive(model, node, d, step, commands) {
     out.facts.push('Part done');
     if (tests) out.facts.push(num(tests.total) + ' tests passed');
     out.story = ['The helper "' + name + '" got one part of the task from the coder.', 'It wrote that part and tested it.', 'It sent its result back to the coder.'];
+  } else if (SMALL.has(node.k) && (!step || step.kind !== 'batch') && smallAction(someone, node, d, commands)) {
+    Object.assign(out, smallAction(someone, node, d, commands));
   } else if (commands.length) {
     const g = grouped(commands);
     out.summary = someone + ' ' + listWords(g.map((x) => x.label.charAt(0).toLowerCase() + x.label.slice(1))) + '.';

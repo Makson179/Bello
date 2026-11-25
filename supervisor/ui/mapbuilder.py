@@ -1553,6 +1553,10 @@ class MapBuilder:
         if paths:
             details["files"] = paths
             details["files_total"] = data.get("changes_total") or len(paths)
+            # a write's change per file as Bello recorded it: a new file ("add") or a changed one ("update")
+            kinds = [str(change.get("kind")) for change in changes if change.get("path") and change.get("kind")]
+            if kinds:
+                details["change_kinds"] = kinds
         details["item"] = data.get("item")
         details["seq"] = event.get("seq")
         agent = self.agents.get(agent_id)
@@ -4306,8 +4310,14 @@ def describe(builder: MapBuilder, node: dict[str, Any], info: dict[str, Any]) ->
             blocks.append({"type": "spawns", "label": "Spawned subagents", "items": items})
     files = info.get("files") or []
     if files:
-        blocks.append({"type": "files", "label": "Files", "items": [L.short_path(f, builder.config.get("project_root")) for f in files[:24]],
-                       "more": max(0, (info.get("files_total") or len(files)) - min(24, len(files)))})
+        block = {"type": "files", "label": "Files", "items": [L.short_path(f, builder.config.get("project_root")) for f in files[:24]],
+                 "more": max(0, (info.get("files_total") or len(files)) - min(24, len(files)))}
+        # what Bello knows of a small action's files: how much a read read; whether a write made a file or changed one
+        if kind == "read" and isinstance(info.get("output_chars"), int):
+            block["chars"] = info["output_chars"]
+        if info.get("change_kinds"):
+            block["changes"] = info["change_kinds"][:24]
+        blocks.append(block)
     elif kind == "write" and info.get("workspace_changed_total") is not None:
         blocks.append({"type": "partial", "text": "Which files this change touched is not recorded by this Bello version. "
                                                   f"The workspace had {L.plural(info['workspace_changed_total'], 'changed file')} at this point."})

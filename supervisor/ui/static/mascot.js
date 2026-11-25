@@ -16,7 +16,7 @@
 // setting, it does nothing at all.
 
 import { el } from './fmt.js';
-import { run, still, stop } from './motion.js';
+import { motion, reduced, run, still, stop } from './motion.js';
 
 const SVGNS = 'http://www.w3.org/2000/svg';
 
@@ -304,6 +304,9 @@ function heap() {
 
 // ---- what Bello deals with ----------------------------------------------------------------------------------
 const BELLO_KINDS = new Set(['task', 'ready', 'verdict', 'escalate', 'decision', 'intervene', 'deliver', 'skip', 'finish', 'patch', 'end', 'restart', 'problem', 'user']);
+// The steps it goes to: what Bello itself does (a review, the adversary, the findings checker, a supervisor step-in,
+// a restart, the end). Between them it roams the graph.
+const TRIP_KINDS = new Set(['verdict', 'intervene', 'restart', 'end']);
 
 // What it does on a step: its pose there and its line in the step's panel.
 function activity(step, agentName) {
@@ -328,10 +331,11 @@ function activity(step, agentName) {
 const WALK = 62, STROLL = 34, CLIMB = 36, SLIDE = 210;   // px/s
 const ACCEL = 330, BRAKE = 300, SLIDE_ACCEL = 420;         // px/s²: ~0.19 s to walking speed and back to a stop
 const HOP_MS = 260, TURN_MS = 220, FADE_MS = 160, TURN_GAP = 2000;
-const WANDER_AFTER = 5000, NAP_AFTER = 180000, NAP_DONE = 5000, NAP_ENDED = 6000;
-const STROLL_STEPS = 4, STROLL_MIN = 40, STROLL_MAX = 170, VISIT_REACH = 340;  // px at the normal size
-const STROLLS = 40;                                         // walks around one step in a quiet spell (the nap ends them anyway)
+const WANDER_AFTER = 5000, NAP_DONE = 5000, NAP_ENDED = 6000;  // on a step of Bello's own; a paused replay; the end
 const STRIDE = 4;                                           // units of walking per frame of the walk cycle
+const ROAM_MIN = 60, ROAM_REACH = 520;                      // px along the lines to the next spot it roams to
+const ROAM_LOOK = 700, ROAM_LOOK_MORE = 1500;               // ms it stands and looks between two walks
+const ROAM_START = 1500;                                    // ms on a step that is not Bello's before it roams on
 
 const ease = (p) => (p <= 0 ? 0 : p >= 1 ? 1 : p * p * (3 - 2 * p));
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -356,9 +360,9 @@ class Mascot {
     this.lastTurn = -1e9; this.lastEvent = performance.now();
     this.timer = 0; this.panel = null; this.openStep = '';
     this.last = 0; this.running = false;
-    // how long it sits before a stroll, and when it naps (after the last news; on a step of a run that stands still;
-    // on the end): a switch for tests, as motion.off is
-    this.times = { wander: WANDER_AFTER, nap: NAP_AFTER, done: NAP_DONE, ended: NAP_ENDED };
+    // how long it sits on a step of Bello's own before it roams on, and when it naps (a replay paused; the end):
+    // a switch for tests, as motion.off is
+    this.times = { wander: WANDER_AFTER, done: NAP_DONE, ended: NAP_ENDED };
     this.tickFn = (now) => this.tick(now);
     document.addEventListener('visibilitychange', () => { if (document.hidden) this.arrive(); });
   }
@@ -383,7 +387,8 @@ class Mascot {
       this.mover.appendChild(this.zz);
       this.root.appendChild(this.mover);
     }
-    if (this.root.previousSibling !== svg) svg.after(this.root);
+    const under = this.holiday && this.holiday.layer && this.holiday.layer.previousSibling === svg ? this.holiday.layer : svg;
+    if (this.root.previousSibling !== under) under.after(this.root);
     this.root.style.display = this.show ? '' : 'none';
     return true;
   }
@@ -505,12 +510,18 @@ class Mascot {
     let best = null;
     for (const n of geo.nodes) {
       const s = n.step;
-      if (!BELLO_KINDS.has(s.kind)) continue;
+      if (!TRIP_KINDS.has(s.kind)) continue;
       if (!best || s.t >= best.step.t) best = n;
     }
     const end = geo.nodes.find((n) => n.step.kind === 'end');
     if (end && story && (story.ended || story.stopped)) return end.id;
-    return best ? best.id : (geo.nodes[0] ? geo.nodes[0].id : '');
+    return best ? best.id : '';
+  }
+
+  // A step of Bello's own that is still going on (a review, the adversary, the checker at work): it sits there.
+  busy(id) {
+    const n = this.net && this.net.byId.get(id);
+    return !!(n && TRIP_KINDS.has(n.step.kind) && n.step.live);
   }
 
   moving() { return !!(this.graph.handlers && this.graph.handlers.moving && this.graph.handlers.moving()); }
@@ -520,6 +531,7 @@ class Mascot {
   // A new layout (graph.js, before its frame): the network again, the same place on it, and where to go.
   sync(now) {
     const geo = this.graph.geo;
+    if (this.holiday && geo) this.holiday.sync();
     if (!geo || !this.ensure()) return;
     if (geo !== this.geo) {
       const had = !!this.net;
@@ -540,16 +552,16 @@ class Mascot {
       if (this.pos && had) this.remap(now);
     }
     if (!this.show) return;
-    const main = this.target(geo);
-    if (!main) return;
-    if (!this.mode || (this.mode === 'sit' && !this.net.byId.has(this.home))) { this.main = main; this.settle(main, true); return; }
-    if (main !== this.main) {
+    const main = this.target(geo), first = main || (geo.nodes[0] ? geo.nodes[0].id : '');
+    if (!first) return;
+    if (!this.mode || (this.mode === 'sit' && !this.net.byId.has(this.home))) { this.main = main; this.settle(first, true); return; }
+    if (main && main !== this.main) {
       this.main = main;
       this.lastEvent = performance.now();
       this.wake(main, now);
-    } else if (this.goal && !this.net.byId.has(this.goal)) this.wake(main, now);
-    // a replay paused (or a run that stopped): no more strolling, it is back on its step at once
-    if (this.wander && !this.moving()) { const home = this.wander.home; this.halt(); this.settle(home, true); }
+    } else if (!this.wander && this.goal && !this.net.byId.has(this.goal)) this.wake(main || first, now);
+    // a replay paused (or a run that stopped): no more roaming, it sits on the nearest step at once (and naps there)
+    if (this.wander && !this.moving()) { const near = this.nearest(now) || this.wander.home; this.halt(); this.settle(near, true); }
   }
 
   halt() {
@@ -561,7 +573,6 @@ class Mascot {
   // graph's next frame says so); on its way it takes the new goal at the next corner.
   wake(id, now) {
     this.goal = id;
-    this.wandered = '';
     const strolling = !!this.wander;
     this.wander = null;
     this.clearTimer();
@@ -770,8 +781,8 @@ class Mascot {
       this.hop = { t0: now, from: { x: this.x, y: this.y }, to: from, down: true };
       this.mode = 'hop';
       this.home = '';
-      // a stroll comes back: the words stay where they made room; a trip elsewhere lets them back down
-      if (!this.wander) this.lift('');
+      // it leaves its step (to roam, or on a trip): the step's words come back down
+      this.lift('');
       this.refreshPanel();
       return;
     }
@@ -970,7 +981,8 @@ class Mascot {
     const asleep = instant && ended && !(n && n.step.kind === 'end');
     if (this.mover) { if (asleep) this.nap(); else { this.setPose(n ? activity(n.step).pose : 'sit'); this.place(); } }
     this.clearTimer();
-    if (!asleep) this.later(ended ? this.times.ended : this.moving() ? this.times.wander : this.times.done);
+    const own = !!(n && TRIP_KINDS.has(n.step.kind));
+    if (!asleep) this.later(ended ? this.times.ended : this.moving() ? (own ? this.times.wander : ROAM_START) : this.times.done);
     this.refreshPanel();
   }
 
@@ -982,9 +994,10 @@ class Mascot {
       if (!this.show || (this.mode !== 'sit' && this.mode !== 'idle')) return;
       if (this.mode === 'sit' && this.openStep && this.openStep === this.home) { this.later(4000); return; }
       if (this.wander) { this.strollOn(); return; }
-      const quiet = performance.now() - this.lastEvent;
-      if (this.mode === 'sit' && this.moving() && (this.wandered !== this.home || this.strolls < STROLLS) && quiet < this.times.nap * 0.85 && !still()) { this.stroll(); return; }
-      if (this.mode === 'sit' && this.moving() && quiet < this.times.nap - 500) { this.later(this.times.nap - quiet); return; }
+      // a step of Bello's own still going on: it stays; a run that goes on: it roams; else (the run ended, the
+      // replay paused) it naps
+      if (this.mode === 'sit' && this.moving() && !this.ended() && this.busy(this.home)) { this.later(2000); return; }
+      if (this.mode === 'sit' && this.moving() && !this.ended() && !still()) { this.roam(); return; }
       this.nap();
     }, ms);
   }
@@ -995,99 +1008,95 @@ class Mascot {
     if (z) this.face = z;
     this.setPose('nap', !!z);
     this.place();
+    // asleep in a paused replay: it wakes and roams on when the replay plays again (a timer, no frames)
+    if (!this.ended() && !still()) this.later(1500);
   }
 
   clearTimer() { if (this.timer) { window.clearTimeout(this.timer); this.timer = 0; } }
 
-  // ---- strolling: a few short walks to either side of its step along its row, a look, back, a nap ------------
-  stroll() {
-    if (!this.net.nodePt.get(this.home)) { this.nap(); return; }
-    const first = Math.random() < 0.5 ? -1 : 1;
-    this.strolls = this.wandered === this.home ? (this.strolls || 0) + 1 : 1;
-    this.wandered = this.home;
-    // along its row to both sides (back into the graph a little more often), or now and then over to a nearby row
-    // by the connectors, a look there, and back
-    const back = Math.random() < 0.6 ? -1 : 1;
-    const legs = Math.random() < 0.35 ? ['visit'] : Math.random() < 0.5 ? [back, -back] : [back, -back, back];
-    this.wander = { legs, i: 0, home: this.home, key: '', e: '', f: 0 };
+  // ---- roaming: walk after walk along the drawn lines in the part of the graph on screen ---------------------
+  // Back and forth along rows, now and then up or down a connector to another row, with a short look between two
+  // walks. It ends only when Bello does something (it goes there), the run ends or the replay pauses.
+  roam() {
+    if (!this.inView(performance.now())) {
+      const id = this.viewStep(performance.now());
+      if (id && id !== this.home) { this.jumpTo(id); return; }
+    }
+    this.wander = { home: this.home, key: '', e: '', f: 0 };
     this.strollOn();
   }
 
-  // A spot on another row near its step, reached along the lines (up or down a connector): the middle of a piece
-  // of that row's line no farther than VISIT_REACH along the way.
-  visitSpot(id) {
-    const now = performance.now(), net = this.net, from = net.nodePt.get(id);
-    if (!from) return null;
-    const reach = VISIT_REACH * this.unit() / 1.35, agent = net.pts.get(from).agent;
-    const dist = new Map([[from, 0]]), h = heap(), found = [];
+  // The part of the graph on screen, in its coordinates, a little inside the edges (in Follow mode the recent part).
+  view() {
+    const box = this.graph.scroll;
+    if (!box) return null;
+    const headW = this.graph.headWidth ? this.graph.headWidth() : 0, m = 24;
+    return { x0: box.scrollLeft + m, x1: box.scrollLeft + box.clientWidth - headW - m, y0: box.scrollTop + m, y1: box.scrollTop + box.clientHeight - m };
+  }
+
+  inView(now) {
+    const v = this.view();
+    return !v || (this.x >= v.x0 - 30 && this.x <= v.x1 + 30 && this.y >= v.y0 - 30 && this.y <= v.y1 + 30);
+  }
+
+  // The newest step on screen (where it fades over to when the view went on without it), and the nearest step.
+  viewStep(now) {
+    const v = this.view();
+    let best = null;
+    for (const n of this.geo.nodes) {
+      const at = this.nodeAt(n.id, now);
+      if (!at || (v && (at.x < v.x0 || at.x > v.x1 || at.y < v.y0 || at.y > v.y1))) continue;
+      if (!best || n.step.t > best.step.t) best = n;
+    }
+    return best ? best.id : '';
+  }
+
+  nearest(now) {
+    let best = null, bd = Infinity;
+    for (const n of this.geo ? this.geo.nodes : []) {
+      const at = this.nodeAt(n.id, now);
+      const d = at ? Math.hypot(at.x - this.x, at.y - this.y) : Infinity;
+      if (d < bd) { bd = d; best = n.id; }
+    }
+    return best;
+  }
+
+  // The next spot: the middle part of a piece of a drawn row, on screen, ROAM_MIN to ROAM_REACH along the lines
+  // from where it is; on its own row seven times in ten (when it can), else on another row (by a connector).
+  roamSpot() {
+    const now = performance.now(), net = this.net, v = this.view();
+    const from = this.pos ? (this.pos.f < 0.5 ? this.pos.e.a : this.pos.e.b) : net.nodePt.get(this.home);
+    if (!from || !v) return null;
+    const u = this.unit() / 1.35, reach = ROAM_REACH * u, least = ROAM_MIN * u, agent = net.pts.get(from).agent;
+    const dist = new Map([[from, 0]]), h = heap(), same = [], other = [];
     h.push(0, from);
     while (h.size) {
       const [d, k] = h.pop();
       if (d > dist.get(k)) continue;
       const P = this.pt(k, now);
       for (const e of net.adj.get(k) || []) {
-        const to = e.a === k ? e.b : e.a, Q = this.pt(to, now);
-        const nd = d + Math.hypot(Q.x - P.x, Q.y - P.y);
-        if (nd > reach) continue;
-        if (e.kind === 'h' && net.pts.get(k).agent !== agent && Math.abs(Q.x - P.x) > 16 && d > 20) found.push({ e: e.id, key: k, f: e.a === k ? 0.5 : 0.5 });
-        if (nd < (dist.has(to) ? dist.get(to) : Infinity)) { dist.set(to, nd); h.push(nd, to); }
+        const to = e.a === k ? e.b : e.a, Q = this.pt(to, now), len = Math.hypot(Q.x - P.x, Q.y - P.y);
+        if (e.kind === 'h' && len > 20 && (!this.pos || e.id !== this.pos.e.id)) {
+          const g = 0.25 + Math.random() * 0.5, x = P.x + (Q.x - P.x) * g, y = P.y + (Q.y - P.y) * g;
+          if (d + len * g >= least && d + len * g <= reach && x >= v.x0 && x <= v.x1 && y >= v.y0 && y <= v.y1) {
+            (net.pts.get(k).agent === agent ? same : other).push({ e: e.id, key: k, f: e.a === k ? g : 1 - g });
+          }
+        }
+        const nd = d + len;
+        if (nd <= reach && nd < (dist.has(to) ? dist.get(to) : Infinity)) { dist.set(to, nd); h.push(nd, to); }
       }
     }
-    return found.length ? found[Math.floor(Math.random() * found.length)] : null;
+    const pool = same.length && (Math.random() < 0.7 || !other.length) ? same : other;
+    return pool.length ? pool[Math.floor(Math.random() * pool.length)] : null;
   }
 
-  // The next walk: to a spot on the row a short way off (before the second step that way), or back home.
+  // The next walk: to a new spot on screen; with none just now, a look round where it is and a try again soon.
   strollOn() {
     const w = this.wander;
     if (!w || !this.net) return;
-    for (;;) {
-      const dir = w.legs[w.i++];
-      if (dir == null) break;
-      const spot = dir === 'visit' ? this.visitSpot(w.home)
-        : this.spot(w.home, dir, (STROLL_MIN + Math.random() * (STROLL_MAX - STROLL_MIN)) * this.unit() / 1.35);
-      if (!spot) continue;
-      w.e = spot.e; w.f = spot.f; w.key = spot.key;
-      this.start();
-      return;
-    }
-    // back to its step, and a nap there a while after the last news; a stroll that found nowhere to go never left
-    // its seat: the next one is tried after the usual pause
-    this.wander = null;
-    this.goal = w.home;
-    this.boost = 1;
-    if (this.mode === 'sit' && this.home === w.home) { this.later(this.times.wander); return; }
-    this.start();
-  }
-
-  // A spot `dist` along the row from a step's place, to one side, before the (STROLL_STEPS + 1)th step that way.
-  spot(id, dir, dist) {
-    const now = performance.now(), net = this.net;
-    let key = net.nodePt.get(id), left = dist, steps = 0;
-    if (!key) return null;
-    const agent = net.pts.get(key).agent;
-    for (let guard = 0; guard < 40; guard++) {
-      const P = this.pt(key, now);
-      let next = null;
-      for (const e of net.adj.get(key) || []) {
-        if (e.kind !== 'h') continue;
-        const to = e.a === key ? e.b : e.a;
-        if (net.pts.get(to).agent !== agent) continue;
-        const Q = this.pt(to, now);
-        if (Math.sign(Q.x - P.x) === dir) next = { e, to, Q };
-      }
-      if (!next) return null;
-      const len = Math.abs(next.Q.x - P.x), tp = net.pts.get(next.to);
-      const isStep = tp.delta === 0 && net.nodePt.get(tp.ref) === next.to;
-      if (len >= left || (isStep && steps >= STROLL_STEPS)) {
-        const go = Math.min(left, len * 0.6);
-        if (go < 6) return null;
-        return { e: next.e.id, f: next.e.a === key ? go / len : 1 - go / len, key };
-      }
-      if (isStep) steps += 1;
-      left -= len;
-      key = next.to;
-    }
-    return null;
+    const spot = this.roamSpot();
+    if (spot) { w.e = spot.e; w.f = spot.f; w.key = spot.key; this.start(); return; }
+    this.later(ROAM_LOOK + Math.random() * ROAM_LOOK_MORE);
   }
 
   // At the end of a short walk: it stands still and looks round for a moment (no frames), then walks on.
@@ -1100,7 +1109,7 @@ class Mascot {
     this.setPose('stand');
     this.place();
     if (this.wander) this.wander.key = '';
-    this.later(1300 + Math.random() * 1500);
+    this.later(ROAM_LOOK + Math.random() * ROAM_LOOK_MORE);
   }
 
   setShow(on) {
@@ -1150,6 +1159,219 @@ class Mascot {
   }
 }
 
+// ---- a quiet New Year mood: proposals behind a switch (off unless chosen), only in the hat's season ------------
+// lights: a thin string of lights along the top edge of the header (one bulb changes now and then);
+// snow: light slow snow behind the graph (never over words, hidden under the agents' names);
+// caps: small pixel snow caps on the steps; tree: a pixel tree and a present beside the end of a finished run.
+// What moves stops when the page is hidden, the system asks for less motion, or the run is over.
+export const HOLIDAYS = ['off', 'lights', 'snow', 'caps', 'tree'];
+const HC = { g: '#4E9E68', G: '#347A4E', s: '#F2C46D', r: '#E07A7A', b: '#86BDEB', t: '#8A5E40', w: '#EEF7F8', W: '#BFD3D8', p: '#D9677A', y: '#F2C46D' };
+const TREE_PX = ['.....s.....', '....sss....', '.....g.....', '....ggg....', '...gggrg...', '....ggg....', '...ggggg...', '..gbggggg..',
+  '...ggggg...', '..ggggrgg..', '.ggggggggb.', '..ggggggg..', '.ggrggggggg', 'gggggggggGg', '.....t.....', '.....t.....'];
+const GIFT_PX = ['..y.y..', '...y...', 'ppppppp', 'pppyppp', 'pppyppp', 'pppyppp'];
+const CAP_PX = ['..wwwww..', '.wwwwwww.', 'wwwwwwwww', 'W.ww.w.wW'];
+const LIGHT_COLORS = ['#F2C46D', '#E07A7A', '#7FC79A', '#86BDEB', '#FFE6B0'];
+const TWINKLE_MS = 1600, SNOW_MS = 100;  // one bulb changes every 1.6 s; snow moves at about 10 frames a second
+
+function pixelGroup(rows, colors, unit) {
+  const g = document.createElementNS(SVGNS, 'g');
+  rows.forEach((row, y) => [...row].forEach((c, x) => {
+    if (!colors[c]) return;
+    const r = document.createElementNS(SVGNS, 'rect');
+    r.setAttribute('x', x * unit); r.setAttribute('y', y * unit); r.setAttribute('width', unit); r.setAttribute('height', unit);
+    r.setAttribute('fill', colors[c]);
+    g.appendChild(r);
+  }));
+  return g;
+}
+
+class Holiday {
+  constructor(graph) {
+    this.graph = graph; this.variant = 'off'; this.layer = null; this.lightsBox = null; this.canvas = null;
+    this.timer = 0; this.snowTimer = 0; this.flakes = []; this.caps = new Map(); this.tree = null; this.drawn = 0;
+    document.addEventListener('visibilitychange', () => this.motion());
+    window.addEventListener('resize', () => { if (this.variant === 'lights') { this.clear(); this.draw(); } });
+  }
+
+  set(variant) {
+    const v = HOLIDAYS.includes(variant) && hatSeason(new Date()) ? variant : 'off';
+    if (v === this.variant) return;
+    this.clear();
+    this.variant = v;
+    this.draw();
+  }
+
+  ended() { const s = this.graph.story; return !!(s && (s.ended || s.stopped)); }
+  calm() { return document.hidden || reduced() || motion.off || this.ended(); }
+
+  clear() {
+    window.clearInterval(this.timer); window.clearTimeout(this.snowTimer); this.timer = 0; this.snowTimer = 0; this.moving = false;
+    for (const el of [this.lightsBox, this.canvas, this.layer]) if (el) el.remove();
+    this.lightsBox = null; this.canvas = null; this.layer = null; this.caps.clear(); this.tree = null; this.flakes = [];
+  }
+
+  draw() {
+    if (this.variant === 'lights') this.lights();
+    if (this.variant === 'snow') this.snow();
+    this.sync();
+  }
+
+  // ---- lights along the top edge of the header: a sagging wire, a bulb every 26 px ----
+  lights() {
+    const top = document.getElementById('top');
+    if (!top) return;
+    const w = top.clientWidth, n = Math.max(4, Math.floor(w / 26)), box = document.createElement('div');
+    box.className = 'holidayLights';
+    box.setAttribute('aria-hidden', 'true');
+    const svg = document.createElementNS(SVGNS, 'svg');
+    svg.setAttribute('width', w); svg.setAttribute('height', 12);
+    const wire = document.createElementNS(SVGNS, 'path');
+    let d = 'M0 1';
+    for (let i = 0; i < n; i++) { const x0 = (i * w) / n, x1 = ((i + 1) * w) / n; d += ` Q${(x0 + x1) / 2} 6 ${x1} 1`; }
+    wire.setAttribute('d', d); wire.setAttribute('class', 'holidayWire');
+    svg.appendChild(wire);
+    for (let i = 0; i < n; i++) {
+      const x = ((i + 0.5) * w) / n, c = document.createElementNS(SVGNS, 'circle');
+      c.setAttribute('cx', x.toFixed(1)); c.setAttribute('cy', '6.6'); c.setAttribute('r', '2.3');
+      c.setAttribute('fill', LIGHT_COLORS[i % LIGHT_COLORS.length]); c.setAttribute('class', 'holidayBulb');
+      svg.appendChild(c);
+    }
+    box.appendChild(svg);
+    top.appendChild(box);
+    this.lightsBox = box;
+    this.motion();
+  }
+
+  twinkle() {
+    if (!this.lightsBox || this.calm()) return;
+    const bulbs = this.lightsBox.querySelectorAll('.holidayBulb');
+    for (const b of bulbs) b.classList.remove('dim');
+    const i = Math.floor(Math.random() * bulbs.length);
+    if (bulbs[i]) bulbs[i].classList.add('dim');
+    this.drawn += 1;
+  }
+
+  // ---- snow behind the graph: a canvas under the transparent scroller, flakes a few px a second ----
+  snow() {
+    const area = document.getElementById('graphArea');
+    if (!area) return;
+    const c = document.createElement('canvas');
+    c.className = 'holidaySnow';
+    c.setAttribute('aria-hidden', 'true');
+    area.insertBefore(c, area.firstChild);
+    this.canvas = c;
+    this.fit();
+    const count = Math.round((c.width * c.height) / (this.dpr * this.dpr) / 22000);
+    this.flakes = Array.from({ length: count }, () => ({ x: Math.random(), y: Math.random(), r: 0.7 + Math.random() * 1.5,
+      v: 6 + Math.random() * 10, a: 0.18 + Math.random() * 0.32, ph: Math.random() * 6.28 }));
+    this.paintSnow(performance.now());
+    this.motion();
+  }
+
+  fit() {
+    const c = this.canvas, area = c.parentNode;
+    this.dpr = Math.min(2, window.devicePixelRatio || 1);
+    c.width = Math.round(area.clientWidth * this.dpr); c.height = Math.round(area.clientHeight * this.dpr);
+  }
+
+  paintSnow(now) {
+    const c = this.canvas;
+    if (!c) return;
+    const ctx = c.getContext('2d'), W = c.width / this.dpr, H = c.height / this.dpr, dt = this.last ? Math.min(0.2, (now - this.last) / 1000) : 0;
+    this.last = now;
+    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    ctx.clearRect(0, 0, W, H);
+    for (const f of this.flakes) {
+      f.y += (f.v * dt) / H;
+      if (f.y > 1.02) { f.y = -0.02; f.x = Math.random(); }
+      const x = f.x * W + Math.sin(now / 2400 + f.ph) * 6, y = f.y * H;
+      ctx.globalAlpha = f.a; ctx.fillStyle = '#DCEBF2';
+      ctx.beginPath(); ctx.arc(x, y, f.r, 0, 6.2832); ctx.fill();
+    }
+    this.drawn += 1;
+  }
+
+  // What moves runs only while nothing asks for calm; a page shown again picks it up. A new layout changes nothing
+  // unless the calm itself changed (the run ended).
+  motion() {
+    const on = !this.calm() && !!(this.lightsBox || this.canvas);
+    if (on === this.moving && (!on || this.timer || this.snowTimer)) return;
+    this.moving = on;
+    window.clearInterval(this.timer); if (this.snowTimer > 0) window.clearTimeout(this.snowTimer); this.timer = 0; this.snowTimer = 0;
+    if (!on) return;
+    if (this.lightsBox) this.timer = window.setInterval(() => this.twinkle(), TWINKLE_MS);
+    if (this.canvas) {
+      this.last = 0;
+      const step = () => {
+        if (!this.canvas || this.calm()) { this.snowTimer = 0; this.moving = false; return; }
+        this.snowTimer = -1;  // a frame is on its way
+        requestAnimationFrame((now) => {
+          if (this.snowTimer !== -1) return;
+          this.paintSnow(now);
+          this.snowTimer = this.calm() ? 0 : window.setTimeout(step, SNOW_MS);
+          if (!this.snowTimer) this.moving = false;
+        });
+      };
+      this.snowTimer = window.setTimeout(step, SNOW_MS);
+    }
+  }
+
+  // ---- caps and the tree: drawn in their own layer in the graph's coordinates, on each new layout ----
+  ensureLayer() {
+    const svg = this.graph.svg;
+    if (!svg || !svg.parentNode) return false;
+    if (!this.layer) {
+      this.layer = document.createElementNS(SVGNS, 'svg');
+      this.layer.setAttribute('class', 'holidayLayer');
+      this.layer.setAttribute('aria-hidden', 'true');
+      this.layer.setAttribute('width', '1'); this.layer.setAttribute('height', '1');
+      this.layer.setAttribute('shape-rendering', 'crispEdges');
+    }
+    if (this.layer.previousSibling !== svg) svg.after(this.layer);
+    return true;
+  }
+
+  sync() {
+    const geo = this.graph.geo;
+    if (this.canvas || this.lightsBox) this.motion();
+    if ((this.variant !== 'caps' && this.variant !== 'tree') || !geo || !this.ensureLayer()) return;
+    if (this.variant === 'caps') {
+      const seen = new Set();
+      for (const n of geo.nodes) {
+        if (!n.r || n.r < 6) continue;
+        seen.add(n.id);
+        let g = this.caps.get(n.id);
+        const unit = Math.max(1, Math.round(((2 * n.r) / 9) * 2) / 2);
+        if (!g || g.unit !== unit) {
+          if (g) g.el.remove();
+          g = { el: pixelGroup(CAP_PX, HC, unit), unit };
+          this.layer.appendChild(g.el); this.caps.set(n.id, g);
+        }
+        g.el.setAttribute('transform', `translate(${(n.x - 4.5 * unit).toFixed(1)} ${(n.y - n.r - 1.6 * unit).toFixed(1)})`);
+      }
+      for (const [id, g] of this.caps) if (!seen.has(id)) { g.el.remove(); this.caps.delete(id); }
+    } else {
+      const end = this.ended() ? geo.nodes.find((n) => n.step && n.step.kind === 'end') : null;
+      if (!end) { if (this.tree) { this.tree.remove(); this.tree = null; } return; }
+      if (!this.tree) {
+        this.tree = document.createElementNS(SVGNS, 'g');
+        const t = pixelGroup(TREE_PX, HC, 2), gift = pixelGroup(GIFT_PX, HC, 2);
+        gift.setAttribute('transform', 'translate(24 20)');
+        this.tree.appendChild(t); this.tree.appendChild(gift);
+        this.layer.appendChild(this.tree);
+      }
+      // by the end mark, on the first spot clear of every caption and step: below it, to the left, above (38 x 32 px)
+      const W = 38, H = 32, x = end.x, y = end.y, r = end.r;
+      const spots = [[x + r - 4, y + r + 8], [x - r - W + 4, y + r + 8], [x - r - W - 6, y - H / 2], [x - r - W + 4, y - r - H - 8],
+        [x + r - 4, y - r - H - 8], [x + r - 4, y + r + 48]];
+      const clear = ([x0, y0]) => !geo.captions.some((c) => c.x0 < x0 + W && c.x1 > x0 && c.y0 < y0 + H && c.y1 > y0)
+        && !geo.nodes.some((n) => n.x - n.r < x0 + W && n.x + n.r > x0 && n.y - n.r < y0 + H && n.y + n.r > y0);
+      const [tx, ty] = spots.find(clear) || spots[0];
+      this.tree.setAttribute('transform', `translate(${tx.toFixed(1)} ${ty.toFixed(1)})`);
+    }
+  }
+}
+
 let mascot = null;
 
 // The page puts it on the graph (app.js).
@@ -1157,6 +1379,7 @@ export function attachMascot(graph, show = true) {
   if (mascot) return mascot;
   mascot = new Mascot(graph);
   mascot.show = !!show;
+  mascot.holiday = new Holiday(graph);
   Object.defineProperty(graph, 'mascot', { value: mascot, enumerable: false });  // out of the way of a by-value read of the graph
   return mascot;
 }

@@ -3552,23 +3552,29 @@ def test_a_napping_mascot_asks_for_no_frames(browser: Browser, tmp_path: Path) -
         page.wait_for(f"{MASCOT}.pose === 'nap'", timeout=10, message="the nap")
         got = page.eval(IDLE.replace("1200", "2500"))
         assert got == NOTHING, got
-    # In a run that goes on, with nothing new for a while it strolls along its row both ways, comes back and naps.
+    # In a run that goes on it roams along the lines on screen and never naps; a paused replay puts it to sleep.
     with serving(project, sample=sample, until=1462, speed=0.02) as url, opened(browser, url) as page:
         _paused(page)
         _play(page)
         page.wait_for(f"window.__belloMap.model.run.replay.playing", message="playing slowly")
         page.eval("""(() => { const m = window.__belloMap.mascot(); window.__mascotTicks = 0; const real = m.tickFn;
-            m.tickFn = (now) => { window.__mascotTicks++; return real(now); };
-            Object.assign(m.times, {wander: 300, nap: 9000}); m.lastEvent = performance.now(); m.wandered = ''; m.settle(m.home, false); })(); 0""")
+            m.tickFn = (now) => { window.__mascotTicks++; return real(now); }; m.settle(m.home, false); })(); 0""")
         _record(page, MASCOT)
-        page.wait_for(f"{MASCOT}.pose === 'nap'", timeout=25, message="back on its step and asleep")
+        page.wait_for(PAUSE.replace("MS", "9000"), timeout=20)
         frames = _recorded(page)
         walking = [frame for frame in frames if frame["mode"] == "walk"]
-        assert walking, "it strolled"
-        home_x = frames[0]["x"]
-        assert min(f["x"] for f in walking) < home_x - 3 or max(f["x"] for f in walking) > home_x + 3
-        assert {f["face"] for f in walking} == {1, -1}, "both ways"
-        assert max(abs(f["x"] - home_x) for f in walking) < 200, "near its step"
+        assert walking, "it roamed"
+        assert max(f["x"] for f in walking) - min(f["x"] for f in walking) > 20, "a real walk"
+        assert all(f["pose"] != "nap" for f in frames), "no nap while the run goes on"
+        view = page.eval("window.__belloMap.mascot().view()")
+        assert all(view["x0"] - 40 <= f["x"] <= view["x1"] + 40 for f in walking), "on screen"
+        # Bello's own step is where it goes: a review, the adversary, the checker, a step-in, a restart, the end
+        kind = page.eval("(() => { const m = window.__belloMap.mascot(), id = m.target(window.__belloMap.graph.geo); "
+                         "const n = window.__belloMap.graph.geo.nodes.find((x) => x.id === id); return n ? n.step.kind : ''; })()")
+        assert kind in {"verdict", "intervene", "restart", "end"}, kind
+        _play(page)
+        _paused(page)
+        page.wait_for(f"{MASCOT}.pose === 'nap'", timeout=15, message="asleep in the paused replay")
         ticks = page.eval("window.__mascotTicks")
         page.wait_for(PAUSE.replace("MS", "2500"))
         assert page.eval("window.__mascotTicks") == ticks, "asleep, it asks for no frame"
@@ -3623,6 +3629,42 @@ def test_a_supervisor_or_triage_step_never_reads_as_a_review_that_sends_the_work
         assert page.eval(chips) == ["Supervisor woken"]
         # (its "why" only says the summary again: left out)
         assert page.eval(f"{SHOWN_TEXT}('#panel .spWhy')") == "" and "Sent back" not in page.eval(f"{SUMMARY_TAB}.innerText")
+
+
+def test_a_small_action_says_what_it_did_from_bellos_record(browser: Browser, tmp_path: Path) -> None:
+    project, sample = _project("activity-story", tmp_path)
+    with serving(project, sample=sample) as url, opened(browser, url) as page:
+        page.wait_for(f"{ENDED} && {AT_REST}", message="the run")
+
+        def summary(title: str) -> str:
+            # the action's own row (as when it is opened from its group of actions or the terminal), not its group
+            row = page.wait_for(f"window.__belloMap.findNode({_js(title)})", message=f"the row {title!r}")
+            page.eval(f"window.__belloMap.closePanel(); window.__belloMap.select('node', {_js(row)}, {{}}); 0")
+            page.wait_for(f"{PANEL_OPEN} && {PANEL_TITLE} === {_js(title)} && !!{SUMMARY_TAB}", message=title)
+            return page.eval(f"{SHOWN_TEXT}('#panel .spLead')")
+
+        # a read by a shell command says what the command did and what came out; a read by the agent's own tool says
+        # how long the file is (or that the record does not say)
+        read = summary("Read TASK.md")
+        assert "TASK.md" in read and ("characters" in read or "does not say how long" in read or "its output" in read), read
+        wrote = summary("Write src/format.js")
+        assert "wrote src/format.js" in wrote and "keeps no count of the lines" in wrote, wrote
+        listed = summary("List files")
+        assert listed.startswith("The coder listed") and listed != "The coder listed files. It worked.", listed
+        assert "The listing showed" in listed or "not recorded" in listed or "output" in listed, listed
+        ran = summary("Run node scripts/edge-matrix.js")
+        assert "ran scripts/edge-matrix.js" in ran and ("It worked" in ran or "It failed" in ran), ran
+        words = json.loads(page.wait_for("""import('/static/steppanel.js').then((P) => JSON.stringify({
+            compound: P.shellWords('ls minisql; cat minisql/errors.py; grep -n -i -A30 "Internal layout" SPEC.md | head -80'),
+            heredoc: P.shellWords("wc -c a.py; cat > /tmp/chk.py <<'EOF'\\nimport x; print(1)\\nEOF\\npython3 /tmp/chk.py; rm /tmp/chk.py"),
+            loop: P.shellWords('for f in a.py b.py; do cat $f; done'),
+            tests: P.shellWords('python3 -m unittest discover -s tests 2>&1 | tail -40'),
+          }))""", message="the command words"))
+        assert words["compound"] == ["listed minisql", "printed minisql/errors.py", 'searched SPEC.md for "Internal layout"'], words
+        # a here-document's script is not read as commands; what runs after it is
+        assert words["heredoc"] == ["counted the characters of a.py", "wrote /tmp/chk.py", "ran /tmp/chk.py", "removed /tmp/chk.py"], words
+        assert words["loop"] == ["went through a.py and b.py one by one", "printed each file"], words
+        assert words["tests"] == ["ran the tests"], words
 
 
 def test_the_summary_leaves_out_an_outcome_it_already_says_and_the_page_checks_its_own_facts(browser: Browser, tmp_path: Path) -> None:
@@ -3828,7 +3870,7 @@ def test_the_legend_says_who_the_mascot_is(browser: Browser, tmp_path: Path) -> 
         row = page.eval("""(() => { const r = [...document.querySelectorAll('#legend .legendRow')].find((x) => /Bello, the supervisor/.test(x.textContent));
             return r ? {text: r.textContent, sprite: !!r.querySelector('svg.mascotSprite path')} : null; })()""")
         assert row and row["sprite"], row
-        assert "goes to the step Bello is dealing with" in row["text"] and "strolls or naps" in row["text"], row
+        assert "roams the graph while the run goes on" in row["text"] and "naps when the run ends or the replay pauses" in row["text"], row
 
 
 def test_the_new_years_hat_is_worn_from_november_15_to_january_15_in_every_frame(browser: Browser, tmp_path: Path) -> None:
@@ -3870,20 +3912,56 @@ def test_an_escalation_reads_in_order_coder_quick_check_supervisor_coder(browser
         assert page.eval("[...document.querySelectorAll('#gSvg .dLinks path')].every((p) => parseFloat(p.getAttribute('stroke-width') || '1.6') <= 2)")
 
 
-def test_the_mascot_strolls_farther_and_naps_only_after_three_minutes(browser: Browser, tmp_path: Path) -> None:
+def test_the_mascot_roams_only_on_screen_along_its_row_and_now_and_then_to_another(browser: Browser, tmp_path: Path) -> None:
     project, sample = _project("activity-story", tmp_path)
     with serving(project, sample=sample) as url, opened(browser, url) as page:
         page.wait_for(f"{ENDED} && {AT_REST} && window.__belloMap.mascot() && window.__belloMap.mascot().net", message="the run")
-        got = page.eval("""(() => { const m = window.__belloMap.mascot(), net = m.net, g = window.__belloMap.graph;
-            // from the coder's busiest step: how far a stroll along its row may go, and a visit to another row
-            const row = (key) => net.pts.get(key).row;
+        got = page.eval("""(() => { const m = window.__belloMap.mascot(), net = m.net, g = window.__belloMap.graph, now = performance.now();
             const coder = g.geo.nodes.filter((n) => (g.story.stepById.get(n.id) || {}).agent === 'coder' && net.nodePt.get(n.id));
-            const mid = coder[Math.floor(coder.length / 2)];
-            const far = m.spot(mid.id, -1, 1000), visits = [];
-            for (let i = 0; i < 20; i++) { const v = m.visitSpot(mid.id); if (v) visits.push(row(net.edges.get(v.e).a) !== row(net.nodePt.get(mid.id))); }
-            const steps = far ? g.geo.nodes.filter((n) => n.row === mid.row && n.x < mid.x && n.x > net.pts.get(far.key).x).length : 0;
-            return {nap: m.times.nap, wander: m.times.wander, steps, visits}; })()""")
-        assert got["nap"] == 180000 and got["wander"] <= 6000, got
-        # up to several steps back along its row (not only up to the next step), and now and then over to another row
-        assert got["steps"] >= 2, got
-        assert got["visits"] and all(got["visits"]), got
+            m.halt(); m.settle(coder[Math.floor(coder.length / 2)].id, true);
+            const v = m.view(), home = net.pts.get(net.nodePt.get(m.home)).agent, spots = [];
+            for (let i = 0; i < 40; i++) {
+              const s = m.roamSpot();
+              if (!s) continue;
+              const e = net.edges.get(s.e), A = m.pt(e.a, now), B = m.pt(e.b, now);
+              spots.push({x: A.x + (B.x - A.x) * s.f, y: A.y + (B.y - A.y) * s.f, row: net.pts.get(e.a).agent, kind: e.kind});
+            }
+            const end = m.target(g.geo);
+            return {spots, v, home, end: (g.geo.nodes.find((n) => n.id === end) || {step: {}}).step.kind, times: m.times}; })()""")
+        spots, v = got["spots"], got["v"]
+        assert len(spots) >= 30, got
+        assert all(v["x0"] <= s["x"] <= v["x1"] and v["y0"] <= s["y"] <= v["y1"] for s in spots), "only on screen"
+        assert all(s["kind"] == "h" for s in spots), "it stops on a row's line, not halfway up a connector"
+        assert any(s["row"] == got["home"] for s in spots) and any(s["row"] != got["home"] for s in spots), "its own row, and now and then another"
+        # a finished run: the end is Bello's step; it naps only when the run ended (or a replay paused)
+        assert got["end"] == "end" and "nap" not in got["times"], got
+
+
+def test_the_holiday_mood_is_off_unless_chosen_only_in_the_season_and_never_over_words(browser: Browser, tmp_path: Path) -> None:
+    project, sample = _project("activity-story", tmp_path)
+    with serving(project, sample=sample) as url, opened(browser, url) as page:
+        page.wait_for(f"{ENDED} && {AT_REST}", message="the run")
+        decorations = "document.querySelectorAll('.holidayLights, .holidaySnow, .holidayLayer').length"
+        assert page.eval("window.__belloMap.mascot().holiday.variant") == "off" and page.eval(decorations) == 0, "off unless chosen"
+        season = page.wait_for("import('/static/mascot.js').then((M) => String(M.hatSeason(new Date())))", message="the season")
+        page.eval("window.__belloMap.mascot().holiday.set('lights'); 0")
+        if season != "true":
+            assert page.eval(decorations) == 0, "nothing outside November 15 to January 15"
+            return
+        assert page.eval("document.querySelectorAll('.holidayBulb').length") >= 4
+        # the lights stay above the header's words
+        got = page.eval("""(() => { const box = {bottom: Math.max(...[...document.querySelectorAll('.holidayBulb')].map((b) => b.getBoundingClientRect().bottom))};
+            const words = [...document.querySelectorAll('#top h1, #top .taskBtn, #top .stages, #top .runState')].map((e) => e.getBoundingClientRect());
+            return {bottom: box.bottom, top: Math.min(...words.filter((r) => r.height).map((r) => r.top))}; })()""")
+        assert got["bottom"] <= got["top"] + 1, got
+        # a finished run: the tree stands by the end mark, clear of every caption
+        page.eval("window.__belloMap.mascot().holiday.set('tree'); 0")
+        got = page.eval("""(() => { const t = window.__belloMap.mascot().holiday.tree, geo = window.__belloMap.graph.geo;
+            if (!t) return null;
+            const [x, y] = (/translate\(([-\d.]+) ([-\d.]+)\)/.exec(t.getAttribute('transform')) || []).slice(1).map(Number), W = 38, H = 32;
+            const hit = geo.captions.filter((c) => c.x0 < x + W && c.x1 > x && c.y0 < y + H && c.y1 > y).map((c) => c.id);
+            return {tree: [x, y], hit: hit.length ? hit : false}; })()""")
+        assert got and not got["hit"], got
+        # off again: nothing left
+        page.eval("window.__belloMap.mascot().holiday.set('off'); 0")
+        assert page.eval(decorations) == 0
