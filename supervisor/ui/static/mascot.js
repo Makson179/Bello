@@ -336,6 +336,7 @@ const STRIDE = 4;                                           // units of walking 
 const ROAM_MIN = 60, ROAM_REACH = 520;                      // px along the lines to the next spot it roams to
 const ROAM_LOOK = 700, ROAM_LOOK_MORE = 1500;               // ms it stands and looks between two walks
 const ROAM_START = 1500;                                    // ms on a step that is not Bello's before it roams on
+const ROAM_FRAME = 33;                                      // ms between two of its frames while it roams: about 30 a second
 
 const ease = (p) => (p <= 0 ? 0 : p >= 1 ? 1 : p * p * (3 - 2 * p));
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -566,6 +567,7 @@ class Mascot {
 
   halt() {
     if (this.running) { stop(this.tickFn); this.running = false; }
+    if (this.slowTimer) { window.clearTimeout(this.slowTimer); this.slowTimer = 0; }
     this.hop = null; this.fade = null; this.wander = null; this.pending = false;
   }
 
@@ -619,7 +621,22 @@ class Mascot {
     if (!this.show || still()) { this.halt(); if (this.goal || this.home) this.settle(this.goal || this.home, true); return; }
     if (this.running) return;
     this.running = true; this.last = 0;
+    if (this.wander) { this.slow(); return; }
     run(this.tickFn);
+  }
+
+  // Roaming asks for about 30 frames a second, not every frame: a slow walk looks the same and costs half.
+  slow() {
+    const step = () => {
+      this.slowTimer = 0;
+      if (!this.running) return;
+      requestAnimationFrame((now) => {
+        if (!this.running) return;
+        if (this.tickFn(now) === false) { this.running = false; return; }
+        if (this.running) this.slowTimer = window.setTimeout(step, ROAM_FRAME);
+      });
+    };
+    step();
   }
 
   posAt(now) {
