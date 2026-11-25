@@ -207,10 +207,10 @@ function smallAction(someone, node, d, commands) {
       : !made ? (names.length > 1 ? ' (files that were already there)' : ' (a file that was already there)') : '';
     const plus = lines.reduce((n, l) => n + l[0], 0), minus = lines.reduce((n, l) => n + l[1], 0);
     const counted = lines.length ? ' (+' + num(plus) + '/−' + num(minus) + ' line' + (plus + minus === 1 ? '' : 's') + (names.length > 1 ? ' in all' : '') + ')' : '';
-    parts.push(someone + ' wrote ' + fileList() + (counted || how) + '.');
-    if (counted && how) parts.push(how.trim().replace(/^\((.*)\)$/, (m, w) => w.charAt(0).toUpperCase() + w.slice(1)) + '.');
+    if (counted && made === names.length) parts.push(someone + ' made ' + (names.length > 1 ? 'the new files ' : 'the new file ') + fileList() + ' (+' + num(plus) + ' line' + (plus === 1 ? '' : 's') + (names.length > 1 ? ' in all' : '') + ').');
+    else parts.push(someone + ' wrote ' + fileList() + (counted || how) + '.');
     if (!lines.length) parts.push('Bello’s record keeps no count of the lines it changed.');
-    if (lines.length) out.facts.push('+' + num(plus) + ' / −' + num(minus) + ' lines');
+    if (lines.length) out.facts.push(minus ? '+' + num(plus) + ' / −' + num(minus) + ' lines' : '+' + num(plus) + ' lines');
     if (known) out.facts.push(made === names.length ? 'New file' + (names.length > 1 ? 's' : '') : !made ? 'Changed' : made + ' new, ' + (names.length - made) + ' changed');
   } else if (block) {
     const did = shellWords(block.cmd), c = commands[0] || {};
