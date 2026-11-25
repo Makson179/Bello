@@ -30,9 +30,12 @@ from supervisor.runtime.transport import WorkerTransport
 
 _IS_WINDOWS = os.name == "nt"
 # Roles that never get Smart Execution or context compaction.
-_PLAIN_ROLES = frozenset({"runtime", "describer"})
+_PLAIN_ROLES = frozenset({"runtime", "describer", "asker"})
 # The run map's describer (supervisor/describer.py) gets no tools at all: it only reads its prompt.
 _NO_TOOL_ROLES = frozenset({"describer"})
+# The run map's questions (supervisor/ui/ask.py) may read the project's files, and do nothing else.
+_READ_TOOL_ROLES = frozenset({"asker"})
+_READ_TOOLS = frozenset({"read_file", "search", "list_directory"})
 
 
 def _goal_map_path(value: Any, cwd: str | Path) -> str | None:
@@ -637,8 +640,8 @@ class RuntimeClient(AppServerClient):
             params["developerInstructions"] = (previous + "\n" + focus_instruction).strip()
         tools = [] if role in _NO_TOOL_ROLES else [
             entry for entry in tool_definitions(distiller=distill, runtime_enabled=self.runtime_enabled,
-                                                async_tools=async_mode) if enabled or entry["name"] not in
-            {"spawn_agent", "send_message", "wait_agent", "close_agent"}]
+                                                async_tools=async_mode) if (enabled or entry["name"] not in
+            {"spawn_agent", "send_message", "wait_agent", "close_agent"}) and (role not in _READ_TOOL_ROLES or entry["name"] in _READ_TOOLS)]
         record = {**params, "cwd": str(root), "sandbox": mode, "engine": selection.engine,
                   "qualifiedModel": selection.qualified, "provider": selection.provider,
                   "model": selection.model, "tools": tools, "turns": [], "closed": False}

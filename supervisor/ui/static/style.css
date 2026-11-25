@@ -523,3 +523,57 @@ fieldset.setRow .setSeg { grid-column: 2; grid-row: 1 / span 2; }
 .holidayGlow { shape-rendering: geometricPrecision; }
 .holidaySnow { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; image-rendering: pixelated; }
 .holidayLayer { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
+
+/* Ask the mascot (mascot.js Ask) */
+.mascotHit { position: absolute; left: 0; top: 0; z-index: 9; padding: 0; margin: 0; border: 0; background: transparent; cursor: pointer; border-radius: 6px; }
+.mascotHit:focus-visible { outline: 1.5px solid rgba(94, 200, 255, 0.8); outline-offset: 3px; }
+.askBubble { position: absolute; z-index: 22; background: #161A20; border: 1px solid #343B46; border-radius: 10px; color: #E8EBEF;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45); font-size: 13px; line-height: 1.45; }
+.askBubble::after { content: ''; position: absolute; left: var(--tail, 50%); bottom: -7px; width: 12px; height: 12px; margin-left: -6px;
+  background: #161A20; border-right: 1px solid #343B46; border-bottom: 1px solid #343B46; transform: rotate(45deg); }
+.askBubble.left::after { left: -7px; top: var(--tailY, 50%); bottom: auto; margin-left: 0; margin-top: -6px; transform: rotate(135deg); }
+.askBubble.docked::after { display: none; }
+.askBubble.right::after { left: auto; right: -7px; top: var(--tailY, 50%); bottom: auto; margin-left: 0; margin-top: -6px; transform: rotate(-45deg); }
+.askTip { padding: 6px 10px; font-size: 12px; color: #C9CED6; white-space: nowrap; }
+.askInput { width: 330px; padding: 8px; }
+.askField { display: flex; align-items: center; gap: 8px; border: 1px solid #3A4250; border-radius: 7px; padding: 5px 6px 5px 9px; background: #0F1216; }
+.askText { flex: 1; min-width: 0; border: 0; outline: none; background: transparent; color: #F2F4F7; font: 13.5px var(--sans); }
+.askText::placeholder { color: #6B7480; }
+.askSend { width: 26px; height: 26px; border-radius: 6px; border: 0; background: #2B5F7E; color: #E8F6FF; cursor: pointer; font-size: 13px; }
+.askHints { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.askHint { font: 11.5px var(--sans); color: #A9B1BC; border: 1px solid #2A303A; border-radius: 999px; padding: 2px 9px; background: #12161B; cursor: pointer; }
+.askHint:hover { color: #E8EBEF; border-color: #3A4250; }
+.askNote { font-size: 11px; color: #7D8693; margin-top: 7px; }
+.askThink { padding: 5px 10px; font-size: 12px; color: #C9CED6; white-space: nowrap; display: flex; align-items: center; gap: 8px; }
+.askDots { display: inline-flex; gap: 3px; }
+.askDots i { width: 4px; height: 4px; background: #F5D76E; display: block; }
+.askDots i:nth-child(2) { opacity: 0.65; } .askDots i:nth-child(3) { opacity: 0.35; }
+.askPanel { width: 400px; padding: 14px 16px 12px; max-height: calc(100% - 24px); overflow: auto; }
+.askPanel.docked { position: absolute; right: 12px; top: 12px; left: auto; max-height: calc(100% - 24px); z-index: 30; }
+.askPanel h4 { margin: 0 24px 2px 0; font-size: 14.5px; color: #F2F4F7; font-weight: 600; }
+.askMeta { font: 11px var(--mono); color: #7D8693; margin-bottom: 9px; }
+.askAnswer { margin: 0 0 8px; color: #D7DCE3; }
+.askFail { color: #F2B8B5; }
+.askFacts { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 9px; }
+.askFact { font-size: 11px; color: #9FE6B4; border: 1px solid #23452F; background: #11201A; border-radius: 999px; padding: 1px 8px; }
+.askRefs { display: flex; flex-direction: column; gap: 5px; margin: 6px 0 10px; }
+.askRef { display: flex; gap: 8px; align-items: baseline; text-align: left; font: 12px var(--sans); color: #C9CED6; border: 1px solid #2A303A;
+  border-radius: 7px; padding: 5px 8px; background: #12161B; cursor: pointer; }
+.askRef:hover { border-color: #5A4E22; }
+.askRefN { font: 700 10.5px var(--mono); color: #1B1A12; background: #F5D76E; border-radius: 3px; padding: 0 4px; }
+.askRefT { flex: 1; }
+.askRefTime { font: 11px var(--mono); color: #7D8693; }
+.askButtons { margin: 2px 0 10px; display: flex; gap: 6px; }
+.askBtn { font: 12px var(--sans); padding: 4px 10px; border-radius: 6px; border: 1px solid #3A4250; color: #E8EBEF; background: #1A1F26; cursor: pointer; }
+.askBtn.primary { background: #2B5F7E; border-color: #2B5F7E; }
+.askClose { position: absolute; right: 8px; top: 8px; border: 0; background: transparent; color: #7D8693; font-size: 14px; cursor: pointer; }
+.askRing { position: absolute; z-index: 8; border-radius: 50%; pointer-events: none;
+  box-shadow: 0 0 0 3px rgba(245, 215, 110, 0.95), 0 0 18px 6px rgba(245, 215, 110, 0.35); }
+.askRingN { position: absolute; z-index: 8; pointer-events: none; font: 700 10.5px var(--mono); color: #1B1A12; background: #F5D76E; border-radius: 3px; padding: 0 4px; }
+.askEdge { position: absolute; right: 0; z-index: 30; display: flex; align-items: center; gap: 6px; padding: 6px 10px; border-radius: 8px 0 0 8px;
+  background: #1E1B10; border: 1px solid #5A4E22; border-right: 0; color: #F5D76E; font: 600 12px var(--sans); cursor: pointer; box-shadow: 0 0 16px rgba(245, 215, 110, 0.35); }
+.askEdge.left { right: auto; left: 0; border-radius: 0 8px 8px 0; border-right: 1px solid #5A4E22; border-left: 0; }
+.askSilence { position: absolute; z-index: 8; display: flex; align-items: center; gap: 6px; font: 11px var(--mono); color: #A9B1BC; white-space: nowrap;
+  background: rgba(13, 15, 18, 0.88); padding: 2px 7px; border-radius: 5px; border: 1px solid #222831; pointer-events: none; }
+.askSilence .dot { width: 6px; height: 6px; border-radius: 50%; background: #7FC79A; box-shadow: 0 0 0 3px rgba(127, 199, 154, 0.18); }
+.askSilence.gone .dot { background: #E07A7A; box-shadow: 0 0 0 3px rgba(224, 122, 122, 0.18); }

@@ -77,6 +77,7 @@ class _Handler(BaseHTTPRequestHandler):
     # Set on the server class.
     access: AccessControl
     engine: MapEngine
+    asker: Any = None  # the questions to the mascot (supervisor/ui/ask.py); None: this map takes none
     quiet: bool = True
 
     def log_message(self, format: str, *args: Any) -> None:  # noqa: A002 - stdlib signature
@@ -167,6 +168,19 @@ class _Handler(BaseHTTPRequestHandler):
             return
         if not self._authed():
             return
+        if path == "/api/ask":
+            if self.asker is None:
+                self._error(HTTPStatus.NOT_FOUND, "this map takes no questions")
+            else:
+                self._json(HTTPStatus.OK, self.asker.list())
+            return
+        if path == "/api/facts":
+            if self.asker is None:
+                self._error(HTTPStatus.NOT_FOUND, "this map takes no questions")
+            else:
+                from supervisor.ui.ask import facts
+                self._json(HTTPStatus.OK, facts(self.engine))
+            return
         if path == "/api/map":
             _epoch, _cursor, body = _snapshot(self.engine)
             self._send(HTTPStatus.OK, body, "application/json; charset=utf-8", compress=True)
@@ -242,6 +256,20 @@ class _Handler(BaseHTTPRequestHandler):
             self._json(HTTPStatus.OK, {"ok": True}, extra=[("Set-Cookie", self.access.cookie_header(session))])
             return
         if not self._authed():
+            return
+        if path == "/api/ask":
+            if self.asker is None:
+                self._error(HTTPStatus.NOT_FOUND, "this map takes no questions")
+                return
+            try:
+                entry = self.asker.ask(body.get("question"), follow_up_of=body.get("follow_up_of"))
+            except ValueError as exc:
+                self._error(HTTPStatus.BAD_REQUEST, str(exc))
+                return
+            except RuntimeError as exc:
+                self._error(HTTPStatus.CONFLICT, str(exc))
+                return
+            self._json(HTTPStatus.OK, {"ask": entry})
             return
         if path == "/api/replay":
             result = self.engine.replay_control(str(body.get("action") or ""), body.get("value"))
@@ -361,11 +389,11 @@ class _LoopbackServer6(_LoopbackServer):
 class MapServer:
     """Owns the loopback listeners and their threads."""
 
-    def __init__(self, engine: MapEngine, *, port: int = 0, quiet: bool = True, token: str | None = None):
+    def __init__(self, engine: MapEngine, *, port: int = 0, quiet: bool = True, token: str | None = None, asker: Any = None):
         self.engine = engine
         self._servers: list[ThreadingHTTPServer] = []
         self._threads: list[threading.Thread] = []
-        handler = type("BelloMapHandler", (_Handler,), {"engine": engine, "quiet": quiet})
+        handler = type("BelloMapHandler", (_Handler,), {"engine": engine, "quiet": quiet, "asker": asker})
         first = _LoopbackServer(("127.0.0.1", int(port)), handler)
         self.port = first.server_address[1]
         self.access = AccessControl(self.port, token=token)

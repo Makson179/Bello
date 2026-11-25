@@ -877,6 +877,12 @@ async function boot() {
   });
   mascot = attachMascot(graph, settings.get('mascot'));
   mascot.holiday.set(settings.get('holiday'));
+  // ask the mascot (mascot.js Ask): the map server's questions, and a click on a step the answer names opens it
+  mascot.ask.connect({
+    get: (path) => api(path),
+    post: (path, body) => api(path, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Bello-CSRF': '1' }, body: JSON.stringify(body) }),
+    select: (id) => select('node', id, { from: 'ask' }),
+  });
   term = new TerminalView(model, {
     root: $('term'), body: $('termBody'), inner: $('termInner'), search: $('termSearch'),
     count: $('termCount'), latest: $('latestBtn'), size: $('termSize'), empty: $('termEmpty'),

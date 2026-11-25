@@ -381,11 +381,22 @@ class Mascot {
       this.root.setAttribute('width', '1');
       this.root.setAttribute('height', '1');
       this.root.setAttribute('shape-rendering', 'crispEdges');
+      // an answer waits: a soft yellow aura behind it and a small "!" mark (ask the mascot)
+      this.root.insertAdjacentHTML('afterbegin', '<defs><radialGradient id="askAuraGrad"><stop offset="0%" stop-color="#FFE27A" stop-opacity="0.6"/>'
+        + '<stop offset="40%" stop-color="#FFD65A" stop-opacity="0.3"/><stop offset="100%" stop-color="#FFD65A" stop-opacity="0"/></radialGradient></defs>');
+      this.aura = document.createElementNS(SVGNS, 'circle');
+      this.aura.setAttribute('class', 'askAura'); this.aura.setAttribute('fill', 'url(#askAuraGrad)'); this.aura.setAttribute('display', 'none');
+      this.root.appendChild(this.aura);
       this.mover = document.createElementNS(SVGNS, 'g');
       this.zz = group(ZZ.map(([x, y]) => [x, y, 'z', 0]));
       this.zz.setAttribute('display', 'none');
       this.mover.appendChild(this.zz);
       this.root.appendChild(this.mover);
+      this.badge = document.createElementNS(SVGNS, 'g');
+      this.badge.setAttribute('display', 'none');
+      this.badge.innerHTML = '<rect width="15" height="15" rx="2" fill="#F5D76E" stroke="#0D0F12" stroke-width="2"/>'
+        + '<text x="7.5" y="11.5" text-anchor="middle" font-size="11" font-weight="700" fill="#1B1A12" font-family="ui-monospace, monospace">!</text>';
+      this.root.appendChild(this.badge);
     }
     const under = this.holiday && this.holiday.layer && this.holiday.layer.previousSibling === svg ? this.holiday.layer : svg;
     if (this.root.previousSibling !== under) under.after(this.root);
@@ -416,7 +427,13 @@ class Mascot {
     const inner = `scale(${(u * flip).toFixed(3)} ${u.toFixed(3)}) translate(-6.5 ${-ay})`;
     if (inner !== this.inner) { this.mover.setAttribute('transform', inner); this.inner = inner; }
     const tf = `translate(${x}px, ${y}px)`;
-    if (tf !== this.tf) { this.root.style.transform = tf; this.tf = tf; }
+    if (tf !== this.tf) { this.root.style.transform = tf; this.tf = tf; if (this.ask) this.ask.follow(); }
+    if (this.aura) {
+      const ready = this.asking === 'ready', h = this.height();
+      this.aura.setAttribute('display', ready ? '' : 'none'); this.badge.setAttribute('display', ready ? '' : 'none');
+      if (ready) { this.aura.setAttribute('cx', '0'); this.aura.setAttribute('cy', String(-h / 2)); this.aura.setAttribute('r', String(h * 1.25));
+        this.badge.setAttribute('transform', `translate(${(5 * u).toFixed(1)} ${(-h - 10).toFixed(1)})`); }
+    }
     const op = this.fade ? this.fade.op : this.mode === 'walk' || this.mode === 'hop' ? this.clearOf(this.x, this.y) : 1;
     const ops = op >= 0.995 ? '' : String(Math.round(op * 100) / 100);
     if (ops !== this.ops) { this.root.style.opacity = ops; this.ops = ops; }
@@ -553,11 +570,12 @@ class Mascot {
       // a new scale changes its size: the room its step's words make changes with it
       if (this.mode === 'sit' && this.home && this.liftH && Math.abs(this.liftH - this.height()) > 0.25) this.lift(this.home, still() || !this.moving());
     }
+    if (this.ask) this.ask.synced();
     if (!this.show) return;
     const main = this.target(geo), first = main || (geo.nodes[0] ? geo.nodes[0].id : '');
     if (!first) return;
     if (!this.mode || (this.mode === 'sit' && !this.net.byId.has(this.home))) { this.main = main; this.settle(first, true); return; }
-    if (main && main !== this.main) {
+    if (main && main !== this.main && !this.asking) {
       this.main = main;
       this.lastEvent = performance.now();
       this.wake(main, now);
@@ -1002,6 +1020,7 @@ class Mascot {
     if (this.mover) { if (asleep) this.nap(); else { this.setPose(n ? activity(n.step).pose : 'sit'); this.place(); } }
     this.clearTimer();
     const own = !!(n && TRIP_KINDS.has(n.step.kind));
+    if (this.asking) { if (this.mover) { this.setPose(this.asking === 'ready' ? 'happy' : 'read'); this.place(); } this.refreshPanel(); return; }
     if (!asleep) this.later(ended ? this.times.ended : this.moving() ? (own ? this.times.wander : ROAM_START) : this.times.done);
     this.refreshPanel();
   }
@@ -1011,7 +1030,7 @@ class Mascot {
     this.clearTimer();
     this.timer = window.setTimeout(() => {
       this.timer = 0;
-      if (!this.show || (this.mode !== 'sit' && this.mode !== 'idle')) return;
+      if (!this.show || this.asking || (this.mode !== 'sit' && this.mode !== 'idle')) return;
       if (this.mode === 'sit' && this.openStep && this.openStep === this.home) { this.later(4000); return; }
       if (this.wander) { this.strollOn(); return; }
       // a step of Bello's own still going on: it stays; a run that goes on: it roams; else (the run ended, the
@@ -1148,10 +1167,32 @@ class Mascot {
     this.later(ROAM_LOOK + Math.random() * ROAM_LOOK_MORE);
   }
 
+  // ---- ask the mascot: it goes to the step a question is about and reads there until the answer comes -------------
+  askGo(id) {
+    this.asking = 'reading';
+    this.wander = null; this.clearTimer();
+    if (id && this.net && this.net.byId.has(id) && id !== this.home) { this.wake(id, performance.now()); return; }
+    if (this.mode === 'sit' && this.mover) { this.setPose('read'); this.place(); }
+  }
+
+  askReady() {
+    this.asking = 'ready';
+    if (this.mode === 'sit' && this.mover) this.setPose('happy');
+    this.place();
+  }
+
+  askDone() {
+    this.asking = '';
+    this.place();
+    this.clearTimer();
+    if (this.mode === 'sit' || this.mode === 'idle') this.later(ROAM_START);
+  }
+
   setShow(on) {
     on = !!on;
     if (on === this.show) return;
     this.show = on;
+    if (this.ask) this.ask.shown(on);
     if (this.root) this.root.style.display = on ? '' : 'none';
     if (!on) { this.halt(); this.clearTimer(); this.lift(""); }
     else if (this.geo) { this.mode = ''; this.sync(performance.now()); }
@@ -1454,6 +1495,306 @@ class Holiday {
   }
 }
 
+// ---- ask the mascot ----------------------------------------------------------------------------------------------
+// A click on the mascot opens an input line by it; the question goes to the map server (POST /api/ask), the mascot
+// walks to the step the question is about and reads there; when the answer is ready it glows (an aura and a "!"; off
+// screen, a tab at the graph's edge). A click opens the answer by the mascot (docked at the right edge when the mascot
+// is too close to it): the steps it names are numbered and ringed on the graph, and a field below asks the next
+// question. Without a model, a long silence of a working agent shows a pill by the now line. A map server that takes
+// no questions (an older one) leaves all of it out.
+const ASK_POLL = 1500, FACTS_POLL = 15000, SILENCE_MIN = 3;   // ms, ms, minutes
+const ASK_HINTS = ['Is the run stuck?', 'What is the coder doing?', 'What did the helpers do?'];
+
+function h(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+
+class Ask {
+  constructor(m) {
+    this.m = m; this.api = null; this.enabled = null; this.pending = null; this.ready = null; this.open = null;
+    this.els = {}; this.rings = []; this.facts = null; this.pollTimer = 0; this.factsTimer = 0; this.tick = 0;
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && (this.els.input || this.open)) this.closeAll(); });
+    document.addEventListener('visibilitychange', () => this.schedule());
+  }
+
+  // Whether this map server takes questions: a 404 says it does not (an older server); anything else (the page's session
+  // not opened yet) is asked again a moment later.
+  connect(api, tries = 0) {
+    this.api = api;
+    this.api.get('/api/ask').then((data) => {
+      this.enabled = true;
+      const last = (data.asks || []).slice(-1)[0];
+      if (last && last.state === 'reading' && !this.pending) { this.pending = last; this.m.askGo(last.where); this.poll(); }
+      this.schedule();
+    }).catch((err) => {
+      if (/404/.test(String(err && err.message))) { this.enabled = false; return; }
+      if (tries < 20) window.setTimeout(() => this.connect(api, tries + 1), 1000 + 500 * tries);
+    });
+  }
+
+  host() { const svg = this.m.graph.svg; return svg && svg.parentNode; }
+  area() { return document.getElementById('graphArea'); }
+
+  // The click area over the sprite (the sprite itself stays out of the pointer's way).
+  ensureHit() {
+    const host = this.host();
+    if (!host) return null;
+    if (!this.els.hit) {
+      const hit = h('button', 'mascotHit');
+      hit.type = 'button';
+      hit.setAttribute('aria-label', 'Ask Bello about this run');
+      hit.addEventListener('click', (e) => { e.stopPropagation(); this.clicked(); });
+      hit.addEventListener('mouseenter', () => this.tip(true));
+      hit.addEventListener('mouseleave', () => this.tip(false));
+      this.els.hit = hit;
+    }
+    if (this.els.hit.parentNode !== host) host.appendChild(this.els.hit);
+    return this.els.hit;
+  }
+
+  shown(on) { if (this.els.hit) this.els.hit.style.display = on ? '' : 'none'; if (!on) this.closeAll(); }
+
+  // Where the sprite stands (graph coordinates), for what goes by it.
+  spot() { const m = this.m, h0 = m.height(); return { x: m.x, y: m.y, top: m.y - h0, half: 7 * m.unit() }; }
+
+  follow() {
+    const hit = this.ensureHit();
+    if (!hit) return;
+    const p = this.spot();
+    hit.style.transform = `translate(${Math.round(p.x - p.half)}px, ${Math.round(p.top)}px)`;
+    hit.style.width = Math.round(2 * p.half) + 'px'; hit.style.height = Math.round(p.y - p.top + 2) + 'px';
+    for (const key of ['tip', 'input', 'think']) if (this.els[key]) this.placeBy(this.els[key], key === 'think' ? 'right' : 'up');
+    if (this.open && !this.open.docked) this.placePanel();
+    this.edge();
+  }
+
+  placeBy(el, side) {
+    const p = this.spot();
+    if (side === 'right') { el.style.left = Math.round(p.x + p.half + 12) + 'px'; el.style.top = Math.round(p.top + (p.y - p.top) / 2 - el.offsetHeight / 2) + 'px'; }
+    else { el.style.left = Math.round(Math.max(4, p.x - el.offsetWidth / 2)) + 'px'; el.style.top = Math.round(p.top - el.offsetHeight - 12) + 'px';
+      el.style.setProperty('--tail', Math.round(p.x - Math.max(4, p.x - el.offsetWidth / 2)) + 'px'); }
+  }
+
+  tip(on) {
+    if (this.els.tip) { this.els.tip.remove(); delete this.els.tip; }
+    if (!on || this.els.input || this.open || this.enabled === null) return;
+    const text = this.enabled === false ? 'This map server takes no questions: restart it to ask' : this.ready ? 'Bello has an answer: click to read it'
+      : this.pending ? 'Bello is looking into your question' : 'Ask me about this run';
+    const tip = h('div', 'askBubble askTip', text);
+    this.host().appendChild(tip); this.els.tip = tip; this.placeBy(tip, 'up');
+  }
+
+  clicked() {
+    this.tip(false);
+    if (this.enabled === false || !this.api) { this.tip(true); return; }
+    if (this.ready) { this.showAnswer(this.ready); return; }
+    if (this.pending) return;
+    this.input();
+  }
+
+  // ---- the input line by the mascot ----
+  input(followUp = null) {
+    this.closeAll();
+    const box = h('div', 'askBubble askInput');
+    const field = h('div', 'askField'), input = h('input', 'askText'), send = h('button', 'askSend', '↵');
+    input.type = 'text'; input.placeholder = 'Ask about this run…'; input.maxLength = 500; send.type = 'button'; send.title = 'Ask';
+    field.append(input, send);
+    const hints = h('div', 'askHints');
+    for (const q of ASK_HINTS) { const b = h('button', 'askHint', q); b.type = 'button'; b.addEventListener('click', () => this.submit(q, followUp)); hints.appendChild(b); }
+    const note = h('div', 'askNote', 'Enter to ask · Esc to close · reads the run and the project, changes nothing');
+    box.append(field, hints, note);
+    const go = () => { if (input.value.trim()) this.submit(input.value.trim(), followUp); };
+    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); go(); } });
+    send.addEventListener('click', go);
+    this.host().appendChild(box); this.els.input = box; this.placeBy(box, 'up');
+    input.focus();
+  }
+
+  submit(question, followUp = null) {
+    this.closeAll();
+    this.api.post('/api/ask', { question, follow_up_of: followUp }).then((data) => {
+      this.pending = data.ask; this.ready = null;
+      this.m.askGo(this.pending.where);
+      this.think();
+      this.poll();
+    }).catch((err) => { this.ready = { question, state: 'failed', error: /409/.test(String(err)) ? 'Bello is still answering the last question' : 'the map server did not take the question' }; this.m.askReady(); this.edge(); });
+  }
+
+  // ---- walking and reading ----
+  think() {
+    if (!this.pending) { if (this.els.think) { this.els.think.remove(); delete this.els.think; } return; }
+    let el = this.els.think;
+    if (!el) { el = h('div', 'askBubble askThink left'); el.append(h('span', 'askDots'), h('span', 'askThinkText')); el.firstChild.innerHTML = '<i></i><i></i><i></i>'; this.host().appendChild(el); this.els.think = el; }
+    const walking = this.m.mode === 'walk' || this.m.mode === 'pause' || this.m.mode === 'hop' || this.m.mode === 'fade';
+    const secs = Math.max(0, Math.round((Date.now() - this.pendingSince()) / 1000));
+    el.lastChild.textContent = walking ? 'Going to look into it' : 'Reading the record · ' + secs + ' s';
+    this.placeBy(el, 'right');
+  }
+
+  pendingSince() { if (!this.sinceAt || this.sinceId !== this.pending.id) { this.sinceId = this.pending.id; this.sinceAt = Date.now(); } return this.sinceAt; }
+
+  poll() {
+    window.clearTimeout(this.pollTimer);
+    if (!this.pending) return;
+    this.pollTimer = window.setTimeout(() => {
+      this.api.get('/api/ask').then((data) => {
+        const entry = (data.asks || []).find((a) => this.pending && a.id === this.pending.id);
+        if (entry && entry.state !== 'reading') {
+          this.pending = null; this.think(); this.ready = entry;
+          if (entry.where && entry.where !== this.m.home && this.m.net && this.m.net.byId.has(entry.where)) this.m.askGo(entry.where);
+          this.m.askReady(); this.edge();
+          return;
+        }
+        this.think();
+        this.poll();
+      }).catch(() => this.poll());
+    }, ASK_POLL);
+  }
+
+  // ---- the answer ----
+  showAnswer(entry) {
+    this.closeAll(true);
+    const panel = h('div', 'askBubble askPanel');
+    const close = h('button', 'askClose', '✕'); close.type = 'button'; close.title = 'Close'; close.addEventListener('click', () => this.finish());
+    panel.append(close, h('h4', null, entry.question));
+    const secs = entry.ms != null ? Math.round(entry.ms / 1000) + ' s' : '';
+    const tokens = entry.usage && entry.usage.input_total ? Math.round((entry.usage.input_total + (entry.usage.output || 0)) / 1000) + 'k tokens' : '';
+    panel.appendChild(h('div', 'askMeta', [entry.asked_at ? 'asked at ' + entry.asked_at : '', secs, tokens].filter(Boolean).join(' · ')));
+    if (entry.state === 'failed') {
+      panel.appendChild(h('p', 'askAnswer askFail', 'I could not get an answer: ' + (entry.error || 'the model gave none') + '. Nothing was changed in the run.'));
+      const row = h('div', 'askButtons'), again = h('button', 'askBtn primary', 'Try again'), other = h('button', 'askBtn', 'Ask something else');
+      again.type = other.type = 'button';
+      again.addEventListener('click', () => { const q = entry.question; this.finish(); this.submit(q); });
+      other.addEventListener('click', () => { this.finish(); this.input(); });
+      row.append(again, other); panel.appendChild(row);
+    } else {
+      if ((entry.facts || []).length) { const chips = h('div', 'askFacts'); for (const f of entry.facts) chips.appendChild(h('span', 'askFact', f)); panel.appendChild(chips); }
+      for (const part of String(entry.answer || '').split(/\n\s*\n/)) if (part.trim()) panel.appendChild(h('p', 'askAnswer', part.trim()));
+      const refs = (entry.refs || []).filter((id) => this.m.net && this.m.net.byId.has(id));
+      if (refs.length) {
+        const list = h('div', 'askRefs');
+        refs.forEach((id, i) => {
+          const n = this.m.net.byId.get(id), step = n.step || {}, row = h('button', 'askRef');
+          row.type = 'button';
+          row.append(h('span', 'askRefN', String(i + 1)), h('span', 'askRefT', step.title || id), h('span', 'askRefTime', step.t != null && this.m.graph.handlers && this.m.graph.handlers.timeLabel ? this.m.graph.handlers.timeLabel(step.t) : ''));
+          row.addEventListener('click', () => { if (this.api.select) this.api.select(id); });
+          list.appendChild(row);
+        });
+        panel.appendChild(list);
+        this.ring(refs);
+      }
+    }
+    const field = h('div', 'askField'), input = h('input', 'askText'), send = h('button', 'askSend', '↵');
+    input.type = 'text'; input.placeholder = 'Ask a follow-up…'; input.maxLength = 500; send.type = 'button';
+    const go = () => { if (input.value.trim()) { const q = input.value.trim(), id = entry.id; this.finish(); this.submit(q, id); } };
+    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); go(); } });
+    send.addEventListener('click', go);
+    field.append(input, send); panel.appendChild(field);
+    this.open = { entry, panel, docked: false };
+    this.placePanel();
+  }
+
+  // By the mascot, on the side away from most of the steps it names (they stay in view); docked at the right edge of
+  // the graph when there is no room by the mascot.
+  placePanel() {
+    const o = this.open, m = this.m, v = m.view(), p = this.spot();
+    if (!o) return;
+    const width = 400, now = performance.now();
+    const xs = (o.entry.refs || []).map((id) => m.nodeAt(id, now)).filter(Boolean).map((at) => at.x);
+    const rightRoom = v ? v.x1 + 20 - (p.x + p.half + 26) : 0, leftRoom = v ? p.x - p.half - 26 - (v.x0 - 20) : 0;
+    const refsRight = xs.filter((x) => x > p.x).length > xs.filter((x) => x < p.x).length;
+    const side = rightRoom >= width && (!refsRight || leftRoom < width) ? 'right' : leftRoom >= width ? 'left' : '';
+    const docked = !side;
+    const parent = docked ? this.area() : this.host();
+    if (o.panel.parentNode !== parent) parent.appendChild(o.panel);
+    o.docked = docked;
+    o.panel.classList.toggle('docked', docked); o.panel.classList.toggle('left', side === 'right'); o.panel.classList.toggle('right', side === 'left');
+    if (docked) { o.panel.style.left = ''; o.panel.style.top = ''; return; }
+    o.panel.style.left = Math.round(side === 'right' ? p.x + p.half + 26 : p.x - p.half - 26 - width) + 'px';
+    const top = Math.max(v.y0, Math.min(v.y1 - o.panel.offsetHeight, p.top + (p.y - p.top) / 2 - o.panel.offsetHeight * 0.55));
+    o.panel.style.top = Math.round(top) + 'px';
+    o.panel.style.setProperty('--tailY', Math.round(p.top + (p.y - p.top) / 2 - top) + 'px');
+  }
+
+  ring(ids) {
+    this.unring();
+    const host = this.host(), now = performance.now();
+    ids.forEach((id, i) => {
+      const at = this.m.nodeAt(id, now);
+      if (!at) return;
+      const r = (at.n.r || 8) + 3, ring = h('div', 'askRing'), tag = h('div', 'askRingN', String(i + 1));
+      Object.assign(ring.style, { left: Math.round(at.x - r) + 'px', top: Math.round(at.y - r) + 'px', width: 2 * r + 'px', height: 2 * r + 'px' });
+      Object.assign(tag.style, { left: Math.round(at.x + r - 4) + 'px', top: Math.round(at.y - r - 9) + 'px' });
+      host.append(ring, tag); this.rings.push(ring, tag);
+    });
+  }
+
+  unring() { for (const e of this.rings) e.remove(); this.rings = []; }
+
+  // The answer waits while the mascot is off screen: a tab at the graph's edge, at its height, pointing its way.
+  edge() {
+    const m = this.m, show = !!this.ready && !this.open && m.show && !m.inView(performance.now());
+    if (!show) { if (this.els.edge) { this.els.edge.remove(); delete this.els.edge; } return; }
+    let tab = this.els.edge;
+    if (!tab) {
+      tab = h('button', 'askEdge'); tab.type = 'button';
+      tab.addEventListener('click', () => { const box = m.graph.scroll, hw = m.graph.headWidth ? m.graph.headWidth() : 0;
+        box.scrollLeft = Math.max(0, m.x - (box.clientWidth - hw) / 2); box.scrollTop = Math.max(0, m.y - box.clientHeight / 2);
+        window.setTimeout(() => this.showAnswer(this.ready), 60); });
+      this.area().appendChild(tab); this.els.edge = tab;
+    }
+    const v = m.view(), left = v && m.x < v.x0;
+    tab.textContent = left ? '← Bello has an answer' : 'Bello has an answer →';
+    tab.classList.toggle('left', left);
+    tab.style.top = Math.round(Math.max(8, Math.min(this.area().clientHeight - 40, m.y - (m.graph.scroll ? m.graph.scroll.scrollTop : 0) - 14))) + 'px';
+  }
+
+  finish() {
+    const done = this.open || this.ready;
+    this.closeAll();
+    this.ready = null;
+    if (done) this.m.askDone();
+    this.edge();
+  }
+
+  closeAll(keepReady = false) {
+    for (const key of ['tip', 'input']) if (this.els[key]) { this.els[key].remove(); delete this.els[key]; }
+    if (this.open) { this.open.panel.remove(); this.open = null; this.unring(); }
+    if (!keepReady) this.edge();
+  }
+
+  // ---- the silence hint: no model, Bello's facts every 15 s while the page is seen ----
+  schedule() {
+    window.clearTimeout(this.factsTimer);
+    if (!this.enabled || document.hidden || !this.api) return;
+    this.api.get('/api/facts').then((f) => { this.facts = f; this.silence(); }).catch(() => {}).finally(() => {
+      window.clearTimeout(this.factsTimer);
+      if (!document.hidden) this.factsTimer = window.setTimeout(() => this.schedule(), FACTS_POLL);
+    });
+  }
+
+  silence() {
+    const f = this.facts, geo = this.m.graph.geo, host = this.host();
+    const agent = f && !f.ended ? (f.agents || []).find((a) => a.working && a.waiting_for_model && (a.waiting_minutes || 0) >= SILENCE_MIN) : null;
+    const row = agent && geo ? geo.rows.find((r) => r.agent.id === agent.id) : null;
+    if (!agent || !row || !geo.now || !host) { if (this.els.silence) { this.els.silence.remove(); delete this.els.silence; } return; }
+    let pill = this.els.silence;
+    if (!pill) { pill = h('div', 'askSilence'); pill.append(h('span', 'dot'), h('span', 'askSilenceText')); this.els.silence = pill; }
+    if (pill.parentNode !== host) host.appendChild(pill);
+    const who = agent.role === 'coder' ? 'Coder' : (agent.name || 'Agent');
+    const alive = agent.process_alive === true ? ' · process alive' : agent.process_alive === false ? ' · process gone' : '';
+    pill.lastChild.textContent = `${who} thinking ${Math.round(agent.waiting_minutes)} min${alive}`;
+    pill.classList.toggle('gone', agent.process_alive === false);
+    pill.style.left = Math.round(geo.now.x + 8) + 'px'; pill.style.top = Math.round(row.y - 24) + 'px';
+  }
+
+  // A new layout: rings, the pill and what stands by the mascot go along.
+  synced() {
+    if (this.open && this.open.entry.refs) this.ring((this.open.entry.refs || []).filter((id) => this.m.net && this.m.net.byId.has(id)));
+    if (this.facts) this.silence();
+    if (this.pending) this.think();
+    this.follow();
+  }
+}
+
 let mascot = null;
 
 // The page puts it on the graph (app.js).
@@ -1462,6 +1803,7 @@ export function attachMascot(graph, show = true) {
   mascot = new Mascot(graph);
   mascot.show = !!show;
   mascot.holiday = new Holiday(graph);
+  mascot.ask = new Ask(mascot);
   Object.defineProperty(graph, 'mascot', { value: mascot, enumerable: false });  // out of the way of a by-value read of the graph
   return mascot;
 }

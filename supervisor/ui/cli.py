@@ -71,7 +71,9 @@ def serve(project: Path | None, *, port: int = 0, open_browser: bool = True, rep
         engine = Engine(files)
         title = str(files.project_root)
     engine.start()
-    server = MapServer(engine, port=port)
+    from supervisor.ui.ask import Asker
+    asker = Asker(engine)
+    server = MapServer(engine, port=port, asker=asker)
     server.start()
     url = server.url
     stop = threading.Event()
@@ -103,6 +105,7 @@ def serve(project: Path | None, *, port: int = 0, open_browser: bool = True, rep
     except KeyboardInterrupt:
         pass
     finally:
+        asker.close()
         server.stop()
         engine.stop()
         if previous is not None:
