@@ -89,8 +89,19 @@ _CHILD_TOOLS = frozenset({"spawn_agent", "send_message", "wait_agent", "close_ag
 # These validate the trusted filesystem worker's transport, not model answers.
 # What a write or an edit changed, in lines, for the run's record only (never part of what the model gets): the file
 # as it was just before, read for this count alone, and only a small text file.
+# The count never holds a write up nor the event loop. The file is read in a thread; the count runs while the file
+# worker writes (its own start takes longer than an ordinary count), on the event loop but a millisecond or so at a
+# time, so other work goes on between (a thread would not help: busy, it holds the GIL and slows the loop's own work
+# about as much); once the worker is done, the write's result waits for the count LINE_STATS_WAIT at most, else the
+# record goes without it. A diff is tried only on the lines left past what both texts keep at the start and the end,
+# when they are few and have few equal lines to pair (SequenceMatcher slows down badly on many equal lines, and its
+# counts go astray there too), and for LINE_STATS_SECONDS at most; else the count is by lines that differ: cheap, and
+# right for lines changed in place, but a block that only moved counts as no change.
 LINE_STATS_BYTES = 1_000_000
 LINE_STATS_EXACT = 6_000  # lines in all: above this the count is by lines that differ, not by a diff
+LINE_STATS_PAIRS = 50_000  # pairs of equal lines the diff would look at: above this too
+LINE_STATS_SECONDS = 0.02  # a diff still going after this gives way to the count by lines that differ
+LINE_STATS_WAIT = 0.005  # once the worker is done, the longest the write's result waits for its count
 
 
 def _text_before(path: Path) -> tuple[bool, str | None]:
@@ -106,22 +117,86 @@ def _text_before(path: Path) -> tuple[bool, str | None]:
         return True, None
 
 
+def _line_steps(before: str, after: str):
+    """line_stats one step at a time: a generator that yields between steps and returns (added, removed)."""
+
+    old = before.splitlines()
+    yield
+    new = after.splitlines()
+    yield
+    head, shortest = 0, min(len(old), len(new))
+    while head < shortest and old[head] == new[head]:
+        head += 1
+    yield
+    tail = 0
+    while tail < shortest - head and old[-1 - tail] == new[-1 - tail]:
+        tail += 1
+    old, new = old[head:len(old) - tail], new[head:len(new) - tail]
+    if not old or not new:
+        return len(new), len(old)
+    yield
+    a = Counter(old)
+    yield
+    b = Counter(new)
+    yield
+    shared = pairs = 0
+    for line, n in a.items():
+        m = b.get(line, 0)
+        shared, pairs = shared + min(n, m), pairs + n * m
+    if len(old) + len(new) <= LINE_STATS_EXACT and pairs <= LINE_STATS_PAIRS:
+        deadline = time.monotonic() + LINE_STATS_SECONDS
+        yield
+        # SequenceMatcher's own search for the blocks of lines both keep, one block at a time; the lines in no
+        # block are the ones removed and added
+        diff = difflib.SequenceMatcher(None, old, new, autojunk=False)
+        matched, ranges = 0, [(0, len(old), 0, len(new))]
+        while ranges and time.monotonic() < deadline:
+            yield
+            alo, ahi, blo, bhi = ranges.pop()
+            i, j, k = diff.find_longest_match(alo, ahi, blo, bhi)
+            if k:
+                matched += k
+                if alo < i and blo < j:
+                    ranges.append((alo, i, blo, j))
+                if i + k < ahi and j + k < bhi:
+                    ranges.append((i + k, ahi, j + k, bhi))
+        if not ranges:
+            return len(new) - matched, len(old) - matched
+    return len(new) - shared, len(old) - shared
+
+
 def line_stats(before: str | None, after: str | None) -> tuple[int, int] | None:
     """Lines added and removed from ``before`` to ``after``; None when either is unknown."""
 
     if before is None or after is None:
         return None
-    old, new = before.splitlines(), after.splitlines()
-    if len(old) + len(new) > LINE_STATS_EXACT:
-        a, b = Counter(old), Counter(new)
-        return sum((b - a).values()), sum((a - b).values())
-    added = removed = 0
-    for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, old, new, autojunk=False).get_opcodes():
-        if tag in {"replace", "delete"}:
-            removed += i2 - i1
-        if tag in {"replace", "insert"}:
-            added += j2 - j1
-    return added, removed
+    steps = _line_steps(before, after)
+    try:
+        while True:
+            next(steps)
+    except StopIteration as done:
+        return done.value
+
+
+async def _change_lines(name: str, args: dict[str, Any], before: str) -> tuple[int, int] | None:
+    """line_stats for a write or an edit of the file whose text was ``before``, a millisecond or so at a time on the
+    event loop; None if it fails."""
+
+    try:
+        after = args.get("content") if name == "write_file" else (
+            before.replace(args.get("old_text", ""), args.get("new_text", "")) if args.get("old_text") else None)
+        if not isinstance(after, str):
+            return None
+        steps, pause = _line_steps(before, after), time.monotonic() + 0.001
+        while True:
+            next(steps)
+            if time.monotonic() >= pause:
+                await asyncio.sleep(0)
+                pause = time.monotonic() + 0.001
+    except StopIteration as done:
+        return done.value
+    except Exception:
+        return None
 
 
 _FILE_RESULTS = {
@@ -434,7 +509,7 @@ class ToolHost:
                     "tool": name, "arguments": args, "cwd": str(cwd), "paths": [str(path)]}
             if writing:
                 item["changes"] = [{"path": str(path), "kind": {"type": "update"}}]
-                existed, before = _text_before(path)
+                existed, before = await asyncio.to_thread(_text_before, path)
             escalation = False
             # Contained writes were already permitted by the original Codex
             # sandbox. Only an explicit escape asks the approval gate to grant
@@ -444,6 +519,7 @@ class ToolHost:
         await self.emit({"method": "item/started", "params": {**event_params, "item": dict(item)}})
         completed = False
         yielded = False
+        counting: asyncio.Task | None = None
         try:
             if approval_method:
                 if scope.approval_policy == "never" or not await self.approve(
@@ -493,6 +569,9 @@ class ToolHost:
                 yielded = True
                 return self._command_packet(snapshot, max_output_tokens=args.get("max_output_tokens"))
 
+            if writing and before is not None:
+                # the lines it changes are counted while the worker writes (see LINE_STATS_WAIT)
+                counting = asyncio.create_task(_change_lines(name, args, before))
             result = await runner.run(command, cwd, args.get("timeout", 120), on_output=output_delta)
             # Preserve the complete transport for diagnostics even if parsing fails.
             item.update(exitCode=result.exit_code, aggregatedOutput=result.output,
@@ -508,11 +587,13 @@ class ToolHost:
                 output = json.dumps(data, ensure_ascii=False)
                 # Keep stderr outside the result, without silently discarding it.
                 item.update(aggregatedOutput=output, diagnostics=diagnostics)
-                if writing:
+                if counting is not None:
                     # the record says how many lines the write or edit added and removed (and whether it made the file)
-                    after = args.get("content") if name == "write_file" else (
-                        before.replace(args.get("old_text", ""), args.get("new_text", "")) if before is not None and args.get("old_text") else None)
-                    counted = line_stats(before, after if isinstance(after, str) else None)
+                    try:
+                        await asyncio.wait_for(counting, LINE_STATS_WAIT)
+                    except TimeoutError:
+                        pass
+                    counted = counting.result() if counting.done() and not counting.cancelled() else None
                     if counted is not None:
                         change = {"path": str(path), "kind": {"type": "update"}, "added": counted[0], "removed": counted[1]}
                         if not existed:
@@ -568,6 +649,8 @@ class ToolHost:
             item.update(status="failed", error=str(exc))
             raise
         finally:
+            if counting is not None:
+                counting.cancel()  # a count not done in time is dropped, never waited for
             if not completed and item["status"] == "inProgress":
                 item["status"] = "failed"
             if not yielded and not (name == "exec_command" and completed):

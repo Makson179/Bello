@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 import asyncio
+import difflib
 import json
+import random
+import time
 
 import pytest
 
@@ -471,3 +474,83 @@ async def test_a_write_records_the_lines_it_added_and_removed_and_a_file_it_made
     done = [e["params"]["item"] for e in events if e["method"] == "item/completed" and e["params"]["item"]["type"] == "fileChange"]
     assert done[0]["changes"] == [{"path": str(root / "a.txt"), "kind": {"type": "update"}, "added": 2, "removed": 1}]
     assert done[1]["changes"] == [{"path": str(root / "new.txt"), "kind": {"type": "update"}, "added": 3, "removed": 0, "created": True}]
+
+
+def _repetitive(n: int) -> tuple[str, str]:
+    """A file of one line repeated (a table of zeros), and the same with every 20th line changed."""
+
+    rows = ["        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,"] * n
+    new = list(rows)
+    for i in range(0, n, 20):
+        new[i] = f"        {i}, 1, 1, 1, 1, 1, 1, 1, 1, 1,"
+    return "\n".join(rows) + "\n", "\n".join(new) + "\n"
+
+
+def test_line_stats_stay_exact_where_a_plain_diff_went_astray():
+    from supervisor.runtime.tools import line_stats
+
+    before, after = _repetitive(3000)
+    assert line_stats(before, after) == (150, 150), "5% of a repetitive file changed (a plain diff said 2,755)"
+    rows = [f"    entry_{i} = make_entry({i})" for i in range(3000)]
+    every_other = [line + "  # re" if i % 2 else line for i, line in enumerate(rows)]
+    assert line_stats("\n".join(rows), "\n".join(every_other)) == (1500, 1500)
+    code = [f"def f{i}():\n    return {i}" for i in range(250)]
+    edited = list(code)
+    edited[120] = "def f120():\n    return -1"
+    assert line_stats("\n".join(code), "\n".join(edited)) == (1, 1), "a small edit in the middle, exactly"
+    assert line_stats("", "\n".join(code)) == (500, 0), "a new file"
+
+
+@pytest.mark.asyncio
+async def test_counting_the_lines_of_a_large_write_never_holds_the_event_loop():
+    import time
+
+    from supervisor.runtime import tools as T
+
+    before = "\n".join(f"    value_{i} = compute({i}, 'old')" for i in range(20000)) + "\n"
+    after = "\n".join(f"    other_{i} = compute({i}, 'new')" for i in range(20000)) + "\n"
+    repeated, changed = _repetitive(3000)
+    gaps: list[float] = []
+    stop = asyncio.Event()
+
+    async def ticker() -> None:
+        last = time.monotonic()
+        while not stop.is_set():
+            await asyncio.sleep(0)
+            now = time.monotonic()
+            gaps.append(now - last)
+            last = now
+
+    task = asyncio.create_task(ticker())
+    await asyncio.sleep(0)
+    big = await T._change_lines("write_file", {"content": after}, before)
+    tricky = await T._change_lines("write_file", {"content": changed}, repeated)
+    stop.set()
+    await task
+    assert big == (20000, 20000) and tricky == (150, 150)
+    # the old count ran in one go on the loop: about 1 s for the repetitive file
+    assert max(gaps) < 0.05, f"the event loop waited {max(gaps) * 1000:.1f} ms"
+
+
+@pytest.mark.asyncio
+async def test_a_count_not_done_in_time_is_left_out_and_the_write_neither_waits_nor_changes(host, monkeypatch):
+    import time
+
+    from supervisor.runtime import tools as T
+
+    _tools, root, *_rest, events = host
+    (root / "a.txt").write_text("a\nb\nc\n")
+
+    async def slow(name, args, before):
+        await asyncio.sleep(2)
+        return 99, 99
+
+    counted = await call(host, "write_file", {"path": "a.txt", "content": "a\nB\nc\nd\n"}, call_id="w0")
+    monkeypatch.setattr(T, "_change_lines", slow)
+    started = time.monotonic()
+    result = await call(host, "write_file", {"path": "a.txt", "content": "a\nB\nc\nd\n"}, call_id="w1")
+    assert time.monotonic() - started < 1.5, "the write's result did not wait for its count"
+    assert not result["isError"] and result["content"] == counted["content"], "the result is the same with or without a count"
+    done = [e["params"]["item"] for e in events if e["method"] == "item/completed" and e["params"]["item"]["type"] == "fileChange"]
+    assert done[0]["changes"][0]["added"] == 2, "counted when in time"
+    assert done[1]["changes"] == [{"path": str(root / "a.txt"), "kind": {"type": "update"}}], "no count, rather than a wait"
