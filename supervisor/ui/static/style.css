@@ -473,6 +473,7 @@ fieldset.setRow .setSeg { grid-column: 2; grid-row: 1 / span 2; }
 .spSummary[hidden], .spDetails[hidden] { display: none; }
 .spLead { margin: 0; font-size: 14.5px; line-height: 1.6; color: var(--text); }
 .spWhy { margin: 0; font-size: 13.5px; line-height: 1.55; color: var(--sec); }
+.spCode { margin: 0; max-height: 220px; overflow: auto; padding: 8px 10px; border-radius: 6px; background: #0F1216; border: 1px solid var(--b2); color: var(--body); font: 11.5px/1.5 var(--mono); white-space: pre-wrap; word-break: break-word; }
 .spMore { margin: 0; font-size: 13px; line-height: 1.55; color: var(--body); }
 .spChips { display: flex; flex-wrap: wrap; gap: 6px; }
 .spChip { padding: 3px 10px; border-radius: 999px; border: 1px solid #24463A; background: #12221C; color: #9BE8BF; font-size: 12px; line-height: 18px; }

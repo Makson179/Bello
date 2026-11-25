@@ -1540,7 +1540,7 @@ class MapBuilder:
 
     def _item_details(self, agent_id: str, data: dict[str, Any], event: dict[str, Any]) -> dict[str, Any]:
         details = {key: data.get(key) for key in ("type", "command", "cwd", "exit", "duration_ms", "timed_out", "status",
-                                                    "output_tail", "output_chars", "tool", "server", "query", "url", "error",
+                                                    "output_tail", "output_head", "output_chars", "tool", "server", "query", "url", "error",
                                                     "redacted", "src", "trace", "workspace_changed", "workspace_changed_total",
                                                     "actions") if data.get(key) is not None}
         changes = data.get("changes") or []
@@ -1553,10 +1553,17 @@ class MapBuilder:
         if paths:
             details["files"] = paths
             details["files_total"] = data.get("changes_total") or len(paths)
-            # a write's change per file as Bello recorded it: a new file ("add") or a changed one ("update")
+            # a write's change per file as Bello recorded it: a new file ("add") or a changed one ("update"), the lines
+            # it added and removed, and whether it made the file (a newer Bello records these; an older one does not)
             kinds = [str(change.get("kind")) for change in changes if change.get("path") and change.get("kind")]
             if kinds:
                 details["change_kinds"] = kinds
+            counted = [[change["added"], change["removed"]] if isinstance(change.get("added"), int) and isinstance(change.get("removed"), int)
+                       else None for change in changes if change.get("path")]
+            if any(counted):
+                details["change_lines"] = counted
+            if any(change.get("created") is True for change in changes):
+                details["change_created"] = [change.get("created") is True for change in changes if change.get("path")]
         details["item"] = data.get("item")
         details["seq"] = event.get("seq")
         agent = self.agents.get(agent_id)
@@ -4317,6 +4324,10 @@ def describe(builder: MapBuilder, node: dict[str, Any], info: dict[str, Any]) ->
             block["chars"] = info["output_chars"]
         if info.get("change_kinds"):
             block["changes"] = info["change_kinds"][:24]
+        if info.get("change_lines"):
+            block["lines"] = info["change_lines"][:24]
+        if info.get("change_created"):
+            block["created"] = info["change_created"][:24]
         blocks.append(block)
     elif kind == "write" and info.get("workspace_changed_total") is not None:
         blocks.append({"type": "partial", "text": "Which files this change touched is not recorded by this Bello version. "
@@ -4354,6 +4365,8 @@ def describe(builder: MapBuilder, node: dict[str, Any], info: dict[str, Any]) ->
         blocks.append({"type": "command", "label": "Command" + (" · Smart Execution" if info.get("queued_ms") is not None else ""),
                        "cmd": L.unwrap_shell(info["command"]), "result": result, "resultColor": result_color, "cwd": None,
                        "note": " ".join(note_parts) or None})
+        if info.get("output_head"):
+            blocks.append({"type": "output", "label": "Output, first lines", "text": info["output_head"], "part": "head"})
         if info.get("output_tail"):
             blocks.append({"type": "output", "label": "Output, last lines", "text": info["output_tail"]})
     elif kind == "exec" and info.get("src") in {"events"}:

@@ -450,3 +450,24 @@ async def test_yielded_command_has_model_visible_handle_and_one_terminal_event(h
     completed = [event for event in host[5] if event["method"] == "item/completed"]
     assert len(completed) == 1
     assert completed[0]["params"]["item"]["status"] == "interrupted"
+
+
+def test_line_stats_count_the_lines_a_write_added_and_removed():
+    from supervisor.runtime.tools import line_stats
+
+    assert line_stats("a\nb\nc\n", "a\nB\nc\nd\n") == (2, 1)
+    assert line_stats("", "x\ny\n") == (2, 0) and line_stats("x\n", "") == (0, 1)
+    assert line_stats(None, "x") is None and line_stats("x", None) is None
+    old = "\n".join(f"line {n}" for n in range(5000))
+    assert line_stats(old, old + "\nextra") == (1, 0), "a large file is counted by the lines that differ"
+
+
+@pytest.mark.asyncio
+async def test_a_write_records_the_lines_it_added_and_removed_and_a_file_it_made(host):
+    _tools, root, *_rest, events = host
+    (root / "a.txt").write_text("a\nb\nc\n")
+    await call(host, "write_file", {"path": "a.txt", "content": "a\nB\nc\nd\n"}, call_id="w1")
+    await call(host, "write_file", {"path": "new.txt", "content": "one\ntwo\nthree\n"}, call_id="w2")
+    done = [e["params"]["item"] for e in events if e["method"] == "item/completed" and e["params"]["item"]["type"] == "fileChange"]
+    assert done[0]["changes"] == [{"path": str(root / "a.txt"), "kind": {"type": "update"}, "added": 2, "removed": 1}]
+    assert done[1]["changes"] == [{"path": str(root / "new.txt"), "kind": {"type": "update"}, "added": 3, "removed": 0, "created": True}]

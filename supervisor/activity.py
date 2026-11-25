@@ -37,7 +37,8 @@ SCHEMA_VERSION = 1
 ENV_SWITCH = "BELLO_ACTIVITY_LOG"
 
 TEXT_PREVIEW = 600
-COMMAND_LIMIT = 400
+COMMAND_LIMIT = 4000  # the whole command line, a script fed through stdin included, up to this much
+OUTPUT_EDGE = 400  # of a command's output the record keeps the start and the end, this much of each
 PATH_LIMIT = 300
 SHORT_TEXT = 300
 LABEL_LIMIT = 64
@@ -52,7 +53,7 @@ _ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:@-]{0,127}")
 _CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 # Free-text fields removed when a record names a private (coder-only) input.
 _PRIVATE_TEXT_FIELDS = ("command", "cwd", "text", "paths", "changes", "query", "url", "plan", "explanation",
-                        "summary", "message", "reason", "output_tail", "actions", "error", "task", "prompt")
+                        "summary", "message", "reason", "output_tail", "output_head", "actions", "error", "task", "prompt")
 
 
 def perf_ms() -> float:
@@ -187,15 +188,32 @@ def _changes(item: dict[str, Any]) -> tuple[list[dict[str, Any]], int]:
         for change in raw:
             if isinstance(change, dict):
                 path = _first(change, "path", "filePath", "file_path", "filepath")
-                entries.append((path if isinstance(path, str) else None, change.get("kind")))
+                entries.append((path if isinstance(path, str) else None, change.get("kind"), change))
     elif isinstance(item.get("fileChanges"), dict):
         for path, change in item["fileChanges"].items():
-            entries.append((path, change.get("kind") if isinstance(change, dict) else None))
+            entries.append((path, change.get("kind") if isinstance(change, dict) else None, change if isinstance(change, dict) else {}))
     out: list[dict[str, Any]] = []
-    for path, kind in entries[:LIST_LIMIT]:
+    for path, kind, change in entries[:LIST_LIMIT]:
         kind_label = kind.get("type") if isinstance(kind, dict) else kind
-        out.append(_compact({"path": text(path, PATH_LIMIT), "kind": label(kind_label)}))
+        lines = _line_counts(change)
+        out.append(_compact({"path": text(path, PATH_LIMIT), "kind": label(kind_label),
+                             "added": lines[0] if lines else None, "removed": lines[1] if lines else None,
+                             "created": True if change.get("created") is True else None}))
     return out, len(entries)
+
+
+def _line_counts(change: dict[str, Any]) -> tuple[int, int] | None:
+    """Lines a change added and removed: as the tools counted them, else from a unified diff the engine gave."""
+
+    added, removed = change.get("added"), change.get("removed")
+    if isinstance(added, int) and isinstance(removed, int) and not isinstance(added, bool) and not isinstance(removed, bool):
+        return max(0, added), max(0, removed)
+    diff = change.get("diff") if isinstance(change.get("diff"), str) else change.get("unified_diff")
+    if isinstance(diff, str) and diff:
+        lines = diff.splitlines()
+        return (sum(1 for line in lines if line.startswith("+") and not line.startswith("+++")),
+                sum(1 for line in lines if line.startswith("-") and not line.startswith("---")))
+    return None
 
 
 def _text_of(item: dict[str, Any]) -> tuple[str | None, int | None]:
@@ -238,7 +256,16 @@ def _command_actions(item: dict[str, Any]) -> list[dict[str, Any]]:
     return out
 
 
-def _output_tail(value: Any, limit: int = 400) -> tuple[str | None, int | None]:
+def _output_head(value: Any, limit: int = OUTPUT_EDGE) -> str | None:
+    """The first lines of an output longer than its kept end (what a listing showed, how a run began)."""
+
+    if not isinstance(value, str) or len(value) <= limit:
+        return None
+    lines = [line for line in value[: limit * 2].splitlines() if line.strip()]
+    return text("\n".join(lines[:8])[:limit], limit)
+
+
+def _output_tail(value: Any, limit: int = OUTPUT_EDGE) -> tuple[str | None, int | None]:
     if not isinstance(value, str) or not value:
         return None, None
     tail = value[-limit * 2:]
@@ -266,6 +293,7 @@ def item_record(method: str, params: dict[str, Any]) -> dict[str, Any] | None:
         record["actions"] = _command_actions(item)
         if method == "item/completed":
             record["output_tail"], record["output_chars"] = _output_tail(item.get("aggregatedOutput"))
+            record["output_head"] = _output_head(item.get("aggregatedOutput"))
             record["error"] = text(item.get("error") if isinstance(item.get("error"), str) else None, SHORT_TEXT)
     elif item_type == "fileChange":
         changes, total = _changes(item)

@@ -236,3 +236,39 @@ def test_lines_never_exceed_the_limit(tmp_path):
     line = (tmp_path / "activity.jsonl").read_text(encoding="utf-8").splitlines()[-1]
     assert len(line.encode("utf-8")) <= activity_module.LINE_LIMIT
     assert json.loads(line)["truncated"] is True
+
+
+def test_a_command_keeps_its_whole_line_and_the_start_and_the_end_of_its_output(tmp_path):
+    log = _armed(tmp_path)
+    script = "python3 - <<'EOF'\n" + "\n".join(f"print({n})" for n in range(150)) + "\nEOF"
+    listing = "\n".join(f"file{n}.py" for n in range(30)) + "\n" + "\n".join(f"line {n}" for n in range(300))
+    log.notification("item/completed", {"threadId": "t", "turnId": "u", "item": {
+        "id": "c", "type": "commandExecution", "command": script, "cwd": "/w", "status": "completed", "exitCode": 0,
+        "aggregatedOutput": listing}}, seq=1, thread_id="t", turn_id="u", item_id="c")
+    log.notification("item/completed", {"threadId": "t", "turnId": "u", "item": {
+        "id": "s", "type": "commandExecution", "command": "true", "cwd": "/w", "status": "completed", "exitCode": 0,
+        "aggregatedOutput": "ok\n"}}, seq=2, thread_id="t", turn_id="u", item_id="s")
+    long_run, short_run = _records(tmp_path / "activity.jsonl")[-2:]
+    # the whole command line, the script fed through stdin included
+    assert len(script) > 1000 and long_run["command"] == script
+    # the start of the output (what a listing showed) as well as its end
+    assert long_run["output_head"].splitlines()[:3] == ["file0.py", "file1.py", "file2.py"]
+    assert long_run["output_tail"].endswith("line 299") and len(long_run["output_head"]) <= activity_module.OUTPUT_EDGE
+    # a short output is kept once, as its end
+    assert short_run["output_tail"] == "ok" and "output_head" not in short_run
+
+
+def test_a_write_or_an_edit_records_the_lines_it_added_and_removed(tmp_path):
+    log = _armed(tmp_path)
+    log.notification("item/completed", {"item": {"id": "w", "type": "fileChange", "tool": "write_file", "changes": [
+        {"path": "/w/a.py", "kind": {"type": "update"}, "added": 42, "removed": 7},
+        {"path": "/w/new.py", "kind": {"type": "update"}, "added": 12, "removed": 0, "created": True}]}},
+        seq=1, thread_id="t", turn_id="u", item_id="w")
+    # an engine that gives a unified diff instead: the lines are counted from it
+    log.notification("item/completed", {"item": {"id": "d", "type": "fileChange", "changes": [
+        {"path": "/w/b.py", "kind": {"type": "update"}, "diff": "--- a/b.py\n+++ b/b.py\n@@ -1 +1,2 @@\n-old\n+new\n+more\n"}]}},
+        seq=2, thread_id="t", turn_id="u", item_id="d")
+    write, diffed = _records(tmp_path / "activity.jsonl")[-2:]
+    assert write["changes"] == [{"path": "/w/a.py", "kind": "update", "added": 42, "removed": 7},
+                                {"path": "/w/new.py", "kind": "update", "added": 12, "removed": 0, "created": True}]
+    assert diffed["changes"] == [{"path": "/w/b.py", "kind": "update", "added": 2, "removed": 1}]

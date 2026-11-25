@@ -186,7 +186,9 @@ function clipLine(text, n = 160) { text = String(text || '').trim(); return text
 function smallAction(someone, node, d, commands) {
   const out = { summary: '', facts: [], record: true };
   const said = (d.blocks || []).find((b) => b.type === 'quote' && b.text);
-  const files = blockOf(d, 'files'), block = blockOf(d, 'command'), output = blockOf(d, 'output');
+  const files = blockOf(d, 'files'), block = blockOf(d, 'command');
+  // a newer Bello records the start of an output as well as its end
+  const outputs = (d.blocks || []).filter((b) => b.type === 'output'), head = outputs.find((b) => b.part === 'head'), output = outputs.find((b) => b.part !== 'head');
   const names = files && files.items ? files.items : [];
   const fileList = () => listWords(names.slice(0, 3)) + (names.length > 3 || files.more ? ' and ' + (names.length - 3 + (files.more || 0)) + ' more' : '');
   const parts = [];
@@ -198,18 +200,28 @@ function smallAction(someone, node, d, commands) {
     if (!n) parts.push('Bello’s record does not say how long ' + (names.length > 1 ? 'they are.' : 'it is.'));
     if (n) out.facts.push(num(n) + ' characters read');
   } else if (node.k === 'write' && names.length && !block) {
-    const kinds = files.changes || [], made = kinds.filter((k) => k === 'add').length;
-    const how = !kinds.length ? '' : made === kinds.length ? (names.length > 1 ? ' (new files)' : ' (a new file)')
+    const kinds = files.changes || [], lines = (files.lines || []).filter(Boolean), created = files.created || [];
+    const made = created.length ? created.filter(Boolean).length : kinds.filter((k) => k === 'add').length;
+    const known = created.length || kinds.length;
+    const how = !known ? '' : made === names.length ? (names.length > 1 ? ' (new files)' : ' (a new file)')
       : !made ? (names.length > 1 ? ' (files that were already there)' : ' (a file that was already there)') : '';
-    parts.push(someone + ' wrote ' + fileList() + how + '.');
-    parts.push('Bello’s record keeps no count of the lines it changed.');
-    if (kinds.length) out.facts.push(made === kinds.length ? 'New file' + (names.length > 1 ? 's' : '') : !made ? 'Changed' : made + ' new, ' + (kinds.length - made) + ' changed');
+    const plus = lines.reduce((n, l) => n + l[0], 0), minus = lines.reduce((n, l) => n + l[1], 0);
+    const counted = lines.length ? ' (+' + num(plus) + '/−' + num(minus) + ' line' + (plus + minus === 1 ? '' : 's') + (names.length > 1 ? ' in all' : '') + ')' : '';
+    parts.push(someone + ' wrote ' + fileList() + (counted || how) + '.');
+    if (counted && how) parts.push(how.trim().replace(/^\((.*)\)$/, (m, w) => w.charAt(0).toUpperCase() + w.slice(1)) + '.');
+    if (!lines.length) parts.push('Bello’s record keeps no count of the lines it changed.');
+    if (lines.length) out.facts.push('+' + num(plus) + ' / −' + num(minus) + ' lines');
+    if (known) out.facts.push(made === names.length ? 'New file' + (names.length > 1 ? 's' : '') : !made ? 'Changed' : made + ' new, ' + (names.length - made) + ' changed');
   } else if (block) {
     const did = shellWords(block.cmd), c = commands[0] || {};
     parts.push(someone + ' ' + (did.length ? listWords(did) : (c.label || 'Ran a command').replace(/^./, (x) => x.toLowerCase())) + '.');
     if (/…$/.test(String(block.cmd || '').trim())) parts.push('Bello’s record keeps only the start of the command line.');
     const lines = output && output.text ? String(output.text).split('\n').map((l) => l.trim()).filter(Boolean) : [];
-    const listing = lines.length >= 2 && lines.every((l) => LISTED.test(l)) ? lines : null;
+    const first = head && head.text ? String(head.text).split('\n').map((l) => l.trim()).filter(Boolean) : [];
+    // a listing: the whole kept end, or the run of names the output starts with (an ls before other commands)
+    const leading = first.slice(0, first.findIndex((l) => !LISTED.test(l)) < 0 ? first.length : first.findIndex((l) => !LISTED.test(l)));
+    const listing = lines.length >= 2 && lines.every((l) => LISTED.test(l)) ? lines : /(^|[;&|\s])ls\b/.test(block.cmd || '') && leading.length >= 2 ? leading : null;
+    out.code = String(block.cmd || '');
     if (c.ok === false) {
       const err = [...lines].reverse().find((l) => /error|exception|failed|not found|no such|denied|traceback/i.test(l)) || lines[lines.length - 1];
       parts.push('It failed' + (block.result ? ' (' + block.result + ')' : '') + (err ? ': "' + clipLine(err) + '"' : '; Bello’s record keeps no output of it') + '.');
@@ -220,7 +232,7 @@ function smallAction(someone, node, d, commands) {
       out.facts.push(shown.length + ' entries');
     } else {
       parts.push(c.ok === true ? 'It worked.' : 'Its result is not recorded.');
-      if (node.k === 'list' && /\bls\b/.test(block.cmd || '')) {
+      if (node.k === 'list' && /\bls\b/.test(block.cmd || '') && !head) {
         parts.push(lines.length ? 'Bello’s record keeps only the last lines of its output, and they come from a later part of the command, so which files it listed is not recorded.'
           : 'Bello’s record keeps no output of it, so which files it listed is not recorded.');
       } else if (lines.length) parts.push('The last line of its output: "' + clipLine(lines[lines.length - 1]) + '".');
@@ -450,7 +462,7 @@ function plainOf(model, node, d, step, commands, title) {
       outcome: p.outcome || (p.summary ? '' : base.outcome),
       why: p.why && !(p.summary && repeats(p.summary, p.why)) ? p.why : (p.summary ? '' : base.why),
       // where Bello has its own record of the numbers (a batch, a test run, a review) the facts come from it
-      facts: base.record || !(p.facts && p.facts.length) ? base.facts : p.facts, labels: p.commands || null, more: '',
+      facts: base.record || !(p.facts && p.facts.length) ? base.facts : p.facts, labels: p.commands || null, more: '', code: base.code || '',
     };
   } else if (narr && narr.s) {
     const plain = plainEnough(narr.s);
@@ -503,6 +515,7 @@ function summaryPart(plain) {
   const text = summaryText(plain.summary, plain.outcome);
   if (text) box.appendChild(el('p', { class: 'spLead', text }));
   if (plain.why) box.appendChild(el('p', { class: 'spWhy', text: plain.why }));
+  if (plain.code) box.appendChild(el('pre', { class: 'spCode', text: plain.code }));
   if (plain.more) box.appendChild(el('p', { class: 'spMore', text: plain.more }));
   if (plain.facts.length) {
     box.appendChild(el('div', { class: 'spChips' }, ...plain.facts.map((f) => el('span', { class: 'spChip' + (/fail|sent back/i.test(f) ? ' bad' : ''), text: f }))));

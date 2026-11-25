@@ -4039,3 +4039,37 @@ def test_the_mascot_roams_on_a_single_short_row_and_never_naps_while_the_run_goe
         assert page.eval("window.__belloMap.graph.geo.rows.length") == 1, "one row only"
         assert any(f["mode"] == "walk" for f in frames), "it roams on the one row"
         assert all(f["pose"] != "nap" for f in frames[5:]), "awake while the run goes on"
+
+
+def test_a_small_action_shows_what_a_newer_bello_records_lines_a_listing_and_the_whole_command(browser: Browser, tmp_path: Path) -> None:
+    run = RealRun(tmp_path / "recorded")
+    run.at(2).note("turn/started", {"threadId": CODER, "turn": {"id": run.turn, "status": "inProgress"}}, thread=CODER, turn=run.turn)
+    # a write as Bello's tools record it now: the lines it added and removed
+    run.at(4).item({"type": "fileChange", "tool": "edit_file", "changes": [{"path": f"{WORK}/src/parser.py", "kind": {"type": "update"},
+                                                                         "added": 42, "removed": 7}]})
+    # a listing before other output: the start of the output keeps the names
+    listing = "\n".join(["__init__.py", "lexer.py", "parser.py", "values.py"]) + "\n" + "\n".join(f"spec line {n}: words" for n in range(60))
+    run.at(6).command("ls src; grep -n spec SPEC.md", output=listing)
+    script = "python3 - <<'EOF'\nfrom src.parser import parse\nfor text in ['SELECT 1', 'SELECT (1 + 2)']:\n    print(parse(text))\nEOF"
+    run.at(8).command(script, output="Select(1)\nSelect(3)\n")
+    run.at(10).finish("complete", "completed normally")
+    with serving(run.project) as url, opened(browser, url) as page:
+        page.wait_for(ENDED, message="the run")
+
+        def summary(title: str) -> dict:
+            row = page.wait_for(f"window.__belloMap.findNode({_js(title)})", message=f"the row {title!r}")
+            page.eval(f"window.__belloMap.closePanel(); window.__belloMap.select('node', {_js(row)}, {{}}); 0")
+            page.wait_for(f"{PANEL_OPEN} && {PANEL_TITLE} === {_js(title)} && !!{SUMMARY_TAB}", message=title)
+            return page.eval("""(() => ({lead: document.querySelector('#panel .spLead').innerText,
+                code: (document.querySelector('#panel .spSummary .spCode') || {}).textContent || '',
+                chips: [...document.querySelectorAll('#panel .spChip')].map((c) => c.textContent)}))()""")
+
+        wrote = summary("Write src/parser.py")
+        assert "src/parser.py (+42/−7 lines)." in wrote["lead"] and "keeps no count" not in wrote["lead"], wrote
+        assert "+42 / −7 lines" in wrote["chips"], wrote
+        listed = summary("List files")
+        assert "The listing showed 4 entries: __init__.py, lexer.py, parser.py and values.py." in listed["lead"], listed
+        assert "not recorded" not in listed["lead"] and listed["code"] == "ls src; grep -n spec SPEC.md", listed
+        ran = summary("Run python3 -")
+        assert "ran a short Python script" in ran["lead"] and "only the start" not in ran["lead"], ran
+        assert ran["code"] == script, "the whole command line, the script fed through stdin included"

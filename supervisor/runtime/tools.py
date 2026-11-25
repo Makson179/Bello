@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import asyncio
 import base64
+from collections import Counter
+import difflib
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 import json
@@ -85,6 +87,43 @@ _SCHEMAS = {entry["name"]: Draft202012Validator(entry["parameters"]) for entry i
 _CHILD_TOOLS = frozenset({"spawn_agent", "send_message", "wait_agent", "close_agent"})
 
 # These validate the trusted filesystem worker's transport, not model answers.
+# What a write or an edit changed, in lines, for the run's record only (never part of what the model gets): the file
+# as it was just before, read for this count alone, and only a small text file.
+LINE_STATS_BYTES = 1_000_000
+LINE_STATS_EXACT = 6_000  # lines in all: above this the count is by lines that differ, not by a diff
+
+
+def _text_before(path: Path) -> tuple[bool, str | None]:
+    """Whether the file was there, and its text when it is small enough to count lines in."""
+
+    try:
+        if not path.exists():
+            return False, ""
+        if not path.is_file() or path.stat().st_size > LINE_STATS_BYTES:
+            return True, None
+        return True, path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return True, None
+
+
+def line_stats(before: str | None, after: str | None) -> tuple[int, int] | None:
+    """Lines added and removed from ``before`` to ``after``; None when either is unknown."""
+
+    if before is None or after is None:
+        return None
+    old, new = before.splitlines(), after.splitlines()
+    if len(old) + len(new) > LINE_STATS_EXACT:
+        a, b = Counter(old), Counter(new)
+        return sum((b - a).values()), sum((a - b).values())
+    added = removed = 0
+    for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, old, new, autojunk=False).get_opcodes():
+        if tag in {"replace", "delete"}:
+            removed += i2 - i1
+        if tag in {"replace", "insert"}:
+            added += j2 - j1
+    return added, removed
+
+
 _FILE_RESULTS = {
     "read_file": {"text": str, "offset": int, "returned_lines": int, "total_lines": int},
     "search": {"matches": list, "errors": list},
@@ -395,6 +434,7 @@ class ToolHost:
                     "tool": name, "arguments": args, "cwd": str(cwd), "paths": [str(path)]}
             if writing:
                 item["changes"] = [{"path": str(path), "kind": {"type": "update"}}]
+                existed, before = _text_before(path)
             escalation = False
             # Contained writes were already permitted by the original Codex
             # sandbox. Only an explicit escape asks the approval gate to grant
@@ -468,6 +508,16 @@ class ToolHost:
                 output = json.dumps(data, ensure_ascii=False)
                 # Keep stderr outside the result, without silently discarding it.
                 item.update(aggregatedOutput=output, diagnostics=diagnostics)
+                if writing:
+                    # the record says how many lines the write or edit added and removed (and whether it made the file)
+                    after = args.get("content") if name == "write_file" else (
+                        before.replace(args.get("old_text", ""), args.get("new_text", "")) if before is not None and args.get("old_text") else None)
+                    counted = line_stats(before, after if isinstance(after, str) else None)
+                    if counted is not None:
+                        change = {"path": str(path), "kind": {"type": "update"}, "added": counted[0], "removed": counted[1]}
+                        if not existed:
+                            change["created"] = True
+                        item["changes"] = [change]
             else:
                 # A normal worker error has the same frame. If the interpreter
                 # itself failed before producing it, retain the original output.
