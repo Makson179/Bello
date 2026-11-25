@@ -37,6 +37,8 @@ _NO_TOOL_ROLES = frozenset({"describer", "asker_at_moment"})
 # The run map's questions (supervisor/ui/ask.py) may read the project's files, and do nothing else.
 _READ_TOOL_ROLES = frozenset({"asker"})
 _READ_TOOLS = frozenset({"read_file", "search", "list_directory"})
+# And at most this many reads in a turn (one question): a later read is not made, its result says so (_call_tool).
+ASK_READ_LIMIT = 8
 
 
 def _goal_map_path(value: Any, cwd: str | Path) -> str | None:
@@ -63,6 +65,9 @@ class RuntimeClient(AppServerClient):
         self.state_dir = state_dir or self.cwd / ".supervisor" / "engines"
         self._journal: RuntimeJournal | None = None
         self._threads: dict[str, dict[str, Any]] = {}
+        # The threads of _READ_TOOL_ROLES, by id (set at thread start): the turn whose reads are counted, and the call
+        # ids of those reads (at most ASK_READ_LIMIT).
+        self._ask_reads: dict[str, tuple[str | None, set[str]]] = {}
         self._engines: dict[str, Any] = backends or {}
         self._approval_waiters: dict[str, asyncio.Future] = {}
         self._recent: deque[AppServerMessage] = deque(maxlen=256)
@@ -647,6 +652,8 @@ class RuntimeClient(AppServerClient):
                   "qualifiedModel": selection.qualified, "provider": selection.provider,
                   "model": selection.model, "tools": tools, "turns": [], "closed": False}
         self._threads[thread_id] = record
+        if role in _READ_TOOL_ROLES:
+            self._ask_reads[thread_id] = (None, set())
         self._save(thread_id)
         backend = None
         try:
@@ -803,7 +810,30 @@ class RuntimeClient(AppServerClient):
 
     async def _call_tool(self, params: dict[str, Any]) -> dict[str, Any]:
         assert self._host is not None
+        refused = self._over_read_limit(params)
+        if refused is not None:
+            return refused
         return await self._host.call(params)
+
+    def _over_read_limit(self, params: dict[str, Any]) -> dict[str, Any] | None:
+        """A read past ASK_READ_LIMIT in one turn of a _READ_TOOL_ROLES thread: not made, and its result is an ordinary
+        failed tool call, so the model sees a tool error and the turn goes on. None for every other call."""
+        identity = [params.get(key) for key in ("threadId", "turnId", "callId", "name")]
+        if not all(isinstance(value, str) and value for value in identity):
+            return None  # the host refuses it
+        thread_id, turn_id, call_id, name = identity
+        counted = self._ask_reads.get(thread_id)
+        # A call of another turn than the active one is stale: the host refuses it, and it never resets the count.
+        if counted is None or name not in _READ_TOOLS or self._threads.get(thread_id, {}).get("activeTurnId") != turn_id:
+            return None
+        if counted[0] != turn_id:
+            counted = self._ask_reads[thread_id] = (turn_id, set())  # a new turn: the count starts again
+        reads = counted[1]
+        if call_id in reads or len(reads) < ASK_READ_LIMIT:
+            reads.add(call_id)  # the same call sent again (a replay) is the same read
+            return None
+        return tool_result(f"The read limit of {ASK_READ_LIMIT} is reached, so this read was not made. "
+                           "Answer from what you have read.", error=True)
 
     async def _approve(self, method: str, params: dict[str, Any]) -> bool:
         # No Need For Context changes model context, not filesystem or command
