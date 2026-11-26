@@ -1528,15 +1528,16 @@ class Ask {
   // here says the same); anything else is asked again a moment later.
   connect(takes, api, tries = 0) {
     this.api = api;
-    if (!takes) { this.enabled = false; return; }
+    if (!takes) { this.enabled = false; this.label(); return; }
     this.api.get('/api/ask').then((data) => {
       this.enabled = true;
       this.last = (data.asks || []).filter((a) => a.state === 'answered').slice(-1)[0] || this.last || null;
       const last = (data.asks || []).slice(-1)[0];
       if (last && last.state === 'reading' && !this.pending) { this.pending = last; this.m.askGo(last.where); this.poll(); }
+      this.label();
       this.schedule();
     }).catch((err) => {
-      if (/404/.test(String(err && err.message))) { this.enabled = false; return; }
+      if (/404/.test(String(err && err.message))) { this.enabled = false; this.label(); return; }
       if (tries < 20) window.setTimeout(() => this.connect(true, api, tries + 1), 1000 + 500 * tries);
     });
   }
@@ -1551,11 +1552,11 @@ class Ask {
     if (!this.els.hit) {
       const hit = h('button', 'mascotHit');
       hit.type = 'button';
-      hit.setAttribute('aria-label', 'Ask Bello about this run');
       hit.addEventListener('click', (e) => { e.stopPropagation(); this.clicked(); });
       hit.addEventListener('mouseenter', () => this.tip(true));
       hit.addEventListener('mouseleave', () => this.tip(false));
       this.els.hit = hit;
+      this.label();
     }
     if (this.els.hit.parentNode !== host) host.appendChild(this.els.hit);
     // a scroll can take the mascot off screen (or bring it back) while an answer waits: the edge tab follows
@@ -1610,12 +1611,23 @@ class Ask {
   tip(on) {
     if (this.els.tip) { this.els.tip.remove(); delete this.els.tip; }
     if (!on || this.els.input || this.open || this.enabled === null) return;
-    const lost = this.lost();
-    const text = lost === 'invalid' ? 'This page’s link is no longer valid: open the new one' : lost ? 'Not connected to the map server'
-      : this.enabled === false ? 'This map server takes no questions: restart it to ask' : this.ready ? 'Bello has an answer: click to read it'
-      : this.pending ? 'Bello is looking into your question' : 'Ask me about this run';
-    const tip = h('div', 'askBubble askTip', text);
+    const tip = h('div', 'askBubble askTip', this.says() || 'Ask me about this run');
     this.host().appendChild(tip); this.els.tip = tip; this.placeBy(tip, 'up');
+  }
+
+  // What the mascot has to say about its state (nothing when it only waits for a question): its hover tip, and the
+  // name a screen reader gives its button.
+  says() {
+    const lost = this.lost();
+    return lost === 'invalid' ? 'This page’s link is no longer valid: open the new one' : lost ? 'Not connected to the map server'
+      : this.enabled === false ? 'This map server takes no questions: restart it to ask' : this.ready ? 'Bello has an answer: click to read it'
+      : this.pending ? 'Bello is looking into your question' : '';
+  }
+
+  // The button's name follows the state (the page calls this too when its connection is lost or comes back).
+  label() {
+    const hit = this.els.hit, text = this.says() || 'Ask Bello about this run';
+    if (hit && hit.getAttribute('aria-label') !== text) hit.setAttribute('aria-label', text);
   }
 
   lost() { return this.api && this.api.lost ? this.api.lost() : ''; }
@@ -1657,10 +1669,11 @@ class Ask {
     this.closeAll();
     this.api.post('/api/ask', { question, follow_up_of: followUp }).then((data) => {
       this.pending = data.ask; this.ready = null;
+      this.label();
       this.m.askGo(this.pending.where);
       this.think();
       this.poll();
-    }).catch((err) => { this.ready = { question, state: 'failed', error: /409/.test(String(err)) ? 'Bello is still answering the last question' : 'the map server did not take the question' }; this.m.askReady(); this.edge(); });
+    }).catch((err) => { this.ready = { question, state: 'failed', error: /409/.test(String(err)) ? 'Bello is still answering the last question' : 'the map server did not take the question' }; this.label(); this.m.askReady(); this.edge(); });
   }
 
   // ---- walking and reading ----
@@ -1684,6 +1697,7 @@ class Ask {
         const entry = (data.asks || []).find((a) => this.pending && a.id === this.pending.id);
         if (entry && entry.state !== 'reading') {
           this.pending = null; this.think(); this.ready = entry;
+          this.label();
           if (entry.where && entry.where !== this.m.home && this.m.net && this.m.net.byId.has(entry.where)) this.m.askGo(entry.where);
           this.m.askReady(); this.edge();
           return;
@@ -1700,6 +1714,7 @@ class Ask {
     // opened: read, however the panel closes later (the aura and the "!" are for an answer not opened yet)
     if (entry.state === 'answered') this.last = entry;
     if (this.ready) this.ready = null;
+    this.label();
     this.m.askOpen();
     this.edge();
     const panel = h('div', 'askBubble askPanel');
@@ -1820,6 +1835,7 @@ class Ask {
   finish() {
     this.closeAll();
     this.ready = null;
+    this.label();
     if (!this.pending && this.m.asking) this.m.askDone();
     this.edge();
   }

@@ -100,6 +100,7 @@ function connLost(kind) {
       ? 'This page’s link is no longer valid: its map server was restarted. Open the new link the server printed.'
       : 'The connection to the map server is lost: the map stopped at its last update. Trying again…';
   }
+  if (mascot) mascot.ask.label();  // the mascot's button says so too
   renderHeader();
   onModel();
 }

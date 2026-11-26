@@ -4111,6 +4111,7 @@ def test_a_small_action_shows_what_a_newer_bello_records_lines_a_listing_and_the
 # --------------------------------------------------------------------------- ask the mascot
 ASK = "window.__belloMap.mascot().ask"
 THE_MASCOT = "window.__belloMap.mascot()"
+MASCOT_SAYS = "document.querySelector('.mascotHit').getAttribute('aria-label')"  # its button's name for a screen reader
 
 
 def _ask_runner(jobs: list[dict[str, Any]], gate: threading.Event | None = None, replies: list[dict[str, Any]] | None = None):
@@ -4258,6 +4259,7 @@ def test_an_older_map_server_takes_no_questions_and_the_mascot_says_so(browser: 
     project, sample = _project("activity-story", tmp_path)
     with serving(project, sample=sample) as url, opened(browser, url) as page:
         page.wait_for(f"{ENDED} && {AT_REST} && {ASK}.enabled === false && !!document.querySelector('.mascotHit')", message="no questions here")
+        assert page.eval(f"{MASCOT_SAYS}") == "This map server takes no questions: restart it to ask", "its button says so to a screen reader too"
         page.click(".mascotHit")
         page.wait_for("!!document.querySelector('.askTip')", message="the tip")
         assert page.eval("document.querySelector('.askTip').textContent") == "This map server takes no questions: restart it to ask"
@@ -4375,6 +4377,25 @@ def _wait_through_errors(page: Browser, expression: str, *, timeout: float, mess
         time.sleep(0.1)
 
 
+def _stop_server(server: MapServer) -> None:
+    """Stop a map server a test started itself, waking each listener's 0.25 s poll at once."""
+
+    done = threading.Event()
+
+    def nudge() -> None:
+        while not done.wait(0.01):
+            for address in server.addresses:
+                host, _, port = address.rpartition(":")
+                with contextlib.suppress(OSError):
+                    socket.create_connection((host, int(port)), timeout=0.2).close()
+
+    threading.Thread(target=nudge, daemon=True).start()
+    try:
+        server.stop()
+    finally:
+        done.set()
+
+
 def test_a_page_whose_server_is_gone_or_restarted_says_so_plainly(browser: Browser, tmp_path: Path) -> None:
     from supervisor.ui.ask import Asker
 
@@ -4382,23 +4403,7 @@ def test_a_page_whose_server_is_gone_or_restarted_says_so_plainly(browser: Brows
     files = RunFiles.for_project(project)
     engine = Engine(files, replay=ReplayReader(files, speed=0), poll_seconds=0.05, sample_layout=sample)
     engine.start()
-
-    def stop(server: MapServer) -> None:
-        done = threading.Event()
-
-        def nudge() -> None:
-            while not done.wait(0.01):
-                for address in server.addresses:
-                    host, _, port = address.rpartition(":")
-                    with contextlib.suppress(OSError):
-                        socket.create_connection((host, int(port)), timeout=0.2).close()
-
-        threading.Thread(target=nudge, daemon=True).start()
-        try:
-            server.stop()
-        finally:
-            done.set()
-
+    stop = _stop_server
     first = MapServer(engine, port=0, asker=Asker(engine, runner=_ask_runner([])))
     first.start()
     second = None
@@ -4433,6 +4438,46 @@ def test_a_page_whose_server_is_gone_or_restarted_says_so_plainly(browser: Brows
     finally:
         if second is not None:
             stop(second)
+        engine.stop()
+
+
+def test_the_mascots_button_says_to_a_screen_reader_what_its_tip_says_in_each_state(browser: Browser, tmp_path: Path) -> None:
+    from supervisor.ui.ask import Asker
+
+    project, sample = _project("activity-story", tmp_path)
+    gate = threading.Event()
+    with serving(project, sample=sample, asker=_asks(project, _ask_runner([], gate))) as url, opened(browser, url) as page:
+        page.wait_for(f"{ENDED} && {AT_REST} && {ASK}.enabled === true && !!document.querySelector('.mascotHit')", message="a map that takes questions")
+        assert page.eval(MASCOT_SAYS) == "Ask Bello about this run"
+        page.eval(f"{ASK}.submit('What did the helpers do?'); 0")
+        page.wait_for(f"{MASCOT_SAYS} === 'Bello is looking into your question'", message="a question being looked into")
+        gate.set()
+        page.wait_for(f"{MASCOT_SAYS} === 'Bello has an answer: click to read it'", timeout=30, message="an answer ready")
+        page.click(".mascotHit")
+        page.wait_for(f"!!document.querySelector('.askPanel') && {MASCOT_SAYS} === 'Ask Bello about this run'", message="the answer read")
+        page.key("Escape")
+    # its map server is gone
+    _wait_through_errors(browser, f"{MASCOT_SAYS} === 'Not connected to the map server'", timeout=20, message="not connected")
+    browser.eval(f"{ASK}.tip(true); 0")
+    assert browser.eval("document.querySelector('.askTip').textContent") == "Not connected to the map server", "the same words as its tip"
+    # a map server that no longer knows the page's session and ends its stream, as one restarted under the page does
+    files = RunFiles.for_project(project)
+    engine = Engine(files, replay=ReplayReader(files, speed=0), poll_seconds=0.05, sample_layout=sample)
+    engine.start()
+    server = MapServer(engine, port=0, asker=Asker(engine, runner=_ask_runner([])))
+    server.start()
+    try:
+        with opened(browser, server.url) as page:
+            page.wait_for(f"{ENDED} && {AT_REST} && {ASK}.enabled === true && !!document.querySelector('.mascotHit')", message="a map that takes questions")
+            server.access._sessions.clear()
+            for listener in server._servers:
+                listener.closing.set()
+            _wait_through_errors(page, f"{MASCOT_SAYS} === 'This page’s link is no longer valid: open the new one'", timeout=30, message="the link no longer valid")
+            page.eval(f"{ASK}.tip(true); 0")
+            assert page.eval("document.querySelector('.askTip').textContent") == page.eval(MASCOT_SAYS), "the same words as its tip"
+            page.errors.clear()  # the refused requests are what this test makes happen
+    finally:
+        _stop_server(server)
         engine.stop()
 
 
