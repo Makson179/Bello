@@ -26,7 +26,7 @@ import pytest
 
 import supervisor.asker as K
 import supervisor.ui.ask as A
-from supervisor.ui.engine import Engine
+from supervisor.ui.engine import Engine, pid_alive
 from supervisor.ui.safe_files import RunFiles
 from supervisor.ui.server import MapServer
 from supervisor.ui.sources import ReplayReader
@@ -718,6 +718,7 @@ def test_the_answering_process_answers_in_its_parents_time_when_the_rewrite_hang
     child = [sys.executable, "-c", textwrap.dedent("""
         import asyncio, json, sys
         import supervisor.asker as K
+        K._speak_utf8()  # as the real answering process does: its answer below is in Cyrillic
         K.ASK_TIMEOUT, K.REWRITE_MIN = 1.0, 0.1
 
         class Model:
@@ -779,6 +780,8 @@ def test_a_call_cancelled_while_its_runtime_stops_lets_the_stop_end_and_removes_
 
 def _alive(pid: int) -> bool:
     """Whether a process still runs (one that was killed may stay a zombie until init reaps it)."""
+    if os.name == "nt":
+        return pid_alive(pid) is True  # never os.kill(pid, 0) on Windows: there 0 is CTRL_C_EVENT, not a question
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
@@ -792,27 +795,34 @@ def _alive(pid: int) -> bool:
 
 
 def test_what_the_answering_process_leaves_running_ends_with_it():
-    # it starts a process of its own group that outlives it (as a Claude Code process its runtime did not stop),
-    # answers and ends
+    # it starts a process that outlives it (as a Claude Code process its runtime did not stop), answers and ends. On
+    # POSIX the map server then kills the process's group; on Windows the process first makes its own Job Object, as
+    # the real answering process does, and the job ends what it left
     child = [sys.executable, "-c", textwrap.dedent("""
-        import json, subprocess, sys, time
+        import json, os, subprocess, sys, time
         json.load(sys.stdin)
+        job = None
+        if os.name == "nt":
+            import supervisor.asker as K
+            job = K._own_job()
         left = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"],
                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         print(json.dumps({"ok": True, "answer": "Done.", "refs": [], "facts": [], "where": "", "left": left.pid,
-                          "at": time.time()}))
+                          "at": time.time(), "job": job is not None}))
     """)]
-    reply = A.run_child(_job(), command=child, timeout=30)
+    reply = A.run_child(_job(), command=child, cwd=A._child_command()[1], timeout=30)
     left = reply["left"]
     try:
+        if os.name == "nt" and not reply["job"]:
+            pytest.skip("this Windows did not let the answering process make its own Job Object (an outer job forbids it)")
         assert reply["ok"] and time.time() - reply["at"] < 5, "the answer did not wait for what was left"
         deadline = time.monotonic() + 5
         while _alive(left) and time.monotonic() < deadline:
             time.sleep(0.05)
         assert not _alive(left), "what the answering process left running ended with it"
     finally:
-        if _alive(left):
-            os.kill(left, signal.SIGKILL)
+        if _alive(left):  # SIGTERM is TerminateProcess on Windows, where there is no SIGKILL
+            os.kill(left, signal.SIGTERM if os.name == "nt" else signal.SIGKILL)
 
 
 def test_ending_what_is_left_costs_a_normal_answer_no_time():
@@ -827,3 +837,173 @@ def test_ending_what_is_left_costs_a_normal_answer_no_time():
     started = time.monotonic()
     A._end_group(ended)  # its group is already gone: no error, and no wait
     assert time.monotonic() - started < 0.1
+
+
+# --------------------------------------------------------------------------- the answering process on Windows
+TASKKILL = r"C:\Windows\System32\taskkill.exe"
+
+
+class _Child:
+    """A stand-in for the answering process as Popen gives it: it answers ``out`` at once, or hangs until stopped."""
+
+    def __init__(self, pid: int = 4321, *, out: str = "", hangs: bool = False):
+        self.pid, self.out, self.hangs, self.returncode = pid, out, hangs, None
+        self.killed, self.waits = False, []
+
+    def communicate(self, data, timeout=None):
+        if self.hangs:
+            raise subprocess.TimeoutExpired("python", timeout)
+        self.returncode = 0
+        return self.out, None
+
+    def poll(self):
+        return self.returncode
+
+    def kill(self):
+        self.killed, self.returncode = True, 1
+
+    def wait(self, timeout=None):
+        self.waits.append(timeout)
+        return self.returncode
+
+
+@pytest.fixture
+def on_windows(monkeypatch):
+    """ask.py as it runs on Windows, on any system: os and signal have none of the POSIX-only names (killpg, SIGTERM,
+    SIGKILL), so touching one fails the test; the system's taskkill is resolved and run by stand-ins that note each
+    call, and Popen gives the stand-in process in ``seen.child``."""
+    from supervisor import executables
+
+    seen = SimpleNamespace(resolved=[], ran=[], started=[], child=None)
+
+    def resolve(name):
+        seen.resolved.append(name)
+        return TASKKILL
+
+    def run(command, **kwargs):
+        seen.ran.append((command, kwargs))
+        seen.child.returncode = 1  # taskkill /T /F ended it
+        return SimpleNamespace(returncode=0)
+
+    def popen(command, **kwargs):
+        seen.started.append(kwargs)
+        return seen.child
+
+    monkeypatch.setattr(A, "_WINDOWS", True, raising=False)
+    monkeypatch.setattr(A, "os", SimpleNamespace())
+    monkeypatch.setattr(A, "signal", SimpleNamespace())
+    monkeypatch.setattr(A, "subprocess", SimpleNamespace(Popen=popen, run=run, PIPE=subprocess.PIPE, DEVNULL=subprocess.DEVNULL,
+                                                         TimeoutExpired=subprocess.TimeoutExpired))
+    monkeypatch.setattr(executables, "windows_system_executable", resolve)
+    return seen
+
+
+def test_on_windows_a_question_cut_off_kills_the_answering_process_with_its_tree_by_the_systems_taskkill(on_windows):
+    on_windows.child = _Child(hangs=True)
+    reply = A.run_child(_job(), command=["python", "-m", "supervisor.asker"], timeout=0.5)
+    assert reply["ok"] is False and reply["error"] == "the model did not reply within 2 minutes"
+    assert on_windows.started == [{"stdin": subprocess.PIPE, "stdout": subprocess.PIPE, "stderr": subprocess.DEVNULL,
+                                   "cwd": None, "text": True, "encoding": "utf-8", "creationflags": 0x00000200}]
+    assert on_windows.resolved == ["taskkill.exe"], "the system's own taskkill, at the full path Windows gives"
+    assert on_windows.ran == [([TASKKILL, "/PID", "4321", "/T", "/F"],
+                               {"check": False, "stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL,
+                                "stderr": subprocess.DEVNULL, "timeout": 5, "creationflags": 0x08000000})]
+    assert not on_windows.child.killed and on_windows.child.waits == [5.0], "taskkill ended it; then it is waited for"
+
+
+def test_on_windows_the_map_closing_stops_the_answering_process_and_without_taskkill_it_is_killed_itself(
+        on_windows, monkeypatch, tmp_path):
+    from supervisor import executables
+
+    asker = A.Asker(SimpleNamespace(files=SimpleNamespace(state_dir=tmp_path)), runner=lambda job: {})
+    on_windows.child = _Child(pid=777)
+    asker.procs.append(on_windows.child)
+    asker.close()
+    assert [command for command, _ in on_windows.ran] == [[TASKKILL, "/PID", "777", "/T", "/F"]]
+    assert on_windows.child.waits == [5.0]
+
+    def missing(name):
+        raise executables.ExecutableResolutionError("trusted Windows system executable is unavailable: taskkill.exe")
+
+    monkeypatch.setattr(executables, "windows_system_executable", missing)
+    alone = _Child(pid=778)
+    A._stop(alone)
+    assert alone.killed and alone.waits == [5.0] and len(on_windows.ran) == 1, "no taskkill: the process itself"
+
+    def failing(command, **kwargs):
+        raise OSError("taskkill did not start")
+
+    monkeypatch.setattr(executables, "windows_system_executable", lambda name: TASKKILL)
+    monkeypatch.setattr(A.subprocess, "run", failing)
+    other = _Child(pid=779)
+    A._stop(other)
+    assert other.killed and other.waits == [5.0], "a taskkill that fails: the process itself"
+
+
+def test_on_windows_a_normal_answer_needs_nothing_windows_lacks(on_windows):
+    on_windows.child = _Child(out='{"ok": true, "answer": "Кодер ждёт модель.", "refs": [], "facts": [], "where": ""}\n')
+    reply = A.run_child(_job(question="Прогон завис?"), command=["python", "-m", "supervisor.asker"])
+    assert reply["ok"] and reply["answer"] == "Кодер ждёт модель."
+    assert on_windows.ran == [], "no tree kill by pid after the end: the process's own Job Object ends what it left"
+
+
+def test_on_posix_the_answering_process_keeps_a_session_of_its_own_and_its_group_is_killed(monkeypatch):
+    kills: list[tuple[int, int]] = []
+    started: list[dict[str, Any]] = []
+    child = _Child(out='{"ok": true, "answer": "Done.", "refs": [], "facts": [], "where": ""}\n')
+    monkeypatch.setattr(A, "_WINDOWS", False, raising=False)
+    monkeypatch.setattr(A, "os", SimpleNamespace(killpg=lambda pid, sig: kills.append((pid, sig))))
+    monkeypatch.setattr(A, "signal", SimpleNamespace(SIGTERM=15, SIGKILL=9))  # their POSIX numbers: this runs anywhere
+    monkeypatch.setattr(A, "subprocess", SimpleNamespace(Popen=lambda command, **kwargs: started.append(kwargs) or child,
+                                                         PIPE=subprocess.PIPE, DEVNULL=subprocess.DEVNULL,
+                                                         TimeoutExpired=subprocess.TimeoutExpired))
+    assert A.run_child(_job(), command=["python", "-m", "supervisor.asker"])["answer"] == "Done."
+    assert started == [{"stdin": subprocess.PIPE, "stdout": subprocess.PIPE, "stderr": subprocess.DEVNULL, "cwd": None,
+                        "text": True, "encoding": "utf-8", "start_new_session": True}]
+    assert kills == [(4321, 9)], "after the answer, what is left of its group"
+    # cut off: SIGTERM to the group, the process waited for, then what is left of the group killed
+    hung = _Child(pid=4322, hangs=True)
+    monkeypatch.setattr(A.subprocess, "Popen", lambda command, **kwargs: hung)
+    kills.clear()
+    assert A.run_child(_job(), command=["python", "-m", "supervisor.asker"], timeout=0.5)["ok"] is False
+    assert kills == [(4322, 15), (4322, 9), (4322, 9)] and hung.waits == [5.0]
+
+
+def test_on_windows_the_answering_process_puts_itself_in_a_kill_on_close_job_or_goes_on_without_one(monkeypatch):
+    from supervisor import appserver
+
+    made: list[int] = []
+
+    class Job:
+        @classmethod
+        def create(cls, pid):
+            made.append(pid)
+            return "the job"
+
+    monkeypatch.setattr(appserver, "_WindowsKillJob", Job)
+    assert K._own_job() == "the job" and made == [os.getpid()], "the process itself, before it starts anything"
+
+    class Refused:
+        @classmethod
+        def create(cls, pid):
+            raise OSError(5, "Access is denied")
+
+    monkeypatch.setattr(appserver, "_WindowsKillJob", Refused)
+    assert K._own_job() is None, "no job is no reason to refuse the question"
+
+
+def test_the_job_and_the_answer_cross_the_pipes_as_utf8_whatever_the_system_would_use():
+    # the child starts with the pipes Windows gives it (the ANSI code page, cp1252 here, which has no Cyrillic letters)
+    # and switches to UTF-8 as the answering process does
+    child = [sys.executable, "-c", textwrap.dedent("""
+        import json, sys
+        sys.stdin.reconfigure(encoding="cp1252")
+        sys.stdout.reconfigure(encoding="cp1252")
+        import supervisor.asker as K
+        K._speak_utf8()
+        job = json.load(sys.stdin)
+        print(json.dumps({"ok": True, "answer": job["question"], "refs": [], "facts": [], "where": ""}, ensure_ascii=False))
+    """)]
+    question = "Почему упал tests/test_parser.py::test_dates?"
+    reply = A.run_child(_job(question=question), command=child, cwd=A._child_command()[1], timeout=30)
+    assert reply["ok"] and reply["answer"] == question, reply

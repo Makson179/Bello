@@ -204,6 +204,12 @@ def where(engine: Any, question: str) -> str:
 
 
 # ---- the model, in a process of its own ---------------------------------------------------------------------------
+_WINDOWS = os.name == "nt"
+# Win32 process creation flags, as Bello's app server names them (a plain number where Python exports none)
+_CREATE_NEW_PROCESS_GROUP = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)
+_CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+
+
 def _child_command() -> tuple[list[str], str]:
     """``python -m supervisor.asker`` with the very ``supervisor`` package this server runs from."""
 
@@ -219,9 +225,13 @@ def run_child(job: dict[str, Any], *, command: list[str] | None = None, cwd: str
     if command is None:
         command, cwd = _child_command()
     started = time.monotonic()
+    # A process of its own: on POSIX a session, whose group _end_group kills; on Windows a process group, as Bello's app
+    # server and watchdog start theirs. The job and the answer cross the pipes as UTF-8 on every system (on Windows a
+    # pipe would otherwise use the ANSI code page, which has no Cyrillic letters).
+    own = {"creationflags": _CREATE_NEW_PROCESS_GROUP} if _WINDOWS else {"start_new_session": True}
     try:
         proc = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                                cwd=cwd, text=True, start_new_session=True)
+                                cwd=cwd, text=True, encoding="utf-8", **own)
     except OSError as exc:
         return {"ok": False, "error": f"the answering process did not start ({exc.strerror or type(exc).__name__})"}
     if procs is not None:
@@ -249,6 +259,9 @@ def run_child(job: dict[str, Any], *, command: list[str] | None = None, cwd: str
 def _stop(proc: Any) -> None:
     """The answering process and everything it started (Claude Code): asked to stop, then killed."""
 
+    if _WINDOWS:
+        _stop_tree_on_windows(proc)
+        return
     for sig, wait in ((signal.SIGTERM, 5.0), (signal.SIGKILL, 5.0)):
         try:
             os.killpg(proc.pid, sig)
@@ -262,16 +275,45 @@ def _stop(proc: Any) -> None:
     _end_group(proc)  # the process may end on SIGTERM before all of its group does
 
 
+def _stop_tree_on_windows(proc: Any) -> None:
+    """Windows: the answering process and its tree killed the way Bello kills a tree there, by the system's own
+    taskkill at its full path (never one found through PATH or the working directory), and the process itself when
+    that fails. What it started and left without it is ended by the Job Object it holds (supervisor/asker.py)."""
+
+    from supervisor.executables import (
+        ExecutableResolutionError,
+        windows_system_executable,
+    )
+
+    try:
+        taskkill = windows_system_executable("taskkill.exe")
+        subprocess.run([taskkill, "/PID", str(proc.pid), "/T", "/F"], check=False, stdin=subprocess.DEVNULL,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5, creationflags=_CREATE_NO_WINDOW)
+    except (ExecutableResolutionError, OSError, ValueError, subprocess.TimeoutExpired):
+        pass
+    if proc.poll() is None:
+        try:
+            proc.kill()
+        except OSError:
+            pass
+    try:
+        proc.wait(timeout=5.0)
+    except subprocess.TimeoutExpired:
+        pass
+
+
 def _end_group(proc: Any) -> None:
     """Whatever still runs in an answering process's group, killed at once, when the process has ended or is given up.
     The group is the process's own (start_new_session), so nothing else is in it; a group that is already gone is no
-    error."""
+    error. Nothing is done on Windows: once the process has ended, a tree kill by its pid finds nothing, and what it
+    left running is ended by the kill-on-close Job Object it puts itself in (supervisor/asker.py), when it could."""
 
-    if hasattr(os, "killpg"):  # no process groups to end this way on Windows
-        try:
-            os.killpg(proc.pid, signal.SIGKILL)
-        except OSError:  # ProcessLookupError: nothing was left
-            pass
+    if _WINDOWS:
+        return
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except OSError:  # ProcessLookupError: nothing was left
+        pass
 
 
 # ---- the questions ------------------------------------------------------------------------------------------------

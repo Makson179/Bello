@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import re
 import shutil
 import sys
@@ -399,5 +400,30 @@ def main() -> int:
     return 0
 
 
+def _speak_utf8() -> None:
+    """The job and the answer cross the pipes as UTF-8 on every system, as run_child (supervisor/ui/ask.py) writes and
+    reads them: on Windows a pipe would otherwise use the ANSI code page, which has no Cyrillic letters."""
+
+    sys.stdin.reconfigure(encoding="utf-8")
+    sys.stdout.reconfigure(encoding="utf-8")
+
+
+def _own_job() -> Any:
+    """Windows: this process in a kill-on-close Job Object of its own, the kind Bello's app server and process guardian
+    put their processes in. All it starts goes into the job too, Claude Code's process among them, and when it ends,
+    normally or killed, so does whatever it left running (on POSIX the map server kills the process's group instead).
+    None when the job cannot be made (an outer job that forbids it, say): the answer goes on without it."""
+
+    from supervisor.appserver import _WindowsKillJob
+
+    try:
+        return _WindowsKillJob.create(os.getpid())
+    except Exception:  # noqa: BLE001 - no job is no reason to refuse the question
+        return None
+
+
 if __name__ == "__main__":
+    _speak_utf8()
+    # made before this process starts anything, so nothing escapes it; held, and so open, until the process ends
+    _job_object = _own_job() if os.name == "nt" else None
     raise SystemExit(main())
