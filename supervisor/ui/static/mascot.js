@@ -1775,22 +1775,24 @@ class Ask {
     this.label();
     this.m.askOpen();
     this.edge();
-    const panel = h('div', 'askBubble askPanel');
+    // the panel stands still (its tail, outside it, by the mascot) and what it says scrolls up and down inside it
+    const panel = h('div', 'askBubble askPanel'), body = h('div', 'askBody');
     const close = h('button', 'askClose', '✕'); close.type = 'button'; close.title = 'Close'; close.addEventListener('click', () => this.finish());
-    panel.append(close, h('h4', null, entry.question));
+    body.append(close, h('h4', null, entry.question));
+    panel.appendChild(body);
     const secs = entry.ms != null ? Math.round(entry.ms / 1000) + ' s' : '';
     const tokens = entry.usage && entry.usage.input_total ? Math.round((entry.usage.input_total + (entry.usage.output || 0)) / 1000) + 'k tokens' : '';
-    panel.appendChild(h('div', 'askMeta', [entry.asked_at ? 'asked at ' + entry.asked_at : '', secs, tokens].filter(Boolean).join(' · ')));
+    body.appendChild(h('div', 'askMeta', [entry.asked_at ? 'asked at ' + entry.asked_at : '', secs, tokens].filter(Boolean).join(' · ')));
     if (entry.state === 'failed') {
-      panel.appendChild(h('p', 'askAnswer askFail', 'I could not get an answer: ' + (entry.error || 'the model gave none') + '. Nothing was changed in the run.'));
+      body.appendChild(h('p', 'askAnswer askFail', 'I could not get an answer: ' + (entry.error || 'the model gave none') + '. Nothing was changed in the run.'));
       const row = h('div', 'askButtons'), again = h('button', 'askBtn primary', 'Try again'), other = h('button', 'askBtn', 'Ask something else');
       again.type = other.type = 'button';
       again.addEventListener('click', () => { const q = entry.question; this.finish(); this.submit(q); });
       other.addEventListener('click', () => { this.finish(); this.input(); });
-      row.append(again, other); panel.appendChild(row);
+      row.append(again, other); body.appendChild(row);
     } else {
-      if ((entry.facts || []).length) { const chips = h('div', 'askFacts'); for (const f of entry.facts) chips.appendChild(h('span', 'askFact', f)); panel.appendChild(chips); }
-      for (const part of String(entry.answer || '').split(/\n\s*\n/)) if (part.trim()) panel.appendChild(h('p', 'askAnswer', part.trim()));
+      if ((entry.facts || []).length) { const chips = h('div', 'askFacts'); for (const f of entry.facts) chips.appendChild(h('span', 'askFact', f)); body.appendChild(chips); }
+      for (const part of String(entry.answer || '').split(/\n\s*\n/)) if (part.trim()) body.appendChild(h('p', 'askAnswer', part.trim()));
       const named = this.named(entry.refs || []);
       if (named.length) {
         const list = h('div', 'askRefs');
@@ -1802,7 +1804,7 @@ class Ask {
           row.addEventListener('click', () => { if (this.api.select) this.api.select(ref.id); });
           list.appendChild(row);
         }
-        panel.appendChild(list);
+        body.appendChild(list);
         this.ring(this.drawnRefs(entry.refs || []));
       }
     }
@@ -1811,7 +1813,7 @@ class Ask {
     const go = () => { if (input.value.trim()) { const q = input.value.trim(), id = entry.id; this.finish(); this.submit(q, id); } };
     input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); go(); } });
     send.addEventListener('click', go);
-    field.append(input, send); panel.appendChild(field);
+    field.append(input, send); body.appendChild(field);
     this.open = { entry, panel, docked: false, refs: entry.state === 'answered' ? this.drawnRefs(entry.refs || []) : [] };
     this.placePanel();
   }

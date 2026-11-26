@@ -554,7 +554,10 @@ fieldset.setRow .setSeg { grid-column: 2; grid-row: 1 / span 2; }
 .askDots { display: inline-flex; gap: 3px; }
 .askDots i { width: 4px; height: 4px; background: #F5D76E; display: block; }
 .askDots i:nth-child(2) { opacity: 0.65; } .askDots i:nth-child(3) { opacity: 0.35; }
-.askPanel { width: 400px; padding: 14px 16px 12px; max-height: calc(100% - 24px); overflow: auto; }
+/* the answer: the panel stands still, so its tail (outside its box) shows by the mascot; what it says scrolls up and
+   down in its body and never sideways (a word too long for a line breaks) */
+.askPanel { width: 400px; max-height: calc(100% - 24px); display: flex; flex-direction: column; }
+.askBody { position: relative; min-height: 0; padding: 14px 16px 12px; overflow-x: hidden; overflow-y: auto; overflow-wrap: anywhere; border-radius: inherit; }
 .askPanel.docked { position: absolute; right: 12px; top: 12px; left: auto; max-height: calc(100% - 24px); z-index: 30; }
 /* where the step panel slides over the graph, the docked answer lies under it: a step opened from the answer is read
    whole and closed with its own button */

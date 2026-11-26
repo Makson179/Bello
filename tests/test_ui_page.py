@@ -5159,3 +5159,61 @@ def test_a_docked_answer_beside_a_run_that_fits_the_width_lays_nothing_out_again
         page.click(".askPanel .askClose")
         page.wait_for(f"!document.querySelector('.askPanel') && {AT_REST}", message="the answer closed")
         assert page.eval(SCROLLED) == before and page.eval(same)
+
+
+# --------------------------------------------------------------------------- ask the mascot: the answer panel, Esc and the rings
+# A step for the mascot to sit on at a part of the view's width (0: its left, beside the names' column; 1: its right
+# edge), the nearest one there; with `right_of`, the nearest step of the same row from 60 to 300 px right of that one.
+STEP_AT = """((part, rightOf) => { const g = window.__belloMap.graph, m = window.__belloMap.mascot(), box = g.scroll;
+    const want = box.scrollLeft + (box.clientWidth - g.headWidth()) * part;
+    const steps = g.geo.nodes.filter((n) => m.net.byId.has(n.id));
+    const near = (list, x) => list.reduce((a, b) => (Math.abs(b.x - x) < Math.abs(a.x - x) ? b : a));
+    const at = near(steps, want);
+    if (!rightOf) return at.id;
+    const by = steps.filter((n) => n.row === at.row && n.x - at.x >= 60 && n.x - at.x <= 300);
+    return by.length ? [at.id, by[0].id] : null; })"""
+# The answer panel where it stands: beside the mascot (which side) or docked; how far the panel and its words go sideways
+# when told to (they cannot: 0), how far its words reach past what they show sideways, how tall a scrollbar across the
+# panel and its words would be (none: 0), how far its words scroll up and down (and whether they do), and what the page
+# shows 4 px out from the panel's side where its tail points (the tail is outside the panel's box).
+PANEL_SHOWS = """(() => { const p = document.querySelector('.askPanel'), b = p.querySelector('.askBody') || p, r = p.getBoundingClientRect();
+    const side = p.classList.contains('docked') ? 'docked' : p.classList.contains('left') ? 'right of the mascot' : 'left of the mascot';
+    const y = r.top + (parseFloat(p.style.getPropertyValue('--tailY')) || 0), x = side === 'right of the mascot' ? r.left - 4 : r.right + 4;
+    const at = side === 'docked' ? null : document.elementFromPoint(x, y);
+    p.scrollLeft = 50; b.scrollLeft = 50;
+    const went = [p.scrollLeft, b.scrollLeft];
+    const was = b.scrollTop; b.scrollTop = 40; const scrolled = b.scrollTop; b.scrollTop = was;
+    const across = (e) => { const c = getComputedStyle(e); return e.offsetHeight - e.clientHeight - parseFloat(c.borderTopWidth) - parseFloat(c.borderBottomWidth); };
+    return {side, sideways: went, beyond: b.scrollWidth - b.clientWidth, across: [across(p), across(b)],
+      down: b.scrollHeight - b.clientHeight, scrolled, tail: at ? (at === p ? 'the tail' : String(at.className.baseVal ?? at.className)) : null}; })()"""
+LONG_ANSWER = "\n\n".join(
+    [f"Part {i}: the coder ran the tests, read the findings and changed the parser where the adversary pointed at it." for i in range(30)]
+    + ["It kept the reports under " + "/".join(["supervisor", "ui", "static", "a-folder-with-a-long-name"] * 4) + " for later."])
+
+
+def test_the_answer_never_scrolls_sideways_wherever_it_stands_its_words_scroll_down_and_its_tail_shows(browser: Browser, tmp_path: Path) -> None:
+    project, sample = _project("fanout", tmp_path)
+    with serving(project, sample=sample, asker=_asks(project, _the_end_answers)) as url, opened(browser, url) as page:
+        page.wait_for(f"{ENDED} && {AT_REST} && {ASK}.enabled === true && !!{THE_MASCOT}.net", message="a map that takes questions")
+        page.eval("window.__belloMap.motion.off = true; 0")
+        scenes = {"right of the mascot": (0.2, False), "left of the mascot": (0.5, True), "docked": (0.97, False)}
+        for side, (part, ring_right) in scenes.items():
+            picked = page.eval(f"({STEP_AT})({part}, {_js(ring_right)})")
+            assert picked, (side, "a step with another to its right")
+            step, refs = (picked[0], [picked[1]]) if ring_right else (picked, [])
+            _seat(page, step)
+            for words in ("It ended accepted by the second review.", LONG_ANSWER):
+                entry = {"id": "a1", "question": "What happened?", "state": "answered", "answer": words, "refs": refs, "facts": ["2 reviews"],
+                         "where": step, "asked_at": "12:00", "ms": 900}
+                page.eval(f"{ASK}.showAnswer({json.dumps(entry)}); 0")
+                page.wait_for(f"!!document.querySelector('.askPanel') && {AT_REST}", message=f"the answer, {side}")
+                got = page.eval(PANEL_SHOWS)
+                assert got["side"] == side, (side, got)
+                assert got["sideways"] == [0, 0] and got["beyond"] <= 0 and got["across"] == [0, 0], (side, "nothing sideways, no scrollbar across", got)
+                if words == LONG_ANSWER:
+                    assert got["down"] > 100 and got["scrolled"] == 40, (side, "a long answer scrolls up and down", got)
+                else:
+                    assert got["down"] == 0, (side, got)
+                assert got["tail"] == (None if side == "docked" else "the tail"), (side, got)
+                page.eval(f"{ASK}.finish(); 0")
+                page.wait_for("!document.querySelector('.askPanel')", message="closed")
