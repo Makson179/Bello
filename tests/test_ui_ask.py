@@ -638,6 +638,28 @@ def test_the_answers_own_check_counts_the_letters_of_words_not_of_paths_or_code(
     assert out["answer"] == "tests/test_parser.py::test_dates failed." and len(english.prompts) == len(russian.prompts) == 2
 
 
+def test_the_reminder_says_what_is_in_the_other_language_the_answer_or_only_its_chips():
+    def reminder(question: str, answer: str, *facts: str) -> str:
+        model = _Model((4, _reply(answer, *facts)), (4, _reply(answer, *facts)))
+        asyncio.run(K.answer_job(_job(question=question), model))
+        assert len(model.prompts) == 2, "written again"
+        return model.prompts[1][len(model.prompts[0]):]
+
+    # the answer itself in the other language, its language named: the words tried with the real model
+    assert reminder("Прогон завис?", "The coder waits for the model.", "coder process alive") == (
+        "\n\nREMINDER: the question above is in Russian, and this answer is not: "
+        + _reply("The coder waits for the model.", "coder process alive")
+        + "\nWrite the same answer, with the same refs and where, in Russian: the answer and the facts chips.")
+    # only a chip in the other language, the language named or not
+    assert reminder("Прогон завис?", "Нет, кодер ждёт модель.", "coder process alive").startswith(
+        "\n\nREMINDER: the question above is in Russian, and the facts chips of this answer are not: ")
+    assert reminder("Що зараз робить кодер?", "Кодер чекає на модель.", "coder process alive").startswith(
+        "\n\nREMINDER: the question above is written in Cyrillic letters, and the facts chips of this answer are not: ")
+    # the answer itself, the language not named
+    assert reminder("Що зараз робить кодер?", "The coder waits for the model.").startswith(
+        "\n\nREMINDER: the question above is written in Cyrillic letters, and this answer is not: ")
+
+
 # --------------------------------------------------------------------------- the rewrite's time and its failures
 ENGLISH_QUESTION = "What did each helper do, and did any of them fail?"
 IN_RUSSIAN = _reply("Помощники написали четыре модуля.", "4 помощника")  # the first answer, in the other language

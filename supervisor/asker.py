@@ -363,7 +363,9 @@ async def answer_job(job: dict[str, Any], model: Any = None) -> dict[str, Any]:
             first = json.dumps({key: parsed[key] for key in ("answer", "refs", "facts", "where")}, ensure_ascii=False)
             told = ((f"is in {language}", f"in {language}") if language
                     else (f"is written in {script} letters", "in the question's own language"))
-            again = (prompt + f"\n\nREMINDER: the question above {told[0]}, and this answer is not: {first}\n"
+            # the answer itself (the words tried with the real model), or only its chips
+            wrong = "this answer is not" if not in_script(parsed["answer"], script) else "the facts chips of this answer are not"
+            again = (prompt + f"\n\nREMINDER: the question above {told[0]}, and {wrong}: {first}\n"
                      f"Write the same answer, with the same refs and where, {told[1]}: the answer and the facts chips.")
             tried = time.monotonic()
             try:
