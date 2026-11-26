@@ -5276,3 +5276,42 @@ def test_esc_closes_the_step_panel_and_the_answer_one_at_a_time_the_one_opened_l
         page.wait_for(LEGEND_OPEN, message="the legend")
         _esc(page, LEGEND_OPEN, ANSWER_OPEN, "Esc closes the legend")
         _esc(page, ANSWER_OPEN, "true", "the next Esc closes the answer")
+
+
+# What the page shows at the middle of each ring of an open answer, of its number and of its step (the rings let the
+# pointer through: for this look they take it), by step: the names' column, the ring itself, or something else.
+RINGS_SHOW = """(() => { const m = window.__belloMap.mascot(), out = {};
+    const what = (e, own) => !e ? 'nothing' : e.closest('#gHeads') ? 'the names' : e === own ? 'itself' : String(e.className.baseVal ?? e.className);
+    const mid = (e) => { const r = e.getBoundingClientRect(); return [(r.left + r.right) / 2, (r.top + r.bottom) / 2]; };
+    for (const {id, ring, tag} of m.ask.ringed) {
+      const step = what(document.elementFromPoint(...mid(document.querySelector('#gSvg [data-step="' + id + '"]'))), null);
+      ring.style.pointerEvents = 'auto'; tag.style.pointerEvents = 'auto';
+      out[id] = {ring: what(document.elementFromPoint(...mid(ring)), ring), number: what(document.elementFromPoint(...mid(tag)), tag), step};
+      ring.style.pointerEvents = ''; tag.style.pointerEvents = '';
+    }
+    return out; })()"""
+
+
+def test_a_ringed_step_under_the_names_column_has_its_ring_and_number_under_it_too(browser: Browser, tmp_path: Path) -> None:
+    project, sample = _project("fanout", tmp_path)
+    with serving(project, sample=sample, asker=_asks(project, _the_end_answers)) as url, opened(browser, url, holiday=True) as page:
+        page.wait_for(f"{ENDED} && {AT_REST} && {ASK}.enabled === true && !!{THE_MASCOT}.net", message="a map that takes questions")
+        page.eval("window.__belloMap.motion.off = true; 0")
+        # an answer naming the run's first step, one some way right of it and the last, the mascot on the last
+        first, middle, last = page.eval(f"""(() => {{ const m = {THE_MASCOT}, steps = window.__belloMap.graph.geo.nodes.filter((n) => m.net.byId.has(n.id))
+            .sort((a, b) => a.x - b.x); const next = steps.find((n) => n.x > steps[0].x + 250);
+            return [steps[0].id, next.id, steps[steps.length - 1].id]; }})()""")
+        _seat(page, last)
+        entry = {"id": "a1", "question": "What happened?", "state": "answered", "answer": "It ran and ended.", "refs": [first, middle, last],
+                 "facts": [], "where": last, "asked_at": "12:00", "ms": 900}
+        page.eval(f"{ASK}.showAnswer({json.dumps(entry)}); 0")
+        page.wait_for(f"!!document.querySelector('.askPanel') && {THE_MASCOT}.ask.ringed.length === 3 && {AT_REST}", message="the answer and its rings")
+        # the drawing scrolled so that the first step stands under the names' column and the middle one in view
+        page.eval(f"(() => {{ const g = window.__belloMap.graph, x = g.geo.nodes.find((n) => n.id === {_js(first)}).x;"
+                  f" g.setFollow(false); g.scroll.scrollLeft = x + 30; }})(); 0")
+        page.wait_for(NEXT_FRAMES)
+        page.wait_for(AT_REST, message="the view moved")
+        shows = page.eval(RINGS_SHOW)
+        assert shows[first] == {"ring": "the names", "number": "the names", "step": "the names"}, shows
+        # in view, a ring and its number stay over the graph's own drawing (and the snow cap on its step)
+        assert shows[middle]["ring"] == "itself" and shows[middle]["number"] == "itself", shows

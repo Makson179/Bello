@@ -579,9 +579,11 @@ fieldset.setRow .setSeg { grid-column: 2; grid-row: 1 / span 2; }
 .askBtn { font: 12px var(--sans); padding: 4px 10px; border-radius: 6px; border: 1px solid #3A4250; color: #E8EBEF; background: #1A1F26; cursor: pointer; }
 .askBtn.primary { background: #2B5F7E; border-color: #2B5F7E; }
 .askClose { position: absolute; right: 8px; top: 8px; border: 0; background: transparent; color: #7D8693; font-size: 14px; cursor: pointer; }
-.askRing { position: absolute; z-index: 8; border-radius: 50%; pointer-events: none;
+/* a ring and its number go under the names' column (z-index 7) as their step does, over the graph's own drawing, its
+   snow caps and the mascot as before, under the mascot's button and what stands by it */
+.askRing { position: absolute; z-index: 6; border-radius: 50%; pointer-events: none;
   box-shadow: 0 0 0 3px rgba(245, 215, 110, 0.95), 0 0 18px 6px rgba(245, 215, 110, 0.35); }
-.askRingN { position: absolute; z-index: 8; pointer-events: none; font: 700 10.5px var(--mono); color: #1B1A12; background: #F5D76E; border-radius: 3px; padding: 0 4px; }
+.askRingN { position: absolute; z-index: 6; pointer-events: none; font: 700 10.5px var(--mono); color: #1B1A12; background: #F5D76E; border-radius: 3px; padding: 0 4px; }
 .askEdge { position: absolute; right: 0; z-index: 30; display: flex; align-items: center; gap: 6px; padding: 6px 10px; border-radius: 8px 0 0 8px;
   background: #1E1B10; border: 1px solid #5A4E22; border-right: 0; color: #F5D76E; font: 600 12px var(--sans); cursor: pointer; box-shadow: 0 0 16px rgba(245, 215, 110, 0.35); }
 .askEdge.left { right: auto; left: 0; border-radius: 0 8px 8px 0; border-right: 1px solid #5A4E22; border-left: 0; }
