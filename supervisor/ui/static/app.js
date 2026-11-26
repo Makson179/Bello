@@ -274,9 +274,9 @@ function moveStages(now) {
 
 // A place on the way is written to a tenth of a pixel, cut toward the place it goes to: so the first frame of a glide
 // stands where the stages stood or a little on their way, never behind it (to the nearest tenth, an offset of
-// 122.78 px is written as 122.8 and draws them 0.02 px back first).
+// 122.78 px is written as 122.8 and draws them 0.02 px back first). Held back, they stand exactly where they stood.
 function shift(node, its, now, back) {
-  const x = Math.trunc((its.off.at(now) - back) * 10) / 10;
+  const x = Math.trunc(its.off.at(now) * 10) / 10 - back;
   const text = x ? 'translateX(' + x + 'px)' : '';
   if (text !== its.shown) { its.shown = text; its.x = x; node.style.transform = text; }
   return its.off.on;

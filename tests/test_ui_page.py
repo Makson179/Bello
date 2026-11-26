@@ -3198,6 +3198,8 @@ def test_the_stages_make_room_for_a_longer_sentence_at_once_and_close_up_when_a_
             assert abs(part[-1]["right"] - narrow) < 0.2 and not part[-1]["waits"]
         # A shorter one that is gone after a moment: the stages stand where they stood, and the page knows it has to wait.
         assert max(abs(right - narrow) for right in way(moment) + way(again)) < 0.2, (narrow, way(moment), way(again))
+        # (held back, exactly there: not to a tenth of a pixel)
+        assert max(abs(right - narrow) for right in way(moment)) < 0.001, (narrow, way(moment))
         assert all(frame["waits"] and not frame["settled"] for frame in moment)
         assert not any(frame["waits"] for frame in again), "nothing is left to wait for"
         # A shorter one that stays: they stand for the moment, then glide to the place of a page drawn at once.
