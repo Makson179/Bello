@@ -144,10 +144,26 @@ def _goto(browser: Browser, url: str) -> None:
     browser.wait_for(NEXT_FRAMES)
 
 
+def _leave(browser: Browser) -> None:
+    """The page open before goes, and what it reported with it. A test ends with its page still open on the map server
+    it then stops (and one test stops it on purpose): that page asks the dead server again and again, and the refused
+    requests it reports belong to no test. Cleared before it is gone, they would come in during the next page's checks."""
+
+    browser.goto("about:blank")
+    deadline = time.monotonic() + 10
+    while True:
+        with contextlib.suppress(RuntimeError):
+            if browser.eval("location.href === 'about:blank' && document.readyState === 'complete'"):
+                break
+        if time.monotonic() > deadline:
+            raise AssertionError("timed out waiting for the page before to go")
+        time.sleep(0.03)
+    browser.errors.clear()
+
+
 @contextlib.contextmanager
 def opened(browser: Browser, url: str, *, width: int = 1440, height: int = 900, keep_cookies: bool = False,
            keep_storage: bool = False, holiday: bool = False) -> Iterator[Browser]:
-    browser.errors.clear()
     # The New Year mood is on in its season: the tests start without it unless they ask for it.
     if "holiday=" not in url:
         base, _, frag = url.partition("#")
@@ -160,6 +176,7 @@ def opened(browser: Browser, url: str, *, width: int = 1440, height: int = 900, 
         # The captions choice is kept per viewer in localStorage (per address): start from the default too.
         with contextlib.suppress(Exception):
             browser.eval("try { localStorage.removeItem('bello.runMap.captions.v1'); localStorage.removeItem('bello.runMap.mascot.v1'); } catch (e) {} 0")
+    _leave(browser)
     _goto(browser, url)
     if not keep_storage:
         browser.eval("try { localStorage.removeItem('bello.runMap.captions.v1'); localStorage.removeItem('bello.runMap.mascot.v1'); } catch (e) {} "
@@ -263,6 +280,18 @@ def test_the_harness_fails_on_page_errors_and_unhandled_rejections(browser: Brow
 
         browser.until(both_reported, message="both errors reported", page_errors_fail=False)
         browser.errors.clear()
+
+
+def test_a_page_left_on_a_map_server_that_is_gone_reports_nothing_into_the_next_page(browser: Browser, tmp_path: Path) -> None:
+    project, sample = _project("activity-story", tmp_path)
+    with serving(project, sample=sample) as url, opened(browser, url) as page:
+        page.wait_for(f"{ENDED} && {AT_REST}", message="the run")
+    # its server is gone and the page stays: once it knows, it asks the server again every second or two, and here once
+    # more just as the next page opens
+    _wait_through_errors(browser, f"{STATUS} === 'Connection lost'", timeout=20, message="the page knows its server is gone")
+    browser.eval("fetch('/api/facts').catch(() => {}); 0")
+    with serving(project, sample=sample) as url, opened(browser, url) as page:
+        page.wait_for(f"{ENDED} && {AT_REST}", message="the next page, with no errors of the page before")
 
 
 # --------------------------------------------------------------------------------------------- the graph
@@ -4237,11 +4266,17 @@ def test_an_older_map_server_takes_no_questions_and_the_mascot_says_so(browser: 
 
 # --------------------------------------------------------------------------- ask the mascot: what a real try showed (round 6)
 def _visible(page: Browser, selector: str) -> bool:
-    """Every corner of the element is on screen and not under anything else (the header, the names' column)."""
+    """Every corner of the element is on screen and not under anything else (the header, the names' column).
+
+    Each corner is probed 3 px inside the element's own shape: a round corner (the end of a pill) is cut off the box,
+    and a point 3 px inside the box's corner lies on that curve, where what is behind the element is hit instead."""
 
     return page.eval(f"""(() => {{ const e = document.querySelector({_js(selector)}); if (!e) return false;
-        const r = e.getBoundingClientRect();
-        return [[r.left + 3, r.top + 3], [r.right - 3, r.top + 3], [r.left + 3, r.bottom - 3], [r.right - 3, r.bottom - 3]]
+        const r = e.getBoundingClientRect(), s = getComputedStyle(e);
+        // on the corner's diagonal, 3 px further in along both sides than where its curve crosses it (a square corner: 3 px)
+        const at = (radius) => 3 + Math.min(parseFloat(s[radius]) || 0, r.width / 2, r.height / 2) * (1 - Math.SQRT1_2);
+        const a = at('borderTopLeftRadius'), b = at('borderTopRightRadius'), c = at('borderBottomLeftRadius'), d = at('borderBottomRightRadius');
+        return [[r.left + a, r.top + a], [r.right - b, r.top + b], [r.left + c, r.bottom - c], [r.right - d, r.bottom - d]]
           .every(([x, y]) => {{ const hit = document.elementFromPoint(x, y); return !!hit && (hit === e || e.contains(hit)); }}); }})()""")
 
 
