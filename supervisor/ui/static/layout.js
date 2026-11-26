@@ -52,6 +52,23 @@ export function arrowOf(xf, yf, xt, yt, atSource, k = 1) {
 
 export const isMilestone = (s) => !!s.milestone || (s.kind === 'batch' && !s.minor);
 
+// A step's ring (or mark) at a size.
+function radiusAt(s, k) {
+  const R = 10.5 * k;
+  return s.kind === 'end' ? R + 2 * k : isMilestone(s) ? R : (s.kind === 'compress' || s.kind === 'activity') ? 8 * k : s.kind === 'test' ? 4.6 * k : 5.6 * k;
+}
+
+// The sides a step's words may stand on, the one its row prefers first: never where its connector goes, nor above
+// the top row or below the lowest one when no words stand there.
+function sidesOf(base, s) {
+  const { rowStep, vspan, MAIN, N, hasAbove, hasBelow } = base;
+  const row = rowStep.get(s.id), sp = vspan.get(s.id);
+  const up = sp && sp[0] < row, down = sp && sp[1] > row;
+  const pref = row < MAIN ? ['above', 'below'] : ['below', 'above'];
+  return pref.filter((sd) => !(sd === 'above' && up) && !(sd === 'below' && down)
+    && !(sd === 'above' && row === 0 && !hasAbove) && !(sd === 'below' && row === N - 1 && !hasBelow));
+}
+
 // The rows: every agent that has acted, in a fixed order; a subagent under the agent that started it, the
 // one that hands its result back first nearest its parent (so their lines never cross).
 export function rowsOf(story) {
@@ -170,23 +187,36 @@ function prepare(story, hover) {
   const N = rows.length;
   const hasAbove = !hover && drawn.some((s) => rowStep.get(s.id) === 0 && s.captioned);
   const hasBelow = !hover && drawn.some((s) => rowStep.get(s.id) === N - 1 && s.captioned);
-  return { rowList, rows, RI, MAIN, rowStep, drawn, drawnSet, stepsOfRow, links, vspan, cols, colOf, colT, colsOrdered, N, hasAbove, hasBelow,
+  const base = { rowList, rows, RI, MAIN, rowStep, drawn, drawnSet, stepsOfRow, links, vspan, cols, colOf, colT, colsOrdered, N, hasAbove, hasBelow,
     spans: new Map() };
+  // the steps of the top row with words above them: the mascot sitting on one lifts its words over its head
+  // (graph.js liftCaption), and the graph keeps room for that under the time ruler (heightAt)
+  base.topAbove = hover ? [] : drawn.filter((s) => rowStep.get(s.id) === 0 && s.captioned && !['activity', 'compress', 'substart'].includes(s.kind)
+    && !(s.kind === 'end' && MAIN === 0) && sidesOf(base, s)[0] === 'above');
+  return base;
 }
 
 // ---- height: the rows spread over the area; nodes and words grow when there is room -------------------
 function heightAt(base, opts, hover, FIT) {
   const { N, hasAbove, hasBelow } = base;
   const avail = Math.max(200, opts.height - 10);
+  // The mascot sitting on a step of the top row lifts the step's words over its head (graph.js liftCaption): they rise
+  // from the room the top row's words have (as tall as words may be at this size, whatever they say) by as much as the
+  // mascot is tall, and the time ruler stays 8 px clear of them. The room for that is part of the layout, the same
+  // whatever step the mascot is on and whatever the words say: none without the mascot (opts.lift: its height at a
+  // size), on hover, or with no words above the top row.
+  const lift = !hover && opts.lift && base.topAbove.length ? opts.lift : null;
   const geo = (k, lines) => {
     const R = 10.5 * k, LH = 14.5 * k, TH = 12.5 * k;
     const capH = lines * LH + TH;
-    const top = 16 + (hover ? R + 22 : (hasAbove ? capH + R + 14 : R + 24));
+    const above = 16 + (hover ? R + 22 : (hasAbove ? capH + R + 14 : R + 24));
     // the lowest row's name (up to three lines, centred on its row) stays clear of the controls below it
     const bottom = CONTROLS + Math.max(opts.phone ? 0 : 34, hover ? R + 6 : hasBelow ? capH + R + 10 : R + 10);
+    const need = lift ? Math.max(...base.topAbove.map((s) => radiusAt(s, k))) + lift(k) + 3 + capH + 8 : 0;
+    const head = headroom(need, above, bottom, N, avail), top = above + head;
     const minPitch = hover ? 2 * R + 26 : R + capH + 18;
     const pitch = N > 1 ? (avail - top - bottom) / (N - 1) : Infinity;
-    return { k, lines, R, LH, TH, capH, top, bottom, minPitch, pitch, avail };
+    return { k, lines, R, LH, TH, capH, top, head, bottom, minPitch, pitch, avail };
   };
   let G = null;
   for (let k = Math.min(FIT.k, K_MAX); k >= 1 - 1e-9 && !G; k -= 0.05) {
@@ -203,6 +233,24 @@ function heightAt(base, opts, hover, FIT) {
   return G;
 }
 
+// The room that puts the top row `need` px below the time ruler, the rows placed as layoutAt places them (the ruler
+// where it is without the room, the rows lower, as far as the room left below them allows; else the rows come closer
+// together): the least that does, found by halving (the distance only grows with the room). `above` is the top's
+// own room, `bottom` the bottom's.
+function headroom(need, above, bottom, N, avail) {
+  const distance = (head) => {
+    const top = above + head, pitch = N > 1 ? Math.min((avail - top - bottom) / (N - 1), PITCH_MAX) : PITCH_MAX;
+    const spare = Math.max(0, avail - top - bottom - (N > 1 ? (N - 1) * pitch : 0));
+    const y0 = top + spare / 2 + Math.min(head, spare) / 2;
+    return y0 - Math.max(11, y0 - (top - 2));
+  };
+  if (!(need > 0) || distance(0) >= need) return 0;
+  // (with the rows at the top of the area and the ruler at its least height, this much is always enough)
+  let lo = 0, hi = Math.max(0, need - above + 11);
+  while (hi - lo > 0.01) { const mid = (lo + hi) / 2; if (distance(mid) >= need) hi = mid; else lo = mid; }
+  return hi;
+}
+
 // The distance between two columns that nothing pushes apart.
 const pitchOf = (G, hover, FIT) => (hover ? 2 * G.R + 16 * G.k * (FIT.pitch || 1) : 22 * G.k);
 
@@ -217,20 +265,22 @@ function layoutAt(story, opts, hover, fitAll, level, base, G) {
   const label = opts.timeLabel || clockText;  // elapsed time or the time of day, as the page's setting says
   const live = !story.ended && !story.stopped;
   const measure = opts.measure;
-  const { rowList, rows, RI, MAIN, rowStep, drawn, drawnSet, stepsOfRow, links, vspan, cols, colOf, colT, N, hasAbove, hasBelow } = base;
+  const { rowList, rows, RI, MAIN, rowStep, drawn, drawnSet, stepsOfRow, links, vspan, cols, colOf, colT, N } = base;
   const avail = G.avail;
   const k = G.k;
   const pitch = Math.min(G.pitch, PITCH_MAX);
   const blockH = N > 1 ? (N - 1) * pitch : 0;
   const spare = Math.max(0, avail - G.top - G.bottom - blockH);
-  const y0 = G.top + spare / 2;
+  // the room for the top row's lifted words (G.head) is between the time ruler and the row: the ruler stays where it
+  // is without it and the rows go down, as far as the room left below them allows
+  const y0 = G.top + spare / 2 + Math.min(G.head, spare) / 2;
   const yOf = (r) => y0 + r * pitch;
   const totalH = Math.max(opts.height, Math.ceil(y0 + blockH + G.bottom));
-  const R = G.R, r0 = 5.6 * k, rt = 4.6 * k, rc = 8 * k;
+  const R = G.R, r0 = 5.6 * k;
   const F = { cap: font(400, 11.5 + 2 * (k - 1)), capM: font(500, 11.5 + 2 * (k - 1)), time: font(400, 10 + 1.6 * (k - 1)),
     tag: font(400, 10.5 + 1.6 * (k - 1)) };
   const FS = { cap: 11.5 + 2 * (k - 1), time: 10 + 1.6 * (k - 1), tag: 10.5 + 1.6 * (k - 1) };
-  const radius = (s) => (s.kind === 'end' ? R + 2 * k : isMilestone(s) ? R : (s.kind === 'compress' || s.kind === 'activity') ? rc : s.kind === 'test' ? rt : r0);
+  const radius = (s) => radiusAt(s, k);
 
   // ---- words: caption blocks (story) and the marks' counts ------------------------------------------------
   const CAPW = (G.lines === 3 ? 128 : 160) * Math.min(k, 1.2) * (FIT.capw || 1);
@@ -298,13 +348,7 @@ function layoutAt(story, opts, hover, fitAll, level, base, G) {
     blocks.set(s.id, { lines, time, tag, color, weight, w: Math.ceil(Math.max(0, ...lw, tw)), h: lines.length * G.LH + (time || tag ? G.TH : 0),
       lo: -Math.min(radius(s), 6), end: s.kind === 'end' && row === MAIN });
   }
-  const sidesFor = (s) => {
-    const row = rowStep.get(s.id), sp = vspan.get(s.id);
-    const up = sp && sp[0] < row, down = sp && sp[1] > row;
-    const pref = row < MAIN ? ['above', 'below'] : ['below', 'above'];
-    return pref.filter((sd) => !(sd === 'above' && up) && !(sd === 'below' && down)
-      && !(sd === 'above' && row === 0 && !hasAbove) && !(sd === 'below' && row === N - 1 && !hasBelow));
-  };
+  const sidesFor = (s) => sidesOf(base, s);
   const bandOf = (row, sd) => (sd === 'above' ? row - 0.5 : row + 0.5);
 
   // ---- x: compact columns, moved right only as far as words and connectors need ------------------------
@@ -315,7 +359,7 @@ function layoutAt(story, opts, hover, fitAll, level, base, G) {
   const endOf = (key) => (ends.has(key) ? ends.get(key) : -1e9);
   const bump = (key, v) => ends.set(key, Math.max(endOf(key), v));
   const side = new Map();
-  let capRight = 0;
+  let capRight = 0, liftRight = 0;
   const left0 = 12 * k + R;
   for (let ci = 0; ci < cols.length; ci++) {
     const col = cols[ci];
@@ -351,6 +395,7 @@ function layoutAt(story, opts, hover, fitAll, level, base, G) {
       side.set(ch.s.id, ch.side);
       bump('band:' + bandOf(ch.row, ch.side), x + ch.blk.lo + ch.blk.w);
       capRight = Math.max(capRight, x + ch.blk.lo + ch.blk.w);
+      if (ch.row === 0 && ch.side === 'above') liftRight = Math.max(liftRight, x + ch.blk.lo + ch.blk.w);
     }
     for (const s of col.steps) {
       const row = rowStep.get(s.id), inl = inlines.get(s.id), blk = blocks.get(s.id);
@@ -400,7 +445,10 @@ function layoutAt(story, opts, hover, fitAll, level, base, G) {
   const lastX = X.length ? X[X.length - 1] : left0;
   let rowRight = -1e9;
   for (const [key, v] of ends) if (key.startsWith('row:')) rowRight = Math.max(rowRight, v);
-  const nowX = live ? Math.max(lastX + 30 * k, rowRight + 14, hover ? 0 : capRight + 12) : null;
+  // words over the top row that the mascot lifts rise to the height of now's time under the ruler: now stands far
+  // enough right of them for its time to stay clear (measured as its widest digits, so it does not move each second)
+  const clockHalf = live && liftRight && opts.lift ? measure(label(story.now).replace(/\d/g, '0'), F.time) / 2 : 0;
+  const nowX = live ? Math.max(lastX + 30 * k, rowRight + 14, hover ? 0 : capRight + 12, clockHalf ? liftRight + 4 + clockHalf : 0) : null;
   const nextText = live && story.next ? 'next: ' + story.next : '';
   const nextW = nextText ? measure(nextText, F.tag) : 0;
   let contentRight = Math.max(lastX + R + 16, rowRight + 8, capRight + 8);
@@ -541,14 +589,15 @@ function layoutAt(story, opts, hover, fitAll, level, base, G) {
 
   let now = null;
   if (live) {
-    const ya = Math.max(14, yOf(0) - (hover ? R + 14 : Math.min(G.capH + R, yOf(0) - 20))), yb = yOf(Math.max(0, N - 1)) + R + 10;
+    // (its top and its time just under the ruler, the room for lifted words included)
+    const ya = Math.max(14, yOf(0) - (hover ? R + 14 : Math.min(G.capH + R + G.head, yOf(0) - 20))), yb = yOf(Math.max(0, N - 1)) + R + 10;
     const cuts = captions.filter((c) => c.x0 <= nowX && c.x1 >= nowX).map((c) => [c.y0 - 2, c.y1 + 2]).sort((p, q) => p[0] - q[0]);
     now = { x: nowX, ya, yb, cuts, label: label(story.now), next: nextText ? { x: nowX + 10, y: yOf(MAIN), text: nextText } : null };
   }
 
   const nameSize = opts.phone ? 11 : Math.min(13.5, 12.5 + (k - 1) / 0.35);
   return {
-    level, hover, fit: fitAll, k, R, pitch, lines: G.lines, FS, rows: rowList.map((r, i) => ({ agent: r.agent, depth: r.depth, y: yOf(i), color: rowColor(r.agent) })),
+    level, hover, fit: fitAll, k, R, pitch, lines: G.lines, head: G.head, FS, rows: rowList.map((r, i) => ({ agent: r.agent, depth: r.depth, y: yOf(i), color: rowColor(r.agent) })),
     nodes, captions, connectors, lineSegs, ruler, now, cols: cols.map((c, i) => ({ t0: c.t0, x: X[i], steps: c.steps.map((s) => s.id) })),
     svgW, totalH, contentRight, nameSize, headWidth: opts.headWidth, main: MAIN,
   };

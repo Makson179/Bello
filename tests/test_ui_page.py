@@ -24,6 +24,7 @@ import json
 import math
 import os
 import re
+import shutil
 import socket
 import subprocess
 import sys
@@ -2130,8 +2131,9 @@ def test_sizes_change_smoothly_when_a_new_row_makes_the_rows_smaller(browser: Br
         assert page.eval(ROWS) == 6
         _record(page, ROWS_AND_GRAPH)
         frames = _played_until(page, f"{ROWS} >= 7", message="the seventh row")
-        # (with words only on the story steps the rows need less height: they go from 1.35 to 1.25 times)
-        assert frames[0]["k"] == pytest.approx(1.35) and frames[-1]["k"] == pytest.approx(1.25)
+        # (with words only on the story steps the rows need less height: they go from 1.35 to 1.2 times, the room kept
+        # under the ruler for the words the mascot lifts over the top row taken; with the mascot switched off, to 1.25)
+        assert frames[0]["k"] == pytest.approx(1.35) and frames[-1]["k"] == pytest.approx(1.2)
         _assert_the_names_and_the_graph_are_in_step(frames)
         # A step, its words and the names get smaller in many small steps.
         for what, least in (("step", 5), ("words", 1), ("name", 2)):  # (words shrink by only 0.2 px here, written to a tenth)
@@ -4196,7 +4198,8 @@ def test_a_new_year_snow_cap_stays_on_its_step_in_every_frame_whatever_the_step_
     project, sample = _project("activity-story", tmp_path)
     readers: list[ReplayReader] = []
     # The adversary's row arrives just after 1494 s: the rows make room for it, every step glides and grows smaller (1.35 to
-    # 1.25 times), and new steps fade in and grow into their places.
+    # 1.2 times: test_sizes_change_smoothly_when_a_new_row_makes_the_rows_smaller), and new steps fade in and grow into
+    # their places.
     with _dated(browser, 12, 20), serving(project, sample=sample, until=1490, speed=4, readers=readers) as url, \
             opened(browser, url, holiday=True) as page:
         _paused(page)
@@ -4205,7 +4208,7 @@ def test_a_new_year_snow_cap_stays_on_its_step_in_every_frame_whatever_the_step_
         for i, frame in enumerate(frames):
             _caps_on_their_steps(frame, f"the new row, frame {i}")
         first, last = frames[0], frames[-1]
-        assert first["k"] == pytest.approx(1.35) and last["k"] == pytest.approx(1.25), (first["k"], last["k"])
+        assert first["k"] == pytest.approx(1.35) and last["k"] == pytest.approx(1.2), (first["k"], last["k"])
         moved = [step for step, s in first["steps"].items() if s["caps"] and step in last["steps"] and abs(last["steps"][step]["y"] - s["y"]) > 20]
         assert len(moved) >= 3, "steps with caps went a long way"
         came = {step for frame in frames for step, s in frame["steps"].items() if s["caps"] and s["op"] and float(s["op"]) < 0.9}
@@ -4831,8 +4834,148 @@ def test_words_above_a_top_row_step_never_reach_the_time_ruler_when_the_mascot_s
         assert step, "a caption above a step on the lines"
         page.wait_for(f"{AT_REST} && window.__belloMap.graph.liftKey && window.__belloMap.graph.liftKey.startsWith({_js(step + ':')})", message="the words make room")
         got = page.eval(f"""(() => {{ const g = window.__belloMap.graph, c = g.geo.captions.find((x) => x.id === {_js(step)}),
-            n = g.geo.nodes.find((x) => x.id === {_js(step)}); return {{y0: c.y0, y1: c.y1, ny: n.y, ruler: g.geo.ruler.length ? g.geo.ruler[0].y : 0}}; }})()""")
+            n = g.geo.nodes.find((x) => x.id === {_js(step)}); return {{y0: c.y0, y1: c.y1, ny: n.y, nr: n.r, ruler: g.geo.ruler.length ? g.geo.ruler[0].y : 0}}; }})()""")
         assert got["y0"] >= got["ruler"] + 8, got
+        # above their step, as on every other row (never under it, where its own connector often is)
+        assert got["y1"] <= got["ny"] - got["nr"], got
+
+
+# --------------------------------------------------------------------------- the mascot on a top-row step: its words above it
+# The two recorded runs of the review rounds, beside the runs of the layout test, when they are there.
+RECORDED = RUNS_ROOT.parent / "recordings"
+
+
+def _recorded_runs(tmp_path: Path) -> list[tuple[str, Path, bool]]:
+    runs = []
+    for name, folder in (("live-1124toml", RECORDED / "live-1124toml"), ("live-1124s", RECORDED / "live-1124s-r3" / "live-1124s")):
+        if (folder / ".supervisor").is_dir():
+            project = tmp_path / name
+            shutil.copytree(folder, project, symlinks=True)
+            (project / ".supervisor" / "ask.jsonl").unlink(missing_ok=True)
+            runs.append((name, project, False))
+    return runs
+
+
+# The steps of the top row with words above them that the mascot can sit on.
+TOP_ROW_WORDS = f"""(() => {{ const g = window.__belloMap.graph, m = {THE_MASCOT};
+    return g.geo.captions.filter((c) => c.side === 'above' && m.net.byId.has(c.id) && g.geo.nodes.find((n) => n.id === c.id).row === 0).map((c) => c.id); }})()"""
+# A step for the mascot to sit on that lifts no words.
+NO_WORDS_ABOVE = f"""(() => {{ const g = window.__belloMap.graph, m = {THE_MASCOT};
+    const n = g.geo.nodes.find((x) => m.net.byId.has(x.id) && !g.geo.captions.some((c) => c.id === x.id && c.side === 'above'));
+    return n ? n.id : null; }})()"""
+# The room the layout keeps for the top row's lifted words: from the ruler to the top of the room its words have (as many
+# lines as words may have at this size, and their time), risen by the mascot's height, 3 px and the step's ring.
+LIFT_ROOM = """(() => { const g = window.__belloMap.graph.geo, m = window.__belloMap.mascot();
+    const rings = g.captions.filter((c) => c.side === 'above' && g.nodes.find((n) => n.id === c.id).row === 0).map((c) => g.nodes.find((n) => n.id === c.id).r);
+    const words = g.lines * 14.5 * g.k + 12.5 * g.k;
+    return {head: g.head, room: rings.length ? g.rows[0].y - Math.max(...rings) - m.heightAt(g.k) - 3 - words - g.ruler[0].y : null}; })()"""
+# The words of the step the mascot sits on, as the page draws them: how far above their step and below the ruler they
+# stand, whether they reach into the names' column, which of the page's other words and times, snow caps and agents'
+# lines they lie over; and which words the mascot itself stands over, its step's own included.
+LIFTED = """((id) => { const m = window.__belloMap.mascot(), geo = window.__belloMap.graph.geo, svg = document.getElementById('gSvg'), at = svg.getBoundingClientRect();
+    const box = (e) => { const r = e.getBoundingClientRect(); return [r.left - at.left, r.top - at.top, r.right - at.left, r.bottom - at.top]; };
+    const over = (a, b) => a[0] < b[2] - 0.5 && b[0] < a[2] - 0.5 && a[1] < b[3] - 0.5 && b[1] < a[3] - 0.5;
+    const c = geo.captions.find((x) => x.id === id), n = geo.nodes.find((x) => x.id === id), cb = [c.x0, c.y0, c.x1, c.y1];
+    const own = svg.querySelector('.dCap[data-step="' + id + '"]');
+    const words = [...svg.querySelectorAll('text')].map((t) => ({t: t.textContent, b: box(t), own: own.contains(t)})).filter((w) => w.b[2] - w.b[0] > 0.5);
+    const u = m.unit(), mb = [m.x - 6.5 * u, m.y - m.height(), m.x + 6.5 * u, m.y];
+    return {above: n.y - n.r - c.y1, ruler: c.y0 - geo.ruler[0].y, left: c.x0, k: geo.k,
+      words: words.filter((w) => !w.own && over(cb, w.b)).map((w) => w.t), caps: [...svg.querySelectorAll('.holidayCap')].filter((e) => over(cb, box(e))).length,
+      lines: geo.lineSegs.filter((l) => over(cb, [l.x1, l.y - 1, l.x2, l.y + 1])).map((l) => l.agent), mascot: words.filter((w) => over(mb, w.b)).map((w) => w.t)}; })"""
+
+
+def _seat(page: Browser, step: str) -> None:
+    page.eval(f"(() => {{ const m = {THE_MASCOT}; m.halt(); m.settle({_js(step)}, true); }})(); 0")
+    page.wait_for(f"window.__belloMap.graph.liftKey && window.__belloMap.graph.liftKey.startsWith({_js(step + ':')}) && {AT_REST}", message=f"the mascot on {step}")
+
+
+def _lifted_words_clear(page: Browser, name: str, step: str) -> dict:
+    got = page.eval(f"({LIFTED})({_js(step)})")
+    # (1e-6: the room is laid out to the ruler's 8 px exactly, and the sums come out a hair either side)
+    assert got["above"] >= 0 and got["ruler"] >= 8 - 1e-6 and got["left"] >= 0, (name, step, got)
+    assert got["words"] == [] and got["caps"] == 0 and got["lines"] == [] and got["mascot"] == [], (name, step, got)
+    return got
+
+
+def _but_the_words_of(geo: dict, step: str) -> dict:
+    return {**geo, "captions": [c for c in geo["captions"] if c["id"] != step]}
+
+
+@pytest.mark.parametrize("hat", [True, False], ids=["with its hat", "without its hat"])
+def test_the_mascot_on_a_top_row_step_lifts_its_words_into_room_kept_under_the_ruler_where_they_lie_over_nothing(
+        browser: Browser, tmp_path: Path, hat: bool) -> None:
+    """Every run of the layout test, and the recorded runs, at 1440x900 with the New Year mood in its season: the mascot
+    sits on each step of the top row that has words above it. The words stay above their step, 8 px clear of the time
+    ruler, and lie over nothing; the mascot stands over no words; nothing else moves; the room kept for them is as much
+    as the top row's words may need, and none where no words stand above the top row."""
+
+    checked, scales = [], set()
+    with _dated(browser, 12, 20) if hat else _dated(browser, 7, 1):
+        for name, project, sample in _recorded_runs(tmp_path) + _layout_runs(tmp_path / "layout"):
+            with serving(project, sample=sample) as url, opened(browser, url, holiday=True) as page:
+                page.wait_for(f"(window.__belloMap.model.rows.length > 0 && {ENDED} || !!window.__belloMap.model.run.status) && !!{THE_MASCOT}.net && {AT_REST}",
+                              timeout=30, message=f"{name} loaded")
+                assert page.eval(f"{THE_MASCOT}.hat") is hat
+                page.eval("window.__belloMap.motion.off = true; 0")
+                room = page.eval(LIFT_ROOM)
+                if room["room"] is None:
+                    assert room["head"] == 0, (name, "no words above the top row: no room for them")
+                elif room["head"] > 0:
+                    assert 8 - 1e-6 <= room["room"] <= 8.02, (name, "as much room as the words need, and no more", room)
+                else:
+                    assert room["room"] >= 8 - 1e-6, (name, room)
+                _seat(page, page.eval(NO_WORDS_ABOVE))
+                away = page.eval(GEO)
+                for step in page.eval(TOP_ROW_WORDS):
+                    _seat(page, step)
+                    geo = page.eval(GEO)
+                    assert _layout_problems(geo) == [], (name, step, _layout_problems(geo)[:6])
+                    assert _but_the_words_of(geo, step) == _but_the_words_of(away, step), (name, step, "only the words of its step move")
+                    scales.add(round(_lifted_words_clear(page, name, step)["k"], 2))
+                checked.append(name)
+    assert {"activity-story", "fanout", "legacy-codex", "legacy-goal", "legacy-pi"} <= set(checked)
+    assert min(scales) == 1 and max(scales) == 1.35, scales
+
+
+def test_words_the_mascot_lifts_beside_now_stay_clear_of_its_time(browser: Browser, tmp_path: Path) -> None:
+    """A replay paused just after the runtime stepped in (the top row's step, the newest of Bello's): the mascot sits
+    there, beside now, and the words it lifts stand clear of now's time under the ruler. The same on the recorded runs
+    while their review runs, when they are there."""
+
+    project, sample = _project("activity-story", tmp_path)
+    scenes = [("activity-story", project, sample, 1063, 700)]
+    scenes += [(name, folder, False, {"live-1124toml": 1520, "live-1124s": 1130}[name], 900) for name, folder, _ in _recorded_runs(tmp_path)]
+    with _dated(browser, 12, 20):
+        for name, folder, is_sample, until, height in scenes:
+            with serving(folder, sample=is_sample, until=until) as url, opened(browser, url, height=height) as page:
+                page.wait_for(f"!!{GEO}.now && !!{THE_MASCOT}.net && {AT_REST}", timeout=30, message=f"{name} paused at {until} s")
+                page.eval("window.__belloMap.motion.off = true; 0")
+                steps = page.eval(TOP_ROW_WORDS)
+                assert steps, (name, "words above the top row")
+                for step in steps:
+                    _seat(page, step)
+                    _lifted_words_clear(page, name, step)
+
+
+def test_the_room_for_lifted_words_goes_with_the_mascot_and_the_words_on_the_graph_and_leaves_the_ruler_where_it_is(
+        browser: Browser, tmp_path: Path) -> None:
+    project, sample = _project("activity-story", tmp_path)
+    with _dated(browser, 12, 20), serving(project, sample=sample) as url, opened(browser, url) as page:
+        page.wait_for(f"{ENDED} && !!{THE_MASCOT}.net && {AT_REST}", message="the run")
+        laid = "(() => { const g = window.__belloMap.graph.geo; return {head: g.head, ruler: g.ruler[0].y, row: g.rows[0].y, k: g.k}; })()"
+        on = page.eval(laid)
+        assert on["head"] > 0, on
+        # the mascot switched off: no room for words it would lift, and the ruler where it was
+        page.eval("window.__belloMap.settings.set('mascot', false); 0")
+        page.wait_for(f"window.__belloMap.graph.geo.head === 0 && {AT_REST}", message="no mascot")
+        off = page.eval(laid)
+        assert off["ruler"] == on["ruler"] and off["row"] < on["row"], (on, off)
+        # the words on hover: none either
+        page.eval("window.__belloMap.settings.set('mascot', true); window.__belloMap.settings.set('captions', 'hover'); 0")
+        page.wait_for(f"window.__belloMap.graph.geo.hover && window.__belloMap.graph.geo.head === 0 && {AT_REST}", message="on hover")
+        page.eval("window.__belloMap.settings.set('captions', 'story'); 0")
+        page.wait_for(f"!window.__belloMap.graph.geo.hover && window.__belloMap.graph.geo.head > 0 && {AT_REST}", message="the story again")
+        assert page.eval(laid) == on
 
 
 # --------------------------------------------------------------------------- ask the mascot: the docked answer and what it is about

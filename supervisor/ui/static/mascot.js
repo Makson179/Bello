@@ -1002,8 +1002,10 @@ class Mascot {
     if (this.graph.setLift) this.graph.setLift(this.show ? id : '', this.liftH, instant);
   }
 
-  // How tall it stands on a step, hat and all.
-  height() { return (13 + (this.hat ? HAT_ROWS : 0)) * this.unit(); }
+  // How tall it stands on a step, hat and all: at the graph's size, and at any size (the layout keeps room for its
+  // step's lifted words above the top row: layout.js heightAt).
+  height() { return this.heightAt(this.geo ? this.geo.k : 1); }
+  heightAt(k) { return (13 + (this.hat ? HAT_ROWS : 0)) * 1.35 * clamp(k, 0.85, 1.25); }
 
   settle(id, instant) {
     const first = !this.placed;

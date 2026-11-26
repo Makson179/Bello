@@ -364,11 +364,8 @@ export class GraphView {
     if (!c || !n) return;
     const top = n.y - n.r - lift.height - 3;  // the mascot's head (and hat), with a little room
     const d = c.y1 - top;
-    if (d <= 0) return;
-    // a step near the top: lifted words would reach the time ruler, so they go under the step instead
-    const limit = geo.ruler.length ? geo.ruler[0].y + 8 : 0;
-    if (c.y0 - d < limit) { const h = c.y1 - c.y0; c.y0 = n.y + n.r + 6; c.y1 = c.y0 + h; c.lifted = -h; return; }
-    c.y0 -= d; c.y1 -= d; c.lifted = d;
+    // (on the top row they rise into the room the layout keeps for them under the time ruler: layout.js heightAt)
+    if (d > 0) { c.y0 -= d; c.y1 -= d; c.lifted = d; }
   }
 
   // The captions switch stands at the bottom of the names' column and stays inside it: where the column is too
@@ -682,13 +679,16 @@ export class GraphView {
     const box = this.scroll;
     const now = this.handlers.nowSeconds();
     const moving = this.handlers.moving();
+    // the mascot lifts the words of a top-row step it sits on: the layout keeps room for that while it is shown
+    // (layout.js heightAt), so switching it lays the graph out anew, as the other settings do
+    const mascot = this.mascot && this.mascot.show ? this.mascot : null, lifts = mascot ? (mascot.hat ? 'hat' : 'mascot') : '';
     const key = [model.graphVersion, model.narr.v, model.showNarr, this.captions(), this.fit, box.clientWidth, box.clientHeight,
-      this.phone(), model.timeMode, moving ? Math.floor(now) : 'still', model.run.status, model.run.ended, model.run.alive].join('|');
+      this.phone(), model.timeMode, moving ? Math.floor(now) : 'still', model.run.status, model.run.ended, model.run.alive, lifts].join('|');
     if (!force && key === this.key && this.geo) return false;
     this.key = key;
     // another view of the run (its size, its captions, its clock) or another moment of it is shown at once:
     // only what happens while somebody watches is worth showing as it happens
-    const view = [this.captions(), this.fit, box.clientWidth, box.clientHeight, this.phone(), model.timeMode, model.showNarr].join('|');
+    const view = [this.captions(), this.fit, box.clientWidth, box.clientHeight, this.phone(), model.timeMode, model.showNarr, lifts].join('|');
     if (view !== this.viewKey) this.instant = true;
     this.leapt();
     this.viewKey = view;
@@ -696,6 +696,7 @@ export class GraphView {
     const lay = () => layoutGraph(this.story, {
       width: box.clientWidth || 1200, height: box.clientHeight || 600, headWidth: this.headWidth(), phone: this.phone(),
       captions: this.captions(), fit: this.fit, measure: this.measure, timeLabel: this.handlers.timeLabel,
+      lift: mascot ? (k) => mascot.heightAt(k) : null,
     });
     // the names grow with the graph: measured at the normal size first, again if the graph came out larger
     this.headW = this.phone() ? HEAD_W_PHONE : this.headFor(this.story, 12.5);
