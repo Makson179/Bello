@@ -15,7 +15,7 @@
 // reduce-motion setting or the tests' switch put it where it is going at once. Hidden with the "Show the mascot"
 // setting, it does nothing at all.
 
-import { el } from './fmt.js';
+import { el, timeText } from './fmt.js';
 import { motion, reduced, run, still, stop } from './motion.js';
 
 const SVGNS = 'http://www.w3.org/2000/svg';
@@ -1533,7 +1533,7 @@ class Ask {
       this.enabled = true;
       this.last = (data.asks || []).filter((a) => a.state === 'answered').slice(-1)[0] || this.last || null;
       const last = (data.asks || []).slice(-1)[0];
-      if (last && last.state === 'reading' && !this.pending) { this.pending = last; this.m.askGo(last.where); this.poll(); }
+      if (last && last.state === 'reading' && !this.pending) { this.pending = last; this.m.askGo(this.standIn(last.where)); this.poll(); }
       this.label();
       this.schedule();
     }).catch((err) => {
@@ -1670,7 +1670,7 @@ class Ask {
     this.api.post('/api/ask', { question, follow_up_of: followUp }).then((data) => {
       this.pending = data.ask; this.ready = null;
       this.label();
-      this.m.askGo(this.pending.where);
+      this.m.askGo(this.standIn(this.pending.where));
       this.think();
       this.poll();
     }).catch((err) => { this.ready = { question, state: 'failed', error: /409/.test(String(err)) ? 'Bello is still answering the last question' : 'the map server did not take the question' }; this.label(); this.m.askReady(); this.edge(); });
@@ -1698,7 +1698,9 @@ class Ask {
         if (entry && entry.state !== 'reading') {
           this.pending = null; this.think(); this.ready = entry;
           this.label();
-          if (entry.where && entry.where !== this.m.home && this.m.net && this.m.net.byId.has(entry.where)) this.m.askGo(entry.where);
+          // the step the answer is about, or the drawn step that stands for it (a step inside a "…" group: its group)
+          const to = this.standIn(entry.where);
+          if (to && to !== this.m.home) this.m.askGo(to);
           this.m.askReady(); this.edge();
           return;
         }
@@ -1733,18 +1735,19 @@ class Ask {
     } else {
       if ((entry.facts || []).length) { const chips = h('div', 'askFacts'); for (const f of entry.facts) chips.appendChild(h('span', 'askFact', f)); panel.appendChild(chips); }
       for (const part of String(entry.answer || '').split(/\n\s*\n/)) if (part.trim()) panel.appendChild(h('p', 'askAnswer', part.trim()));
-      const refs = this.drawnRefs(entry.refs || []);
-      if (refs.length) {
+      const named = this.named(entry.refs || []);
+      if (named.length) {
         const list = h('div', 'askRefs');
-        refs.forEach((id, i) => {
-          const n = this.m.net.byId.get(id), step = n.step || {}, row = h('button', 'askRef');
+        for (const ref of named) {
+          const row = h('button', 'askRef');
           row.type = 'button';
-          row.append(h('span', 'askRefN', String(i + 1)), h('span', 'askRefT', step.title || id), h('span', 'askRefTime', step.t != null && this.m.graph.handlers && this.m.graph.handlers.timeLabel ? this.m.graph.handlers.timeLabel(step.t) : ''));
-          row.addEventListener('click', () => { if (this.api.select) this.api.select(id); });
+          row.append(h('span', 'askRefN', String(ref.n)), h('span', 'askRefT', ref.title), h('span', 'askRefTime', ref.time));
+          // that very step opens, and the graph brings the step that stands for it into view
+          row.addEventListener('click', () => { if (this.api.select) this.api.select(ref.id); });
           list.appendChild(row);
-        });
+        }
         panel.appendChild(list);
-        this.ring(refs);
+        this.ring(this.drawnRefs(entry.refs || []));
       }
     }
     const field = h('div', 'askField'), input = h('input', 'askText'), send = h('button', 'askSend', '↵');
@@ -1757,13 +1760,35 @@ class Ask {
     this.placePanel();
   }
 
-  // The steps an answer names, as drawn on the graph: a step inside a "…" group stands as its group, a helper's message as
-  // the step that received it, else the nearest drawn step of its row (graph.nodeForRow); each drawn step once, in order.
+  // The drawn step that stands for a step: itself, else the one graph.nodeForRow gives (a step inside a "…" group: its
+  // group; a helper's message: the step that received it; else the nearest drawn step of its row); '' when none is.
+  standIn(id) {
+    const net = this.m.net, g = this.m.graph;
+    if (!id || !net) return '';
+    const to = net.byId.has(id) ? id : (g.nodeForRow ? g.nodeForRow(id) : null);
+    return to && net.byId.has(to) ? to : '';
+  }
+
+  // The steps an answer names, as drawn on the graph (each drawn step once, in order): the rings, numbered so.
   drawnRefs(ids) {
-    const net = this.m.net, g = this.m.graph, out = [];
+    const out = [];
+    for (const id of ids) { const to = this.standIn(id); if (to && !out.includes(to)) out.push(to); }
+    return out;
+  }
+
+  // The steps an answer names, each as itself, in the answer's order (at most 5): its own title (as the terminal gives
+  // it), its own time, and the number of the ring that stands for it (steps one ring stands for share its number). A
+  // step the page knows nothing of is left out.
+  named(ids) {
+    const g = this.m.graph, model = g.model, rings = this.drawnRefs(ids), out = [];
     for (const id of ids) {
-      const to = net && net.byId.has(id) ? id : (g.nodeForRow ? g.nodeForRow(id) : null);
-      if (to && net && net.byId.has(to) && !out.includes(to)) out.push(to);
+      const row = model.byId.get(id), n = rings.indexOf(this.standIn(id)) + 1;
+      if (!row || !n || out.length >= 5 || out.some((x) => x.id === id)) continue;
+      // drawn as itself, it has its time on the map (a review's at its end, as the answer gives it); with no node of its
+      // own, its row's start, as the terminal gives it
+      const own = this.m.net.byId.get(id), timeLabel = g.handlers && g.handlers.timeLabel;
+      const time = own && own.step && own.step.t != null && timeLabel ? timeLabel(own.step.t) : timeText(model, row.t0);
+      out.push({ id, n, time, title: this.api && this.api.title ? this.api.title(row) : model.title(row) });
     }
     return out;
   }

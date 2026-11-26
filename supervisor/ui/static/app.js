@@ -986,6 +986,7 @@ async function boot() {
     post: (path, body) => api(path, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Bello-CSRF': '1' }, body: JSON.stringify(body) }),
     select: (id) => select('node', id, { from: 'ask' }),
     lost: () => state.lost || '',
+    title: (row) => term.titleOf(row),
   });
 }
 

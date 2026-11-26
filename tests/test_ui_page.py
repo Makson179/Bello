@@ -4339,8 +4339,10 @@ def test_steps_an_answer_names_inside_a_group_are_pointed_to_by_the_group(browse
     picked: dict[str, Any] = {}
 
     def runner(job: dict[str, Any]) -> dict[str, Any]:
-        return {"ok": True, "answer": "Five checks ran, four at once.", "refs": picked["rows"], "facts": [], "where": "",
-                "usage": {}, "ms": 900}
+        # three of the group's steps, the run's first step (drawn as itself) and the group's own step, in this order
+        rows = picked["rows"]
+        return {"ok": True, "answer": "Five checks ran, four at once.", "refs": [rows[0], job["steps"][0]["id"], rows[1], picked["group"], rows[2]],
+                "facts": [], "where": "", "usage": {}, "ms": 900}
 
     with serving(run.project, asker=_asks(run.project, runner)) as url, opened(browser, url) as page:
         page.wait_for(f"{GEO}.nodes.some((n) => n.kind === 'batch') && {ASK}.enabled === true && !!{THE_MASCOT}.net", message="the group")
@@ -4348,16 +4350,91 @@ def test_steps_an_answer_names_inside_a_group_are_pointed_to_by_the_group(browse
             const b = [...story.stepById.values()].find((s) => s.kind === 'batch' && m.net.byId.has(s.id));
             return {{id: b.id, rows: b.members.map((x) => x.row), drawn: b.members.filter((x) => m.net.byId.has(x.row)).length}}; }})()""")
         assert len(group["rows"]) >= 4 and group["drawn"] == 0, group
-        picked["rows"] = group["rows"][:3]
+        picked.update(rows=group["rows"][:3], group=group["id"])
         page.eval(f"{ASK}.submit('What did the checks do?'); 0")
         page.wait_for(f"{THE_MASCOT}.asking === 'ready'", timeout=30, message="the answer")
+        refs = page.eval(f"{ASK}.ready.refs")
+        assert len(refs) == 5 and refs[1] not in group["rows"] + [group["id"]], refs
         page.click(".mascotHit")
         page.wait_for("!!document.querySelector('.askPanel .askRef')", message="the numbered steps")
-        refs = page.eval("[...document.querySelectorAll('.askPanel .askRef')].map((e) => e.querySelector('.askRefN').textContent)")
-        assert refs == ["1"], "the group stands once for its three steps"
-        assert page.eval("document.querySelectorAll('.askRingN').length") == 1
-        page.click(".askRef")
-        page.wait_for(f"{PANEL_OPEN} && {SELECTED} === {_js(group['id'])}", message="the group opens")
+        # each row names its very step, as the terminal does, with that step's own time; its number is its ring's: the
+        # group's ring is 1 (its first step comes first) for its three steps and the group itself, the first step's is 2
+        shown = page.eval("[...document.querySelectorAll('.askPanel .askRef')].map((e) => [...e.children].map((c) => c.textContent))")
+        own = page.eval(f"""{_js(refs)}.map((id) => {{ const m = window.__belloMap.model, row = m.byId.get(id);
+            return [window.__belloMap.term.titleOf(row), row.t0 - m.run.started]; }})""")
+        assert [n for n, _title, _time in shown] == ["1", "2", "1", "1", "1"], shown
+        assert [title for _n, title, _time in shown] == [title for title, _t in own], (shown, own)
+        assert [shown[i][2] for i in (0, 2, 4)] == [_clock(own[i][1]) for i in (0, 2, 4)], (shown, own)
+        assert page.eval("[...document.querySelectorAll('.askRingN')].map((e) => e.textContent)") == ["1", "2"]
+        # a click opens that very step in the step panel, and the graph rings the group that stands for it
+        for index, opened_id in ((2, refs[2]), (3, group["id"])):
+            page.eval(MARK_PANEL)
+            page.click(f".askPanel .askRef:nth-child({index + 1})")
+            page.wait_for(f"{PANEL_OPEN} && {PANEL_REDRAWN} && window.__belloMap.state.sel.id === {_js(opened_id)} && {SELECTED} === {_js(group['id'])}"
+                          f" && {PANEL_TITLE}.trim() !== ''", message="the step opens with its title")
+    # a step inside an activity mark ("N actions"): the row names it, and a click opens it, not the mark's list
+    project, sample = _project("legacy-codex", tmp_path / "codex")
+    marked: dict[str, Any] = {}
+
+    def answers(job: dict[str, Any]) -> dict[str, Any]:
+        recent = {step["id"] for agent in job["recent"] for step in agent["steps"]}
+        return {"ok": True, "answer": "It read the files.", "refs": [next(row for row in marked["rows"] if row in recent)], "facts": [], "where": "",
+                "usage": {}, "ms": 900}
+
+    with serving(project, sample=sample, asker=_asks(project, answers)) as url, opened(browser, url) as page:
+        page.wait_for(f"{ENDED} && {AT_REST} && {ASK}.enabled === true && !!document.querySelector('.mascotHit')", message="a map that takes questions")
+        mark = page.eval("""(() => { const s = window.__belloMap.story().steps.filter((x) => x.kind === 'activity').pop();
+            return {id: s.id, rows: s.list.map((x) => x.row), count: s.count}; })()""")
+        marked["rows"] = mark["rows"]
+        page.eval(f"{ASK}.submit('What did it read?'); 0")
+        page.wait_for(f"{THE_MASCOT}.asking === 'ready'", timeout=30, message="the answer")
+        row = page.eval(f"{ASK}.ready.refs[0]")
+        page.eval(f"{ASK}.showAnswer({ASK}.ready); 0")
+        page.wait_for("!!document.querySelector('.askPanel .askRef')", message="the numbered step")
+        assert page.eval("document.querySelector('.askPanel .askRefT').textContent") == page.eval(f"window.__belloMap.term.titleOf(window.__belloMap.model.byId.get({_js(row)}))")
+        page.eval(MARK_PANEL)
+        page.click(".askPanel .askRef")
+        page.wait_for(f"{PANEL_OPEN} && {PANEL_REDRAWN} && window.__belloMap.state.sel.id === {_js(row)} && {SELECTED} === {_js(mark['id'])}"
+                      f" && !['', {_js(str(mark['count']) + ' actions')}].includes({PANEL_TITLE}.trim())", message="the action opens, its mark ringed on the graph")
+
+
+def test_the_mascot_goes_to_the_drawn_step_that_stands_for_the_step_a_question_is_about(
+        browser: Browser, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import supervisor.ui.ask as ask_module
+
+    # the step a question is about is a check inside a "…" group (its own step not drawn): the mascot goes to the group,
+    # when the answer says so, when the map's first guess says so, and on a page reloaded while the answer is prepared
+    run, items = queued_run(tmp_path / "queued")
+    finish_queued_run(run, items)
+    run.at(13)
+    picked: dict[str, Any] = {"first": ""}
+    gate = threading.Event()
+    monkeypatch.setattr(ask_module, "where", lambda engine, question: picked["first"])
+
+    def runner(job: dict[str, Any]) -> dict[str, Any]:
+        if picked["first"]:
+            gate.wait(20)
+        return {"ok": True, "answer": "Four checks ran at once.", "refs": [], "facts": [], "where": picked["rows"][1], "usage": {}, "ms": 900}
+
+    with serving(run.project, asker=_asks(run.project, runner)) as url, opened(browser, url) as page:
+        page.wait_for(f"{GEO}.nodes.some((n) => n.kind === 'batch') && {ASK}.enabled === true && !!{THE_MASCOT}.net && {AT_REST}", message="the group")
+        group = page.eval(f"""(() => {{ const m = {THE_MASCOT}, b = [...window.__belloMap.graph.story.stepById.values()].find((s) => s.kind === 'batch' && m.net.byId.has(s.id));
+            return {{id: b.id, rows: b.members.map((x) => x.row)}}; }})()""")
+        picked["rows"] = group["rows"]
+        assert page.eval(f"{THE_MASCOT}.home") != group["id"]
+        page.eval(f"{ASK}.submit('What did the checks do?'); 0")
+        page.wait_for(f"{THE_MASCOT}.asking === 'ready' && {THE_MASCOT}.home === {_js(group['id'])} && {THE_MASCOT}.mode === 'sit'", timeout=30,
+                      message="the answer's step: the mascot at its group")
+        page.eval(f"{ASK}.finish(); {THE_MASCOT}.halt(); {THE_MASCOT}.settle(window.__belloMap.model.rootId(), true); 0")
+        picked["first"] = group["rows"][2]
+        page.eval(f"{ASK}.submit('What did the checks do?'); 0")
+        page.wait_for(f"{THE_MASCOT}.asking === 'reading' && {THE_MASCOT}.home === {_js(group['id'])} && {THE_MASCOT}.mode === 'sit'", timeout=30,
+                      message="the first guess: the mascot at its group")
+        _reload(page)
+        page.wait_for(f"{ASK}.pending && {THE_MASCOT}.asking === 'reading' && {THE_MASCOT}.home === {_js(group['id'])} && {THE_MASCOT}.mode === 'sit'",
+                      timeout=30, message="reloaded while the answer is prepared: the mascot at the group")
+        gate.set()
+        page.wait_for(f"{THE_MASCOT}.asking === 'ready' && {THE_MASCOT}.home === {_js(group['id'])}", timeout=30, message="the answer")
 
 
 def _wait_through_errors(page: Browser, expression: str, *, timeout: float, message: str) -> None:
