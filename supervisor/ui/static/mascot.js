@@ -614,6 +614,7 @@ class Mascot {
   // when nothing of the graph moves any more.
   graphFrame(now) {
     if (!this.mover || this.geo !== this.graph.geo || !this.show) return;
+    if (this.ask && this.ask.ringed.length) this.ask.placeRings(now);  // the rings of an open answer go along too
     if (!this.running) this.follow(now);
     if (this.pending && this.layoutAtRest()) { this.pending = false; this.start(); }
   }
@@ -1511,6 +1512,7 @@ class Holiday {
 // question. Without a model, a long silence of a working agent shows a pill by the now line. A map server that takes
 // no questions (an older one) leaves all of it out.
 const ASK_POLL = 1500, FACTS_POLL = 15000, SILENCE_MIN = 3;   // ms, ms, minutes
+const KEEP_GAP = 16, KEEP_EDGE = 8;   // px between a docked answer and what it is about; from the names' column
 const ASK_HINTS = ['Is the run stuck?', 'What is the coder doing?', 'What did the helpers do?'];
 
 function h(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
@@ -1518,7 +1520,7 @@ function h(tag, cls, text) { const e = document.createElement(tag); if (cls) e.c
 class Ask {
   constructor(m) {
     this.m = m; this.api = null; this.enabled = null; this.pending = null; this.ready = null; this.open = null;
-    this.els = {}; this.rings = []; this.facts = null; this.pollTimer = 0; this.factsTimer = 0; this.tick = 0;
+    this.els = {}; this.rings = []; this.ringed = []; this.facts = null; this.pollTimer = 0; this.factsTimer = 0; this.tick = 0;
     this.silenceMin = SILENCE_MIN;
     document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && (this.els.input || this.open)) this.closeAll(); });
     document.addEventListener('visibilitychange', () => this.schedule());
@@ -1559,9 +1561,18 @@ class Ask {
       this.label();
     }
     if (this.els.hit.parentNode !== host) host.appendChild(this.els.hit);
-    // a scroll can take the mascot off screen (or bring it back) while an answer waits: the edge tab follows
+    // a scroll can take the mascot off screen (or bring it back) while an answer waits: the edge tab follows; the person
+    // moving the view while the answer is docked: it stays where they put it (a scroll from before the answer opened,
+    // whose event comes later, is no move: the view is where it was then)
     const box = this.m.graph.scroll;
-    if (box && this.scrollBox !== box) { this.scrollBox = box; box.addEventListener('scroll', () => { if (this.ready || this.els.edge) this.edge(); }, { passive: true }); }
+    if (box && this.scrollBox !== box) {
+      this.scrollBox = box;
+      box.addEventListener('scroll', () => {
+        const g = this.m.graph, k = this.keep;
+        if (k && !k.moved && ((g.drag && g.drag.moved) || (!g.ownScroll() && Math.abs(box.scrollLeft - k.at[0]) + Math.abs(box.scrollTop - k.at[1]) > 1))) k.moved = true;
+        if (this.ready || this.els.edge) this.edge();
+      }, { passive: true });
+    }
     return this.els.hit;
   }
 
@@ -1818,7 +1829,7 @@ class Ask {
     if (o.panel.parentNode !== parent) parent.appendChild(o.panel);
     o.docked = !side;
     o.panel.classList.toggle('docked', !side); o.panel.classList.toggle('left', side === 'right'); o.panel.classList.toggle('right', side === 'left');
-    if (!side) { o.panel.style.left = ''; o.panel.style.top = ''; o.panel.style.maxHeight = ''; return; }
+    if (!side) { o.panel.style.left = ''; o.panel.style.top = ''; o.panel.style.maxHeight = ''; this.keepClear(); return; }
     o.panel.style.left = Math.round(side === 'right' ? p.x + p.half + 26 : p.x - p.half - 26 - width) + 'px';
     o.panel.style.top = Math.round(top) + 'px';
     o.panel.style.setProperty('--tailY', Math.round(p.top + (p.y - p.top) / 2 - top) + 'px');
@@ -1828,16 +1839,104 @@ class Ask {
     this.unring();
     const host = this.host(), now = performance.now();
     ids.forEach((id, i) => {
-      const at = this.m.nodeAt(id, now);
-      if (!at) return;
-      const r = (at.n.r || 8) + 3, ring = h('div', 'askRing'), tag = h('div', 'askRingN', String(i + 1));
-      Object.assign(ring.style, { left: Math.round(at.x - r) + 'px', top: Math.round(at.y - r) + 'px', width: 2 * r + 'px', height: 2 * r + 'px' });
-      Object.assign(tag.style, { left: Math.round(at.x + r - 4) + 'px', top: Math.round(at.y - r - 9) + 'px' });
-      host.append(ring, tag); this.rings.push(ring, tag);
+      if (!this.m.nodeAt(id, now)) return;
+      const ring = h('div', 'askRing'), tag = h('div', 'askRingN', String(i + 1));
+      host.append(ring, tag); this.rings.push(ring, tag); this.ringed.push({ id, ring, tag });
     });
+    this.placeRings(now);
   }
 
-  unring() { for (const e of this.rings) e.remove(); this.rings = []; }
+  // Each ring where its step is drawn just now: it goes along with its step while the graph moves (graph.js calls it
+  // at every frame through the mascot's).
+  placeRings(now) {
+    for (const { id, ring, tag } of this.ringed) {
+      const at = this.m.nodeAt(id, now);
+      if (!at) continue;
+      const r = (at.n.r || 8) + 3, left = Math.round(at.x - r) + 'px', top = Math.round(at.y - r) + 'px';
+      if (ring.style.left !== left || ring.style.top !== top || ring.style.width !== 2 * r + 'px') {
+        Object.assign(ring.style, { left, top, width: 2 * r + 'px', height: 2 * r + 'px' });
+        Object.assign(tag.style, { left: Math.round(at.x + r - 4) + 'px', top: Math.round(at.y - r - 9) + 'px' });
+      }
+    }
+  }
+
+  unring() { for (const e of this.rings) e.remove(); this.rings = []; this.ringed = []; }
+
+  // ---- the docked answer never hides what it is about ----
+  // Docked at the graph's right, the panel lies over the graph: the view moves the drawing left as far as the mascot,
+  // each ring with its number and the words of those steps need to stand clear of it (and of the step panel where that
+  // too lies over the graph), but not so far that a ring or the mascot leaves the view at the left (the mascot comes
+  // first); not at all when nothing is under it. It moves the way the page moves its view (graph.js glideTo), at once
+  // when nothing may move, and again after a new layout or another size until the person moves the view; Follow keeps
+  // to it meanwhile (graph.js setCover).
+  keepClear(instant = still()) {
+    const o = this.open, g = this.m.graph, box = g.scroll;
+    if (!o || !o.docked || !box || !g.geo || !o.panel.isConnected) return;
+    if (!this.keep) this.keep = { was: g.aim(), at: [box.scrollLeft, box.scrollTop], moved: false };
+    const bb = box.getBoundingClientRect(), hb = this.host().getBoundingClientRect(), pr = o.panel.getBoundingClientRect();
+    const x0 = bb.left + box.clientLeft + g.headWidth(), right = bb.left + box.clientLeft + box.clientWidth;
+    const top = bb.top + box.clientTop, bottom = top + box.clientHeight;
+    // what lies over the graph, each from its left edge on to the right: the answer, and the step panel over a narrow window
+    const over = [[pr.left - KEEP_GAP, pr.top - KEEP_GAP, pr.bottom + KEEP_GAP]];
+    const step = document.getElementById('panel');
+    if (step && !step.hidden) {
+      const sr = step.getBoundingClientRect();
+      if (sr.width && sr.left < right && sr.right > x0) over.push([sr.left - KEEP_GAP, sr.top, sr.bottom]);
+    }
+    // for each thing: the least scroll that takes it left of all that lies over it, and the most that leaves it right of
+    // the names' column
+    let all = -Infinity, core = -Infinity, coreSeen = Infinity, mascot = -Infinity, mascotSeen = Infinity;
+    for (const b of this.about()) {
+      const y0 = hb.top + b.y0, y1 = hb.top + b.y1;
+      if (y1 <= top || y0 >= bottom) continue;  // above or below the view: no move to the side shows it
+      let need = -Infinity;
+      for (const [left, t, btm] of over) if (y1 > t && y0 < btm) need = Math.max(need, b.x1 + x0 - left);
+      const seen = b.x0 - KEEP_EDGE;
+      all = Math.max(all, need);
+      if (b.core) { core = Math.max(core, need); coreSeen = Math.min(coreSeen, seen); }
+      if (b.mascot) { mascot = need; mascotSeen = seen; }
+    }
+    // all of it if every ring and the mascot stay in view; else the rings and the mascot; else as many as leave the
+    // mascot in view; none when even the mascot finds no room
+    const goal = mascot > mascotSeen ? -Infinity : Math.max(Math.min(all, coreSeen), Math.min(core, mascotSeen));
+    g.setCover(right - (pr.left - KEEP_GAP), goal);
+    if (g.follow) g.followNow(instant);
+    else if (!this.keep.moved && goal > g.aim() + 0.5) g.glideTo(goal, instant, true);
+  }
+
+  // What the answer is about, where the layout puts it (graph coordinates): the mascot, each ring with its number, and
+  // the words of those steps and of the mascot's.
+  about() {
+    const m = this.m, net = m.net, geo = m.graph.geo, out = [];
+    if (!net || !geo) return out;
+    const home = m.mode === 'sit' ? net.byId.get(m.home) : null, half = 7 * m.unit();
+    const seat = home && m.seatAt && m.seatAt.id === home.id ? { x: home.x + m.seatAt.dx, y: home.y + m.seatAt.dy } : { x: m.x, y: m.y };
+    out.push({ core: true, mascot: true, x0: seat.x - half, y0: seat.y - m.height(), x1: seat.x + half, y1: seat.y });
+    const tag = this.rings[1], tw = tag ? tag.offsetWidth : 14, th = tag ? tag.offsetHeight : 13;
+    const ids = (this.open && this.open.refs) || [];
+    for (const id of ids) {
+      const n = net.byId.get(id);
+      if (!n) continue;
+      // the ring (a 3 px line outside its box) and its number at its top right, as ring() puts them
+      const r = (n.r || 8) + 3;
+      out.push({ core: true, x0: n.x - r - 3, y0: n.y - r - 3, x1: n.x + r + 3, y1: n.y + r + 3 });
+      out.push({ core: true, x0: n.x + r - 4, y0: n.y - r - 9, x1: n.x + r - 4 + tw, y1: n.y - r - 9 + th });
+    }
+    for (const c of geo.captions) if (ids.includes(c.id) || (home && c.id === home.id)) out.push({ x0: c.x0, y0: c.y0, x1: c.x1, y1: c.y1 });
+    return out;
+  }
+
+  // The docked answer goes: the view returns to where it was (with Follow on, to where Follow keeps it), unless the
+  // person moved it meanwhile; then it stays where they put it.
+  release() {
+    const k = this.keep, g = this.m.graph;
+    this.keep = null;
+    if (!k || !g.scroll) return;
+    g.setCover(0, 0);
+    if (g.follow) g.followNow(still());
+    else if (!k.moved) g.glideTo(k.was, still(), true);
+    g.trimRoom();
+  }
 
   // The answer waits while the mascot is off screen: a tab at the graph's edge, at its height, pointing its way.
   edge() {
@@ -1868,7 +1967,7 @@ class Ask {
   closeAll(keepReady = false) {
     for (const key of ['tip', 'input']) if (this.els[key]) { this.els[key].remove(); delete this.els[key]; }
     if (this.open) {
-      this.open.panel.remove(); this.open = null; this.unring();
+      this.open.panel.remove(); this.open = null; this.unring(); this.release();
       if (!this.pending && !this.ready && this.m.asking === 'open') this.m.askDone();
     }
     if (!keepReady) this.edge();
@@ -1899,9 +1998,11 @@ class Ask {
     pill.style.left = Math.round(geo.now.x + 8) + 'px'; pill.style.top = Math.round(row.y - 24) + 'px';
   }
 
-  // A new layout: rings, the pill and what stands by the mascot go along.
+  // A new layout: rings, the pill and what stands by the mascot go along, and a docked answer keeps clear of what it is
+  // about (at once when the layout was shown at once: another size, Fit, a jump in time).
   synced() {
     if (this.open && this.open.entry.refs) { this.open.refs = this.drawnRefs(this.open.entry.refs); this.ring(this.open.refs); }
+    if (this.open && this.open.docked) this.keepClear(still() || this.m.graph.jumped);
     if (this.facts) this.silence();
     if (this.pending) this.think();
     this.follow();

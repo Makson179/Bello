@@ -292,6 +292,9 @@ export class GraphView {
     this.rulerOff = new Off();   // the ruler's height
     this.scrollOff = new Off();  // Follow's scroll
     this.scrollGoal = 0;
+    this.cover = 0;              // px at the view's right that the docked answer of "ask the mascot" lies over (setCover)
+    this.least = 0;              // and the view no further left than this while it does
+    this.room = 0;               // px of empty graph at the drawing's right, for the view to move it out from under it
     this.tipOff = new Off();     // the hover card's opacity
     this.tipTarget = 0;
     this.tipLive = false;
@@ -439,7 +442,10 @@ export class GraphView {
     };
     box.addEventListener('pointerup', up);
     box.addEventListener('pointercancel', up);
-    box.addEventListener('scroll', () => { if (!this.drag && !this.ownScroll()) this.setFollow(false); }, { passive: true });
+    box.addEventListener('scroll', () => {
+      if (!this.drag && !this.ownScroll()) this.setFollow(false);
+      if (this.room > this.cover && !this.scrollOff.on) this.trimRoom();
+    }, { passive: true });
     box.addEventListener('keydown', (event) => this.onKey(event));
     this.canvas.addEventListener('mouseover', (event) => {
       // the card is for the marks themselves; a caption opens its step with a click, like its node
@@ -541,7 +547,7 @@ export class GraphView {
     this.ctl.fit.title = on ? 'Back to the normal size (0)' : 'The whole run in the width (0)';
     this.key = '';
     this.render(true);
-    if (on) this.setScroll(0);
+    if (on) this.setScroll(this.least);
     else if (this.follow) this.followNow(true);
   }
 
@@ -716,27 +722,70 @@ export class GraphView {
 
   // Follow: now (or the run's end) in view; a run that fits shows all of it. The view glides there, from
   // where it is and to wherever now has got to meanwhile; `instant` puts it there at once.
+  // With the answer of "ask the mascot" docked over the graph (setCover), now stays left of it, the view goes at least
+  // as far as keeps what the answer is about clear of it, and back from there it glides as Follow's ways do.
   followNow(instant) {
     const geo = this.geo;
     if (!geo) return;
-    const box = this.scroll;
-    if (this.fit) { if (box.scrollLeft) this.setScroll(0); return; }
+    const box = this.scroll, least = this.least, back = this.room > 0, seen = box.clientWidth - (geo.now ? this.cover : 0);
+    if (this.fit) { if (least || back) this.glideTo(least, instant); else if (box.scrollLeft) this.setScroll(0); return; }
     const total = this.headWidth() + geo.svgW;
-    if (total <= box.clientWidth + 1) { if (box.scrollLeft || instant) this.setScroll(0); return; }
+    if (total <= seen + 1 && !least && !back) { if (box.scrollLeft || instant) this.setScroll(0); return; }
     const end = geo.now ? geo.now.x + 14 + (geo.now.next ? this.measure(geo.now.next.text, '400 11px sans-serif') + 10 : 0) : geo.contentRight;
-    const target = this.headWidth() + end + 24 - box.clientWidth;
-    const reach = Math.min(Math.max(0, target), Math.max(0, box.scrollWidth - box.clientWidth));
-    const left = box.scrollLeft;
-    if (instant || still() || Math.abs(left - reach) > FAR * box.clientWidth) {
-      if (Math.abs(left - reach) > 1) this.setScroll(reach);
+    // no further than the drawing goes (and, for now to stand left of a docked answer, as far again as it covers)
+    const target = total <= seen + 1 ? 0 : Math.min(this.headWidth() + end + 24 - seen, total - seen);
+    this.glideTo(Math.max(target, least), instant);
+  }
+
+  // The view to a place: it glides there from where it is (or from where it was going already); at once when told,
+  // when nothing may move, or from far away. `here`: the move starts from where the view is, wherever a person left it
+  // (as Follow does when it is turned on), so its first frame does not take that for a pan.
+  glideTo(left, instant, here = false) {
+    const box = this.scroll;
+    const reach = Math.min(Math.max(0, left), Math.max(0, box.scrollWidth - box.clientWidth));
+    const at = box.scrollLeft;
+    if (here && !this.scrollOff.on) { this.own.left = at; this.own.top = box.scrollTop; }
+    if (instant || still() || Math.abs(at - reach) > FAR * box.clientWidth) {
+      if (Math.abs(at - reach) > 1) this.setScroll(reach);
       else this.scrollOff.snap();
       return;
     }
-    const from = this.scrollOff.on ? this.scrollGoal : left;
+    const from = this.scrollOff.on ? this.scrollGoal : at;
     if (Math.abs(from - reach) <= 1) return;
     this.scrollOff.push(this.clock(), from - reach, DUR.move * this.pace());
     this.scrollGoal = reach;
     this.start();
+  }
+
+  // Where the view is going: where its glide goes, else where it is.
+  aim() { return this.scrollOff.on ? this.scrollGoal : this.scroll.scrollLeft; }
+
+  // ---- the answer of "ask the mascot" docked over the graph (mascot.js Ask) --------------------------------------
+  // It lies over `cover` px of the view's right part: the drawing gets as much empty graph at its right, so the view
+  // can move it out from under the answer, and Follow keeps now left of the answer and the view no further left than
+  // `least`. When the answer goes (0, 0), that room stays until the view is out of it.
+  setCover(cover, least) {
+    this.cover = Math.max(0, Math.round(cover || 0));
+    this.least = Math.max(0, least || 0);
+    if (this.cover > this.room) this.setRoom(this.cover);
+  }
+
+  // (written at once: the view can go there in the same frame). Room beside a run that fits the width brings it no
+  // scrollbar: one would take its height from the graph, and the whole graph would be laid out again a little higher.
+  setRoom(px) {
+    this.room = px;
+    if (!this.geo) return;
+    const total = this.headWidth() + this.geo.svgW, fits = total <= this.scroll.clientWidth + 1;
+    this.size(this.row, 'rowW', 'width', (total + px) + 'px');
+    this.scroll.classList.toggle('roomy', px > 0 && fits);
+  }
+
+  // The room not needed any more: none of it left of where the view is or is going.
+  trimRoom() {
+    const box = this.scroll, geo = this.geo;
+    if (!geo || this.room <= this.cover) return;
+    const need = Math.ceil(Math.max(box.scrollLeft, this.aim()) + box.clientWidth - (this.headWidth() + geo.svgW));
+    if (need < this.room) this.setRoom(Math.max(this.cover, need, 0));
   }
 
   draw() {
@@ -822,7 +871,8 @@ export class GraphView {
     this.viewL = box.scrollLeft - box.clientWidth;
     this.viewR = box.scrollLeft + 2 * box.clientWidth;
     const headW = this.headWidth(), was = this.was;
-    this.size(this.row, 'rowW', 'width', (headW + geo.svgW) + 'px');
+    if (this.room > this.cover && !this.scrollOff.on) this.trimRoom();
+    this.setRoom(this.room);
     this.size(this.row, 'rowH', 'height', geo.totalH + 'px');
     this.size(this.canvas, 'canvasW', 'width', geo.svgW + 'px');
     this.size(this.canvas, 'canvasH', 'height', geo.totalH + 'px');
@@ -1743,6 +1793,8 @@ export class GraphView {
       box.scrollLeft = this.scrollGoal + this.scrollOff.at(now);
       this.own.left = box.scrollLeft;
     }
+    // back from where a docked answer had it: the room at the drawing's right goes once the view has arrived
+    if (this.room > this.cover && !this.scrollOff.on) this.trimRoom();
 
     const going = live.rows.size > 0 || live.heads.size > 0 || live.nodes.size > 0 || live.caps.size > 0 || live.links.size > 0 || live.segs.size > 0
       || live.marks.size > 0 || live.now || this.fading.size > 0 || this.sized || this.tipLive || this.scrollOff.on || kOn || nowOn || rulerOn;

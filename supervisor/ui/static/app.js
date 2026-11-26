@@ -693,12 +693,17 @@ function syncSelection() {
   term.schedule();
 }
 
+// A docked answer of "ask the mascot" keeps clear of what it is about also where the panel comes or goes over the graph
+// (a narrow window: the graph keeps its size, so no new layout tells it), after the graph's next drawing.
+const askKeeps = () => { if (mascot) requestAnimationFrame(() => mascot.ask.keepClear()); };
+
 function openPanel() {
   const panelEl = $('panel');
   if (panelEl.hidden) {
     panelEl.hidden = false;
     $('app').classList.add('panelOpen');
     graph.schedule(false);
+    askKeeps();
   }
   if (phone()) {
     for (const node of behindPanel()) node.inert = true;
@@ -767,6 +772,7 @@ function closePanel({ restore = true } = {}) {
   panel.close();
   syncSelection();
   graph.schedule(false);
+  askKeeps();
   if (!restore) return true;
   let where = sel.opener && sel.opener.isConnected && !sel.opener.closest('.panel') ? sel.opener : null;
   if (!where && (sel.kind === 'node' || sel.kind === 'mark')) {

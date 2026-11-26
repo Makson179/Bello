@@ -4158,6 +4158,7 @@ def test_ask_the_mascot_it_walks_there_reads_and_answers_with_numbered_steps_and
         page.wait_for(f"{THE_MASCOT}.asking === 'ready' && !document.querySelector('.askThink')", timeout=15, message="the answer is ready")
         assert page.eval(f"{THE_MASCOT}.aura.getAttribute('display') !== 'none' && {THE_MASCOT}.aura.getBoundingClientRect().width > 20"), "the yellow aura"
         assert page.eval(f"{THE_MASCOT}.badge.getAttribute('display') !== 'none' && {THE_MASCOT}.badge.textContent.includes('!')"), "the ! mark"
+        view = page.eval(SCROLLED)
         page.click(".mascotHit")
         page.wait_for("!!document.querySelector('.askPanel')", message="the answer panel")
         got = page.eval("""(() => { const p = document.querySelector('.askPanel');
@@ -4173,6 +4174,7 @@ def test_ask_the_mascot_it_walks_there_reads_and_answers_with_numbered_steps_and
             return [...document.querySelectorAll('.askRing, .askRingN')].filter((r) => { const b = r.getBoundingClientRect();
               return b.right > p.left && b.left < p.right && b.bottom > p.top && b.top < p.bottom; }).length; })()""")
         assert hidden == 0, "the panel stands where it hides none of the steps it names"
+        assert page.eval(SCROLLED)[0] == view[0], "nothing it names under the panel: the view does not move"
         # a numbered step opens on a click
         page.click(".askRef")
         page.wait_for(f"{PANEL_OPEN} && {SELECTED} === {_js(where)}", message="the first numbered step opens")
@@ -4221,6 +4223,10 @@ def test_the_answer_docks_at_the_right_edge_and_waits_on_a_tab_when_the_mascot_i
                         " return {right: a.right - p.right, top: p.top - a.top}; })()")
         assert 0 <= box["right"] <= 20 and 0 <= box["top"] <= 20, box
         assert page.eval("document.querySelectorAll('.askRing').length") == 3
+        # a window this narrow: the panel may lie over the rings, but the mascot is kept in view, clear of it
+        page.wait_for(AT_REST, message="at rest")
+        clear = page.eval(CLEAR)
+        assert "mascotHit" not in clear["hidden"] + clear["out"], clear
         page.click(".askPanel .askClose")
         page.wait_for(f"!document.querySelector('.askPanel') && !document.querySelector('.askRing') && {THE_MASCOT}.asking === ''", message="closed")
 
@@ -4572,3 +4578,184 @@ def test_words_above_a_top_row_step_never_reach_the_time_ruler_when_the_mascot_s
         got = page.eval(f"""(() => {{ const g = window.__belloMap.graph, c = g.geo.captions.find((x) => x.id === {_js(step)}),
             n = g.geo.nodes.find((x) => x.id === {_js(step)}); return {{y0: c.y0, y1: c.y1, ny: n.y, ruler: g.geo.ruler.length ? g.geo.ruler[0].y : 0}}; }})()""")
         assert got["y0"] >= got["ruler"] + 8, got
+
+
+# --------------------------------------------------------------------------- ask the mascot: the docked answer and what it is about
+# What a docked answer could hide (the mascot's button, each ring and its number): what lies over it, by box (the answer,
+# and the step panel when it is open) and by what the page shows at its middle (the rings let the pointer through: there
+# it must be no panel), and what is not wholly in the graph's view (beside the names' column). With the right edge of the
+# rightmost of them, or of their steps' words, beside the answer: how far the view went.
+CLEAR = """(() => { const p = document.querySelector('.askPanel'), sp = document.getElementById('panel'), m = window.__belloMap.mascot();
+    const box = (e) => { const r = e.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom]; };
+    const view = box(document.getElementById('gScroll')), heads = box(document.getElementById('gHeads')), pb = box(p);
+    const panels = [pb].concat(sp.hidden ? [] : [box(sp)]);
+    const over = (b) => panels.some((q) => b[2] > q[0] && b[0] < q[2] && b[3] > q[1] && b[1] < q[3]);
+    const shown = (b) => { const e = document.elementFromPoint((b[0] + b[2]) / 2, (b[1] + b[3]) / 2); return !!e && !e.closest('.askPanel, #panel'); };
+    const things = [document.querySelector('.mascotHit'), ...document.querySelectorAll('.askRing, .askRingN')].map((e) => ({what: e.className, b: box(e)}));
+    const ids = (m.ask.open.refs || []).concat([m.home]);
+    const words = [...document.querySelectorAll('#gSvg .dCap')].filter((e) => ids.includes(e.dataset.step)).map(box);
+    const beside = things.map((t) => t.b).concat(words).filter((b) => b[3] > pb[1] - 16 && b[1] < pb[3] + 16);
+    return {docked: p.classList.contains('docked'), panel: pb, rings: things.length - 1, rightmost: Math.max(...beside.map((b) => b[2])),
+      hidden: things.filter((t) => over(t.b) || !shown(t.b)).map((t) => t.what),
+      out: things.filter((t) => t.b[0] < heads[2] || t.b[2] > view[2] || t.b[1] < view[1] || t.b[3] > view[3]).map((t) => t.what)}; })()"""
+# Where the view is, and how wide what it scrolls over.
+SCROLLED = "(() => { const b = document.getElementById('gScroll'); return [b.scrollLeft, b.scrollWidth]; })()"
+
+
+def _the_end_answers(job: dict[str, Any]) -> dict[str, Any]:
+    ids = [step["id"] for step in job["steps"]]
+    return {"ok": True, "answer": "It ended accepted by the second review.", "refs": ids[-3:], "where": ids[-1], "facts": [], "usage": {}, "ms": 900}
+
+
+def _clear_of_the_answer(page: Browser, what: str) -> dict:
+    page.wait_for(NEXT_FRAMES)  # (a new size reaches the graph a frame later)
+    page.wait_for(AT_REST, message=f"at rest: {what}")
+    got = page.eval(CLEAR)
+    assert got["docked"] and got["rings"] == 6, (what, got)
+    assert got["hidden"] == [] and got["out"] == [], (what, got)
+    return got
+
+
+@pytest.mark.parametrize("width,height", [(1440, 900), (1100, 700)])
+def test_a_docked_answer_moves_the_run_left_of_it_hiding_none_of_what_it_is_about_and_the_view_returns(
+        browser: Browser, tmp_path: Path, width: int, height: int) -> None:
+    # a finished run whose end stands at the right edge: the mascot sits there with no room at its right
+    project, sample = _project("fanout", tmp_path)
+    with serving(project, sample=sample, asker=_asks(project, _the_end_answers)) as url, opened(browser, url, width=width, height=height) as page:
+        page.wait_for(f"{ENDED} && {AT_REST} && {ASK}.enabled === true && !!document.querySelector('.mascotHit')", message="a map that takes questions")
+        page.eval(f"{ASK}.submit('How did it end?'); 0")
+        page.wait_for(f"{THE_MASCOT}.asking === 'ready' && {THE_MASCOT}.mode === 'sit' && {AT_REST}", timeout=30, message="the answer is ready")
+        before = page.eval(SCROLLED)
+        page.click(".mascotHit")
+        page.wait_for("!!document.querySelector('.askPanel')", message="the answer")
+        got = _clear_of_the_answer(page, "the answer open")
+        # the run's drawing went left, and no further than its rightmost part beside the answer needs
+        assert page.eval(SCROLLED)[0] > before[0] + 100, (before, page.eval(SCROLLED))
+        assert 0 < got["panel"][0] - got["rightmost"] <= 30, got
+        # a numbered step opens beside it: the graph gets narrower (or the step panel lies over it), nothing goes under
+        page.click(".askRef")
+        page.wait_for(PANEL_OPEN, message="the step panel")
+        _clear_of_the_answer(page, "with the step panel open")
+        page.click("#panel .closeBtn")
+        page.wait_for(f"!({PANEL_OPEN})", message="the step panel closed")
+        _clear_of_the_answer(page, "with the step panel closed again")
+        # the answer closes: the view is back where it was, with nothing more to scroll over
+        page.click(".askPanel .askClose")
+        page.wait_for(f"!document.querySelector('.askPanel') && {AT_REST}", message="the answer closed")
+        assert page.eval(SCROLLED) == before
+        # the same with the step panel open all the while (on the narrower window it lies over the mascot at the right edge,
+        # so the answer opens again by script, as "Last answer" opens it)
+        page.eval("window.__belloMap.select('node', window.__belloMap.model.rootId(), {from: 'graph'}); 0")
+        page.wait_for(f"{PANEL_OPEN} && {AT_REST}", message="the task open in the step panel")
+        before = page.eval(SCROLLED)
+        page.eval(f"{ASK}.showAnswer({ASK}.last); 0")
+        page.wait_for("!!document.querySelector('.askPanel')", message="the answer again")
+        _clear_of_the_answer(page, "opened beside the step panel")
+        # (there, the step panel lies over the answer and its close button: closed as that button closes it)
+        page.eval(f"{ASK}.finish(); 0")
+        page.wait_for(f"!document.querySelector('.askPanel') && {AT_REST}", message="the answer closed")
+        assert page.eval(SCROLLED) == before
+
+
+# At each frame: how far left of the docked answer now stands (its line and its time), what of the mascot and the rings
+# lies under the answer, and how far each ring is from its step as drawn just then.
+FOLLOWED = """(() => { const p = document.querySelector('.askPanel'), m = window.__belloMap.mascot();
+    const box = (e) => { const r = e.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom]; };
+    const pb = box(p), now = [...document.querySelectorAll('#gSvg .dNow, #gSvg .dNowClock')].map((e) => box(e)[2]);
+    const things = [document.querySelector('.mascotHit'), ...document.querySelectorAll('.askRing, .askRingN')].map(box);
+    const off = [...document.querySelectorAll('.askRing')].map((e, i) => { const b = box(e), n = box(document.querySelector('#gSvg [data-step="' + m.ask.open.refs[i] + '"] circle'));
+      return Math.hypot((b[0] + b[2] - n[0] - n[2]) / 2, (b[1] + b[3] - n[1] - n[3]) / 2); });
+    return {t: time, room: pb[0] - Math.max(...now), under: things.filter((b) => b[2] > pb[0] && b[0] < pb[2] && b[3] > pb[1] && b[1] < pb[3]).length,
+      off: Math.max(...off), home: m.home, steps: window.__belloMap.graph.geo.nodes.length}; })()"""
+
+
+def test_a_docked_answer_keeps_now_left_of_it_while_a_replay_plays_on_with_follow(browser: Browser, tmp_path: Path) -> None:
+    project, sample = _project("fanout", tmp_path)
+    with serving(project, sample=sample, until=200, speed=10, asker=_asks(project, _the_end_answers)) as url, \
+            opened(browser, url, width=1100, height=700) as page:
+        _paused(page)
+        page.eval(f"{ASK}.submit('What is the coder doing now?'); 0")
+        page.wait_for(f"{THE_MASCOT}.asking === 'ready' && {THE_MASCOT}.mode === 'sit' && {AT_REST}", timeout=30, message="the answer is ready")
+        page.eval("document.querySelector('.mascotHit').click(); 0")  # (a click by script: the driver's would scroll the mascot into view)
+        page.wait_for(f"!!document.querySelector('.askPanel.docked') && {AT_REST} && {FOLLOW}", message="the answer docked, Follow on")
+        _record(page, FOLLOWED)
+        _play(page)
+        page.wait_for(PAUSE.replace("MS", "4000"))
+        _play(page)
+        frames = _recorded(page)
+        assert frames[-1]["steps"] > frames[0]["steps"], "new steps came while it played"
+        assert min(frame["room"] for frame in frames) > 0, [frame["room"] for frame in frames]
+        assert max(frame["under"] for frame in frames) == 0 and max(frame["off"] for frame in frames) < 1.5, frames
+        assert len({frame["home"] for frame in frames}) == 1, "the mascot stays by its step"
+        # the answer closes: Follow takes the view back, and there is nothing more to scroll over at the right
+        page.click(".askPanel .askClose")
+        page.wait_for(f"!document.querySelector('.askPanel') && {AT_REST}", message="the answer closed")
+        assert page.eval(f"(() => {{ const g = window.__belloMap.graph, b = g.scroll; return b.scrollWidth <= g.headWidth() + g.geo.svgW + 1 && {FOLLOW}; }})()")
+
+
+def test_a_docked_answer_keeps_clear_when_the_window_changes_size_after_fit_and_stays_where_a_person_scrolls(browser: Browser, tmp_path: Path) -> None:
+    project, sample = _project("fanout", tmp_path)
+    with serving(project, sample=sample, asker=_asks(project, _the_end_answers)) as url, opened(browser, url, width=1440, height=900) as page:
+        page.wait_for(f"{ENDED} && {AT_REST} && {ASK}.enabled === true && !!document.querySelector('.mascotHit')", message="a map that takes questions")
+        page.eval(f"{ASK}.submit('How did it end?'); 0")
+        page.wait_for(f"{THE_MASCOT}.asking === 'ready' && {THE_MASCOT}.mode === 'sit' && {AT_REST}", timeout=30, message="the answer is ready")
+        page.click(".mascotHit")
+        page.wait_for("!!document.querySelector('.askPanel')", message="the answer")
+        _clear_of_the_answer(page, "the answer open")
+        page.size(1250, 820)
+        page.wait_for("window.innerWidth === 1250", message="another size")
+        _clear_of_the_answer(page, "after the window changed size")
+        page.click("#gFit")
+        page.wait_for(f"window.__belloMap.graph.fit && {AT_REST}", message="the whole run in the width")
+        _clear_of_the_answer(page, "after Fit")
+        page.click("#gFit")
+        page.wait_for(f"!window.__belloMap.graph.fit && {AT_REST}", message="back to the normal size")
+        _clear_of_the_answer(page, "back from Fit")
+        # the person drags the run back to the right: the view stays where they put it, also when the answer closes
+        at, box = page.eval(SCROLLED), page.eval("(() => { const r = document.getElementById('gScroll').getBoundingClientRect(); return {x: r.left + 300, y: r.bottom - 60}; })()")
+        page.drag_to(box["x"], box["y"], box["x"] + 150, box["y"])
+        page.wait_for(f"!{FOLLOW} && {AT_REST}", message="the person's pan")
+        put = page.eval(SCROLLED)
+        assert put[0] < at[0] - 100, (at, put)
+        page.click(".askPanel .askClose")
+        page.wait_for(f"!document.querySelector('.askPanel') && {AT_REST}", message="the answer closed")
+        assert page.eval(SCROLLED)[0] == put[0]
+
+
+def test_with_motion_off_the_view_goes_at_once_where_the_docked_answer_needs_it_and_back(browser: Browser, tmp_path: Path) -> None:
+    project, sample = _project("fanout", tmp_path)
+    with serving(project, sample=sample, asker=_asks(project, _the_end_answers)) as url, opened(browser, url, width=1100, height=700) as page:
+        page.wait_for(f"{ENDED} && {AT_REST} && {ASK}.enabled === true && !!document.querySelector('.mascotHit')", message="a map that takes questions")
+        page.eval(f"{ASK}.submit('How did it end?'); 0")
+        page.wait_for(f"{THE_MASCOT}.asking === 'ready' && {THE_MASCOT}.mode === 'sit' && {AT_REST}", timeout=30, message="the answer is ready")
+        page.eval("window.__belloMap.motion.off = true; 0")
+        before = page.eval(SCROLLED)
+        page.click(".mascotHit")
+        # with the click itself: nothing on its way, the view where it goes, nothing under the answer
+        assert page.eval("!window.__belloMap.graph.scrollOff.on") and page.eval(SCROLLED)[0] > before[0] + 100
+        got = page.eval(CLEAR)
+        assert got["docked"] and got["hidden"] == [] and got["out"] == [], got
+        page.click(".askPanel .askClose")
+        assert page.eval(SCROLLED) == before
+
+
+def test_a_docked_answer_beside_a_run_that_fits_the_width_lays_nothing_out_again(browser: Browser, tmp_path: Path) -> None:
+    # the whole run fits the width with its end at the right edge: the answer docks, and the room the drawing gets at its
+    # right brings no scrollbar (it would take the graph's height, and the graph would be laid out again)
+    project, sample = _project("activity-story", tmp_path)
+    with serving(project, sample=sample, asker=_asks(project, _the_end_answers)) as url, opened(browser, url, width=1030, height=700) as page:
+        page.wait_for(f"{ENDED} && {AT_REST} && {ASK}.enabled === true && !!document.querySelector('.mascotHit')", message="a map that takes questions")
+        page.eval(f"{ASK}.submit('How did it end?'); 0")
+        page.wait_for(f"{THE_MASCOT}.asking === 'ready' && {THE_MASCOT}.mode === 'sit' && {AT_REST}", timeout=30, message="the answer is ready")
+        before = page.eval(SCROLLED)
+        assert before[0] == 0 and page.eval("(() => { const b = document.getElementById('gScroll'); return b.scrollWidth === b.clientWidth; })()")
+        page.eval("window.__laidOut = [window.__belloMap.graph.geo, document.getElementById('gScroll').clientHeight]; 0")
+        page.click(".mascotHit")
+        page.wait_for("!!document.querySelector('.askPanel')", message="the answer")
+        _clear_of_the_answer(page, "the answer open")
+        assert page.eval(SCROLLED)[0] > 0
+        same = "window.__belloMap.graph.geo === window.__laidOut[0] && document.getElementById('gScroll').clientHeight === window.__laidOut[1]"
+        assert page.eval(same), "the graph as it was laid out, at its height"
+        page.click(".askPanel .askClose")
+        page.wait_for(f"!document.querySelector('.askPanel') && {AT_REST}", message="the answer closed")
+        assert page.eval(SCROLLED) == before and page.eval(same)

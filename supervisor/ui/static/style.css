@@ -100,6 +100,8 @@ button { font: inherit; color: inherit; }
 .graphArea { flex: 1 1 auto; min-height: 0; position: relative; }
 .gScroll { position: absolute; inset: 0; overflow: auto; cursor: grab; scrollbar-width: thin; scrollbar-color: #2A3038 transparent; outline: none; }
 .gScroll.dragging { cursor: grabbing; user-select: none; }
+/* room beside a run that fits the width, for a docked answer (graph.js setRoom): no scrollbar takes the graph's height */
+.gScroll.roomy { overflow-x: hidden; }
 .gScroll::-webkit-scrollbar { height: 6px; width: 6px; }
 .gScroll::-webkit-scrollbar-thumb { background: #2A3038; border-radius: 3px; }
 .gRow { position: relative; display: flex; align-items: flex-start; min-width: 100%; min-height: 100%; }
@@ -552,6 +554,9 @@ fieldset.setRow .setSeg { grid-column: 2; grid-row: 1 / span 2; }
 .askDots i:nth-child(2) { opacity: 0.65; } .askDots i:nth-child(3) { opacity: 0.35; }
 .askPanel { width: 400px; padding: 14px 16px 12px; max-height: calc(100% - 24px); overflow: auto; }
 .askPanel.docked { position: absolute; right: 12px; top: 12px; left: auto; max-height: calc(100% - 24px); z-index: 30; }
+/* where the step panel slides over the graph, the docked answer lies under it: a step opened from the answer is read
+   whole and closed with its own button */
+@media (max-width: 1100px) { .askPanel.docked { z-index: 19; } }
 .askPanel h4 { margin: 0 24px 2px 0; font-size: 14.5px; color: #F2F4F7; font-weight: 600; }
 .askMeta { font: 11px var(--mono); color: #7D8693; margin-bottom: 9px; }
 .askAnswer { margin: 0 0 8px; color: #D7DCE3; }
