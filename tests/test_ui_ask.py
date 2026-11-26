@@ -621,6 +621,23 @@ def test_chips_of_names_under_a_russian_answer_cost_no_second_call():
     assert out["facts"] == ["pytest: 3 ошибки", "ждёт модель"] and len(words.prompts) == 2
 
 
+def test_the_answers_own_check_counts_the_letters_of_words_not_of_paths_or_code():
+    path_question = "Почему упал tests/test_parser.py::test_dates?"
+    # a short Russian answer that names a path: 6 Cyrillic letters in its words, none Latin: one call
+    named = _Model((4, _reply("Да, tests/test_parser.py::test_dates упал.")))
+    out = asyncio.run(K.answer_job(_job(question=path_question), named))
+    assert len(named.prompts) == 1 and out["answer"] == "Да, tests/test_parser.py::test_dates упал."
+    # a Russian answer full of names and commands: one call
+    commands = _Model((4, _reply("Кодер запустил pytest -q и npm test, упал tests/test_parser.py.")))
+    assert asyncio.run(K.answer_job(_job(question="Прогон завис?"), commands))["ok"] and len(commands.prompts) == 1
+    # an English answer to a Russian question is still written again, and a Russian one to an English question too
+    english = _Model((4, _reply("The parser rejects +03:00 in tests/test_parser.py.")), (4, _reply("Парсер не принимает +03:00.")))
+    assert asyncio.run(K.answer_job(_job(question=path_question), english))["answer"] == "Парсер не принимает +03:00."
+    russian = _Model((4, _reply("Упал tests/test_parser.py::test_dates.")), (4, _reply("tests/test_parser.py::test_dates failed.")))
+    out = asyncio.run(K.answer_job(_job(question="Why did tests/test_parser.py::test_dates fail?"), russian))
+    assert out["answer"] == "tests/test_parser.py::test_dates failed." and len(english.prompts) == len(russian.prompts) == 2
+
+
 # --------------------------------------------------------------------------- the rewrite's time and its failures
 ENGLISH_QUESTION = "What did each helper do, and did any of them fail?"
 IN_RUSSIAN = _reply("Помощники написали четыре модуля.", "4 помощника")  # the first answer, in the other language

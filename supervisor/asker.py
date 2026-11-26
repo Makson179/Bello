@@ -166,9 +166,10 @@ def question_language(text: str) -> str:
 
 
 def in_script(text: str, script: str) -> bool:
-    """Whether a text is written in its question's script (code names and paths are Latin in any language)."""
+    """Whether a text is written in its question's script. Only the letters of its words count, as for the question:
+    paths, code and numbers read the same in any language ("Да, tests/test_parser.py::test_dates упал." is Cyrillic)."""
 
-    cyrillic, latin = _letters(text)
+    cyrillic, latin = _letters(" ".join(_words(text)))
     if script == "Cyrillic":
         return cyrillic >= latin / 3
     if script == "Latin":
