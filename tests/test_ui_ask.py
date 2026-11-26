@@ -251,6 +251,26 @@ def test_one_question_at_a_time_and_a_failure_says_why(tmp_path):
     assert second["state"] == "failed" and second["error"] == "no answer (OSError)"
 
 
+def test_ask_returns_the_question_as_asked_even_when_its_answer_came_first(tmp_path, monkeypatch):
+    class Ended(threading.Thread):
+        """The answering thread has ended when start() returns: the fastest runner there can be, every time."""
+
+        def start(self):
+            super().start()
+            self.join()
+
+    monkeypatch.setattr(A, "threading", SimpleNamespace(Thread=Ended, Lock=threading.Lock))
+    engine = _replay(tmp_path)
+    reply = {"ok": True, "answer": "It ended accepted.", "refs": ["n57"], "facts": ["accepted"], "where": "n57",
+             "usage": {"output": 5}, "ms": 5, "model": "claude-code/x"}
+    asker = A.Asker(engine, runner=lambda job: reply)
+    entry = asker.ask("How did it end?")
+    assert asker.list()["asks"][-1]["state"] == "answered", "the answer was there before ask() returned"
+    assert entry["state"] == "reading" and entry["question"] == "How did it end?"
+    assert set(entry) == {"id", "question", "asked_at", "state", "where", "follow_up_of", "started"}, "no answer fields"
+    assert entry["where"] == A.where(engine, "How did it end?"), "the mascot sets off to the step the question names"
+
+
 # --------------------------------------------------------------------------- the answering process
 def _job(**extra: Any) -> dict[str, Any]:
     return {"question": "Is the run stuck?", "project": "/tmp/p", "task": "Build it.", "history": [],

@@ -322,8 +322,9 @@ class Asker:
             self.asks.append(entry)
             self.asks[:] = self.asks[-MAX_KEPT:]
             self.busy = True
+            asked = dict(entry)  # the question as asked: the thread below may answer it before this returns
         threading.Thread(target=self._answer, args=(entry,), name="bello-ask", daemon=True).start()
-        return dict(entry)
+        return asked
 
     def _history(self, entry: dict[str, Any]) -> list[dict[str, Any]]:
         chain, current = [], entry
