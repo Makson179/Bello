@@ -1565,9 +1565,8 @@ function h(tag, cls, text) { const e = document.createElement(tag); if (cls) e.c
 class Ask {
   constructor(m) {
     this.m = m; this.api = null; this.enabled = null; this.pending = null; this.ready = null; this.open = null;
-    this.els = {}; this.rings = []; this.ringed = []; this.facts = null; this.pollTimer = 0; this.factsTimer = 0; this.tick = 0;
+    this.els = {}; this.rings = []; this.ringed = []; this.facts = null; this.pollTimer = 0; this.factsTimer = 0; this.tick = 0; this.openedAt = 0;
     this.silenceMin = SILENCE_MIN;
-    document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && (this.els.input || this.open)) this.closeAll(); });
     document.addEventListener('visibilitychange', () => this.schedule());
   }
 
@@ -1688,6 +1687,15 @@ class Ask {
 
   lost() { return this.api && this.api.lost ? this.api.lost() : ''; }
 
+  // Esc closes one thing at a time, the one opened last (app.js closeTopmost): when the input line or the answer was
+  // opened, while one of them is open (0 otherwise); and closing it.
+  shownAt() { return this.els.input || this.open ? this.openedAt : 0; }
+  escape() {
+    if (!this.els.input && !this.open) return false;
+    this.closeAll();
+    return true;
+  }
+
   clicked() {
     this.tip(false);
     if (this.enabled === false || !this.api || this.lost()) { this.tip(true); return; }
@@ -1717,7 +1725,7 @@ class Ask {
     const go = () => { if (input.value.trim()) this.submit(input.value.trim(), followUp); };
     input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); go(); } });
     send.addEventListener('click', go);
-    this.host().appendChild(box); this.els.input = box; this.placeBy(box, 'up');
+    this.host().appendChild(box); this.els.input = box; this.openedAt = performance.now(); this.placeBy(box, 'up');
     input.focus();
   }
 
@@ -1815,6 +1823,7 @@ class Ask {
     send.addEventListener('click', go);
     field.append(input, send); body.appendChild(field);
     this.open = { entry, panel, docked: false, refs: entry.state === 'answered' ? this.drawnRefs(entry.refs || []) : [] };
+    this.openedAt = performance.now();
     this.placePanel();
   }
 

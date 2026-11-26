@@ -699,6 +699,7 @@ const askKeeps = () => { if (mascot) requestAnimationFrame(() => mascot.ask.keep
 
 function openPanel() {
   const panelEl = $('panel');
+  state.panelAt = performance.now();  // (Esc closes the one opened last: this or the mascot's answer, closeTopmost)
   if (panelEl.hidden) {
     panelEl.hidden = false;
     $('app').classList.add('panelOpen');
@@ -801,8 +802,11 @@ function closeTopmost() {
   if (closePop()) return true;
   if (toggleSettings(false)) return true;
   if (toggleLegend(false)) return true;
+  // the step panel and the mascot's answer or input line (mascot.js Ask), one at a time: the one opened last first
+  const ask = mascot ? mascot.ask : null, askAt = ask ? ask.shownAt() : 0;
+  if (askAt && (!state.sel || askAt > (state.panelAt || 0))) return ask.escape();
   if (closePanel()) return true;
-  return false;
+  return !!ask && ask.escape();
 }
 
 function wireKeys() {

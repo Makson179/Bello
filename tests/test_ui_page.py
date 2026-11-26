@@ -5217,3 +5217,62 @@ def test_the_answer_never_scrolls_sideways_wherever_it_stands_its_words_scroll_d
                 assert got["tail"] == (None if side == "docked" else "the tail"), (side, got)
                 page.eval(f"{ASK}.finish(); 0")
                 page.wait_for("!document.querySelector('.askPanel')", message="closed")
+
+
+ANSWER_OPEN = "!!document.querySelector('.askPanel')"
+INPUT_OPEN = "!!document.querySelector('.askInput')"
+LEGEND_OPEN = "!document.getElementById('legend').hidden"
+
+
+def _esc(page: Browser, closed: str, still: str, message: str) -> None:
+    page.key("Escape")
+    page.wait_for(f"!({closed}) && {AT_REST}", message=message)
+    page.wait_for(NEXT_FRAMES)
+    assert page.eval(still), f"{message}: and only that"
+
+
+def test_esc_closes_the_step_panel_and_the_answer_one_at_a_time_the_one_opened_last_first(browser: Browser, tmp_path: Path) -> None:
+    project, sample = _project("fanout", tmp_path)
+    with serving(project, sample=sample, asker=_asks(project, _the_end_answers)) as url, opened(browser, url) as page:
+        page.wait_for(f"{ENDED} && {AT_REST} && {ASK}.enabled === true && !!document.querySelector('.mascotHit')", message="a map that takes questions")
+        page.eval(f"{ASK}.submit('How did it end?'); 0")
+        page.wait_for(f"{THE_MASCOT}.asking === 'ready' && {AT_REST}", timeout=30, message="the answer is ready")
+        task = page.eval("window.__belloMap.model.rootId()")
+        select = f"window.__belloMap.select('node', {_js(task)}, {{from: 'graph'}}); 0"
+        # the answer, then a step from its numbered list: Esc closes the step, the next Esc the answer
+        page.click(".mascotHit")
+        page.wait_for(ANSWER_OPEN, message="the answer")
+        page.click(".askPanel .askRef")
+        page.wait_for(f"{PANEL_OPEN} && {AT_REST}", message="the step from its list")
+        _esc(page, PANEL_OPEN, ANSWER_OPEN, "Esc closes the step opened last")
+        # (the step panel's own rule: the focus goes back to what opened it, the answer's row)
+        assert page.eval("document.activeElement && document.activeElement.classList.contains('askRef')")
+        _esc(page, ANSWER_OPEN, "true", "the next Esc closes the answer")
+        # a step, then the answer (as "Last answer" opens it): Esc closes the answer, the next Esc the step
+        page.eval(select)
+        page.wait_for(f"{PANEL_OPEN} && {AT_REST}", message="a step")
+        page.eval(f"{ASK}.showAnswer({ASK}.last); 0")
+        page.wait_for(ANSWER_OPEN, message="the answer after it")
+        _esc(page, ANSWER_OPEN, PANEL_OPEN, "Esc closes the answer opened last")
+        _esc(page, PANEL_OPEN, "true", "the next Esc closes the step")
+        # the input line counts as the answer does, both ways
+        page.eval(select)
+        page.wait_for(f"{PANEL_OPEN} && {AT_REST}", message="a step")
+        page.eval(f"{ASK}.input(); 0")
+        page.wait_for(INPUT_OPEN, message="the input line after it")
+        _esc(page, INPUT_OPEN, PANEL_OPEN, "Esc closes the input line opened last")
+        _esc(page, PANEL_OPEN, "true", "the next Esc closes the step")
+        page.eval(f"{ASK}.input(); 0")
+        page.wait_for(INPUT_OPEN, message="the input line")
+        page.eval(select)
+        page.wait_for(f"{PANEL_OPEN} && {AT_REST}", message="a step after it")
+        _esc(page, PANEL_OPEN, INPUT_OPEN, "Esc closes the step opened last")
+        _esc(page, INPUT_OPEN, "true", "the next Esc closes the input line")
+        # the legend over the answer: Esc closes the legend first, as it does over the step panel
+        page.eval(f"{ASK}.showAnswer({ASK}.last); 0")
+        page.wait_for(ANSWER_OPEN, message="the answer")
+        page.eval("document.activeElement && document.activeElement.blur(); 0")
+        page.key("?")
+        page.wait_for(LEGEND_OPEN, message="the legend")
+        _esc(page, LEGEND_OPEN, ANSWER_OPEN, "Esc closes the legend")
+        _esc(page, ANSWER_OPEN, "true", "the next Esc closes the answer")
