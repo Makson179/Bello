@@ -24,7 +24,11 @@ from supervisor.describer import _input_total, excerpt, resolve_settings
 from supervisor.runtime.client import ASK_READ_LIMIT
 
 ASK_EFFORT = "medium"
-ASK_TIMEOUT = 120.0          # s: an answer that takes longer is a failed one ("Try again")
+ASK_TIMEOUT = 120.0          # s: an answer that takes longer is a failed one ("Try again"); the same in supervisor/ui/ask.py
+# s: what must be left of ASK_TIMEOUT for a rewrite in the question's language. A whole call took 4 to 9 s in the
+# recorded tries; a first call that left less than this took 90 s or more, so the model is slow right then, and a
+# second call would most likely be cut off at the limit with its tokens spent for nothing.
+REWRITE_MIN = 30.0
 DIGEST_CHARS = 60000         # the run digest in the prompt, at most
 REASON_CHARS = 2500          # of each reason (a review's, the adversary's, the checker's, the supervisor's, the end's)
 TASK_CHARS = 3000            # of the task
@@ -319,6 +323,10 @@ def _reason(exc: BaseException) -> str:
     return f"the model call failed ({type(exc).__name__})"
 
 
+def _written_in(parsed: dict[str, Any], script: str) -> bool:
+    return in_script(parsed["answer"], script) and all(chip_in_script(chip, script) for chip in parsed["facts"])
+
+
 async def answer_job(job: dict[str, Any], model: Any = None) -> dict[str, Any]:
     """The answer to one job, or {"ok": False, "error": ...}: never raises."""
 
@@ -329,19 +337,33 @@ async def answer_job(job: dict[str, Any], model: Any = None) -> dict[str, Any]:
         reply, usage, ms = await asyncio.wait_for(model.answer(prompt, files=job.get("files", True)), timeout=ASK_TIMEOUT + 15)
         parsed = parse_answer(reply, ids)
         language, script = question_language(job["question"]), question_script(job["question"])
-        if not (in_script(parsed["answer"], script) and all(chip_in_script(chip, script) for chip in parsed["facts"])):
+        left = ASK_TIMEOUT - (time.monotonic() - started)
+        if not _written_in(parsed, script) and left >= REWRITE_MIN:
             # an answer in another script than its question's (in an earlier question's language, say): written again
             # once, with no file tools (its content is all in the first answer, and a second turn must add no reads to
-            # the question's). The reminder names the language only when the prompt did.
+            # the question's). The reminder names the language only when the prompt did. The rewrite has only what is
+            # left of the question's own limit, so the process still answers in the map server's time (that limit and
+            # 30 s more, for starting and for the runtime's stop). Whatever happens to it, an error, the limit, a reply
+            # that does not parse or is still in the other script, the first answer stands, with what both calls spent.
             first = json.dumps({key: parsed[key] for key in ("answer", "refs", "facts", "where")}, ensure_ascii=False)
             told = ((f"is in {language}", f"in {language}") if language
                     else (f"is written in {script} letters", "in the question's own language"))
             again = (prompt + f"\n\nREMINDER: the question above {told[0]}, and this answer is not: {first}\n"
                      f"Write the same answer, with the same refs and where, {told[1]}: the answer and the facts chips.")
-            reply, more, extra = await asyncio.wait_for(model.answer(again, files=False), timeout=ASK_TIMEOUT + 15)
-            parsed = parse_answer(reply, ids)
-            usage = {key: usage.get(key, 0) + more.get(key, 0) for key in {*usage, *more}}
-            ms += extra
+            tried = time.monotonic()
+            try:
+                reply, more, extra = await asyncio.wait_for(model.answer(again, files=False), timeout=left)
+            except Exception:  # noqa: BLE001 - a call that failed reports no tokens: only its time is added
+                ms += int((time.monotonic() - tried) * 1000)
+            else:
+                usage = {key: usage.get(key, 0) + more.get(key, 0) for key in {*usage, *more}}
+                ms += extra
+                try:
+                    rewritten = parse_answer(reply, ids)
+                except ValueError:
+                    rewritten = None
+                if rewritten is not None and _written_in(rewritten, script):
+                    parsed = rewritten
         return {"ok": True, **parsed, "usage": usage, "ms": ms, "model": getattr(model, "label", None),
                 "steps_read": len(ids), "prompt_chars": len(prompt)}
     except Exception as exc:  # noqa: BLE001 - every failure is a failed answer with a plain reason

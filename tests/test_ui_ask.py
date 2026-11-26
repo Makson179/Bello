@@ -12,6 +12,7 @@ import json
 import os
 import subprocess
 import sys
+import textwrap
 import threading
 import time
 import warnings
@@ -571,3 +572,79 @@ def test_chips_of_names_under_a_russian_answer_cost_no_second_call():
                    (4, _reply("Нет, кодер ждёт модель.", "pytest: 3 ошибки", "ждёт модель")))
     out = asyncio.run(K.answer_job(_job(question="Прогон завис?"), words))
     assert out["facts"] == ["pytest: 3 ошибки", "ждёт модель"] and len(words.prompts) == 2
+
+
+# --------------------------------------------------------------------------- the rewrite's time and its failures
+ENGLISH_QUESTION = "What did each helper do, and did any of them fail?"
+IN_RUSSIAN = _reply("Помощники написали четыре модуля.", "4 помощника")  # the first answer, in the other language
+
+
+def _clock(monkeypatch) -> list[float]:
+    """The asker's own clock: only the stand-in model's calls move it."""
+    clock = [1000.0]
+    monkeypatch.setattr(K, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+    return clock
+
+
+def test_a_slow_first_call_leaves_no_time_for_a_rewrite_and_its_answer_stands(monkeypatch):
+    clock = _clock(monkeypatch)
+    slow = _Model((100, IN_RUSSIAN), clock=clock)
+    out = asyncio.run(K.answer_job(_job(question=ENGLISH_QUESTION), slow))
+    assert out["ok"] and out["answer"] == "Помощники написали четыре модуля." and len(slow.prompts) == 1
+    assert out["ms"] == 100000 and out["usage"] == {"input_total": 20000, "output": 300}
+    assert K.ASK_TIMEOUT - 100 < K.REWRITE_MIN, "20 s left of the question's 2 minutes: too little for a second call"
+    # with 40 s left the rewrite is made
+    quick = _Model((80, IN_RUSSIAN), (5, _reply("The helpers wrote four modules; none failed.")), clock=clock)
+    out = asyncio.run(K.answer_job(_job(question=ENGLISH_QUESTION), quick))
+    assert out["answer"] == "The helpers wrote four modules; none failed." and len(quick.prompts) == 2 and out["ms"] == 85000
+    assert A.ASK_TIMEOUT == K.ASK_TIMEOUT, "the map server gives the process its limit and 30 s more to start and stop"
+
+
+@pytest.mark.parametrize(("rewrite", "answer", "usage"), [
+    # a call that raises reports no tokens: only its time is added
+    (RuntimeError("the model's turn ended failed"), "Помощники написали четыре модуля.", {"input_total": 20000, "output": 300}),
+    ("no JSON at all", "Помощники написали четыре модуля.", {"input_total": 40000, "output": 600}),
+    (_reply("Помощники всё сделали.", "4 модуля"), "Помощники написали четыре модуля.", {"input_total": 40000, "output": 600}),
+    (_reply("The helpers wrote four modules; none failed.", "4 helpers"), "The helpers wrote four modules; none failed.",
+     {"input_total": 40000, "output": 600}),
+], ids=["raises", "does not parse", "still in the other language", "fine"])
+def test_a_rewrite_that_goes_wrong_never_loses_the_first_answer(monkeypatch, rewrite, answer, usage):
+    clock = _clock(monkeypatch)
+    model = _Model((10, IN_RUSSIAN), (5, rewrite), clock=clock)
+    out = asyncio.run(K.answer_job(_job(question=ENGLISH_QUESTION), model))
+    assert out["ok"] is True and out["answer"] == answer and len(model.prompts) == 2 and model.files == [True, False]
+    assert out["usage"] == usage and out["ms"] == 15000, "what both calls spent"
+
+
+def test_a_rewrite_that_hangs_is_cut_off_at_the_questions_limit_and_the_first_answer_stands(monkeypatch):
+    monkeypatch.setattr(K, "ASK_TIMEOUT", 0.5)  # the question's own limit, short here
+    monkeypatch.setattr(K, "REWRITE_MIN", 0.1, raising=False)
+    model = _Model((0, IN_RUSSIAN), (0, HANG))
+    started = time.monotonic()
+    out = asyncio.run(K.answer_job(_job(question=ENGLISH_QUESTION), model))
+    assert out["ok"] and out["answer"] == "Помощники написали четыре модуля." and len(model.prompts) == 2
+    assert time.monotonic() - started < 5, "the rewrite had what was left of the limit, not a whole new one"
+    assert out["ms"] >= 100 and out["usage"] == {"input_total": 20000, "output": 300}
+
+
+def test_the_answering_process_answers_in_its_parents_time_when_the_rewrite_hangs():
+    # the real process, with its limit at 1 s and the parent's at 10 s: the first answer comes back, not "no reply"
+    child = [sys.executable, "-c", textwrap.dedent("""
+        import asyncio, json, sys
+        import supervisor.asker as K
+        K.ASK_TIMEOUT, K.REWRITE_MIN = 1.0, 0.1
+
+        class Model:
+            label, calls = "stand-in", 0
+
+            async def answer(self, prompt, *, files=True):
+                self.calls += 1
+                if self.calls > 1:
+                    await asyncio.Event().wait()  # the rewrite never comes back
+                reply = {"answer": "Помощники написали четыре модуля.", "refs": [], "facts": [], "where": ""}
+                return json.dumps(reply), {"output": 300}, 4000
+
+        print(json.dumps(asyncio.run(K.answer_job(json.load(sys.stdin), Model())), ensure_ascii=False))
+    """)]
+    reply = A.run_child(_job(question=ENGLISH_QUESTION), command=child, cwd=A._child_command()[1], timeout=10)
+    assert reply["ok"] and reply["answer"] == "Помощники написали четыре модуля.", reply
