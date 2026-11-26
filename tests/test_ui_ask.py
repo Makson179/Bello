@@ -431,3 +431,98 @@ def test_an_answer_is_in_its_own_questions_language_not_an_earlier_ones():
     fine = Model(right)
     asyncio.run(K.answer_job(_job(question="What did the helpers do?"), fine))
     assert len(fine.prompts) == 1, "an answer in the right language is not asked again"
+
+
+HANG = object()  # a model call that never returns
+
+
+class _Model:
+    """A stand-in for the asker's model. Each call takes the next of ``calls``, (seconds, reply): the reply is the
+    model's text, an exception it raises, or HANG. The seconds pass on ``clock`` (the asker's own clock, when a test
+    sets one) and are the call's ms; a call that returns reports 20000 input and 300 output tokens."""
+
+    label = "claude-code/claude-sonnet-5-5"
+
+    def __init__(self, *calls: tuple[float, Any], clock: list[float] | None = None):
+        self.calls, self.clock, self.prompts, self.files = list(calls), clock, [], []
+
+    async def answer(self, prompt, *, files=True):
+        self.prompts.append(prompt)
+        self.files.append(files)
+        seconds, reply = self.calls.pop(0)
+        if self.clock is not None:
+            self.clock[0] += seconds
+        if isinstance(reply, BaseException):
+            raise reply
+        if reply is HANG:
+            await asyncio.Event().wait()
+        return reply, {"input_total": 20000, "output": 300}, int(seconds * 1000)
+
+
+def _reply(answer: str, *facts: str) -> str:
+    return json.dumps({"answer": answer, "refs": [], "facts": list(facts), "where": ""}, ensure_ascii=False)
+
+
+def _asked(language: str, script: str) -> str:
+    """The words next to the question in the prompt: the language when it is sure, else the letters it is written in."""
+    if language:
+        return f"QUESTION (answer it in {language}, the facts chips too): "
+    if script:
+        return (f"QUESTION (answer it in its own language, which is written in {script} letters, the facts chips too, "
+                "whatever language earlier questions and answers used): ")
+    return "QUESTION: "
+
+
+@pytest.mark.parametrize(("question", "language", "script"), [
+    ("Прогон завис?", "Russian", "Cyrillic"),
+    ("Что сейчас делает кодер?", "Russian", "Cyrillic"),
+    ("Почему?", "Russian", "Cyrillic"),
+    ("Почему упал tests/test_parser.py::test_dates?", "Russian", "Cyrillic"),  # a path is not a word of the question
+    ("Що зараз робить кодер?", "", "Cyrillic"),  # Ukrainian in letters that Russian has, with no word only Russian writes
+    ("Чому прогін завис?", "", "Cyrillic"),  # Ukrainian і
+    ("Што зараз робіць кодэр?", "", "Cyrillic"),  # Belarusian і
+    ("Какво прави кодерът сега?", "", "Cyrillic"),  # Bulgarian: only letters that Russian has
+    ("Шта сада ради кодер?", "", "Cyrillic"),  # Serbian in letters that Russian has
+    ("Зашто је тест пао?", "", "Cyrillic"),  # Serbian ј
+    ("Кодер қазір не істеп жатыр?", "", "Cyrillic"),  # Kazakh қ and і
+    ("Кодер эмне кылып жатат?", "", "Cyrillic"),  # Kyrgyz in letters that Russian has, э and ы among them
+    ("Is the run stuck?", "English", "Latin"),
+    ("What did each helper do, and did any of them fail?", "English", "Latin"),
+    ("Why?", "", "Latin"),  # one English word is not sure
+    ("¿Por qué falló el test?", "", "Latin"),
+    ("¿Qué está haciendo el coder ahora?", "", "Latin"),
+    ("Was macht der Coder gerade?", "", "Latin"),
+    ("Was ist an der Stelle passiert?", "", "Latin"),  # German "was" and "an" are not English words here
+    ("Is de run vastgelopen?", "", "Latin"),  # nor Dutch "is" and "run"
+    ("???", "", ""),
+    ("42?", "", ""),
+])
+def test_the_language_of_a_question_comes_from_its_own_letters_and_words(question, language, script):
+    prompt, _ = K.build_prompt(_job(question=question, history=[{"question": "Is the run stuck?", "answer": "No."}]))
+    assert _asked(language, script) + question + "\n" in prompt
+    assert K.question_language(question) == language and K.question_script(question) == script
+
+
+def test_an_answer_in_another_script_is_written_again_whether_its_language_is_named_or_not():
+    # Ukrainian, not named: an English answer is written again in the question's own language, and no reminder
+    # names a language
+    model = _Model((4, _reply("The coder waits for the model.", "coder process alive")),
+                   (4, _reply("Кодер чекає на модель.", "процес кодера живий")))
+    out = asyncio.run(K.answer_job(_job(question="Що зараз робить кодер?"), model))
+    assert out["answer"] == "Кодер чекає на модель." and out["facts"] == ["процес кодера живий"] and len(model.prompts) == 2
+    reminder = model.prompts[1][len(model.prompts[0]):]
+    assert reminder.startswith("\n\nREMINDER: the question above is written in Cyrillic letters, and this answer is not: ")
+    assert reminder.endswith("in the question's own language: the answer and the facts chips.") and "Russian" not in reminder
+    assert "question it answers (as said next to it), the facts chips too" in model.prompts[0]
+    # Spanish, not named: an answer in Cyrillic is written again
+    model = _Model((4, _reply("Кодер ждёт модель.")), (4, _reply("El coder espera al modelo.")))
+    out = asyncio.run(K.answer_job(_job(question="¿Qué está haciendo el coder ahora?"), model))
+    assert out["answer"] == "El coder espera al modelo." and len(model.prompts) == 2
+    assert "REMINDER: the question above is written in Latin letters, and this answer is not: " in model.prompts[1]
+    # Russian with a path in it: an English answer is written again, in Russian
+    model = _Model((4, _reply("The date parser rejects +03:00.")), (4, _reply("Парсер дат не принимает +03:00.")))
+    out = asyncio.run(K.answer_job(_job(question="Почему упал tests/test_parser.py::test_dates?"), model))
+    assert out["answer"].startswith("Парсер") and model.prompts[1].endswith("in Russian: the answer and the facts chips.")
+    # no letters, no script: nothing to check
+    model = _Model((4, _reply("Кодер ждёт модель.")))
+    assert asyncio.run(K.answer_job(_job(question="???"), model))["answer"] == "Кодер ждёт модель." and len(model.prompts) == 1
