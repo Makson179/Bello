@@ -197,7 +197,7 @@ const GRAPH_OPTIONS = [
     hint: 'A tiny Bello that roams the graph and goes to each step Bello itself takes. Kept for you in this browser.' },
   // only from November 15 to January 15 (the mascot's hat season)
   ...(hatSeason() ? [{ key: 'holiday', name: 'New Year mood',
-    hint: 'Warm lights along the top, slow snow behind the graph and a little tree beside the end of a finished run, '
+    hint: 'Warm lights along the top, slow snow behind the graph, snow caps on the steps and a little tree beside the end of a finished run, '
       + 'from November 15 to January 15. Nothing moves while the page is hidden or less motion is asked for. Kept for you in this browser.' }] : []),
 ];
 const PAGE_OPTIONS = [

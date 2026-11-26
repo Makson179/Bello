@@ -187,7 +187,10 @@ def opened(browser: Browser, url: str, *, width: int = 1440, height: int = 900, 
 
 
 def _reload(page: Browser) -> None:
-    page.eval("window.__belloStale = true; location.reload(); 0")
+    # (the page drops the link's ?holiday= from its address once it has opened: the New Year mood is kept for this address
+    # as it is, so the page comes back with it or without it as before)
+    page.eval("try { localStorage.setItem('bello.runMap.holiday.v2', window.__belloMap.settings.get('holiday') ? 'on' : 'off'); } catch (e) {} "
+              "window.__belloStale = true; location.reload(); 0")
     page.wait_for(READY, timeout=20, message="the reloaded page")
 
 
@@ -3978,7 +3981,7 @@ def test_the_mascot_roams_only_on_screen_along_its_row_and_now_and_then_to_anoth
 
 def test_the_new_year_mood_is_on_in_its_season_quiet_and_never_over_words(browser: Browser, tmp_path: Path) -> None:
     project, sample = _project("activity-story", tmp_path)
-    decorations = "document.querySelectorAll('.holidayLights, .holidaySnow, .holidayLayer').length"
+    decorations = "document.querySelectorAll('.holidayLights, .holidaySnow, .holidayLayer, .holidayCap').length"
     with serving(project, sample=sample, until=1462, speed=0.02) as url, opened(browser, url, holiday=True) as page:
         _paused(page)
         season = page.wait_for("import('/static/mascot.js').then((M) => String(M.hatSeason(new Date())))", message="the season") == "true"
@@ -4037,8 +4040,10 @@ def test_the_new_year_mood_is_on_in_its_season_quiet_and_never_over_words(browse
             if (!t) return null;
             const [x, y] = (/translate\\(([-\\d.]+) ([-\\d.]+)\\)/.exec(t.getAttribute('transform')) || []).slice(1).map(Number), W = 38, H = 32;
             const hit = geo.captions.filter((c) => c.x0 < x + W && c.x1 > x && c.y0 < y + H && c.y1 > y).map((c) => c.id);
-            return {hit, moving: h.moving, caps: document.querySelectorAll('.holidayLayer > g').length}; })()""")
-        assert got and got["hit"] == [] and got["moving"] and got["caps"] == 1, got
+            return {hit, moving: h.moving, tree: document.querySelectorAll('.holidayLayer > g').length,
+              caps: document.querySelectorAll('#gSvg g[data-step] > .holidayCap').length}; })()""")
+        # (the tree is the one thing in its layer; the snow caps are on the steps)
+        assert got and got["hit"] == [] and got["moving"] and got["tree"] == 1 and got["caps"] >= 10, got
     # less motion keeps everything still
     with serving(project, sample=sample, until=1462, speed=0.02) as url, opened(browser, url, holiday=True) as page:
         browser.call("Emulation.setEmulatedMedia", features=[{"name": "prefers-reduced-motion", "value": "reduce"}])
@@ -4051,6 +4056,256 @@ def test_the_new_year_mood_is_on_in_its_season_quiet_and_never_over_words(browse
             assert page.eval("window.__belloMap.mascot().holiday.drawn") == before, "less motion: still"
         finally:
             browser.call("Emulation.setEmulatedMedia", features=[])
+
+
+# The New Year mood's snow caps (mascot.js Holiday): one on each step drawn as a big ring or as a mark (a "…" group, a
+# compression), none on a small ring; the pixels, the size and the place of the picture M saw (commit 3bd6453).
+SNOW_CAP = ["..wwwww..", ".wwwwwww.", "wwwwwwwww", "W.ww.w.wW"]  # w: white, W: its shade
+
+
+@contextlib.contextmanager
+def _dated(browser: Browser, month: int, day: int) -> Iterator[None]:
+    """The pages opened meanwhile live on this day of this year, at the time of day it is now (their clock runs on): the
+    snow caps are tested in their season and out of it, whatever day it is."""
+
+    source = f"""(() => {{ const Real = Date, now = new Real();
+        const shift = new Real(now.getFullYear(), {month - 1}, {day}, now.getHours(), now.getMinutes(), now.getSeconds()) - now;
+        window.Date = class extends Real {{ constructor(...a) {{ if (a.length) super(...a); else super(Real.now() + shift); }}
+          static now() {{ return Real.now() + shift; }} }}; }})();"""
+    script = browser.call("Page.addScriptToEvaluateOnNewDocument", source=source)["identifier"]
+    try:
+        yield
+    finally:
+        browser.call("Page.removeScriptToEvaluateOnNewDocument", identifier=script)
+
+
+# Each drawn step: how it is drawn (a big ring, a mark, a small ring), the caps it wears, where it is, and how far its cap
+# stands from where the old picture's rule puts it on the step as the step is drawn just now (moving or not); and the
+# caps that are on no step (none may be), or fade out with a step or with an old look of a step.
+SNOW_CAPS = """(() => { const m = window.__belloMap, g = m.graph, geo = g.geo, k = geo ? geo.k : 0;
+    const out = {t: performance.now(), epoch: m.model.epoch, k, rows: geo ? geo.rows.length : 0, steps: {}, loose: 0, fading: 0};
+    for (const [id, rec] of g.nodeRecs) {
+      const n = rec.n, kind = n.step.kind, caps = [...rec.g.children].filter((e) => e.classList.contains('holidayCap'));
+      const at = rec.g.getScreenCTM(), c = new DOMPoint(n.x, n.y).matrixTransform(at);
+      const s = out.steps[id] = {kind, size: kind === 'activity' || kind === 'compress' ? 'mark' : n.r > 10.5 * k - 0.01 ? 'big' : 'small',
+        caps: caps.length, op: rec.g.style.opacity, x: c.x, y: c.y};
+      if (caps.length !== 1) continue;
+      const u = Math.max(1, Math.round((4 * n.r) / 9) / 2), b = caps[0].getBoundingClientRect();
+      const p = new DOMPoint(n.x - 4.5 * u, n.y - n.r - 1.6 * u).matrixTransform(at);
+      const q = new DOMPoint(n.x + 4.5 * u, n.y - n.r + 2.4 * u).matrixTransform(at);
+      s.off = Math.max(Math.abs(b.left - p.x), Math.abs(b.top - p.y), Math.abs(b.right - q.x), Math.abs(b.bottom - q.y));
+      s.own = (caps[0].getAttribute('transform') || '') + caps[0].style.opacity;
+    }
+    for (const cap of document.querySelectorAll('.holidayCap')) {
+      if (cap.closest('.dGone, .dGhost')) { out.fading += 1; continue; }
+      const step = cap.parentNode && cap.parentNode.closest ? cap.parentNode.closest('g[data-step]') : null;
+      if (!step || !g.nodeRecs.has(step.dataset.step) || g.nodeRecs.get(step.dataset.step).g !== step) out.loose += 1;
+    }
+    return out; })()"""
+# Each cap's pixels read the way the old picture's map is written: at the middle of each of its 9 x 4 cells, which of its
+# two colours is drawn there ('.' where neither is).
+CAP_CELLS = """(() => { const g = window.__belloMap.graph, out = {}, tone = {'rgb(238, 247, 248)': 'w', 'rgb(191, 211, 216)': 'W'};
+    for (const [id, rec] of g.nodeRecs) {
+      const cap = rec.g.querySelector(':scope > .holidayCap');
+      if (!cap) continue;
+      const n = rec.n, u = Math.max(1, Math.round((4 * n.r) / 9) / 2), at = rec.g.getScreenCTM();
+      const px = [...cap.querySelectorAll('rect')].map((r) => [r.getBoundingClientRect(), tone[getComputedStyle(r).fill] || '?']);
+      out[id] = [0, 1, 2, 3].map((j) => [0, 1, 2, 3, 4, 5, 6, 7, 8].map((i) => {
+        const p = new DOMPoint(n.x + (i - 4) * u, n.y - n.r + (j - 1.1) * u).matrixTransform(at);
+        const hit = px.filter(([b]) => p.x > b.left && p.x < b.right && p.y > b.top && p.y < b.bottom).pop();
+        return hit ? hit[1] : '.'; }).join(''));
+    }
+    return out; })()"""
+# The graph's layers in their order (later ones are drawn over earlier ones), the layer each cap is in, and the words of
+# the graph (the story's words and times, the groups' counts, the ruler) that any cap touches.
+CAPS_AND_WORDS = """(() => { const svg = document.getElementById('gSvg'), layers = [...svg.children];
+    const words = [...svg.querySelectorAll('text')].filter((t) => !t.closest('.dGone, .dGhost'))
+      .map((t) => [t.textContent, t.getBoundingClientRect()]).filter(([, r]) => r.width && r.height);
+    const out = {layers: layers.map((l) => l.getAttribute('class')), in: [], touched: [], words: words.length};
+    for (const cap of svg.querySelectorAll('.holidayCap')) {
+      out.in.push((layers.find((l) => l.contains(cap)) || svg).getAttribute('class'));
+      const b = cap.getBoundingClientRect();
+      for (const [text, r] of words) if (b.left < r.right && r.left < b.right && b.top < r.bottom && r.top < b.bottom) out.touched.push(text);
+    }
+    return out; })()"""
+WORDS_AT = "[...document.querySelectorAll('#gSvg .dCap text')].map((t) => [t.textContent, t.getAttribute('x'), t.getAttribute('y')])"
+CAPS = "document.querySelectorAll('.holidayCap').length"
+
+
+def _caps_on_their_steps(frame: dict, where: str) -> None:
+    """Each big ring and each mark wears one cap, where the rule puts it on its step as the step is drawn in this frame
+    (the cap has no move or fade of its own); a small ring wears none; no cap is on no step."""
+
+    for step, s in frame["steps"].items():
+        want = 0 if s["size"] == "small" else 1
+        assert s["caps"] == want, f"{where}: the {s['size']} {s['kind']} step {step} wears {s['caps']} caps"
+        if want:
+            assert s["off"] <= 0.3 and s["own"] == "", f"{where}: the cap of {step} is {s['off']:.2f} px off its place on the step {s['own']!r}"
+    assert frame["loose"] == 0, f"{where}: {frame['loose']} caps on no step"
+
+
+def _caps_clear_of_words(page: Browser, where: str) -> None:
+    got = page.eval(CAPS_AND_WORDS)
+    layers = got["layers"]
+    # the words, the ruler and the selection ring are drawn over the steps' layers, the caps among them
+    assert layers.index("dMarks") < layers.index("dNodes") < layers.index("dWords") < layers.index("dOver"), (where, layers)
+    assert got["in"] and set(got["in"]) <= {"dMarks", "dNodes"}, (where, got["in"])
+    assert got["words"] > 5 and got["touched"] == [], (where, got["touched"])
+
+
+def test_the_new_year_snow_caps_sit_on_the_big_steps_and_the_groups_never_on_a_small_ring_or_over_words(browser: Browser, tmp_path: Path) -> None:
+    project, sample = _project("activity-story", tmp_path)
+    with _dated(browser, 12, 20), serving(project, sample=sample) as url, opened(browser, url, holiday=True) as page:
+        page.wait_for(f"{ENDED} && {AT_REST}", message="the finished run")
+        got = page.eval(SNOW_CAPS)
+        # a cap on each big step (the task, a split, a ready, a check, the end ...) and each "…" group, none on a small ring
+        _caps_on_their_steps(got, "the finished run")
+        sizes = [s["size"] for s in got["steps"].values()]
+        assert sizes.count("big") >= 5 and sizes.count("mark") >= 2 and sizes.count("small") >= 10, sizes
+        assert {"task", "verdict", "end", "activity"} <= {s["kind"] for s in got["steps"].values() if s["caps"]}, got["steps"]
+        # each the old picture's cap: nine pixels wide, a pixel two ninths of its step's width (to half a pixel), its top 1.6
+        # of its pixels above the step's top
+        cells = page.eval(CAP_CELLS)
+        assert len(cells) == sizes.count("big") + sizes.count("mark") and all(rows == SNOW_CAP for rows in cells.values()), cells
+        # under the words, the ruler and the selection ring, and clear of every word
+        _caps_clear_of_words(page, "the finished run")
+        # the switch takes the caps away with the rest of the mood, and brings them back; the words stay where they are
+        count, placed = page.eval(CAPS), page.eval(WORDS_AT)
+        page.eval("window.__belloMap.settings.set('holiday', false); 0")
+        page.wait_for(f"{CAPS} === 0", message="no cap with the mood off")
+        assert page.eval(WORDS_AT) == placed, "the words stand where they stood with the caps"
+        page.eval("window.__belloMap.settings.set('holiday', true); 0")
+        page.wait_for(f"{CAPS} === {count}", message="the caps back with the mood")
+        _caps_on_their_steps(page.eval(SNOW_CAPS), "the mood on again")
+    # the closest rows (fourteen agents at the smallest gap, the area scrolls down), with the story's words and on hover
+    wide, wide_sample = _project("fanout", tmp_path / "fanout")
+    with _dated(browser, 12, 20), serving(wide, sample=wide_sample) as url, opened(browser, url, height=700, holiday=True) as page:
+        page.wait_for(f"{ENDED} && {AT_REST}", message="the finished run")
+        for mode in ("story", "hover"):
+            page.eval(f"window.__belloMap.settings.set('captions', {_js(mode)}); 0")
+            page.wait_for(f"{GEO}.hover === {_js(mode == 'hover')} && {AT_REST}", message=f"captions {mode}")
+            _caps_on_their_steps(page.eval(SNOW_CAPS), mode)
+            _caps_clear_of_words(page, mode)
+    # out of its season the mood is not there at all, whatever the link asks
+    with _dated(browser, 7, 1), serving(project, sample=sample) as url, opened(browser, url, holiday=True) as page:
+        page.wait_for(f"{ENDED} && {AT_REST}", message="the finished run")
+        assert page.eval("document.querySelectorAll('.holidayCap, .holidayLights, .holidaySnow, .holidayLayer').length") == 0
+
+
+def test_a_new_year_snow_cap_stays_on_its_step_in_every_frame_whatever_the_step_does(browser: Browser, tmp_path: Path) -> None:
+    project, sample = _project("activity-story", tmp_path)
+    readers: list[ReplayReader] = []
+    # The adversary's row arrives just after 1494 s: the rows make room for it, every step glides and grows smaller (1.35 to
+    # 1.25 times), and new steps fade in and grow into their places.
+    with _dated(browser, 12, 20), serving(project, sample=sample, until=1490, speed=4, readers=readers) as url, \
+            opened(browser, url, holiday=True) as page:
+        _paused(page)
+        _record(page, SNOW_CAPS)
+        frames = _played_until(page, f"{ROWS} >= 7", message="the seventh row")
+        for i, frame in enumerate(frames):
+            _caps_on_their_steps(frame, f"the new row, frame {i}")
+        first, last = frames[0], frames[-1]
+        assert first["k"] == pytest.approx(1.35) and last["k"] == pytest.approx(1.25), (first["k"], last["k"])
+        moved = [step for step, s in first["steps"].items() if s["caps"] and step in last["steps"] and abs(last["steps"][step]["y"] - s["y"]) > 20]
+        assert len(moved) >= 3, "steps with caps went a long way"
+        came = {step for frame in frames for step, s in frame["steps"].items() if s["caps"] and s["op"] and float(s["op"]) < 0.9}
+        assert came, "a step with a cap came in, fading in with its cap"
+        # Fit, and back; another window size: shown at once, with the caps on their steps
+        _record(page, SNOW_CAPS)
+        page.click("#gFit")
+        page.wait_for(f"window.__belloMap.graph.fit && {AT_REST}", message="the whole run in the width")
+        page.click("#gFit")
+        page.wait_for(f"!window.__belloMap.graph.fit && {AT_REST}", message="the normal size again")
+        page.size(1100, 720)
+        page.wait_for(f"document.getElementById('gScroll').clientWidth < 1100 && {AT_REST}", message="the smaller window")
+        frames = _recorded(page)
+        for i, frame in enumerate(frames):
+            _caps_on_their_steps(frame, f"fit and size, frame {i}")
+        ways = {step: [(frame["steps"][step]["x"], frame["steps"][step]["y"]) for frame in frames if step in frame["steps"]]
+                for step in last["steps"]}
+        assert max(math.dist(way[0], at) for way in ways.values() for at in way) > 20, "steps with caps went elsewhere"
+        # a replay that starts again, then a jump in time: what was there is gone at once, its caps with it
+        epoch, steps = page.eval("window.__belloMap.model.epoch"), page.eval("window.__belloMap.graph.nodeRecs.size")
+        _record(page, SNOW_CAPS)
+        page.eval("document.querySelector('#replayBar [data-action=\"restart\"]').click(); 0")
+        page.wait_for(f"window.__frames.some((f) => f.epoch !== {_js(epoch)} && Object.keys(f.steps).length >= 1)", timeout=30,
+                      message="the run from its start")
+        _play(page)
+        _paused(page)
+        rows = page.eval(ROWS)
+        readers[0].position += 900  # (a replay that started again has no end of its own to keep it from there)
+        page.wait_for(f"{ROWS} > {rows} && {AT_REST}", timeout=30, message="fifteen minutes later")
+        frames = _recorded(page)
+        for i, frame in enumerate(frames):
+            _caps_on_their_steps(frame, f"restart and jump, frame {i}")
+        # (the frames where the run's start, and the moment after the jump, are first drawn: nothing of before fades out)
+        again = next(i for i, frame in enumerate(frames) if frame["epoch"] != epoch and len(frame["steps"]) < steps)
+        later = next(i for i, frame in enumerate(frames) if i > again and frame["rows"] > rows)
+        assert frames[again]["fading"] == 0 and frames[later]["fading"] == 0, "no cap stays behind where no step is"
+
+
+def test_the_new_year_snow_caps_take_no_click_no_hover_no_tab_stop_and_no_frame_of_their_own(browser: Browser, tmp_path: Path) -> None:
+    project, sample = _project("activity-story", tmp_path)
+    with _dated(browser, 12, 20), serving(project, sample=sample) as url, opened(browser, url, holiday=True) as page:
+        page.wait_for(f"{ENDED} && {AT_REST} && {CAPS} > 10", message="the finished run")
+        # the snow falls and the lights twinkle: every frame the page asks for is one the snow draws, the caps ask for none
+        got = page.eval("""(async () => { const h = window.__belloMap.mascot().holiday, real = window.requestAnimationFrame, f0 = h.snowFrames;
+            let asked = 0;
+            window.requestAnimationFrame = (fn) => { asked++; return real.call(window, fn); };
+            try { await new Promise((done) => setTimeout(done, 1500)); } finally { window.requestAnimationFrame = real; }
+            return {asked, snow: h.snowFrames - f0, timers: [!!window.__belloMap.graph.timer, !!window.__belloMap.state.ticker]}; })()""")
+        assert got["snow"] >= 5 and abs(got["asked"] - got["snow"]) <= 1 and got["timers"] == [False, False], got
+        # the mascot sits on the end, which wears a cap: its sprite is drawn over the cap (its layer comes after the graph's)
+        end = page.eval("window.__belloMap.graph.geo.nodes.find((n) => n.step.kind === 'end').id")
+        assert page.eval(f"""(() => {{ const m = window.__belloMap.mascot(), svg = document.getElementById('gSvg');
+            const me = document.getElementById('mascot');
+            return m.home === {_js(end)} && m.mode === 'sit' && !!svg.querySelector({_js(_step_sel(end) + ' > .holidayCap')})
+              && me.parentNode === svg.parentNode && !!(svg.compareDocumentPosition(me) & Node.DOCUMENT_POSITION_FOLLOWING); }})()""")
+        # the keyboard: one tab stop as ever, nothing to read in a cap, and a step focused from the keyboard lights its own
+        # ring, not its cap
+        assert page.eval("document.querySelectorAll('#gSvg [tabindex=\"0\"]').length") == 1
+        assert page.eval("[...document.querySelectorAll('.holidayCap')]"
+                         ".every((c) => c.getAttribute('aria-hidden') === 'true' && !c.querySelector('[tabindex]'))")
+        page.eval(f"document.querySelector({_js(_step_sel(end))}).focus(); 0")
+        page.key("ArrowLeft")
+        page.eval(f"document.querySelector({_js(_step_sel(end))}).focus(); 0")
+        lit = page.eval("""(() => { const e = document.activeElement, ring = e.firstElementChild;
+            return {visible: e.matches(':focus-visible'), cap: !!e.querySelector(':scope > .holidayCap'), ring: ring.tagName,
+              stroke: getComputedStyle(ring).stroke}; })()""")
+        assert lit == {"visible": True, "cap": True, "ring": "circle", "stroke": "rgb(255, 255, 255)"}, lit
+        # a click or a hover anywhere over a cap lands where it lands without the cap: on its step, or beside it
+        points = page.eval("""(() => { const out = [];
+            for (const c of document.querySelectorAll('#gSvg .holidayCap')) { const b = c.getBoundingClientRect(), u = b.width / 9;
+              for (let j = 0; j < 4; j++) for (let i = 0; i < 9; i++) out.push([b.left + (i + 0.5) * u, b.top + (j + 0.5) * u]); }
+            return out.filter(([x, y]) => x > 0 && y > 0 && x < innerWidth && y < innerHeight); })()""")
+        hits = f"""{json.dumps(points)}.map(([x, y]) => {{ const e = document.elementFromPoint(x, y), step = e && e.closest('[data-step]');
+            return e ? [e.tagName, e.getAttribute('class') || '', step ? step.dataset.step : '', !!e.closest('.holidayCap')] : null; }})"""
+        shown = page.eval(hits)
+        page.eval("document.querySelectorAll('.holidayCap').forEach((c) => { c.style.display = 'none'; }); 0")
+        bare = page.eval(hits)
+        page.eval("document.querySelectorAll('.holidayCap').forEach((c) => { c.style.display = ''; }); 0")
+        assert len(points) > 300 and shown == bare, [(p, a, b) for p, a, b in zip(points, shown, bare) if a != b][:6]
+        # a hover on a check's cap shows that step's card, and a click there opens it
+        check = page.eval("""(() => { const g = window.__belloMap.graph;
+            for (const [id, rec] of g.nodeRecs) { const c = rec.g.querySelector(':scope > .holidayCap');
+              if (!c || rec.n.step.kind !== 'verdict') continue;
+              const b = c.getBoundingClientRect();
+              if (b.top > 60 && b.bottom < innerHeight - 60) return {id, x: b.left + b.width / 2, y: b.top + b.height / 2}; }
+            return null; })()""")
+        assert check, "a check with a cap in view"
+        page.hover(check["x"], check["y"])
+        page.wait_for(f"{TIP} !== null && window.__belloMap.graph.hover === {_js(check['id'])}", message="the check's card")
+        page.click_at(check["x"], check["y"])
+        page.wait_for(f"{PANEL_OPEN} && {SELECTED} === {_js(check['id'])}", message="the check opened")
+    # with less motion the caps are simply there, and a page where nothing changes asks for no frame and runs no timer
+    browser.call("Emulation.setEmulatedMedia", features=[{"name": "prefers-reduced-motion", "value": "reduce"}])
+    try:
+        with _dated(browser, 12, 20), serving(project, sample=sample) as url, opened(browser, url, holiday=True) as page:
+            page.wait_for(f"{ENDED} && {AT_REST} && {CAPS} > 10", message="the finished run")
+            page.wait_for(NEXT_FRAMES)
+            assert page.eval(IDLE) == NOTHING
+    finally:
+        browser.call("Emulation.setEmulatedMedia", features=[])
 
 
 
