@@ -192,17 +192,54 @@ def chip_in_script(chip: str, script: str) -> bool:
     return "Cyrillic" in scripts or scripts.count("Latin") < 3
 
 
+# The letters a browser language is written in. It covers the languages a question here most likely comes in: the
+# national languages written in Cyrillic letters, and the national languages of Europe and a few larger ones elsewhere
+# written in Latin letters. A script subtag (sr-Latn, uz-Cyrl) settles it for itself. Any other language gives no hint:
+# the prompt then has the words it has without a browser.
+_SCRIPT_OF_LANGUAGE = {
+    **dict.fromkeys("ru uk be bg sr mk kk ky tg mn".split(), "Cyrillic"),
+    **dict.fromkeys("en de fr es it pt nl pl cs sk sl hr bs sq ro hu sv da nb nn no is fi et lv lt ga mt lb ca tr az "
+                    "id ms vi".split(), "Latin"),
+}
+_SCRIPT_SUBTAGS = {"cyrl": "Cyrillic", "latn": "Latin"}
+_LANGUAGE_TAG = re.compile(r"[A-Za-z]{1,8}(?:-[A-Za-z0-9]{1,8})*")  # a plain tag, as supervisor/ui/ask.py keeps it
+
+
+def browser_script(tag: Any) -> str:
+    """"Cyrillic" or "Latin": the letters the reader's browser language is written in; "" when the tag is not a plain
+    language tag or names a language the table above does not know."""
+
+    if not isinstance(tag, str) or len(tag) > 35 or not _LANGUAGE_TAG.fullmatch(tag):
+        return ""
+    language, *subtags = tag.lower().split("-")
+    return next((_SCRIPT_SUBTAGS[s] for s in subtags if s in _SCRIPT_SUBTAGS), _SCRIPT_OF_LANGUAGE.get(language, ""))
+
+
+def _browser_fact(job: dict[str, Any], language: str, script: str) -> str:
+    """The reader's browser language, as a fact for a question whose language is not named, when that language is
+    written in the question's script ("Кодер жив?" reads as Russian and as Ukrainian alike). The model stays the judge:
+    the words never tell it to answer in the browser's language, only that the browser decides where the question's
+    words could belong to more than one language, so a plainly Kyrgyz question from a Russian browser stays Kyrgyz."""
+
+    tag = job.get("browser_language")
+    if language or not script or browser_script(tag) != script:
+        return ""
+    return (f"the reader's browser is set to {tag}, which decides the language only when the question's words could "
+            "belong to more than one language")
+
+
 def build_prompt(job: dict[str, Any]) -> tuple[str, set[str]]:
     text, ids = digest_text(job)
     history = "".join(f"Earlier question: {item.get('question')}\nEarlier answer: {item.get('answer')}\n\n"
                       for item in job.get("history") or [])
     instructions = INSTRUCTIONS.replace("{reads}", READS if job.get("files", True) else NO_READS)
     language, script = question_language(job["question"]), question_script(job["question"])
+    fact = _browser_fact(job, language, script)
     if language:
         asked = f"QUESTION (answer it in {language}, the facts chips too)"
     elif script:  # the language is not sure: the model is told what is, never a language's name that may be wrong
         asked = (f"QUESTION (answer it in its own language, which is written in {script} letters, the facts chips too, "
-                 "whatever language earlier questions and answers used)")
+                 "whatever language earlier questions and answers used" + (f"; {fact}" if fact else "") + ")")
     else:
         asked = "QUESTION"
     prompt = (f"{instructions}\n\n{asked}: {job['question']}\n\n{history}RUN CONTENT\n\nFACTS:\n"
@@ -362,8 +399,10 @@ async def answer_job(job: dict[str, Any], model: Any = None) -> dict[str, Any]:
             # 30 s more, for starting and for the runtime's stop). Whatever happens to it, an error, the limit, a reply
             # that does not parse or is still in the other script, the first answer stands, with what both calls spent.
             first = json.dumps({key: parsed[key] for key in ("answer", "refs", "facts", "where")}, ensure_ascii=False)
+            fact = _browser_fact(job, language, script)  # where the prompt gave it, the reminder gives it too
             told = ((f"is in {language}", f"in {language}") if language
-                    else (f"is written in {script} letters", "in the question's own language"))
+                    else (f"is written in {script} letters",
+                          "in the question's own language" + (f" ({fact})" if fact else "")))
             # the answer itself (the words tried with the real model), or only its chips
             wrong = "this answer is not" if not in_script(parsed["answer"], script) else "the facts chips of this answer are not"
             again = (prompt + f"\n\nREMINDER: the question above {told[0]}, and {wrong}: {first}\n"

@@ -264,7 +264,8 @@ class _Handler(BaseHTTPRequestHandler):
                 self._error(HTTPStatus.NOT_FOUND, "this map takes no questions")
                 return
             try:
-                entry = self.asker.ask(body.get("question"), follow_up_of=body.get("follow_up_of"))
+                entry = self.asker.ask(body.get("question"), follow_up_of=body.get("follow_up_of"),
+                                       accept_language=self.headers.get("Accept-Language"))
             except ValueError as exc:
                 self._error(HTTPStatus.BAD_REQUEST, str(exc))
                 return

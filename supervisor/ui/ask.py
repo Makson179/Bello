@@ -317,6 +317,20 @@ def _end_group(proc: Any) -> None:
 
 
 # ---- the questions ------------------------------------------------------------------------------------------------
+_LANGUAGE_TAG = re.compile(r"[A-Za-z]{1,8}(?:-[A-Za-z0-9]{1,8})*")
+
+
+def browser_language(accept_language: Any) -> str | None:
+    """The reader's preferred language, from the Accept-Language header of the request that asks the question: its
+    first language, kept only when it is a plain language tag (letters, digits and hyphens, at most 35 characters).
+    None for anything else ("*", an empty or missing header, junk), so nothing else of the header reaches a prompt."""
+
+    if not isinstance(accept_language, str):
+        return None
+    first = accept_language.split(",", 1)[0].split(";", 1)[0].strip()
+    return first if len(first) <= 35 and _LANGUAGE_TAG.fullmatch(first) else None
+
+
 class Asker:
     """The questions of this map: asked one at a time, answered in a thread of their own, kept in ask.jsonl."""
 
@@ -363,7 +377,7 @@ class Asker:
         with self.lock:
             return {"enabled": True, "busy": self.busy, "asks": [dict(entry) for entry in self.asks[-MAX_KEPT:]]}
 
-    def ask(self, question: Any, *, follow_up_of: Any = None) -> dict[str, Any]:
+    def ask(self, question: Any, *, follow_up_of: Any = None, accept_language: Any = None) -> dict[str, Any]:
         text = re.sub(r"\s+", " ", str(question or "")).strip()[:MAX_QUESTION]
         if not text:
             raise ValueError("an empty question")
@@ -379,7 +393,9 @@ class Asker:
             self.asks[:] = self.asks[-MAX_KEPT:]
             self.busy = True
             asked = dict(entry)  # the question as asked: the thread below may answer it before this returns
-        threading.Thread(target=self._answer, args=(entry,), name="bello-ask", daemon=True).start()
+        # the reader's browser language goes with this question to the model, and is kept nowhere else
+        threading.Thread(target=self._answer, args=(entry, browser_language(accept_language)), name="bello-ask",
+                         daemon=True).start()
         return asked
 
     def _history(self, entry: dict[str, Any]) -> list[dict[str, Any]]:
@@ -390,11 +406,13 @@ class Asker:
                 chain.insert(0, current)
         return chain
 
-    def _answer(self, entry: dict[str, Any]) -> None:
+    def _answer(self, entry: dict[str, Any], browser: str | None = None) -> None:
         job: dict[str, Any] = {}
         try:
             job = {"question": entry["question"], **digest(self.engine), "facts": facts(self.engine), "files": files_known(self.engine),
                    "history": [{"question": e["question"], "answer": e.get("answer", "")} for e in self._history(entry)]}
+            if browser:
+                job["browser_language"] = browser
             reply = self.runner(job)
         except Exception as exc:  # noqa: BLE001 - every failure is a failed answer with a plain reason
             reply = {"ok": False, "error": f"no answer ({type(exc).__name__})"}
