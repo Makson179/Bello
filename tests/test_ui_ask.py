@@ -272,6 +272,51 @@ def test_ask_returns_the_question_as_asked_even_when_its_answer_came_first(tmp_p
     assert entry["where"] == A.where(engine, "How did it end?"), "the mascot sets off to the step the question names"
 
 
+def test_an_answer_is_in_ask_jsonl_before_anyone_can_see_it_or_ask_again(tmp_path, monkeypatch):
+    engine = _replay(tmp_path)
+    path = engine.files.state_dir / A.ASK_FILE
+    early: list[dict[str, Any]] = []
+
+    class Shown:
+        """The asker's lock. What changed under it is seen by list() and taken into account by ask() once it is
+        released: at that moment every question that reads answered or failed must have its line in ask.jsonl, and the
+        lines must be in the order the questions were asked."""
+
+        def __init__(self):
+            self.lock, self.asker = threading.Lock(), None
+
+        def __enter__(self):
+            self.lock.acquire()
+
+        def __exit__(self, *exc):
+            if self.asker is not None:
+                done = [e["id"] for e in self.asker.asks if e["state"] != "reading"]
+                saved = [json.loads(line)["id"] for line in path.read_text().splitlines()] if path.exists() else []
+                if saved != done:
+                    early.append({"seen": done, "in the file": saved})
+            self.lock.release()
+
+    class Ended(threading.Thread):
+        def start(self):  # the answering thread has ended when start() returns: no waiting in the test
+            super().start()
+            self.join()
+
+    monkeypatch.setattr(A, "threading", SimpleNamespace(Thread=Ended, Lock=Shown))
+    replies = iter([{"ok": True, "answer": "Two helpers ran in parallel.", "refs": [], "facts": [], "where": ""},
+                    {"ok": True, "answer": "It wrote strings.py.", "refs": [], "facts": [], "where": ""},
+                    {"ok": False, "error": "the model did not reply within 2 minutes"}])
+    asker = A.Asker(engine, runner=lambda job: next(replies))
+    asker.lock.asker = asker
+    first = asker.ask("What did the helpers do?")
+    second = asker.ask("And the second one?", follow_up_of=first["id"])
+    third = asker.ask("Is the run stuck?")
+    assert [e["state"] for e in asker.list()["asks"]] == ["answered", "answered", "failed"]
+    assert early == [], "an answer was seen, or the next question taken, before its line was in ask.jsonl"
+    assert [json.loads(line)["id"] for line in path.read_text().splitlines()] == [first["id"], second["id"], third["id"]]
+    again = A.Asker(engine, runner=lambda job: {})
+    assert [e["question"] for e in again.list()["asks"]] == ["What did the helpers do?", "And the second one?", "Is the run stuck?"]
+
+
 # --------------------------------------------------------------------------- the answering process
 def _job(**extra: Any) -> dict[str, Any]:
     return {"question": "Is the run stuck?", "project": "/tmp/p", "task": "Build it.", "history": [],

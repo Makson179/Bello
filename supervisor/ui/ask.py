@@ -356,5 +356,7 @@ class Asker:
         with self.lock:
             entry.update(update)
             entry["answered_at"] = time.time()
-            self.busy = False
-        self._save(entry)
+            try:
+                self._save(entry)  # in the file before list() shows the answer and before the next question is taken
+            finally:
+                self.busy = False
