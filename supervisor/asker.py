@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from supervisor.describer import _input_total, excerpt, resolve_settings
+from supervisor.runtime.cleanup import finish_cleanup
 from supervisor.runtime.client import ASK_READ_LIMIT
 
 ASK_EFFORT = "medium"
@@ -249,7 +250,7 @@ class AskModel:
         from supervisor.runtime.client import RuntimeClient
 
         root = Path(tempfile.mkdtemp(prefix="bello-ask-"))
-        (root / "work").mkdir(mode=0o700)
+        client = None
         usage_seen: dict[str, Any] = {}
 
         def on_message(message: Any) -> None:
@@ -258,11 +259,12 @@ class AskModel:
                 usage = params.get("tokenUsage") if isinstance(params.get("tokenUsage"), dict) else {}
                 usage_seen.update(usage.get("total") or usage.get("last") or {})
 
-        # The runtime's "asker" role: plain, with the read tools only (read_file, search, list_directory); with no
-        # files to read (a replay before its end), "asker_at_moment": no tools at all.
-        client = RuntimeClient(cwd=root / "work", state_dir=root / "state", notification_handler=on_message)
         started = time.monotonic()
         try:
+            (root / "work").mkdir(mode=0o700)
+            # The runtime's "asker" role: plain, with the read tools only (read_file, search, list_directory); with no
+            # files to read (a replay before its end), "asker_at_moment": no tools at all.
+            client = RuntimeClient(cwd=root / "work", state_dir=root / "state", notification_handler=on_message)
             client.configure_run(runtime_enabled=True, async_tools=False)
             await asyncio.wait_for(client.start(), timeout=self.timeout)
             project = str(self.project)
@@ -299,11 +301,21 @@ class AskModel:
             usage["input_total"] = _input_total(self.label, usage)
             return text, usage, int((time.monotonic() - started) * 1000)
         finally:
-            try:
-                await asyncio.wait_for(client.stop(), timeout=20)
-            except Exception:  # noqa: BLE001 - stopping never fails the answer
-                pass
-            shutil.rmtree(root, ignore_errors=True)
+            # The runtime's stop and the folder's removal are never cut short by a limit of ours: a cancellation of
+            # this call (answer_job's limit) waits for them to end, and only then goes on.
+            await finish_cleanup(_shut_down(client, root))
+
+
+async def _shut_down(client: Any, root: Path) -> None:
+    """A call's runtime stopped, Claude Code with it, and the call's temporary folder removed."""
+
+    try:
+        if client is not None:
+            await client.stop()
+    except Exception:  # noqa: BLE001 - stopping never fails the answer
+        pass
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
 
 
 def model_for(project: Path) -> AskModel:
@@ -334,6 +346,8 @@ async def answer_job(job: dict[str, Any], model: Any = None) -> dict[str, Any]:
     try:
         prompt, ids = build_prompt(job)
         model = model or model_for(Path(job["project"]))
+        # The call keeps ASK_TIMEOUT itself; the 15 s more are room for the runtime's stop after it (at most about 10 s:
+        # Claude Code's backend waits that long for its thread), so this limit does not meet a stop that ends in time.
         reply, usage, ms = await asyncio.wait_for(model.answer(prompt, files=job.get("files", True)), timeout=ASK_TIMEOUT + 15)
         parsed = parse_answer(reply, ids)
         language, script = question_language(job["question"]), question_script(job["question"])

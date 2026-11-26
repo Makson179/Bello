@@ -10,8 +10,10 @@ import asyncio
 import io
 import json
 import os
+import signal
 import subprocess
 import sys
+import tempfile
 import textwrap
 import threading
 import time
@@ -693,3 +695,96 @@ def test_the_answering_process_answers_in_its_parents_time_when_the_rewrite_hang
     """)]
     reply = A.run_child(_job(question=ENGLISH_QUESTION), command=child, cwd=A._child_command()[1], timeout=10)
     assert reply["ok"] and reply["answer"] == "Помощники написали четыре модуля.", reply
+
+
+# --------------------------------------------------------------------------- what a call leaves behind
+def test_a_call_cancelled_while_its_runtime_stops_lets_the_stop_end_and_removes_its_folder(tmp_path, monkeypatch):
+    import supervisor.runtime.client as runtime
+
+    folders: list[Path] = []
+    stopped: list[bool] = []
+    stopping, release = asyncio.Event(), asyncio.Event()
+
+    class Runtime:
+        """A stand-in for Bello's runtime client: it cannot start, and its stop ends only when the test lets it."""
+
+        def __init__(self, *, cwd, state_dir, notification_handler):
+            folders.append(Path(cwd).parent)
+
+        def configure_run(self, **_):
+            pass
+
+        async def start(self):
+            raise RuntimeError("no runtime here")
+
+        async def stop(self):
+            stopping.set()
+            await release.wait()
+            stopped.append(True)
+
+    monkeypatch.setattr(runtime, "RuntimeClient", Runtime)
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+
+    async def scenario():
+        call = asyncio.ensure_future(K.AskModel(tmp_path, "claude-code/x", "medium").answer("the prompt"))
+        await stopping.wait()
+        call.cancel()  # a limit of ours (answer_job's) while the runtime stops
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await call
+
+    asyncio.run(scenario())
+    assert stopped == [True], "the runtime's stop ran to its end"
+    assert len(folders) == 1 and not folders[0].exists(), "and the call's temporary folder is gone"
+
+
+def _alive(pid: int) -> bool:
+    """Whether a process still runs (one that was killed may stay a zombie until init reaps it)."""
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    try:
+        return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] != "Z"
+    except OSError:
+        return True  # no /proc here: the signal above found it
+
+
+def test_what_the_answering_process_leaves_running_ends_with_it():
+    # it starts a process of its own group that outlives it (as a Claude Code process its runtime did not stop),
+    # answers and ends
+    child = [sys.executable, "-c", textwrap.dedent("""
+        import json, subprocess, sys, time
+        json.load(sys.stdin)
+        left = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"],
+                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        print(json.dumps({"ok": True, "answer": "Done.", "refs": [], "facts": [], "where": "", "left": left.pid,
+                          "at": time.time()}))
+    """)]
+    reply = A.run_child(_job(), command=child, timeout=30)
+    left = reply["left"]
+    try:
+        assert reply["ok"] and time.time() - reply["at"] < 5, "the answer did not wait for what was left"
+        deadline = time.monotonic() + 5
+        while _alive(left) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert not _alive(left), "what the answering process left running ended with it"
+    finally:
+        if _alive(left):
+            os.kill(left, signal.SIGKILL)
+
+
+def test_ending_what_is_left_costs_a_normal_answer_no_time():
+    # the process stamps the time just before it ends: the answer is back right after
+    child = [sys.executable, "-c", ("import json, os, sys, time; json.load(sys.stdin); print(json.dumps({'ok': True, "
+                                    "'answer': 'Done.', 'refs': [], 'facts': [], 'where': '', 'at': time.time()}), "
+                                    "flush=True); os._exit(0)")]
+    reply = A.run_child(_job(), command=child)
+    assert reply["ok"] and time.time() - reply["at"] < 1
+    ended = subprocess.Popen([sys.executable, "-c", "pass"], start_new_session=True)
+    ended.wait()
+    started = time.monotonic()
+    A._end_group(ended)  # its group is already gone: no error, and no wait
+    assert time.monotonic() - started < 0.1

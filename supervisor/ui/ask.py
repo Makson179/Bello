@@ -232,6 +232,7 @@ def run_child(job: dict[str, Any], *, command: list[str] | None = None, cwd: str
         _stop(proc)
         return {"ok": False, "error": "the model did not reply within 2 minutes", "ms": int((time.monotonic() - started) * 1000)}
     finally:
+        _end_group(proc)  # what it started and left running (a Claude Code process, say) ends with it
         if procs is not None and proc in procs:
             procs.remove(proc)
     for line in reversed((out or "").splitlines()):
@@ -258,6 +259,19 @@ def _stop(proc: Any) -> None:
             break
         except subprocess.TimeoutExpired:
             continue
+    _end_group(proc)  # the process may end on SIGTERM before all of its group does
+
+
+def _end_group(proc: Any) -> None:
+    """Whatever still runs in an answering process's group, killed at once, when the process has ended or is given up.
+    The group is the process's own (start_new_session), so nothing else is in it; a group that is already gone is no
+    error."""
+
+    if hasattr(os, "killpg"):  # no process groups to end this way on Windows
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except OSError:  # ProcessLookupError: nothing was left
+            pass
 
 
 # ---- the questions ------------------------------------------------------------------------------------------------
