@@ -171,6 +171,20 @@ def in_script(text: str, script: str) -> bool:
     return True
 
 
+def chip_in_script(chip: str, script: str) -> bool:
+    """Whether a facts chip may stand under an answer in its question's script. Names, paths, commands, code and
+    numbers are written in Latin letters and digits in any language, and one or two Latin words may well be one of them
+    ("tests/test_parser.py", "pytest -q", "201/201", "exit code 1", "TOML v1.0", "npm test"). So under a Cyrillic
+    question only three Latin words or more, with no Cyrillic one, are a chip in the wrong language ("coder process
+    alive", "waiting for the model"), and one word in Cyrillic makes a chip fine ("pytest: 3 ошибки"). A Cyrillic word
+    is never a name: under a Latin question a chip is checked as the answer is."""
+
+    if script != "Cyrillic":
+        return in_script(chip, script)
+    scripts = [_script(word) for word in _words(chip)]
+    return "Cyrillic" in scripts or scripts.count("Latin") < 3
+
+
 def build_prompt(job: dict[str, Any]) -> tuple[str, set[str]]:
     text, ids = digest_text(job)
     history = "".join(f"Earlier question: {item.get('question')}\nEarlier answer: {item.get('answer')}\n\n"
@@ -315,7 +329,7 @@ async def answer_job(job: dict[str, Any], model: Any = None) -> dict[str, Any]:
         reply, usage, ms = await asyncio.wait_for(model.answer(prompt, files=job.get("files", True)), timeout=ASK_TIMEOUT + 15)
         parsed = parse_answer(reply, ids)
         language, script = question_language(job["question"]), question_script(job["question"])
-        if not all(in_script(text, script) for text in [parsed["answer"], *parsed["facts"]]):
+        if not (in_script(parsed["answer"], script) and all(chip_in_script(chip, script) for chip in parsed["facts"])):
             # an answer in another script than its question's (in an earlier question's language, say): written again
             # once, with no file tools (its content is all in the first answer, and a second turn must add no reads to
             # the question's). The reminder names the language only when the prompt did.

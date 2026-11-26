@@ -526,3 +526,48 @@ def test_an_answer_in_another_script_is_written_again_whether_its_language_is_na
     # no letters, no script: nothing to check
     model = _Model((4, _reply("Кодер ждёт модель.")))
     assert asyncio.run(K.answer_job(_job(question="???"), model))["answer"] == "Кодер ждёт модель." and len(model.prompts) == 1
+
+
+@pytest.mark.parametrize(("chip", "script", "fine"), [
+    # under a Cyrillic question: names, paths, commands, code and numbers read the same in any language
+    ("tests/test_parser.py", "Cyrillic", True),
+    ("pytest -q", "Cyrillic", True),
+    ("201/201", "Cyrillic", True),
+    ("exit code 1", "Cyrillic", True),
+    ("TOML v1.0", "Cyrillic", True),
+    ("npm test", "Cyrillic", True),  # two words may be a command or a name
+    ("minitoml", "Cyrillic", True),
+    ("Python 3.13", "Cyrillic", True),
+    ("coder alive", "Cyrillic", True),  # so two English words are let through as well
+    # a word in Cyrillic makes a chip fine
+    ("201 тест прошёл", "Cyrillic", True),
+    ("pytest: 3 ошибки", "Cyrillic", True),
+    ("327 of 328 в ревью", "Cyrillic", True),  # a real chip of a Russian answer
+    # three ordinary words or more of the other script are a chip in the wrong language
+    ("coder process alive", "Cyrillic", False),
+    ("waiting for the model", "Cyrillic", False),
+    ("no helpers running", "Cyrillic", False),
+    ("3 of 4 tests failed", "Cyrillic", False),
+    # under a Latin question a Cyrillic word is never a name: a chip is checked as the answer is
+    ("exit code 1", "Latin", True),
+    ("4 помощника", "Latin", False),
+    ("pytest упал", "Latin", False),
+    ("процесс кодера жив", "Latin", False),
+    ("процесс кодера жив", "", True),  # no script, no check
+])
+def test_a_chip_of_names_never_asks_for_a_rewrite_and_a_chip_of_other_words_does(chip, script, fine):
+    assert K.chip_in_script(chip, script) is fine
+
+
+def test_chips_of_names_under_a_russian_answer_cost_no_second_call():
+    names = _Model((4, _reply("Упал один тест: парсер не принимает смещение +03:00.",
+                              "tests/test_parser.py", "pytest -q", "exit code 1")))
+    out = asyncio.run(K.answer_job(_job(question="Почему упал tests/test_parser.py::test_dates?"), names))
+    assert len(names.prompts) == 1 and out["facts"] == ["tests/test_parser.py", "pytest -q", "exit code 1"]
+    more = _Model((4, _reply("Да, все тесты прошли.", "201/201", "TOML v1.0", "201 тест прошёл")))
+    assert asyncio.run(K.answer_job(_job(question="Тесты прошли?"), more))["ok"] and len(more.prompts) == 1
+    # a chip in ordinary English words still asks for the one rewrite, as the real model's did
+    words = _Model((4, _reply("Нет, кодер ждёт модель.", "pytest: 3 ошибки", "waiting for the model")),
+                   (4, _reply("Нет, кодер ждёт модель.", "pytest: 3 ошибки", "ждёт модель")))
+    out = asyncio.run(K.answer_job(_job(question="Прогон завис?"), words))
+    assert out["facts"] == ["pytest: 3 ошибки", "ждёт модель"] and len(words.prompts) == 2
