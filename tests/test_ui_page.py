@@ -5276,6 +5276,25 @@ def test_the_answer_never_scrolls_sideways_wherever_it_stands_its_words_scroll_d
                 page.wait_for("!document.querySelector('.askPanel')", message="closed")
 
 
+def test_a_step_panel_closed_before_its_details_came_shows_nothing_of_them(browser: Browser, tmp_path: Path) -> None:
+    project, sample = _project("activity-story", tmp_path)
+    with serving(project, sample=sample) as url, opened(browser, url) as page:
+        page.wait_for(f"{ENDED} && {AT_REST}", message="the run")
+        step = page.eval("window.__belloMap.graph.geo.nodes[1].id")
+        # the step's details come late (as on a busy machine), and Esc closes the panel before they come
+        page.eval("""(() => { const real = window.fetch; window.__late = 0;
+            window.fetch = (path, options) => (String(path).startsWith('/api/node/')
+              ? new Promise((done) => setTimeout(done, 400)).then(() => { window.__late += 1; return real(path, options); }) : real(path, options)); })(); 0""")
+        page.click(_step_sel(step))
+        page.wait_for(PANEL_OPEN, message="the step")
+        page.key("Escape")
+        page.wait_for(f"!{PANEL_OPEN}", message="closed")
+        page.wait_for("window.__late >= 1", message="its details came")
+        page.wait_for(PAUSE.replace("MS", "400"))
+        assert page.eval("document.getElementById('panel').children.length") == 0, "nothing of them in the closed panel"
+        page.wait_for(AT_REST, message="nothing on its way")
+
+
 ANSWER_OPEN = "!!document.querySelector('.askPanel')"
 INPUT_OPEN = "!!document.querySelector('.askInput')"
 LEGEND_OPEN = "!document.getElementById('legend').hidden"

@@ -31,10 +31,12 @@ export class Panel {
     }
   }
 
-  // The panel was closed: whatever it shows next is new to it.
+  // The panel was closed: whatever it shows next is new to it, and details asked for before it closed are not put
+  // into it when they come.
   close() {
     this.mode = '';
     this.mounted = '';
+    this.renderedKey = '';
   }
 
   show(mode, target) {
