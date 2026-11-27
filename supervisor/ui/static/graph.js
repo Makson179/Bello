@@ -347,7 +347,9 @@ export class GraphView {
   // The mascot sits on a step (mascot.js): the step's words above it make room for it, and go back down when it
   // leaves. The words glide there as any caption does when its place changes.
   setLift(id, height, instant = false) {
-    const key = id ? id + ':' + Math.round(height) : '';
+    // (to a hundredth of a pixel: a step of the graph's size changes the mascot's height by less than a pixel when it
+    // wears no hat, and its words follow that too)
+    const key = id ? id + ':' + Math.round(height * 100) / 100 : '';
     if (key === (this.liftKey || '')) return;
     this.liftKey = key;
     this.lift = id ? { id, height } : null;

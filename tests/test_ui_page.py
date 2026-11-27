@@ -83,6 +83,13 @@ def _js(value: object) -> str:
     return json.dumps(value, ensure_ascii=False)
 
 
+# Every page the tests open lives on this day of the year, whatever day they run on: the mascot wears its hat, and the
+# New Year mood can be on, only from November 15 to January 15 (mascot.js HAT_SEASON). A test that needs the hat, or
+# needs it off, says so and gets its day (_dated).
+TODAY = (7, 1)
+_DAYS: dict[Browser, tuple[str, tuple[int, int]]] = {}
+
+
 @pytest.fixture(scope="module")
 def browser() -> Iterator[Browser]:
     assert CHROME is not None
@@ -91,7 +98,35 @@ def browser() -> Iterator[Browser]:
             instance = stack.enter_context(Browser(CHROME))
         except BrowserUnavailable as exc:
             pytest.skip(f"the browser {CHROME} could not start: {exc}")
+        _day(instance, *TODAY)
         yield instance
+        _DAYS.pop(instance, None)
+
+
+def _day(browser: Browser, month: int, day: int) -> None:
+    """The pages the browser opens from now on live on this day of this year, at the time of day it is. Only the calendar
+    moves (``new Date()``, which is how the page reads the day); the clock (``Date.now()``) runs as it is, as the records
+    of a live run do."""
+
+    was = _DAYS.pop(browser, None)
+    if was:
+        browser.call("Page.removeScriptToEvaluateOnNewDocument", identifier=was[0])
+    source = f"""(() => {{ const Real = Date;
+        window.Date = class extends Real {{ constructor(...a) {{ if (a.length) super(...a); else {{ const now = new Real(Real.now());
+          super(now.getFullYear(), {month - 1}, {day}, now.getHours(), now.getMinutes(), now.getSeconds(), now.getMilliseconds()); }} }} }}; }})();"""
+    _DAYS[browser] = (browser.call("Page.addScriptToEvaluateOnNewDocument", source=source)["identifier"], (month, day))
+
+
+@contextlib.contextmanager
+def _dated(browser: Browser, month: int, day: int) -> Iterator[None]:
+    """The pages opened meanwhile live on this day (in the hat's season or out of it); then on the tests' day again."""
+
+    was = _DAYS[browser][1]
+    _day(browser, month, day)
+    try:
+        yield
+    finally:
+        _day(browser, *was)
 
 
 @contextlib.contextmanager
@@ -1107,14 +1142,17 @@ RULER = "[...document.querySelectorAll('#gSvg text.dRuler')].map((t) => t.textCo
 
 def test_settings_offer_the_captions_and_the_page_options_and_persist(browser: Browser, tmp_path: Path) -> None:
     project, sample = _project("activity-story", tmp_path)
-    with serving(project, sample=sample) as url, opened(browser, url) as page:
+    opens = "!document.getElementById('settingsPop').hidden && document.getElementById('railSettings').getAttribute('aria-expanded') === 'true'"
+    names = "[...document.querySelectorAll('#settingsPop .setName')].map((e) => e.textContent)"
+    # the New Year mood is offered only from November 15 to January 15 (the mascot's hat season)
+    with _dated(browser, 12, 20), serving(project, sample=sample) as url, opened(browser, url) as page:
         page.click("#railSettings")
-        page.wait_for("!document.getElementById('settingsPop').hidden && document.getElementById('railSettings').getAttribute('aria-expanded') === 'true'",
-                      message="the settings next to the gear")
-        names = page.eval("[...document.querySelectorAll('#settingsPop .setName')].map((e) => e.textContent)")
-        # the New Year mood is offered only from November 15 to January 15 (the mascot's hat season)
-        season = page.wait_for("import('/static/mascot.js').then((M) => String(M.hatSeason(new Date())))", message="the season") == "true"
-        assert names == ["Captions", "Show the mascot", *(["New Year mood"] if season else []), "Model descriptions", "Terminal", "Time"], names
+        page.wait_for(opens, message="the settings in the season")
+        assert page.eval(names) == ["Captions", "Show the mascot", "New Year mood", "Model descriptions", "Terminal", "Time"]
+    with _dated(browser, 7, 1), serving(project, sample=sample) as url, opened(browser, url) as page:
+        page.click("#railSettings")
+        page.wait_for(opens, message="the settings next to the gear")
+        assert page.eval(names) == ["Captions", "Show the mascot", "Model descriptions", "Terminal", "Time"]
         assert page.eval("document.querySelector('#settingsPop .setTitle').textContent") == "Show on the graph"
         note = page.eval("document.querySelector('#settingsPop .setNote').textContent")
         assert note == COOKIE_NOTE, note
@@ -3986,12 +4024,8 @@ def test_the_mascot_roams_only_on_screen_along_its_row_and_now_and_then_to_anoth
 def test_the_new_year_mood_is_on_in_its_season_quiet_and_never_over_words(browser: Browser, tmp_path: Path) -> None:
     project, sample = _project("activity-story", tmp_path)
     decorations = "document.querySelectorAll('.holidayLights, .holidaySnow, .holidayLayer, .holidayCap').length"
-    with serving(project, sample=sample, until=1462, speed=0.02) as url, opened(browser, url, holiday=True) as page:
+    with _dated(browser, 12, 20), serving(project, sample=sample, until=1462, speed=0.02) as url, opened(browser, url, holiday=True) as page:
         _paused(page)
-        season = page.wait_for("import('/static/mascot.js').then((M) => String(M.hatSeason(new Date())))", message="the season") == "true"
-        if not season:
-            assert page.eval(decorations) == 0, "nothing outside November 15 to January 15"
-            return
         # on by default in its season: warm pixel bulbs along the header, white pixel snow behind the graph
         got = page.eval("""(() => { const h = window.__belloMap.mascot().holiday, top = document.getElementById('top');
             const bulbs = [...document.querySelectorAll('.holidayBulb')], words = [...top.querySelectorAll('h1, .taskBtn, .stages, .runState')]
@@ -4022,7 +4056,7 @@ def test_the_new_year_mood_is_on_in_its_season_quiet_and_never_over_words(browse
         page.wait_for(f"{decorations} === 0", message="all of it gone")
     # a finished run: the tree by the end mark, clear of every caption; the snow falls and the lights twinkle there too,
     # and no flake ever shows inside any words of the map
-    with serving(project, sample=sample) as url, opened(browser, url, holiday=True) as page:
+    with _dated(browser, 12, 20), serving(project, sample=sample) as url, opened(browser, url, holiday=True) as page:
         page.wait_for(f"{ENDED} && {AT_REST}", message="the run")
         page.wait_for("window.__belloMap.mascot().holiday.drawn > 12", timeout=10, message="snow falling on the finished run")
         # (looked at right after the snow's next frame: what that frame drew)
@@ -4049,7 +4083,8 @@ def test_the_new_year_mood_is_on_in_its_season_quiet_and_never_over_words(browse
         # (the tree is the one thing in its layer; the snow caps are on the steps)
         assert got and got["hit"] == [] and got["moving"] and got["tree"] == 1 and got["caps"] >= 10, got
     # less motion keeps everything still
-    with serving(project, sample=sample, until=1462, speed=0.02) as url, opened(browser, url, holiday=True) as page:
+    with _dated(browser, 12, 20), serving(project, sample=sample, until=1462, speed=0.02) as url, \
+            opened(browser, url, holiday=True) as page:
         browser.call("Emulation.setEmulatedMedia", features=[{"name": "prefers-reduced-motion", "value": "reduce"}])
         try:
             _paused(page)
@@ -4060,27 +4095,15 @@ def test_the_new_year_mood_is_on_in_its_season_quiet_and_never_over_words(browse
             assert page.eval("window.__belloMap.mascot().holiday.drawn") == before, "less motion: still"
         finally:
             browser.call("Emulation.setEmulatedMedia", features=[])
+    # and outside November 15 to January 15 none of it, whatever the link asks
+    with _dated(browser, 7, 1), serving(project, sample=sample, until=1462, speed=0.02) as url, opened(browser, url, holiday=True) as page:
+        _paused(page)
+        assert page.eval(decorations) == 0 and page.eval("window.__belloMap.mascot().holiday.on") is False
 
 
 # The New Year mood's snow caps (mascot.js Holiday): one on each step drawn as a big ring or as a mark (a "…" group, a
 # compression), none on a small ring; the pixels, the size and the place of the picture M saw (commit 3bd6453).
 SNOW_CAP = ["..wwwww..", ".wwwwwww.", "wwwwwwwww", "W.ww.w.wW"]  # w: white, W: its shade
-
-
-@contextlib.contextmanager
-def _dated(browser: Browser, month: int, day: int) -> Iterator[None]:
-    """The pages opened meanwhile live on this day of this year, at the time of day it is now (their clock runs on): the
-    snow caps are tested in their season and out of it, whatever day it is."""
-
-    source = f"""(() => {{ const Real = Date, now = new Real();
-        const shift = new Real(now.getFullYear(), {month - 1}, {day}, now.getHours(), now.getMinutes(), now.getSeconds()) - now;
-        window.Date = class extends Real {{ constructor(...a) {{ if (a.length) super(...a); else super(Real.now() + shift); }}
-          static now() {{ return Real.now() + shift; }} }}; }})();"""
-    script = browser.call("Page.addScriptToEvaluateOnNewDocument", source=source)["identifier"]
-    try:
-        yield
-    finally:
-        browser.call("Page.removeScriptToEvaluateOnNewDocument", identifier=script)
 
 
 # Each drawn step: how it is drawn (a big ring, a mark, a small ring), the caps it wears, where it is, and how far its cap
@@ -4980,6 +5003,40 @@ def test_the_room_for_lifted_words_goes_with_the_mascot_and_the_words_on_the_gra
         assert page.eval(laid) == on
 
 
+# The words of the step the mascot sits on: how far over its head (at its size now) they stand, and the graph's size.
+OVER_THE_HEAD = f"""((id) => {{ const g = window.__belloMap.graph, m = {THE_MASCOT};
+    const c = g.geo.captions.find((x) => x.id === id && x.side === 'above'), n = g.geo.nodes.find((x) => x.id === id);
+    return {{k: g.geo.k, gap: n.y - n.r - m.height() - c.y1}}; }})"""
+
+
+# (at 1440x900 the graph goes from 1.05x to 1x without the hat; with it, it is 1x already there, and goes from 1.15x
+# to 1x in a window 960 px high)
+@pytest.mark.parametrize("hat,height", [(False, 900), (True, 960)], ids=["without its hat", "with its hat"])
+def test_the_words_over_the_mascot_follow_its_size_when_the_graph_takes_another_size(browser: Browser, tmp_path: Path, hat: bool,
+                                                                                     height: int) -> None:
+    """The words of the step the mascot sits on rise to 3 px over its head. When the graph takes another size (the
+    terminal opens whole, and closes again), the mascot takes that size and its words stand 3 px over it again, as on a
+    page drawn at that size at once. Without its hat, one step of the graph's size changes its height by less than a
+    pixel (17.55 px at 1x, 18.43 px at 1.05x)."""
+
+    project, sample = _project("activity-story", tmp_path)
+    with _dated(browser, 12, 20) if hat else _dated(browser, 7, 1), serving(project, sample=sample) as url, \
+            opened(browser, url, height=height) as page:
+        page.wait_for(f"{ENDED} && {AT_REST} && !!{THE_MASCOT}.net", message="the finished run")
+        step = page.eval(f"""(() => {{ const g = window.__belloMap.graph, m = {THE_MASCOT};
+            return g.geo.captions.find((c) => c.side === 'above' && m.net.byId.has(c.id)).id; }})()""")
+        _seat(page, step)
+        seen = []
+        for state in ("normal", "expanded", "normal"):
+            if seen:
+                page.click("#termSize")
+            page.wait_for(f"document.getElementById('term').dataset.state === {_js(state)} && {AT_REST}", message=f"the terminal {state}")
+            got = page.eval(f"({OVER_THE_HEAD})({_js(step)})")
+            assert abs(got["gap"] - 3) < 1e-6, (state, got)
+            seen.append(got["k"])
+        assert seen[1] < seen[0] == seen[2], seen
+
+
 # --------------------------------------------------------------------------- ask the mascot: the docked answer and what it is about
 # What a docked answer could hide (the mascot's button, each ring and its number): what lies over it, by box (the answer,
 # and the step panel when it is open) and by what the page shows at its middle (the rings let the pointer through: there
@@ -5294,7 +5351,9 @@ RINGS_SHOW = """(() => { const m = window.__belloMap.mascot(), out = {};
 
 def test_a_ringed_step_under_the_names_column_has_its_ring_and_number_under_it_too(browser: Browser, tmp_path: Path) -> None:
     project, sample = _project("fanout", tmp_path)
-    with serving(project, sample=sample, asker=_asks(project, _the_end_answers)) as url, opened(browser, url, holiday=True) as page:
+    # (in the New Year mood's season: the snow caps on the steps are there too)
+    with _dated(browser, 12, 20), serving(project, sample=sample, asker=_asks(project, _the_end_answers)) as url, \
+            opened(browser, url, holiday=True) as page:
         page.wait_for(f"{ENDED} && {AT_REST} && {ASK}.enabled === true && !!{THE_MASCOT}.net", message="a map that takes questions")
         page.eval("window.__belloMap.motion.off = true; 0")
         # an answer naming the run's first step, one some way right of it and the last, the mascot on the last
