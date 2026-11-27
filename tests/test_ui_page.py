@@ -5393,3 +5393,52 @@ def test_a_ringed_step_under_the_names_column_has_its_ring_and_number_under_it_t
         assert shows[first] == {"ring": "the names", "number": "the names", "step": "the names"}, shows
         # in view, a ring and its number stay over the graph's own drawing (and the snow cap on its step)
         assert shows[middle]["ring"] == "itself" and shows[middle]["number"] == "itself", shows
+
+
+# What the page shows at the middle of each of these (a thing that lets the pointer through is asked as if it did not):
+# the thing itself, the names' column over it, or what else.
+SHOWS_AT = """((selectors, y) => { const out = {};
+    for (const sel of selectors) {
+      const e = document.querySelector(sel);
+      if (!e) { out[sel] = null; continue; }
+      const r = e.getBoundingClientRect(), was = e.style.pointerEvents;
+      e.style.pointerEvents = 'auto';
+      const at = document.elementFromPoint((r.left + r.right) / 2, y == null ? (r.top + r.bottom) / 2 : y);
+      e.style.pointerEvents = was;
+      out[sel] = !at ? null : e.contains(at) ? 'itself' : at.closest('#gHeads') ? 'the names' : at.tagName.toLowerCase() + '.' + (at.getAttribute('class') || '');
+    }
+    return out; })"""
+
+
+def test_the_note_of_a_long_silence_and_the_mascots_button_go_under_the_names_column_as_the_drawing_does(
+        browser: Browser, tmp_path: Path) -> None:
+    project, sample = _project("activity-story", tmp_path)
+    # 13:00 into the recording: right of the now line, the note says that Subagent 1 thinks
+    with serving(project, sample=sample, until=780, asker=_asks(project, _ask_runner([]))) as url, opened(browser, url) as page:
+        page.wait_for(f"{AT_REST} && {ASK}.enabled === true && !!document.querySelector('.askSilence') && !!document.querySelector('.mascotHit')",
+                      timeout=20, message="the note and the mascot")
+        page.eval("window.__belloMap.motion.off = true; 0")
+        parts = [".askSilence", ".mascotHit"]
+        assert page.eval(f"({SHOWS_AT})({json.dumps(parts)})") == {".askSilence": "itself", ".mascotHit": "itself"}
+        # the mascot's button over a ring on its step, as before
+        step = page.eval(NO_WORDS_ABOVE)
+        _seat(page, step)
+        page.eval(f"{ASK}.ring([{_js(step)}]); 0")
+        top = page.eval("document.querySelector('.askRing').getBoundingClientRect().top + 3")
+        assert page.eval(f"({SHOWS_AT})(['.askRing'], {top})") == {".askRing": "button.mascotHit"}
+        page.eval(f"{ASK}.unring(); 0")
+        # the view moves each under the names' column in turn (the room a docked answer makes at the drawing's right
+        # lets it go that far): the column lies over it, and a click there is the column's
+        page.eval("(() => { const g = window.__belloMap.graph; g.setFollow(false); g.setCover(1200, 0); })(); 0")
+        for part in parts:
+            page.eval(f"""(() => {{ const g = window.__belloMap.graph, r = document.querySelector({_js(part)}).getBoundingClientRect();
+                const at = g.scroll.getBoundingClientRect().left;
+                g.scroll.scrollLeft += (r.left + r.right) / 2 - at - g.headWidth() / 2; }})(); 0""")
+            page.wait_for(NEXT_FRAMES)
+            page.wait_for(AT_REST, message=f"{part} under the names")
+            assert page.eval(f"({SHOWS_AT})([{_js(part)}])") == {part: "the names"}
+        hit = page.eval("(() => { const r = document.querySelector('.mascotHit').getBoundingClientRect(); return [(r.left + r.right) / 2, (r.top + r.bottom) / 2]; })()")
+        page.hover(*hit)
+        page.click_at(*hit)
+        page.wait_for(NEXT_FRAMES)
+        assert page.eval("!document.querySelector('.askInput') && !document.querySelector('.askTip')"), "the hidden mascot takes no click and shows no tip"
