@@ -2691,7 +2691,10 @@ def test_a_persons_pan_in_the_middle_of_follows_glide_stops_it_at_once_and_turns
         parked = page.wait_still(f"[{LEFT}, document.getElementById('gScroll').scrollTop]", message="the view where the person put it")
         page.wait_for("new Promise((d) => setTimeout(() => d(true), 500))")
         after = page.eval(VIEW)
+        # (from the first frame with Follow on: the recording starts before the click on Follow, and a frame drawn
+        # before the click is written down with Follow still off)
         frames = _recorded(page)
+        frames = frames[next(i for i, frame in enumerate(frames) if frame["follow"]):]
         # The glide stopped where it was (it had gone on a little since `before`), and the person's own move counted
         # from there: the view never went on to where Follow was taking it.
         assert before["left"] + least - 1 <= after["left"] <= before["left"] + most + 15, (before, after)
