@@ -3206,6 +3206,45 @@ def test_a_stages_mark_shows_nothing_of_itself_before_its_fade_begins_whenever_t
         assert all(s["before"] == 0 and s["begins"] == 0 for s in seen), seen
 
 
+def test_a_terminal_line_the_step_panel_and_a_view_in_it_show_nothing_of_themselves_before_their_fade_begins(
+        browser: Browser, tmp_path: Path) -> None:
+    """A new line of the terminal, the step panel as it opens and a view of another step in it fade in. Each is looked
+    at as at a frame that comes 20 ms before the time the browser gives its fade to begin (as on a busy machine), and as
+    its fade begins: it shows nothing of itself, not the whole of itself (a line built again in the middle of its fade
+    goes on from there: its fade began earlier, and is looked at from then)."""
+
+    project, sample = _project("activity-story", tmp_path)
+    with serving(project, sample=sample, until=1462, speed=8) as url, opened(browser, url) as page:
+        _paused(page)
+        page.eval("""(() => { const seen = window.__early = [];
+            const look = (e, what) => {
+              const a = e.getAnimations().find((x) => x.animationName === 'btPop');
+              if (!a) { seen.push({what, fade: false}); return; }
+              const begins = (parseFloat(getComputedStyle(e).animationDelay) || 0) * 1000;
+              const at = (t) => { a.currentTime = t; return +getComputedStyle(e).opacity; };
+              seen.push({what, before: at(begins - 20), begins: at(begins)});
+              a.currentTime = begins; };
+            new MutationObserver((records) => { for (const r of records) for (const e of r.addedNodes) {
+              if (e instanceof Element && e.classList.contains('in') && (e.classList.contains('tl') || e.classList.contains('stack')))
+                look(e, e.classList.contains('tl') ? 'line' : 'view'); } }).observe(document.body, {childList: true, subtree: true});
+            const box = document.getElementById('panel');
+            new MutationObserver(() => { if (!box.hidden) look(box, 'panel'); }).observe(box, {attributes: true, attributeFilter: ['hidden']});
+          })(); 0""")
+        # new lines in the terminal
+        _played_until(page, f"{ROWS} >= 6", timeout=30, message="the review's row")
+        # the step panel opens; then another step's details come in it
+        first, second = (_step_sel(_node_id(page, title)) for title in ("Result from Subagent 1", "Run npm test"))
+        spot = _spot(page, first)
+        page.click_at(spot["x"], spot["y"])
+        page.wait_for(f"{PANEL_OPEN} && {AT_REST} && document.getElementById('panel').getAnimations().length === 0", message="the first step")
+        spot = _spot(page, second)
+        page.click_at(spot["x"], spot["y"])
+        page.wait_for(f"{PANEL_TITLE} === 'Run npm test' && {AT_REST}", message="the second step")
+        seen = page.eval("window.__early")
+        assert {s["what"] for s in seen} == {"line", "panel", "view"} and all(s.get("fade") is not False for s in seen), seen
+        assert all(s["before"] == 0 and s["begins"] == 0 for s in seen), seen
+
+
 def test_the_stages_make_room_for_a_longer_sentence_at_once_and_close_up_when_a_shorter_one_has_stood_for_a_moment(
         browser: Browser, tmp_path: Path) -> None:
     project, sample = _project("activity-story", tmp_path)

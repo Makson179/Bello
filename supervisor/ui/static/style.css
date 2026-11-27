@@ -210,8 +210,9 @@ button { font: inherit; color: inherit; }
 .tl.selected { background: #16202B; }
 .tl.info { cursor: default; color: var(--muted); font-size: 11.5px; }
 .tl.info:hover { background: transparent; }
-/* a line that has just come (term.js) */
-.tl.in { animation: btPop .18s ease-out; }
+/* a line that has just come (term.js); backwards: a frame that comes before the time the browser gives its fade to
+   begin shows nothing of the line yet, not the whole line */
+.tl.in { animation: btPop .18s ease-out backwards; }
 .termEmpty { margin: 0; padding: 8px 12px; font-size: 12.5px; color: var(--muted); }
 .tl.note { padding-left: 12px; font-style: italic; overflow: hidden; text-overflow: ellipsis; display: block; line-height: 22px; }
 .tlTime { flex: none; width: 40px; font-family: var(--mono); font-size: 11.5px; color: #646D79; }
@@ -228,15 +229,16 @@ body[data-time="clock"] .tlTime { width: 64px; }
 .latestBtn:hover { color: var(--strong); border-color: rgba(94, 200, 255, .5); }
 
 /* ---- details panel ---- */
-/* the details open with a short fade; closed by a person, a copy of them fades away over the page (app.js):
-   it scrolls as they did, so a scrollbar that takes room leaves its lines where they were */
+/* the details open with a short fade (backwards, as a line's: nothing of them before it begins); closed by a person,
+   a copy of them fades away over the page (app.js): it scrolls as they did, so a scrollbar that takes room leaves its
+   lines where they were */
 .panel { flex: none; width: 400px; min-width: 0; padding: 14px 18px 28px; border-left: 1px solid var(--b1); background: var(--panel); overflow: auto;
-  animation: btPop .12s ease-out; }
+  animation: btPop .12s ease-out backwards; }
 .panel.ghost { position: fixed; right: auto; bottom: auto; z-index: 25; margin: 0; pointer-events: none;
   animation: btGone .12s ease-in both; }
 .stack { display: flex; flex-direction: column; gap: 16px; }
-/* a view of another subject comes in; the same subject drawn again does not (panel.js) */
-.stack.in { animation: btPop .15s ease-out; }
+/* a view of another subject comes in (backwards too); the same subject drawn again does not (panel.js) */
+.stack.in { animation: btPop .15s ease-out backwards; }
 .h3 { margin: 0; font-size: 11px; font-weight: 600; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
 .hint { margin: 0; font-size: 13px; color: var(--muted); }
 .hint.small { font-size: 11.5px; }
