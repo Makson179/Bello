@@ -5442,3 +5442,142 @@ def test_the_note_of_a_long_silence_and_the_mascots_button_go_under_the_names_co
         page.click_at(*hit)
         page.wait_for(NEXT_FRAMES)
         assert page.eval("!document.querySelector('.askInput') && !document.querySelector('.askTip')"), "the hidden mascot takes no click and shows no tip"
+
+
+# --------------------------------------------------------------------------- ask the mascot: a ring's number covers nothing that is read
+# Each number as the page draws it: the corner of its ring where it stands ('tr', 'br', 'tl', 'bl'; null: none), what
+# it covers by more than 2 px each way (the page's words and times, another ring or number, a snow cap, a step drawn
+# as a mark or a big ring), and the corners that are clear of all of that by 3 px.
+NUMBERS = """(() => { const m = window.__belloMap.mascot(), g = window.__belloMap.graph, svg = document.getElementById('gSvg'), at = svg.getBoundingClientRect();
+    const box = (e) => { const r = e.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom]; };
+    const over = (a, b, by) => a[0] < b[2] - by && b[0] < a[2] - by && a[1] < b[3] - by && b[1] < a[3] - by;
+    const read = [...svg.querySelectorAll('text')].filter((t) => !t.closest('.dGhost') && t.getBoundingClientRect().width > 0.5)
+      .map((t) => ({what: t.textContent, b: box(t)}));
+    for (const e of svg.querySelectorAll('.holidayCap')) read.push({what: 'snow cap', id: e.closest('[data-step]').dataset.step, b: box(e)});
+    for (const n of g.geo.nodes) { const rec = g.nodeRecs.get(n.id);
+      if (rec && (rec.mark || rec.mile)) read.push({what: 'mark', id: n.id, b: [at.left + n.x - n.r, at.top + n.y - n.r, at.left + n.x + n.r, at.top + n.y + n.r]}); }
+    const rings = m.ask.ringed.map(({id, ring, tag}) => ({id, ring: box(ring), tag: box(tag), n: tag.textContent}));
+    const out = {};
+    for (const r of rings) {
+      const w = r.tag[2] - r.tag[0], h = r.tag[3] - r.tag[1], [x0, y0, x1, y1] = r.ring;
+      const corners = {tr: [x1 - 4, y0 - 9], br: [x1 - 4, y1 + 9 - h], tl: [x0 + 4 - w, y0 - 9], bl: [x0 + 4 - w, y1 + 9 - h]};
+      const things = read.filter((o) => o.id !== r.id).concat(rings.filter((o) => o.id !== r.id).flatMap((o) => [{what: 'ring ' + o.n, b: o.ring}, {what: 'number ' + o.n, b: o.tag}]));
+      const corner = Object.keys(corners).find((c) => Math.abs(corners[c][0] - r.tag[0]) <= 1.5 && Math.abs(corners[c][1] - r.tag[1]) <= 1.5) || null;
+      const clear = Object.keys(corners).filter((c) => { const b = [corners[c][0], corners[c][1], corners[c][0] + w, corners[c][1] + h];
+        return b[0] >= at.left && !things.some((o) => over(b, [o.b[0] - 3, o.b[1] - 3, o.b[2] + 3, o.b[3] + 3], 0)); });
+      out[r.n] = {id: r.id, corner, covers: things.filter((o) => over(r.tag, o.b, 2)).map((o) => o.what), clear};
+    }
+    return out; })()"""
+
+
+def _numbers_cover_nothing(page: Browser, name: str) -> dict:
+    got = page.eval(NUMBERS)
+    for n, number in got.items():
+        assert number["corner"] is not None, (name, n, number)
+        # the top right where that is clear; else a corner nearer to it is not
+        order = ["tr", "br", "tl", "bl"]
+        if "tr" in number["clear"]:
+            assert number["corner"] == "tr", (name, n, number)
+        else:
+            assert not set(number["clear"]) & set(order[:order.index(number["corner"])]), (name, n, number)
+        # it covers nothing that is read, unless no corner is free (then it keeps the top right)
+        assert number["covers"] == [] or (number["corner"] == "tr" and number["clear"] == []), (name, n, number)
+    return got
+
+
+# An answer for a run as it stands: two steps with words above them (the first of them on the top row where there is
+# one) and the two steps closest to each other, the mascot on the last of them.
+CLOSE_AND_WORDED = f"""(() => {{ const g = window.__belloMap.graph, m = {THE_MASCOT}, geo = g.geo;
+    const steps = geo.nodes.filter((n) => m.net.byId.has(n.id));
+    const worded = geo.captions.filter((c) => c.side === 'above' && m.net.byId.has(c.id)).map((c) => geo.nodes.find((n) => n.id === c.id))
+      .sort((a, b) => a.row - b.row || a.x - b.x).slice(0, 2).map((n) => n.id);
+    let pair = null, best = Infinity;
+    for (const a of steps) for (const b of steps) {{ const d = Math.hypot(a.x - b.x, a.y - b.y); if (a.id < b.id && d < best) {{ best = d; pair = [a.id, b.id]; }} }}
+    const refs = [];
+    for (const id of worded.concat(pair || [])) if (!refs.includes(id)) refs.push(id);
+    return refs; }})()"""
+
+
+def test_a_rings_number_stands_by_its_ring_where_it_covers_no_words_no_time_no_other_ring_and_no_mark(browser: Browser, tmp_path: Path) -> None:
+    """Every run of the layout test, and the recorded runs, at 1440x900 with the New Year mood in its season: an answer
+    rings two steps with words above them and the two steps closest to each other. Each number stands at its ring's top
+    right where nothing is there, else at the nearest corner of its ring that is clear, and covers none of the page's
+    words or times, other rings or numbers, snow caps or steps drawn as a mark."""
+
+    moved = []
+    with _dated(browser, 12, 20):
+        for name, project, sample in _recorded_runs(tmp_path) + _layout_runs(tmp_path / "layout"):
+            with serving(project, sample=sample) as url, opened(browser, url, holiday=True) as page:
+                page.wait_for(f"(window.__belloMap.model.rows.length > 0 && {ENDED} || !!window.__belloMap.model.run.status) && !!{THE_MASCOT}.net && {AT_REST}",
+                              timeout=30, message=f"{name} loaded")
+                page.eval("window.__belloMap.motion.off = true; 0")
+                refs = page.eval(CLOSE_AND_WORDED)
+                assert len(refs) >= 2, (name, refs)
+                _seat(page, refs[-1])
+                entry = {"id": "a1", "question": "What happened here?", "state": "answered", "answer": "These steps.", "refs": refs,
+                         "facts": [], "where": refs[-1], "asked_at": "12:00", "ms": 900}
+                page.eval(f"{ASK}.showAnswer({json.dumps(entry)}); 0")
+                page.wait_for(f"!!document.querySelector('.askPanel') && {ASK}.ringed.length === {len(refs)} && {AT_REST}", message=f"{name}: the rings")
+                page.wait_for(NEXT_FRAMES)
+                got = _numbers_cover_nothing(page, name)
+                moved += [(name, n["corner"]) for n in got.values() if n["corner"] != "tr"]
+    # (the top right is not always clear: some numbers had to go to another corner)
+    assert moved, "every number could stay at the top right: the answers ring nothing close"
+
+
+# At every frame: the layout the graph has (numbered in the order they came), and the corner of its ring where each number
+# is drawn ('tr', 'br', 'tl', 'bl'; null: none).
+NUMBER_CORNERS = """(() => { const m = window.__belloMap.mascot(), g = window.__belloMap.graph, ids = window.__geoIds || (window.__geoIds = new WeakMap());
+    if (!ids.has(g.geo)) ids.set(g.geo, (window.__geoN = (window.__geoN || 0) + 1));
+    const box = (e) => { const r = e.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom]; };
+    const out = {t: performance.now(), geo: ids.get(g.geo), left: g.scroll.scrollLeft, corners: {}};
+    for (const {ring, tag} of m.ask.ringed) {
+      const [x0, y0, x1, y1] = box(ring), [a, b, c, d] = box(tag), w = c - a, h = d - b;
+      const at = {tr: [x1 - 4, y0 - 9], br: [x1 - 4, y1 + 9 - h], tl: [x0 + 4 - w, y0 - 9], bl: [x0 + 4 - w, y1 + 9 - h]};
+      out.corners[tag.textContent] = Object.keys(at).find((k) => Math.abs(at[k][0] - a) <= 1.5 && Math.abs(at[k][1] - b) <= 1.5) || null;
+    }
+    return out; })()"""
+
+
+def test_a_rings_number_keeps_its_corner_while_the_replay_plays_and_the_view_glides_and_a_layout_gives_it_again(
+        browser: Browser, tmp_path: Path) -> None:
+    project, sample = _project("activity-story", tmp_path)
+    # (a narrow window: the view has a way to glide)
+    with serving(project, sample=sample, until=1300, speed=8) as url, opened(browser, url, width=NARROW) as page:
+        _paused(page)
+        refs = page.eval(CLOSE_AND_WORDED)
+        entry = {"id": "a1", "question": "What happened here?", "state": "answered", "answer": "These steps.", "refs": refs,
+                 "facts": [], "where": refs[-1], "asked_at": "12:00", "ms": 900}
+        page.eval(f"{ASK}.showAnswer({json.dumps(entry)}); 0")
+        page.wait_for(f"{ASK}.ringed.length === {len(refs)} && {AT_REST}", message="the rings")
+        # the replay plays on: new steps come, the layout changes again and again
+        _record(page, NUMBER_CORNERS)
+        _play(page)
+        page.wait_for("window.__geoN >= 6", timeout=30, message="six layouts")
+        _play(page)
+        page.wait_for(AT_REST, message="at rest")
+        frames = _recorded(page)
+        assert all(None not in frame["corners"].values() and len(frame["corners"]) == len(refs) for frame in frames), frames[-1]
+        for n in frames[0]["corners"]:
+            # a number goes to another corner only with a new layout (drawn in that frame or the next)
+            hops = [i for i in range(1, len(frames)) if frames[i]["corners"][n] != frames[i - 1]["corners"][n]]
+            assert all(frames[i]["geo"] != frames[i - 1]["geo"] or (i > 1 and frames[i - 1]["geo"] != frames[i - 2]["geo"]) for i in hops), (n, hops)
+        # the view glides back to now from most of a screen away: no number moves to another corner
+        page.eval("(() => { const g = window.__belloMap.graph; g.setFollow(false); g.scroll.scrollLeft -= 0.8 * g.scroll.clientWidth; })(); 0")
+        page.wait_for(AT_REST, message="the view moved away")
+        _record(page, NUMBER_CORNERS)
+        page.eval("document.getElementById('gFollow').click(); 0")
+        page.wait_for(f"{FOLLOW} && window.__belloMap.graph.scrollOff.on", message="the view on its way")
+        page.wait_for(AT_REST, message="the view back")
+        frames = _recorded(page)
+        assert len({frame["left"] for frame in frames}) > 5, "the view glided"
+        assert len({json.dumps(frame["corners"], sort_keys=True) for frame in frames}) == 1, frames[0]
+        # the page drawn at once at that moment, the mascot on the same step, the same answer: the same corners
+        _seat(page, refs[-1])
+        shown = page.eval(NUMBER_CORNERS)["corners"]
+        _reload(page)
+        page.wait_for(f"{STATUS} === 'Paused' && {AT_REST} && !!{THE_MASCOT}.net", message="the page drawn at once")
+        _seat(page, refs[-1])
+        page.eval(f"{ASK}.showAnswer({json.dumps(entry)}); 0")
+        page.wait_for(f"{ASK}.ringed.length === {len(refs)} && {AT_REST}", message="the rings again")
+        assert page.eval(NUMBER_CORNERS)["corners"] == shown

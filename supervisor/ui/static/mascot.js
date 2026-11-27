@@ -1561,6 +1561,13 @@ const KEEP_GAP = 16, KEEP_EDGE = 8;   // px between a docked answer and what it 
 const ASK_HINTS = ['Is the run stuck?', 'What is the coder doing?', 'What did the helpers do?'];
 
 function h(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+// A ring's number: by one of its ring's corners, the top right first and then the nearest others ([x, y]: right or
+// left, top or bottom); its box there, for a ring of radius r around (x, y) and a number w by h.
+const CORNERS = [[1, -1], [1, 1], [-1, -1], [-1, 1]];
+function tagBox(x, y, r, w, hgt, [sx, sy]) {
+  const left = sx > 0 ? x + r - 4 : x - r + 4 - w, top = sy < 0 ? y - r - 9 : y + r + 9 - hgt;
+  return [left, top, left + w, top + hgt];
+}
 
 class Ask {
   constructor(m) {
@@ -1897,21 +1904,63 @@ class Ask {
     ids.forEach((id, i) => {
       if (!this.m.nodeAt(id, now)) return;
       const ring = h('div', 'askRing'), tag = h('div', 'askRingN', String(i + 1));
-      host.append(ring, tag); this.rings.push(ring, tag); this.ringed.push({ id, ring, tag });
+      host.append(ring, tag); this.rings.push(ring, tag); this.ringed.push({ id, ring, tag, corner: CORNERS[0], w: 0, h: 0 });
     });
+    this.corners();
     this.placeRings(now);
   }
 
-  // Each ring where its step is drawn just now: it goes along with its step while the graph moves (graph.js calls it
-  // at every frame through the mascot's).
+  // The corner of its ring where each number stands: the top right (as the design has it), else the nearest other
+  // corner where it covers nothing that is read on the graph (the words and the times, the count by a "…" group, a
+  // step drawn as a mark or a big ring and the snow cap on it, another ring or number), else the top right after all.
+  // Worked out from the layout, not from where things are on their way: the same layout and the same answer give
+  // the same corners, and they stay while the graph or the view moves.
+  corners() {
+    const g = this.m.graph, geo = g.geo, net = this.m.net;
+    if (!geo || !net || !this.ringed.length) return;
+    const fs = geo.FS.tag, ringed = new Set(this.ringed.map((e) => e.id));
+    // (words as they are drawn: their first line reaches a pixel over the box the layout gives them, which keeps 2.5 px
+    // more under them)
+    const read = geo.captions.map((c) => [c.x0, c.y0 - 1, c.x1 + 1, c.y1 - 2.5]);
+    for (const m of geo.ruler) read.push([m.x - 24, m.y - 11, m.x + 24, m.y + 3]);
+    if (geo.now) {
+      read.push([geo.now.x - 26, geo.now.ya - 18, geo.now.x + 26, geo.now.ya]);
+      const next = geo.now.next;
+      if (next) read.push([next.x, next.y - 0.7 * fs, next.x + g.measure(next.text, '400 11px sans-serif'), next.y + 0.7 * fs]);
+    }
+    for (const n of geo.nodes) {
+      if (n.inline) read.push([n.x + n.inline.dx, n.y - 0.7 * fs, n.x + n.inline.dx + n.inline.w, n.y + 0.7 * fs]);
+      const rec = g.nodeRecs.get(n.id);
+      // (its snow cap stands on its top in the New Year mood)
+      if (rec && (rec.mark || rec.mile) && !ringed.has(n.id)) read.push([n.x - n.r, n.y - n.r - 4, n.x + n.r, n.y + n.r]);
+    }
+    const rings = this.ringed.map((e) => { const n = net.byId.get(e.id), r = n ? (n.r || 8) + 3 : 0; return n ? [n.x - r, n.y - r, n.x + r, n.y + r, e.id] : null; });
+    // (more than a pixel each way: a number may touch what is beside it)
+    const over = (a, b) => a[0] < b[2] - 1 && b[0] < a[2] - 1 && a[1] < b[3] - 1 && b[1] < a[3] - 1;
+    const placed = [];
+    for (const e of this.ringed) {
+      const n = net.byId.get(e.id);
+      e.w = e.tag.offsetWidth; e.h = e.tag.offsetHeight;
+      if (!n) { e.corner = CORNERS[0]; continue; }
+      const r = (n.r || 8) + 3, box = (c) => tagBox(n.x, n.y, r, e.w, e.h, c);
+      const clear = (b) => b[0] >= 0 && b[1] >= 0 && !read.some((o) => over(b, o)) && !placed.some((o) => over(b, o))
+        && !rings.some((o) => o && o[4] !== e.id && over(b, o));
+      e.corner = CORNERS.find((c) => clear(box(c))) || CORNERS[0];
+      placed.push(box(e.corner));
+    }
+  }
+
+  // Each ring where its step is drawn just now, its number at its corner: it goes along with its step while the graph
+  // moves (graph.js calls it at every frame through the mascot's).
   placeRings(now) {
-    for (const { id, ring, tag } of this.ringed) {
+    for (const { id, ring, tag, corner, w, h: th } of this.ringed) {
       const at = this.m.nodeAt(id, now);
       if (!at) continue;
       const r = (at.n.r || 8) + 3, left = Math.round(at.x - r) + 'px', top = Math.round(at.y - r) + 'px';
       if (ring.style.left !== left || ring.style.top !== top || ring.style.width !== 2 * r + 'px') {
         Object.assign(ring.style, { left, top, width: 2 * r + 'px', height: 2 * r + 'px' });
-        Object.assign(tag.style, { left: Math.round(at.x + r - 4) + 'px', top: Math.round(at.y - r - 9) + 'px' });
+        const b = tagBox(at.x, at.y, r, w, th, corner);
+        Object.assign(tag.style, { left: Math.round(b[0]) + 'px', top: Math.round(b[1]) + 'px' });
       }
     }
   }
@@ -1968,15 +2017,14 @@ class Ask {
     const home = m.mode === 'sit' ? net.byId.get(m.home) : null, half = 7 * m.unit();
     const seat = home && m.seatAt && m.seatAt.id === home.id ? { x: home.x + m.seatAt.dx, y: home.y + m.seatAt.dy } : { x: m.x, y: m.y };
     out.push({ core: true, mascot: true, x0: seat.x - half, y0: seat.y - m.height(), x1: seat.x + half, y1: seat.y });
-    const tag = this.rings[1], tw = tag ? tag.offsetWidth : 14, th = tag ? tag.offsetHeight : 13;
-    const ids = (this.open && this.open.refs) || [];
+    const ids = (this.open && this.open.refs) || [], ringed = new Map(this.ringed.map((e) => [e.id, e]));
     for (const id of ids) {
-      const n = net.byId.get(id);
+      const n = net.byId.get(id), e = ringed.get(id);
       if (!n) continue;
-      // the ring (a 3 px line outside its box) and its number at its top right, as ring() puts them
-      const r = (n.r || 8) + 3;
+      // the ring (a 3 px line outside its box) and its number at its corner, as ring() puts them
+      const r = (n.r || 8) + 3, b = tagBox(n.x, n.y, r, e ? e.w : 14, e ? e.h : 13, e ? e.corner : CORNERS[0]);
       out.push({ core: true, x0: n.x - r - 3, y0: n.y - r - 3, x1: n.x + r + 3, y1: n.y + r + 3 });
-      out.push({ core: true, x0: n.x + r - 4, y0: n.y - r - 9, x1: n.x + r - 4 + tw, y1: n.y - r - 9 + th });
+      out.push({ core: true, x0: b[0], y0: b[1], x1: b[2], y1: b[3] });
     }
     for (const c of geo.captions) if (ids.includes(c.id) || (home && c.id === home.id)) out.push({ x0: c.x0, y0: c.y0, x1: c.x1, y1: c.y1 });
     return out;
