@@ -3179,6 +3179,29 @@ SAY = """((command) => { const m = window.__belloMap.model, coder = [...m.agents
     return document.getElementById('nowText').textContent; })"""
 STAGES_STAND = "!document.getElementById('stepper').classList.contains('moving')"
 
+def test_a_stages_mark_shows_nothing_of_itself_before_its_fade_begins_whenever_the_frame_comes(browser: Browser, tmp_path: Path) -> None:
+    """The check of a stage that ends and the core of one that begins fade in. Under load a frame can come before the
+    time the browser gives the fade to begin: that frame must not show the mark at all (it showed it whole, and the
+    fade then began from nothing). Each mark that comes in is looked at as at such a frame, 20 ms before its fade
+    begins, and as its fade begins."""
+
+    project, sample = _project("activity-story", tmp_path)
+    with serving(project, sample=sample, until=1462, speed=8) as url, opened(browser, url) as page:
+        _paused(page)
+        page.eval("""(() => { const seen = window.__early = [];
+            new MutationObserver((records) => { for (const r of records) for (const e of r.addedNodes) {
+              if (!(e instanceof Element) || !e.classList.contains('in')) continue;
+              const a = e.getAnimations()[0];
+              if (!a) { seen.push({mark: e.tagName.toLowerCase(), fade: false}); continue; }
+              const at = (t) => { a.currentTime = t; return +getComputedStyle(e).opacity; };
+              seen.push({mark: e.tagName.toLowerCase(), before: at(-20), begins: at(0)});
+            } }).observe(document.getElementById('stepper'), {childList: true, subtree: true}); })(); 0""")
+        _played_until(page, f"{ROWS} >= 7 && {STAGE} === 'Adversary'", timeout=40, message="the adversary's stage")
+        seen = page.eval("window.__early")
+        # Coding's check, the review's core, the review's check, the adversary's core
+        assert [s["mark"] for s in seen][:4] == ["svg", "span", "svg", "span"], seen
+        assert all(s["before"] == 0 and s["begins"] == 0 for s in seen), seen
+
 
 def test_the_stages_make_room_for_a_longer_sentence_at_once_and_close_up_when_a_shorter_one_has_stood_for_a_moment(
         browser: Browser, tmp_path: Path) -> None:
