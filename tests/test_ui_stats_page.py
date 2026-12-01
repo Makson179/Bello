@@ -142,6 +142,11 @@ def test_a_click_opens_the_stats_page_and_escape_returns_to_the_run(browser: Bro
         page.wait_for(PAGE_OPEN, message="the page from the card")
         page.click("#statsPage .back")
         assert page.eval(PAGE_OPEN) is False
+        # the page opened while numbers asked for the badge are on their way gets its ledger as soon as they come,
+        # not at the page's next refresh
+        page.eval(f"(() => {{ const s = {STATS}; s.data = {{...s.data, ledger: undefined}}; s.load(); s.openPage(); }})()")
+        page.wait_for(f"!!{STATS}.data.ledger && document.querySelectorAll('#statsPage table.t tr').length === 6", timeout=3,
+                      message="the ledger of a page opened during the badge's request")
 
 
 def test_the_numbers_follow_a_replay_and_the_card_wears_the_new_year_mood(browser: Browser, tmp_path: Path) -> None:

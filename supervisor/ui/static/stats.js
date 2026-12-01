@@ -120,12 +120,16 @@ export class Stats {
     this.loading = true;
     this.at = performance.now();
     const asked = this.dirty;
+    const full = this.page;  // the page's answer carries the request ledger
     this.dirty = false;
-    this.o.api('/api/stats' + (this.page ? '?ledger=1' : '')).then((data) => {
+    this.o.api('/api/stats' + (full ? '?ledger=1' : '')).then((data) => {
       this.data = data;
       this.loading = false;
       this.render();
-      if (this.dirty) this.tick(false);
+      // the page opened while numbers asked for the badge were on their way: its ledger is asked for at once, not at
+      // the page's next refresh (seconds later)
+      if (this.page && !full) { this.dirty = true; this.load(); }
+      else if (this.dirty) this.tick(false);
     }).catch(() => { this.loading = false; this.dirty = this.dirty || asked; });
   }
 
