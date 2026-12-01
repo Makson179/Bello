@@ -274,6 +274,7 @@ export class GraphView {
     this.posts = new Map();      // row → the ends of connectors at steps of the row that are not drawn
     this.markRecs = new Map();
     this.nowRec = null;
+    this.nowDeco = null;         // what stands on top of the now line (mascot.js Holiday: a star): {el, h, place(x, y)}
     this.ringEl = null;
     this.ringOf = null;
     this.ringSig = '';
@@ -1550,6 +1551,7 @@ export class GraphView {
     if (!nw) {
       if (rec) {
         for (const node of [rec.line, rec.clock, rec.next, rec.old]) if (node) this.drop(node, moves, now, false);
+        if (rec.deco) rec.deco.el.remove();
         this.nowRec = null;
         this.live.now = false;
       }
@@ -1585,8 +1587,13 @@ export class GraphView {
       rec.text = text;
       rec.nx = rec.ny = rec.ns = rec.nop = '';
     }
+    // what stands on the line's top (the New Year star) comes and goes with the mood, and the line starts under it
+    const deco = this.nowDeco;
+    if (rec.deco !== deco) { if (rec.deco) rec.deco.el.remove(); rec.deco = deco || null; rec.dop = null; }
     this.live.now = true;
-    return rec.next ? [rec.line, rec.clock, rec.next] : [rec.line, rec.clock];
+    const list = rec.next ? [rec.line, rec.clock, rec.next] : [rec.line, rec.clock];
+    if (deco) list.push(deco.el);
+    return list;
   }
 
   // The ring around the selected step.
@@ -1744,8 +1751,10 @@ export class GraphView {
       else {
         const nw = rec.nw, main = this.rowTracks[geo.main] || null;
         const x = nw.x + nowV, ya = nw.ya + at(rec.ya, now);
-        const d = nowPath(x, ya, nw.yb + at(rec.yb, now), nw.cuts);
+        const deco = rec.deco;
+        const d = nowPath(x, ya + (deco ? deco.h : 0), nw.yb + at(rec.yb, now), nw.cuts);
         if (d !== rec.d) { rec.line.setAttribute('d', d); rec.d = d; }
+        if (deco) deco.place(x, ya);
         const cx = f1(x), cy = f1(ya - 5), cs = f1(geo.FS.time);
         if (cx !== rec.cx) { rec.clock.setAttribute('x', cx); rec.cx = cx; }
         if (cy !== rec.cy) { rec.clock.setAttribute('y', cy); rec.cy = cy; }
@@ -1753,6 +1762,7 @@ export class GraphView {
         const e = at(rec.e, now), ne = at(rec.ne, now);
         const op = e ? String(r3(1 - e)) : '';
         if (op !== rec.op) { rec.line.style.opacity = op; rec.clock.style.opacity = op; rec.op = op; }
+        if (deco && op !== rec.dop) { deco.el.style.opacity = op; rec.dop = op; }
         if (rec.next && nw.next) {
           const nx = f1(nw.next.x + nowV), ny = f1(nw.next.y + (main ? main.d : 0) + geo.FS.tag * 0.35), ns = f1(geo.FS.tag);
           if (nx !== rec.nx || ny !== rec.ny || ns !== rec.ns) {

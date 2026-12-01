@@ -52,9 +52,11 @@ button { font: inherit; color: inherit; }
 .railBtn[aria-current="page"], .railBtn.on { border-color: #2A3340; background: #161B21; color: var(--text); }
 .screen { grid-column: 2; grid-row: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 
-/* ---- header: the task, the stages, now, the status, the clock, tokens saved ---- */
+/* ---- header: the task, the stages, now, the status, the clock, what the run saved (stats.css) ---- */
 .top { flex: none; height: 58px; display: flex; align-items: center; gap: 18px; padding: 0 20px; border-bottom: 1px solid var(--b1); min-width: 0; }
-.titleBox { display: flex; flex-direction: column; min-width: 0; flex: 1 1 auto; }
+/* when the header is short of room the task's title gives way first (it has an ellipsis and its hint), down to a width
+   that still names the run; only then the sentence about now is cut */
+.titleBox { display: flex; flex-direction: column; min-width: min(120px, 100%); flex: 1 1000 auto; }
 .taskBtn { align-self: flex-start; max-width: 100%; padding: 0; margin: 0; border: 0; background: transparent; text-align: left; cursor: pointer;
   font-size: 14.5px; font-weight: 600; color: var(--strong); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .taskBtn:hover:not(:disabled) { text-decoration: underline; text-decoration-color: #3A424C; text-underline-offset: 3px; }
@@ -89,12 +91,6 @@ button { font: inherit; color: inherit; }
 .statusDot { width: 7px; height: 7px; border-radius: 50%; flex: none; }
 .blink { animation: gBreath 1.2s ease-in-out infinite; }
 .runClock { flex: none; font-family: var(--mono); font-size: 15px; color: var(--text); min-width: 44px; text-align: right; }
-.savedBtn { flex: none; display: flex; flex-direction: column; align-items: flex-end; line-height: 1.2; padding: 2px 4px; border: 0; border-radius: 6px;
-  background: transparent; cursor: pointer; }
-.savedBtn:hover { background: #161B21; }
-.savedLabel { font-size: 10.5px; color: var(--muted); }
-.savedValue { font-family: var(--mono); font-size: 13px; color: #7D8693; }
-.savedValue.some { color: #7BE3AA; }
 
 /* ---- the graph: a row per agent, named on the left; steps left to right (graph.js, layout.js) ---- */
 .work { flex: 1 1 auto; min-height: 0; display: flex; position: relative; }
@@ -417,7 +413,6 @@ fieldset.setRow .setSeg { grid-column: 2; grid-row: 1 / span 2; }
 @media (max-width: 900px) {
   .stepLabel { display: none; }
   .step.cur .stepLabel { display: inline; }
-  .savedLabel { display: none; }
 }
 /* ---- phones: the rail becomes a bottom bar, lane heads shrink to a dot and a tag, the panel opens full screen ---- */
 @media (max-width: 640px) {
@@ -429,7 +424,6 @@ fieldset.setRow .setSeg { grid-column: 2; grid-row: 1 / span 2; }
   .top { gap: 10px; padding: 0 10px; height: 52px; }
   .stepper { display: none; }
   .runClock { font-size: 13px; min-width: 0; }
-  .savedBtn { display: none; }
   .gHead { padding-right: 4px; }
   .gHeadName { gap: 4px 5px; flex-wrap: wrap; align-items: flex-start; }
   .gHead.sub .gHeadText { flex: 1 1 0; -webkit-line-clamp: 3; line-clamp: 3; }

@@ -1,0 +1,61 @@
+/* The New Year dress of the run view (festive.js, mascot.js Holiday). Decoration only: it changes no data, and none of
+   it is in a pointer's way. All of it is on only while the mood is: `.festive` is on #app then, and the mood's own
+   elements (.holiday…) exist only then. Without the mood the page is exactly as it is without this file. */
+
+/* ---- the big garland across the very top: the header makes room for it above its words, and for its icicles
+   under them ---- */
+.festive .top { height: 96px; padding-top: 24px; padding-bottom: 14px; border-bottom-color: transparent; }
+@media (min-width: 641px) { .festive .rail { padding-top: 36px; } }
+@media (max-width: 640px) { .festive .top { height: 90px; } }
+.holidayLights { position: fixed; left: 0; right: 0; top: 0; height: 52px; z-index: 28; overflow: hidden; contain: strict; }
+.holidayLights svg { shape-rendering: auto; }
+.holidayWire { stroke: #2f3a2c; stroke-width: 2; }
+/* a bulb goes from one of its three brightnesses to the next in a soft fade (mascot.js twinkle) */
+.holidayBulb, .holidayGlow { transition: opacity .4s linear; }
+
+/* ---- the snow: thin lines and soft lights, drawn smooth ---- */
+.holidaySnow { image-rendering: auto; }
+
+/* ---- snow caps on the logo, the open view's button, the two floating panels and the terminal's top edge ---- */
+.festive .railMark { position: relative; }
+.festive .railMark::before, .festive .railBtn[aria-current="page"]::before, .festive .gCaps::before, .festive .gControls::before,
+.festive .term::before {
+  content: ""; position: absolute; left: -3px; right: -3px; top: -7px; height: 12px; pointer-events: none; z-index: 2;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='44' height='12' viewBox='0 0 44 12'%3E%3Cpath d='M0 3 Q11 0 22 2 T44 3 V7 Q40 12 35 8 Q31 5 27 9 Q22 12 18 7 Q14 4 9 9 Q4 12 0 7 Z' fill='%23f1f7ff'/%3E%3C/svg%3E") repeat-x 0 0 / 44px 12px;
+  filter: drop-shadow(0 1px 0 rgba(148, 180, 210, .55)); border-radius: 8px 8px 0 0; }
+.festive .railMark::before { left: -4px; right: -4px; top: -6px; }
+.festive .railBtn[aria-current="page"]::before { top: -6px; }
+.festive .term::before { left: 0; right: 0; top: -6px; border-radius: 0; }
+/* the captions switch cuts what does not fit its width (graph.js): still to its sides, no longer above it, where its
+   snow and its trees stand */
+.festive .gCaps { overflow-x: clip; overflow-y: visible; }
+.festive .gCaps::before { left: 0; right: 0; }
+
+/* ---- icicles under the header: they hang from its edge in a strip of its own, so never over the graph's words ---- */
+.festive .top::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 14px; pointer-events: none; opacity: .9;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='90' height='14' viewBox='0 0 90 14'%3E%3Cg fill='%23dcecff'%3E%3Cpath d='M0 0h90v2H0z'/%3E%3Cpath d='M4 2l2 9 2-9z'/%3E%3Cpath d='M13 2l1.5 5 1.5-5z'/%3E%3Cpath d='M22 2l2.5 12 2.5-12z'/%3E%3Cpath d='M33 2l1.5 6 1.5-6z'/%3E%3Cpath d='M42 2l2 8 2-8z'/%3E%3Cpath d='M53 2l1.5 4 1.5-4z'/%3E%3Cpath d='M61 2l2.5 11 2.5-11z'/%3E%3Cpath d='M72 2l1.5 6 1.5-6z'/%3E%3Cpath d='M81 2l2 9 2-9z'/%3E%3C/g%3E%3C/svg%3E") repeat-x 0 0 / 90px 14px; }
+
+/* ---- the stage "Done" waits under a gold star instead of its ring ---- */
+.festive .step[data-stage="Done"] .stepDot { border-color: transparent; background-color: transparent; }
+.festive .step[data-stage="Done"] .stepDot > * { visibility: hidden; }
+.festive .step[data-stage="Done"] .stepDot::after { content: ""; position: absolute; inset: -3px;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 1L14.8 8.1L22.5 8.6L16.6 13.5L18.5 20.9L12 16.8L5.5 20.9L7.4 13.5L1.5 8.6L9.2 8.1Z' fill='%23fbbf24'/%3E%3C/svg%3E") center / contain no-repeat;
+  filter: drop-shadow(0 0 5px rgba(251, 191, 36, .65)); }
+
+/* ---- a candy-cane border around the status of a run that goes on (the status keeps its size) ---- */
+.festive .status.live { border: 2px solid transparent; padding: 2px 9px;
+  background: linear-gradient(#2c1f0d, #2c1f0d) padding-box, repeating-linear-gradient(45deg, #e5484d 0 6px, #fdf2f2 6px 12px) border-box !important; }
+
+/* ---- the pixel forest on the terminal's snow, under the graph; trees on the two floating panels ---- */
+.holidayForest { position: absolute; left: 0; right: 0; bottom: 0; height: 70px; overflow: hidden; pointer-events: none; }
+.holidayTrees { position: absolute; left: 0; right: 0; bottom: 100%; height: 60px; margin-bottom: 3px; pointer-events: none; }
+.holidayTrees.covered { display: none; }
+.holidayForest svg, .holidayTrees svg { display: block; overflow: visible; }
+.holidayForest svg, .holidayForest svg *, .holidayTrees svg, .holidayTrees svg * { stroke: none; }
+.holidayTreeStar { animation: holidayTreeStar 2.2s ease-in-out infinite; }
+@keyframes holidayTreeStar { 50% { opacity: .55; } }
+
+/* ---- on the graph: a glass ball hangs where a test passed, in place of its green dot (the dot keeps its place for a
+   keyboard's ring); a star on top of the now line ---- */
+.holidayBall, .holidayStar { pointer-events: none; }
+#gSvg g:has(> .holidayBall) > circle:first-child { fill-opacity: 0; }

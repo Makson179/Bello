@@ -16,6 +16,7 @@
 // setting, it does nothing at all.
 
 import { el, timeText } from './fmt.js';
+import { PLAYER_TREES, STORY_TREES, ball, ballBox, drawFlake, flakeReach, forest, garland, graphDefs, makeFlakes, nowStar, treesOn } from './festive.js';
 import { motion, reduced, run, still, stop } from './motion.js';
 
 const SVGNS = 'http://www.w3.org/2000/svg';
@@ -1248,26 +1249,25 @@ class Mascot {
 }
 
 // ---- a New Year mood (M's choice): on in the hat's season, a settings switch turns it off ------------------------
-// A string of warm pixel lights along the top edge of the header, each bulb twinkling at its own slow pace; white
-// pixel snow falling slowly behind the graph (never inside any words, hidden under the agents' names); small white
-// pixel snow caps on the big steps and the marks ("…" groups, compressions); a pixel tree and a present beside the end
-// of a finished run. What moves runs whenever the page is seen; a hidden page and less motion keep everything still.
+// The whole window dressed for the New Year (festive.js draws the pictures, festive.css the rest). A big garland of
+// glass bulbs across the top, each twinkling at its own slow pace; snow falling slowly behind the graph (six-armed
+// flakes, soft lights, small dots: never inside any words, hidden under the agents' names); snow caps on the logo,
+// the open view's button, the two floating panels and the terminal's top edge, icicles under the header, a gold star
+// for the stage "Done" and a candy-cane border around "Running"; a pixel forest standing on the terminal's snow
+// (trees, presents, one snowman) and trees on the two floating panels; on the graph, small white pixel snow caps on
+// the big steps and the marks ("…" groups, compressions), a green glass ball hanging where a test passed, a gold
+// star on top of the now line, and a pixel tree and a present beside the end of a finished run. What moves runs
+// whenever the page is seen; a hidden page and less motion keep everything still.
 const HC = { g: '#4E9E68', G: '#347A4E', s: '#F2C46D', r: '#E07A7A', b: '#86BDEB', t: '#8A5E40', w: '#EEF7F8', W: '#BFD3D8', p: '#D9677A', y: '#F2C46D' };
 const TREE_PX = ['.....s.....', '....sss....', '.....g.....', '....ggg....', '...gggrg...', '....ggg....', '...ggggg...', '..gbggggg..',
   '...ggggg...', '..ggggrgg..', '.ggggggggb.', '..ggggggg..', '.ggrggggggg', 'gggggggggGg', '.....t.....', '.....t.....'];
 const GIFT_PX = ['..y.y..', '...y...', 'ppppppp', 'pppyppp', 'pppyppp', 'pppyppp'];
 const CAP_PX = ['..wwwww..', '.wwwwwww.', 'wwwwwwwww', 'W.ww.w.wW'];
-// warm bulbs: red, amber, gold, warm white, orange
-const BULBS = ['#FF5F4F', '#FFAE3D', '#FFD36A', '#FFF1CC', '#FF8A3D'];
-const BULB_PX = ['.kk.', '.bb.', 'bBbb', 'bbbb', '.bb.'];  // a socket, then the glass with a glint (B)
-const HOOK_GAP = 72, BULB_GAP = 24, SAG = 3.5, BULB_UNIT = 1.25;   // px
-const TWINKLE_MS = 400, LEVELS = [0.45, 0.72, 1];                  // one look at the bulbs every 400 ms; three brightnesses
-const SNOW_MS = 100;                                                 // snow moves at about 10 frames a second
-const FLAKES = [  // pixel flakes: far ones small, faint and slow; near ones bigger, whiter and a little faster
-  { px: [[0, 0]], unit: 2, a: [0.5, 0.7], v: [9, 14] },
-  { px: [[0, 0], [1, 0], [0, 1], [1, 1]], unit: 1.5, a: [0.65, 0.85], v: [12, 18] },
-  { px: [[1, 0], [0, 1], [1, 1], [2, 1], [1, 2]], unit: 1.5, a: [0.8, 0.95], v: [15, 22] },
-];
+const TWINKLE_MS = 400, LEVELS = [0.35, 0.68, 1];   // one look at the bulbs every 400 ms; three brightnesses (festive.css fades between them)
+const SNOW_MS = 50;                                   // snow moves at about 20 frames a second
+const SNOW_NEAR = 14;                                 // px from any words within which a flake fades away
+const SWAY = 6.7, SWAY_MS = 10500;                    // px to either side and ms for one sway of a falling flake
+const FOREST_H = 70, FOREST_MS = 120;                 // px the forest's strip is tall; ms a new width waits before the forest is planted again
 
 function pixelGroup(rows, colors, unit) {
   const g = document.createElementNS(SVGNS, 'g');
@@ -1287,8 +1287,10 @@ class Holiday {
   constructor(graph) {
     this.graph = graph; this.on = false; this.layer = null; this.lightsBox = null; this.canvas = null; this.bulbs = [];
     this.timer = 0; this.snowTimer = 0; this.flakes = []; this.caps = new Map(); this.tree = null; this.drawn = 0; this.snowFrames = 0; this.moving = false;
+    this.balls = new Map(); this.star = null; this.forestBox = null; this.forestKey = ''; this.forestTimer = 0;
     document.addEventListener('visibilitychange', () => this.motion());
-    window.addEventListener('resize', () => { if (this.on) { this.clear(); this.draw(); } });
+    // (the forest stays as it is for a moment: it is planted for the new width once the width stops changing)
+    window.addEventListener('resize', () => { if (this.on) { this.clear(true); this.draw(); } });
   }
 
   // On in the season unless switched off.
@@ -1298,67 +1300,56 @@ class Holiday {
     this.clear();
     this.on = want;
     if (want) this.draw();
+    // the header is taller in the mood, and the now line starts under its star: the graph is laid out and drawn again
+    if (this.graph.geo) this.graph.schedule(true);
   }
 
   ended() { const s = this.graph.story; return !!(s && (s.ended || s.stopped)); }
   // (whenever the page is seen: while a run goes on, on a finished run, in a replay paused or not)
   calm() { return document.hidden || reduced() || motion.off; }
 
-  clear() {
+  clear(keepForest = false) {
     window.clearInterval(this.timer); if (this.snowTimer > 0) window.clearTimeout(this.snowTimer);
     this.timer = 0; this.snowTimer = 0; this.moving = false;
     for (const el of [this.lightsBox, this.canvas, this.layer]) if (el) el.remove();
-    // the caps are in the steps' own groups: all of them go, also one still fading out with its step
-    if (this.graph.svg) for (const el of this.graph.svg.querySelectorAll('.holidayCap')) el.remove();
+    if (!keepForest) {
+      window.clearTimeout(this.forestTimer); this.forestTimer = 0;
+      if (this.forestBox) this.forestBox.remove();
+      for (const el of document.querySelectorAll('.holidayTrees')) el.remove();
+      this.forestBox = null; this.forestKey = '';
+    }
+    // the caps and the glass balls are in the steps' own groups: all of them go, also one still fading out with its step
+    if (this.graph.svg) for (const el of this.graph.svg.querySelectorAll('.holidayCap, .holidayBall')) el.remove();
+    if (this.star) { if (this.graph.nowDeco === this.star) this.graph.nowDeco = null; this.star.el.remove(); }
     this.lightsBox = null; this.canvas = null; this.layer = null; this.tree = null; this.flakes = []; this.bulbs = []; this.caps.clear();
+    this.balls.clear(); this.star = null;
+    const app = document.getElementById('app');
+    if (app) app.classList.remove('festive');
   }
 
-  draw() { this.lights(); this.snow(); this.sync(); }
+  // (the page's dress first: the header is taller in it, so the snow is given the graph's area as it then is)
+  draw() {
+    const app = document.getElementById('app');
+    if (app) app.classList.add('festive');
+    this.lights(); this.snow();
+    this.star = nowStar(); this.graph.nowDeco = this.star;
+    this.sync();
+  }
 
-  // ---- the lights: a wire that sags between hooks, a warm pixel bulb hanging every BULB_GAP px, a soft glow ----
+  // ---- the lights: a wire that sags from hook to hook across the whole window, a glass bulb with its glow in the
+  // middle of each sag (festive.js garland), hanging above the header's words ----
   lights() {
-    const top = document.getElementById('top');
-    if (!top) return;
-    const w = top.clientWidth, spans = Math.max(2, Math.round(w / HOOK_GAP)), span = w / spans;
-    const wireY = (x) => { const f = (x % span) / span; return 1.5 + SAG * 4 * f * (1 - f); };
+    const app = document.getElementById('app');
+    if (!app) return;
     const box = document.createElement('div');
     box.className = 'holidayLights';
     box.setAttribute('aria-hidden', 'true');
-    const svg = document.createElementNS(SVGNS, 'svg');
-    svg.setAttribute('width', w); svg.setAttribute('height', 16);
-    const defs = document.createElementNS(SVGNS, 'defs');
-    BULBS.forEach((color, i) => {
-      const grad = document.createElementNS(SVGNS, 'radialGradient');
-      grad.setAttribute('id', 'holidayGlow' + i);
-      for (const [off, op] of [['0%', 0.55], ['100%', 0]]) {
-        const stop = document.createElementNS(SVGNS, 'stop');
-        stop.setAttribute('offset', off); stop.setAttribute('stop-color', color); stop.setAttribute('stop-opacity', op);
-        grad.appendChild(stop);
-      }
-      defs.appendChild(grad);
-    });
-    svg.appendChild(defs);
-    const wire = document.createElementNS(SVGNS, 'path');
-    let d = 'M0 1.5';
-    for (let i = 0; i < spans; i++) d += ` Q${((i + 0.5) * span).toFixed(1)} ${(1.5 + 2 * SAG).toFixed(1)} ${((i + 1) * span).toFixed(1)} 1.5`;
-    wire.setAttribute('d', d); wire.setAttribute('class', 'holidayWire');
-    svg.appendChild(wire);
-    const n = Math.floor(w / BULB_GAP), u = BULB_UNIT;
-    for (let i = 0; i < n; i++) {
-      const x = (i + 0.5) * BULB_GAP, y = wireY(x), color = i % BULBS.length, c = BULBS[color];
-      const glow = document.createElementNS(SVGNS, 'circle');
-      glow.setAttribute('cx', x.toFixed(1)); glow.setAttribute('cy', (y + 4 * u).toFixed(1)); glow.setAttribute('r', '6');
-      glow.setAttribute('fill', `url(#holidayGlow${color})`); glow.setAttribute('class', 'holidayGlow');
-      const bulb = pixelGroup(BULB_PX, { k: '#2B3038', b: c, B: '#FFFBEF' }, u);
-      bulb.setAttribute('class', 'holidayBulb');
-      bulb.setAttribute('transform', `translate(${(x - 2 * u).toFixed(2)} ${y.toFixed(2)})`);
-      svg.appendChild(glow); svg.appendChild(bulb);
-      // each bulb at its own slow pace: 2.4 to 6 s a breath, from its own point in it
-      this.bulbs.push({ glow, bulb, period: lerp(2400, 6000), phase: Math.random() * 6.2832, level: -1 });
-    }
+    const { svg, bulbs } = garland(document.documentElement.clientWidth);
     box.appendChild(svg);
-    top.appendChild(box);
+    app.appendChild(box);
     this.lightsBox = box;
+    // each bulb at its own slow pace: 2.4 to 6 s a breath, from its own point in it
+    this.bulbs = bulbs.map(({ glow, bulb }) => ({ glow, bulb, period: lerp(2400, 6000), phase: Math.random() * 6.2832, level: -1 }));
     this.twinkle(performance.now(), true);
   }
 
@@ -1369,13 +1360,13 @@ class Holiday {
       const level = this.calm() && !all ? b.level : Math.min(LEVELS.length - 1, Math.floor(wave * LEVELS.length));
       if (level === b.level) continue;
       b.level = level;
-      b.glow.setAttribute('opacity', (0.25 + 0.75 * LEVELS[level]).toFixed(2));
+      b.glow.setAttribute('opacity', LEVELS[level].toFixed(2));
       b.bulb.setAttribute('opacity', LEVELS[level].toFixed(2));
       this.drawn += all ? 0 : 1;
     }
   }
 
-  // ---- the snow: white pixel flakes behind the graph, a slight sway, slow ----
+  // ---- the snow: six-armed flakes, soft lights and small dots behind the graph (festive.js), a slight sway, slow ----
   snow() {
     const area = document.getElementById('graphArea');
     if (!area) return;
@@ -1386,23 +1377,20 @@ class Holiday {
     this.canvas = c;
     const scroller = document.getElementById('gScroll');
     // a scroll moves the words under the snow: read them again and paint the snow at once (in the same frame), so no
-    // flake stands inside a word even for a moment
+    // flake stands inside a word even for a moment; the trees on the panels make way for what scrolls under them
     if (scroller && !this.scrollHooked) {
       scroller.addEventListener('scroll', () => {
         if (this.canvas && !this.scrollPaint && !document.hidden) {
-          this.scrollPaint = requestAnimationFrame((now) => { this.scrollPaint = 0; if (this.canvas) this.paintSnow(now, true); });
+          this.scrollPaint = requestAnimationFrame((now) => { this.scrollPaint = 0; if (this.canvas) { this.paintSnow(now, true); this.treesClear(); } });
         }
       }, { passive: true });
       this.scrollHooked = true;
     }
-    // pixel flakes need no more than a CSS pixel: the canvas is drawn at that size and scaled up as pixels
-    this.dpr = 1;
-    c.width = area.clientWidth; c.height = area.clientHeight;
-    const count = Math.round((area.clientWidth * area.clientHeight) / 11000);
-    this.flakes = Array.from({ length: count }, () => {
-      const kind = FLAKES[Math.random() < 0.45 ? 0 : Math.random() < 0.65 ? 1 : 2];
-      return { kind, x: Math.random(), y: Math.random(), a: lerp(...kind.a), v: lerp(...kind.v), sway: lerp(3, 9), period: lerp(3000, 7000), ph: Math.random() * 6.2832 };
-    });
+    // thin lines and soft lights: drawn at the screen's own pixels (up to two for each CSS pixel)
+    this.dpr = Math.min(2, window.devicePixelRatio || 1);
+    const W = area.clientWidth, H = area.clientHeight;
+    c.width = Math.round(W * this.dpr); c.height = Math.round(H * this.dpr);
+    this.flakes = makeFlakes(W, H);
     this.last = 0;
     this.paintSnow(performance.now());
   }
@@ -1410,23 +1398,30 @@ class Holiday {
   paintSnow(now, still = false) {
     const c = this.canvas;
     if (!c) return;
-    const ctx = c.getContext('2d'), dpr = this.dpr, W = c.width / dpr, H = c.height / dpr;
+    // (the graph's area takes another height when the terminal opens whole or the details come: the snow is drawn for
+    // the area as it is, never stretched)
+    const area = c.parentNode, dpr = this.dpr, W = area.clientWidth, H = area.clientHeight;
+    if (!W || !H) return;
+    if (c.width !== Math.round(W * dpr) || c.height !== Math.round(H * dpr)) { c.width = Math.round(W * dpr); c.height = Math.round(H * dpr); }
+    const ctx = c.getContext('2d');
     const dt = this.last && !still ? Math.min(0.25, (now - this.last) / 1000) : 0;
     if (!still) this.last = now;
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.clearRect(0, 0, c.width, c.height);
-    ctx.fillStyle = '#FFFFFF';
-    const words = this.wordBoxes();
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, W, H);
+    const words = this.wordBoxes(), edge = 30 / Math.max(1, H);
     for (const f of this.flakes) {
       f.y += (f.v * dt) / H;
-      if (f.y > 1.02) { f.y = -0.02; f.x = Math.random(); }
-      // on whole device pixels: the flakes stay crisp pixels
-      const x = Math.round((f.x * W + Math.sin((now / f.period) * 6.2832 + f.ph) * f.sway) * dpr), y = Math.round(f.y * H * dpr);
-      const unit = Math.max(1, Math.round(f.kind.unit * dpr)), size = 3 * unit;
-      // never inside any words of the map: a flake that would touch them is not drawn there
-      if (words.some((b) => x < b[2] && x + size > b[0] && y < b[3] && y + size > b[1])) continue;
-      ctx.globalAlpha = f.a;
-      for (const [px, py] of f.kind.px) ctx.fillRect(x + px * unit, y + py * unit, unit, unit);
+      f.rot += f.spin * dt;
+      if (f.y > 1 + edge) { f.y = -edge; f.x = Math.random(); }
+      const x = f.x * W + Math.sin((now / SWAY_MS) * 6.2832 + f.ph) * SWAY, y = f.y * H, reach = flakeReach(f);
+      // never inside any words of the map: a flake fades away as it comes near them and is not drawn where it would
+      // touch them
+      let near = SNOW_NEAR;
+      for (const b of words) {
+        const gap = Math.max(b[0] - (x + reach), (x - reach) - b[2], b[1] - (y + reach), (y - reach) - b[3], 0);
+        if (gap < near) { near = gap; if (!near) break; }
+      }
+      if (near > 0) drawFlake(ctx, f, x, y, f.a * (near / SNOW_NEAR));
     }
     this.drawn += 1; this.snowFrames += 1;
   }
@@ -1518,15 +1513,138 @@ class Holiday {
       this.layer.setAttribute('aria-hidden', 'true');
       this.layer.setAttribute('width', '1'); this.layer.setAttribute('height', '1');
       this.layer.setAttribute('shape-rendering', 'crispEdges');
+      graphDefs(this.layer);  // what the glass balls and the now line's star are filled with
     }
     if (this.layer.previousSibling !== svg) svg.after(this.layer);
     return true;
+  }
+
+  // ---- the glass balls: one where a test passed, hanging from the line in place of the green dot (festive.css hides
+  // the dot under a ball; a keyboard's ring still shows there). Each in its step's own group, like a snow cap: it does
+  // what the step does and asks for no frame. Where a ball would hang into a caption, the dot stays as it is. ----
+  glassBalls() {
+    const recs = this.graph.nodeRecs, geo = this.graph.geo, seen = new Set();
+    for (const [id, rec] of recs) {
+      const n = rec.n, s = n.step;
+      if (rec.mark || s.kind !== 'test' || s.color !== 'ok') continue;
+      const box = ballBox(n.x, n.y, n.r);
+      if (geo && geo.captions.some((c) => c.x0 < box[2] && c.x1 > box[0] && c.y0 < box[3] && c.y1 > box[1])) continue;
+      const sig = n.x.toFixed(1) + ' ' + n.y.toFixed(1) + ' ' + n.r.toFixed(2);
+      let b = this.balls.get(id);
+      // (a ball that went into the step's old look, which fades out over its new one, stays there and fades with it)
+      if (!b || b.sig !== sig || (b.el.parentNode && b.el.parentNode !== rec.g)) {
+        if (b && b.el.parentNode === rec.g) b.el.remove();
+        b = { el: ball(n.x, n.y, n.r), sig };
+        this.balls.set(id, b);
+      }
+      if (b.el.parentNode !== rec.g) {
+        let hit = rec.g.lastElementChild;  // the hit area is drawn last; only the old look that fades out comes after it
+        while (hit && hit.classList.contains('dGhost')) hit = hit.previousElementSibling;
+        rec.g.insertBefore(b.el, hit);
+      }
+      seen.add(id);
+    }
+    for (const [id, b] of this.balls) {
+      if (seen.has(id)) continue;
+      const rec = recs.get(id);
+      if (rec && b.el.parentNode === rec.g) b.el.remove();
+      this.balls.delete(id);
+    }
+  }
+
+  // ---- the star on top of the now line (graph.js keeps it on the line and starts the line under it): not where a
+  // caption stands there ----
+  starSync() {
+    const geo = this.graph.geo, star = this.star, nw = geo && geo.now;
+    if (!star || !nw) return;
+    const x0 = nw.x - star.w / 2 - 2, x1 = nw.x + star.w / 2 + 2, y0 = nw.ya - 2, y1 = nw.ya + star.h + 2;
+    star.hide(geo.captions.some((c) => c.x0 < x1 && c.x1 > x0 && c.y0 < y1 && c.y1 > y0));
+  }
+
+  // ---- the forest: pixel trees, presents and one snowman on the terminal's snow, under the graph (the graph is
+  // drawn over them and the agents' names hide them); trees on the two floating panels, which make way for any step,
+  // caption or name that comes under them. Planted again when the widths change, a moment after they stop changing. ----
+  forestSig() {
+    const area = document.getElementById('graphArea'), caps = document.getElementById('gCaps'), ctl = document.getElementById('gControls');
+    if (!area || window.matchMedia('(max-width: 640px)').matches) return '';
+    const head = this.graph.was ? Math.round(this.graph.was.headW) : 0;
+    return [area.clientWidth, head, caps ? caps.offsetLeft : 0, caps ? caps.offsetWidth : 0, ctl ? ctl.offsetLeft : 0, ctl ? ctl.offsetWidth : 0].join(' ');
+  }
+
+  forestSync() {
+    const key = this.forestSig();
+    if (key === this.forestKey) { this.treesClear(); return; }
+    if (!this.forestBox && !this.forestTimer) { this.plant(key); return; }   // the first time: at once
+    window.clearTimeout(this.forestTimer);
+    this.forestTimer = window.setTimeout(() => { this.forestTimer = 0; if (this.on) this.plant(this.forestSig()); }, FOREST_MS);
+  }
+
+  plant(key) {
+    this.forestKey = key;
+    const area = document.getElementById('graphArea');
+    if (this.forestBox) { this.forestBox.remove(); this.forestBox = null; }
+    for (const el of document.querySelectorAll('.holidayTrees')) el.remove();
+    if (!area || !key) return;
+    const caps = document.getElementById('gCaps'), ctl = document.getElementById('gControls');
+    const left = area.getBoundingClientRect().left;
+    const zone = (e) => { const r = e.getBoundingClientRect(); return [r.left - left - 18, r.right - left + 18]; };
+    const shown = [caps, ctl].filter((e) => e && e.offsetWidth);
+    const box = document.createElement('div');
+    box.className = 'holidayForest';
+    box.setAttribute('aria-hidden', 'true');
+    box.appendChild(forest(area.clientWidth, FOREST_H, this.graph.was ? this.graph.was.headW : 0, shown.map(zone)));
+    // over the snow, under the graph
+    if (this.canvas && this.canvas.parentNode === area) this.canvas.after(box); else area.insertBefore(box, area.firstChild);
+    this.forestBox = box;
+    for (const [panel, spots] of [[ctl, PLAYER_TREES], [caps, STORY_TREES]]) {
+      if (!shown.includes(panel)) continue;
+      const host = document.createElement('div');
+      host.className = 'holidayTrees';
+      host.setAttribute('aria-hidden', 'true');
+      host.appendChild(treesOn(panel.clientWidth, spots, panel === caps));  // (the captions switch cuts what reaches past its sides)
+      panel.appendChild(host);
+    }
+    this.treesClear();
+  }
+
+  // The trees on a panel are not shown where a step, a caption or an agent's name is under them; a tree, a present or
+  // the snowman of the forest is not shown where words of the graph are drawn over it.
+  treesClear() {
+    const hosts = document.querySelectorAll('.holidayTrees');
+    const geo = this.graph.geo, svg = this.graph.svg, wood = this.forestBox && this.forestBox.firstElementChild;
+    if ((!hosts.length && !wood) || !geo || !svg) return;
+    const origin = svg.getBoundingClientRect();
+    if (wood) {
+      const f = this.forestBox.getBoundingClientRect(), dx = f.left - origin.left, dy = f.top - origin.top;
+      for (const g of wood.children) {
+        if (!g.box) continue;
+        const x0 = g.box[0] + dx - 2, y0 = g.box[1] + dy - 2, x1 = g.box[2] + dx + 2, y1 = g.box[3] + dy + 2;
+        const under = geo.captions.some((c) => c.x0 < x1 && c.x1 > x0 && c.y0 < y1 && c.y1 > y0);
+        if (under === !!g.away) continue;
+        g.away = under;
+        if (under) g.setAttribute('display', 'none'); else g.removeAttribute('display');
+      }
+    }
+    const names = [...document.querySelectorAll('#gHeads .gHead')].map((e) => e.getBoundingClientRect());
+    for (const host of hosts) {
+      const was = host.classList.contains('covered');
+      if (was) host.classList.remove('covered');
+      const t = host.getBoundingClientRect();
+      const x0 = t.left - origin.left - 2, x1 = t.right - origin.left + 2, y0 = t.top - origin.top - 2, y1 = t.bottom - origin.top + 2;
+      const covered = geo.captions.some((c) => c.x0 < x1 && c.x1 > x0 && c.y0 < y1 && c.y1 > y0)
+        || geo.nodes.some((n) => n.x - n.r < x1 && n.x + n.r > x0 && n.y - n.r < y1 && n.y + n.r > y0)
+        || names.some((r) => r.left < t.right && r.right > t.left && r.top < t.bottom && r.bottom > t.top);
+      if (covered) host.classList.add('covered');
+    }
   }
 
   sync() {
     if (!this.on) return;
     this.motion();
     this.snowCaps();
+    this.glassBalls();
+    this.starSync();
+    this.forestSync();
     const geo = this.graph.geo;
     if (!geo || !this.ensureLayer()) return;
     const end = this.ended() ? geo.nodes.find((n) => n.step && n.step.kind === 'end') : null;

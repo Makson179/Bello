@@ -41,7 +41,12 @@ STATIC_FILES = {
     "markdown.js": "text/javascript; charset=utf-8",
     "term.js": "text/javascript; charset=utf-8",
     "settings.js": "text/javascript; charset=utf-8",
+    "festive.js": "text/javascript; charset=utf-8",
+    "charts.js": "text/javascript; charset=utf-8",
+    "stats.js": "text/javascript; charset=utf-8",
     "style.css": "text/css; charset=utf-8",
+    "stats.css": "text/css; charset=utf-8",
+    "festive.css": "text/css; charset=utf-8",
 }
 MAX_BODY = 4096
 SSE_KEEPALIVE_SECONDS = 15.0
@@ -184,11 +189,22 @@ class _Handler(BaseHTTPRequestHandler):
         if path == "/api/map":
             _epoch, _cursor, body = _snapshot(self.engine)
             # A map that takes questions says so here: the page asks nothing of an older server (no 404 to log)
-            asks = [("X-Bello-Asks", "1")] if self.asker is not None else None
-            self._send(HTTPStatus.OK, body, "application/json; charset=utf-8", extra=asks, compress=True)
+            asks = [("X-Bello-Asks", "1")] if self.asker is not None else []
+            # ... and one that counts savings and checks (/api/stats)
+            if hasattr(self.engine, "stats_view"):
+                asks.append(("X-Bello-Stats", "1"))
+            self._send(HTTPStatus.OK, body, "application/json; charset=utf-8", extra=asks or None, compress=True)
             return
         if path == "/api/stream":
             self._stream(query)
+            return
+        if path == "/api/stats":
+            # Savings and checks (stats.py); ?ledger=1 adds the latest requests for the Advanced tab
+            stats = getattr(self.engine, "stats_view", None)
+            if stats is None:
+                self._error(HTTPStatus.NOT_FOUND, "this map has no stats")
+            else:
+                self._send(HTTPStatus.OK, stats(ledger=query.get("ledger") == ["1"]), "application/json; charset=utf-8", compress=True)
             return
         if path.startswith("/api/node/"):
             node_id = unquote(path[len("/api/node/"):])
