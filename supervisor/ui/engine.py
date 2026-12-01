@@ -283,6 +283,22 @@ class Engine:
                 ops.extend(batch)
             return epoch, batches[-1][0], ops, False
 
+    def runtime_model(self) -> str | None:
+        """The model this run's runtime supervisor ran on, as the run's own record names it; None when it names none.
+
+        The models a run got from ``--runtime-mod`` and the other model flags are not saved in the project's config:
+        the saved runtime model may be one this run never used, of a provider this account cannot reach. Whatever
+        asks a model about a run after it (the mascot's answers, ``bello describe``) follows the run.
+        """
+
+        with self.cond:
+            models = [info.get("model") for info in self.normalizer.threads.values()
+                      if isinstance(info, dict) and info.get("bello_role") == "runtime"]
+        for model in reversed(models):  # the latest runtime thread: the run that is in the folder now
+            if isinstance(model, str) and model.strip() and len(model) <= 200:
+                return model.strip()
+        return None
+
     def stats_view(self, *, ledger: bool = False) -> bytes:
         """Savings and checks as of the run's present moment (stats.py), serialized while the engine is locked."""
 
