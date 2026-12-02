@@ -4225,9 +4225,10 @@ def test_the_new_year_garland_is_the_string_of_warm_pixel_lights_along_the_heade
 # The New Year mood puts nothing on the graph's steps (M, 2026-12-02: no snow on the steps): no snow cap on a big ring, a
 # mark (a "..." group, a compression) or a small ring, in no frame, whatever the steps do.
 # Each drawn step: how it is drawn (a big ring, a mark, a small ring), how many things of the mood are in its group,
-# what its group holds, where it is and how it fades; and the snow caps anywhere at all.
+# what its group holds, where it is and how it fades; the snow caps anywhere at all; and whether the mood is on.
 STEPS_DRESSED = """(() => { const m = window.__belloMap, g = m.graph, geo = g.geo, k = geo ? geo.k : 0;
-    const out = {t: performance.now(), epoch: m.model.epoch, k, rows: geo ? geo.rows.length : 0, steps: {}, caps: document.querySelectorAll('.holidayCap').length};
+    const out = {t: performance.now(), epoch: m.model.epoch, k, rows: geo ? geo.rows.length : 0, steps: {}, caps: document.querySelectorAll('.holidayCap').length,
+      mood: !!document.querySelector('#app.festive') && m.mascot().holiday.on};
     for (const [id, rec] of g.nodeRecs) {
       const n = rec.n, kind = n.step.kind, c = new DOMPoint(n.x, n.y).matrixTransform(rec.g.getScreenCTM());
       out.steps[id] = {kind, size: kind === 'activity' || kind === 'compress' ? 'mark' : n.r > 10.5 * k - 0.01 ? 'big' : 'small',
@@ -4244,8 +4245,9 @@ TOP_HEIGHT = "document.getElementById('top').getBoundingClientRect().height"
 
 
 def _bare_steps(frame: dict, where: str) -> None:
-    """No step wears a snow cap or anything else of the mood's, and no snow cap is anywhere."""
+    """With the mood on, no step wears a snow cap or anything else of the mood's, and no snow cap is anywhere."""
 
+    assert frame["mood"], f"{where}: the New Year mood is not on"
     for step, s in frame["steps"].items():
         assert s["dressed"] == 0, f"{where}: the {s['size']} {s['kind']} step {step} wears {s['dressed']} things of the mood"
     assert frame["caps"] == 0, f"{where}: {frame['caps']} snow caps"
@@ -4307,8 +4309,8 @@ def test_no_new_year_snow_cap_comes_onto_a_step_in_any_frame_whatever_the_step_d
         assert first["k"] == pytest.approx(1.35) and last["k"] == pytest.approx(1.2), (first["k"], last["k"])
         moved = [step for step, s in first["steps"].items() if s["size"] != "small" and step in last["steps"] and abs(last["steps"][step]["y"] - s["y"]) > 20]
         assert len(moved) >= 3, "big steps went a long way"
-        came = {step for frame in frames for step, s in frame["steps"].items() if s["op"] and float(s["op"]) < 0.9}
-        assert came, "a step came in, fading in"
+        came = {step for frame in frames for step, s in frame["steps"].items() if s["size"] != "small" and s["op"] and float(s["op"]) < 0.9}
+        assert came, "a big step came in, fading in"
         # Fit, and back; another window size: shown at once, nothing on the steps
         _record(page, STEPS_DRESSED)
         page.click("#gFit")
@@ -4337,16 +4339,15 @@ def test_no_new_year_snow_cap_comes_onto_a_step_in_any_frame_whatever_the_step_d
         frames = _recorded(page)
         for i, frame in enumerate(frames):
             _bare_steps(frame, f"restart and jump, frame {i}")
-        # (the frames where the run's start, and the moment after the jump, are first drawn: nothing of before fades out)
+        # (among them the frames where the run's start, and the moment after the jump, are first drawn)
         again = next(i for i, frame in enumerate(frames) if frame["epoch"] != epoch and len(frame["steps"]) < steps)
-        later = next(i for i, frame in enumerate(frames) if i > again and frame["rows"] > rows)
-        assert frames[again]["caps"] == 0 and frames[later]["caps"] == 0, "no cap anywhere"
+        assert any(i > again and frame["rows"] > rows for i, frame in enumerate(frames)), "the moment after the jump drawn"
 
 
-# The rest of the New Year dress (festive.js, festive.css, mascot.js Holiday): the header's room for the garland and the
-# icicles, the snow over the terminal and on the two floating panels, a few small trees with a small snowman and some
-# presents on the terminal's snow instead of a forest (M, 2026-12-01: far too many trees; 2026-12-02: a few, smaller
-# still, with a snowman and presents), and the star on top of the now line.
+# The rest of the New Year dress (festive.js, festive.css, mascot.js Holiday): the header's room for the icicles (the
+# string of lights along its top takes none), the snow over the terminal and on the two floating panels, a few small
+# trees with a small snowman and some presents on the terminal's snow instead of a forest (M, 2026-12-01: far too many
+# trees; 2026-12-02: a few, smaller still, with a snowman and presents), and the star on top of the now line.
 DRESS = """(() => { const m = window.__belloMap, h = m.mascot().holiday, box = (e) => e.getBoundingClientRect();
     const area = document.getElementById('graphArea'), name = (e) => e.tagName + (e.id ? '#' + e.id : '') + '.' + (e.getAttribute('class') || '').split(' ')[0];
     const forest = area.querySelector(':scope > .holidayForest'), panels = ['gCaps', 'gControls'].map((id) => box(document.getElementById(id)));
