@@ -1,8 +1,8 @@
 // The New Year dress of the run view: what mascot.js Holiday draws beyond the snow caps on the steps and the tree by a
 // finished run's end. The big garland across the top, the falling snow (six-armed flakes, soft lights, small dots),
 // the pixel forest that stands on the terminal's snow (trees, presents, one snowman), the trees on the two floating
-// panels, a glass ball for a passed test and the star on top of the now line. Decoration only: nothing here is in a
-// pointer's way, takes the keyboard or is read out, and all of it goes with the "New Year mood" setting.
+// panels and the star on top of the now line. Decoration only: nothing here is in a pointer's way, takes the keyboard
+// or is read out, and all of it goes with the "New Year mood" setting.
 //
 // The page's Content Security Policy allows no inline styles: everything is drawn with attributes, classes of
 // festive.css and the style object.
@@ -169,30 +169,14 @@ export function treesOn(width, spots, inside = false) {
 export const PLAYER_TREES = [[0.03, 2, 'tree'], [0.1, 2.4, 'tree'], [0.21, 2, 'tree'], [0.5, 0, 'gift'], [0.78, 2.2, 'tree'], [0.86, 2.8, 'tree'], [0.95, 2.2, 'tree']];
 export const STORY_TREES = [[0.06, 2, 'tree'], [0.94, 2.2, 'tree']];
 
-// ---- on the graph: a glass ball where a test passed, a star on top of the now line --------------------------------
-// The gradients they are filled with: once, in a drawing of the page that is always there (the holiday layer).
+// ---- on the graph: a star on top of the now line ------------------------------------------------------------------
+// The glow it is filled with: once, in a drawing of the page that is always there (the holiday layer).
 export function graphDefs(parent) {
   const defs = S('defs', null, parent);
-  const ball = S('radialGradient', { id: 'holidayBall', cx: '35%', cy: '30%', r: '75%' }, defs);
-  S('stop', { offset: '0', 'stop-color': '#86efac' }, ball); S('stop', { offset: '.55', 'stop-color': '#22a85a' }, ball); S('stop', { offset: '1', 'stop-color': '#0f5a2e' }, ball);
   const glow = S('radialGradient', { id: 'holidayStarGlow' }, defs);
   S('stop', { offset: '0', 'stop-color': '#fbbf24', 'stop-opacity': '.6' }, glow); S('stop', { offset: '.5', 'stop-color': '#fbbf24', 'stop-opacity': '.34' }, glow);
   S('stop', { offset: '1', 'stop-color': '#fbbf24', 'stop-opacity': '0' }, glow);
   return defs;
-}
-
-// A green glass ball hanging from the line under a step of radius r at (x, y): a thread, a cap, the ball and its glint.
-// In the graph's own coordinates (no transform of its own: it is in its step's group and does what the step does).
-export const BALL = { thread: 1.5, cap: [0.95, 0.7], r: 1.5, drop: 3.6 };   // in step radii
-export function ballBox(x, y, r) { return [x - BALL.r * r - 1, y, x + BALL.r * r + 1, y + (BALL.drop + BALL.r) * r + 1]; }
-export function ball(x, y, r) {
-  const g = S('g', { class: 'holidayBall', 'aria-hidden': 'true' });
-  const top = y + BALL.thread * r, R = BALL.r * r, cy = y + BALL.drop * r;
-  S('line', { x1: n1(x), y1: n1(y + 0.5), x2: n1(x), y2: n1(top + 1), stroke: '#9fb3c8', 'stroke-width': n1(Math.max(1, r * 0.26)) }, g);
-  S('rect', { x: n1(x - BALL.cap[0] * r / 2), y: n1(top), width: n1(BALL.cap[0] * r), height: n1(BALL.cap[1] * r), rx: n1(r * 0.17), fill: '#c9a227' }, g);
-  S('circle', { cx: n1(x), cy: n1(cy), r: n1(R), fill: 'url(#holidayBall)' }, g);
-  S('ellipse', { cx: n1(x - R * 0.36), cy: n1(cy - R * 0.45), rx: n1(R * 0.27), ry: n1(R * 0.41), fill: '#fff', opacity: '.45' }, g);
-  return g;
 }
 
 function starPath(cx, cy, R, r) {

@@ -55,7 +55,5 @@
 .holidayTreeStar { animation: holidayTreeStar 2.2s ease-in-out infinite; }
 @keyframes holidayTreeStar { 50% { opacity: .55; } }
 
-/* ---- on the graph: a glass ball hangs where a test passed, in place of its green dot (the dot keeps its place for a
-   keyboard's ring); a star on top of the now line ---- */
-.holidayBall, .holidayStar { pointer-events: none; }
-#gSvg g:has(> .holidayBall) > circle:first-child { fill-opacity: 0; }
+/* ---- on the graph: a star on top of the now line ---- */
+.holidayStar { pointer-events: none; }

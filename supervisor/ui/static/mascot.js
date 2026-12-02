@@ -16,7 +16,7 @@
 // setting, it does nothing at all.
 
 import { el, timeText } from './fmt.js';
-import { PLAYER_TREES, STORY_TREES, ball, ballBox, drawFlake, flakeReach, forest, garland, graphDefs, makeFlakes, nowStar, treesOn } from './festive.js';
+import { PLAYER_TREES, STORY_TREES, drawFlake, flakeReach, forest, garland, graphDefs, makeFlakes, nowStar, treesOn } from './festive.js';
 import { motion, reduced, run, still, stop } from './motion.js';
 
 const SVGNS = 'http://www.w3.org/2000/svg';
@@ -1255,9 +1255,9 @@ class Mascot {
 // the open view's button, the two floating panels and the terminal's top edge, icicles under the header, a gold star
 // for the stage "Done" and a candy-cane border around "Running"; a pixel forest standing on the terminal's snow
 // (trees, presents, one snowman) and trees on the two floating panels; on the graph, small white pixel snow caps on
-// the big steps and the marks ("…" groups, compressions), a green glass ball hanging where a test passed, a gold
-// star on top of the now line, and a pixel tree and a present beside the end of a finished run. What moves runs
-// whenever the page is seen; a hidden page and less motion keep everything still.
+// the big steps and the marks ("…" groups, compressions), a gold star on top of the now line, and a pixel tree and
+// a present beside the end of a finished run. A test step keeps its own green or red dot. What moves runs whenever
+// the page is seen; a hidden page and less motion keep everything still.
 const HC = { g: '#4E9E68', G: '#347A4E', s: '#F2C46D', r: '#E07A7A', b: '#86BDEB', t: '#8A5E40', w: '#EEF7F8', W: '#BFD3D8', p: '#D9677A', y: '#F2C46D' };
 const TREE_PX = ['.....s.....', '....sss....', '.....g.....', '....ggg....', '...gggrg...', '....ggg....', '...ggggg...', '..gbggggg..',
   '...ggggg...', '..ggggrgg..', '.ggggggggb.', '..ggggggg..', '.ggrggggggg', 'gggggggggGg', '.....t.....', '.....t.....'];
@@ -1287,7 +1287,7 @@ class Holiday {
   constructor(graph) {
     this.graph = graph; this.on = false; this.layer = null; this.lightsBox = null; this.canvas = null; this.bulbs = [];
     this.timer = 0; this.snowTimer = 0; this.flakes = []; this.caps = new Map(); this.tree = null; this.drawn = 0; this.snowFrames = 0; this.moving = false;
-    this.balls = new Map(); this.star = null; this.forestBox = null; this.forestKey = ''; this.forestTimer = 0;
+    this.star = null; this.forestBox = null; this.forestKey = ''; this.forestTimer = 0;
     document.addEventListener('visibilitychange', () => this.motion());
     // (the forest stays as it is for a moment: it is planted for the new width once the width stops changing)
     window.addEventListener('resize', () => { if (this.on) { this.clear(true); this.draw(); } });
@@ -1318,11 +1318,11 @@ class Holiday {
       for (const el of document.querySelectorAll('.holidayTrees')) el.remove();
       this.forestBox = null; this.forestKey = '';
     }
-    // the caps and the glass balls are in the steps' own groups: all of them go, also one still fading out with its step
-    if (this.graph.svg) for (const el of this.graph.svg.querySelectorAll('.holidayCap, .holidayBall')) el.remove();
+    // the caps are in the steps' own groups: all of them go, also one still fading out with its step
+    if (this.graph.svg) for (const el of this.graph.svg.querySelectorAll('.holidayCap')) el.remove();
     if (this.star) { if (this.graph.nowDeco === this.star) this.graph.nowDeco = null; this.star.el.remove(); }
     this.lightsBox = null; this.canvas = null; this.layer = null; this.tree = null; this.flakes = []; this.bulbs = []; this.caps.clear();
-    this.balls.clear(); this.star = null;
+    this.star = null;
     const app = document.getElementById('app');
     if (app) app.classList.remove('festive');
   }
@@ -1513,43 +1513,10 @@ class Holiday {
       this.layer.setAttribute('aria-hidden', 'true');
       this.layer.setAttribute('width', '1'); this.layer.setAttribute('height', '1');
       this.layer.setAttribute('shape-rendering', 'crispEdges');
-      graphDefs(this.layer);  // what the glass balls and the now line's star are filled with
+      graphDefs(this.layer);  // what the now line's star is filled with
     }
     if (this.layer.previousSibling !== svg) svg.after(this.layer);
     return true;
-  }
-
-  // ---- the glass balls: one where a test passed, hanging from the line in place of the green dot (festive.css hides
-  // the dot under a ball; a keyboard's ring still shows there). Each in its step's own group, like a snow cap: it does
-  // what the step does and asks for no frame. Where a ball would hang into a caption, the dot stays as it is. ----
-  glassBalls() {
-    const recs = this.graph.nodeRecs, geo = this.graph.geo, seen = new Set();
-    for (const [id, rec] of recs) {
-      const n = rec.n, s = n.step;
-      if (rec.mark || s.kind !== 'test' || s.color !== 'ok') continue;
-      const box = ballBox(n.x, n.y, n.r);
-      if (geo && geo.captions.some((c) => c.x0 < box[2] && c.x1 > box[0] && c.y0 < box[3] && c.y1 > box[1])) continue;
-      const sig = n.x.toFixed(1) + ' ' + n.y.toFixed(1) + ' ' + n.r.toFixed(2);
-      let b = this.balls.get(id);
-      // (a ball that went into the step's old look, which fades out over its new one, stays there and fades with it)
-      if (!b || b.sig !== sig || (b.el.parentNode && b.el.parentNode !== rec.g)) {
-        if (b && b.el.parentNode === rec.g) b.el.remove();
-        b = { el: ball(n.x, n.y, n.r), sig };
-        this.balls.set(id, b);
-      }
-      if (b.el.parentNode !== rec.g) {
-        let hit = rec.g.lastElementChild;  // the hit area is drawn last; only the old look that fades out comes after it
-        while (hit && hit.classList.contains('dGhost')) hit = hit.previousElementSibling;
-        rec.g.insertBefore(b.el, hit);
-      }
-      seen.add(id);
-    }
-    for (const [id, b] of this.balls) {
-      if (seen.has(id)) continue;
-      const rec = recs.get(id);
-      if (rec && b.el.parentNode === rec.g) b.el.remove();
-      this.balls.delete(id);
-    }
   }
 
   // ---- the star on top of the now line (graph.js keeps it on the line and starts the line under it): not where a
@@ -1642,7 +1609,6 @@ class Holiday {
     if (!this.on) return;
     this.motion();
     this.snowCaps();
-    this.glassBalls();
     this.starSync();
     this.forestSync();
     const geo = this.graph.geo;

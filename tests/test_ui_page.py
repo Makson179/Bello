@@ -4346,18 +4346,10 @@ def test_a_new_year_snow_cap_stays_on_its_step_in_every_frame_whatever_the_step_
 
 
 # The rest of the New Year dress (festive.js, festive.css, mascot.js Holiday): the header's room for the garland and the
-# icicles, the forest under the graph and the trees on the two floating panels, the glass balls where a test passed, and
-# the star on top of the now line.
+# icicles, the forest under the graph and the trees on the two floating panels, and the star on top of the now line.
 DRESS = """(() => { const m = window.__belloMap, g = m.graph, box = (e) => e.getBoundingClientRect();
     const forest = document.querySelector('#graphArea > .holidayForest'), cells = forest ? [...forest.querySelectorAll('rect')] : [];
     const panels = ['gCaps', 'gControls'].map((id) => box(document.getElementById(id)));
-    const tests = [...g.nodeRecs.values()].filter((r) => r.n.step.kind === 'test').map((r) => {
-      const dot = r.g.firstElementChild, ball = r.g.querySelector(':scope > .holidayBall'), d = box(dot), b = ball ? box(ball) : null;
-      const at = b ? document.elementFromPoint(b.left + b.width / 2, b.bottom - b.width / 2) : null;
-      return {ok: r.n.step.color === 'ok', ball: !!ball, dot: dot.tagName + ' ' + getComputedStyle(dot).fillOpacity,
-        hangs: b ? b.top >= d.top && b.bottom > d.bottom + 8 && Math.abs((b.left + b.right) / 2 - (d.left + d.right) / 2) < 1 : null,
-        own: ball ? (ball.getAttribute('transform') || '') + (ball.getAttribute('style') || '') + (ball.querySelector('[tabindex]') ? 'tab' : '') : '',
-        hidden: ball ? ball.getAttribute('aria-hidden') : '', takes: !!(at && at.closest('.holidayBall'))}; });
     const star = document.querySelector('#gSvg .holidayStar'), line = document.querySelector('#gSvg .dNow'), time = document.querySelector('#gSvg .dNowClock');
     const s = star ? box(star.querySelector('path')) : null, l = line ? box(line) : null, t = time ? box(time) : null;
     return {festive: document.getElementById('app').classList.contains('festive'), top: box(document.getElementById('top')).height,
@@ -4367,14 +4359,13 @@ DRESS = """(() => { const m = window.__belloMap, g = m.graph, box = (e) => e.get
         onPanels: cells.filter((c) => { const b = box(c), x = (b.left + b.right) / 2; return panels.some((p) => x > p.left + 4 && x < p.right - 4); }).length,
         stroked: cells.filter((c) => getComputedStyle(c).stroke !== 'none').length} : null,
       panels: [...document.querySelectorAll('.holidayTrees')].map((e) => e.parentNode.id + ':' + e.querySelectorAll('.holidayTreeStar').length / 5).sort(),
-      tests, star: s ? {under: s.top >= t.bottom - 3, over: l.top >= s.bottom - 0.5 && l.top <= s.bottom + 6, on: Math.abs((s.left + s.right) / 2 - (l.left + l.right) / 2) < 1,
+      star: s ? {under: s.top >= t.bottom - 3, over: l.top >= s.bottom - 0.5 && l.top <= s.bottom + 6, on: Math.abs((s.left + s.right) / 2 - (l.left + l.right) / 2) < 1,
         own: (star.getAttribute('transform') || '') + (star.getAttribute('style') || ''), takes: getComputedStyle(star).pointerEvents} : null}; })()"""
 
 
-def test_the_new_year_dress_has_a_forest_under_the_graph_glass_balls_for_passed_tests_and_a_star_on_the_now_line(
-        browser: Browser, tmp_path: Path) -> None:
+def test_the_new_year_dress_has_a_forest_under_the_graph_and_a_star_on_the_now_line(browser: Browser, tmp_path: Path) -> None:
     project, sample = _project("activity-story", tmp_path)
-    extras = "document.querySelectorAll('.holidayForest, .holidayTrees, .holidayBall, .holidayStar, #app.festive').length"
+    extras = "document.querySelectorAll('.holidayForest, .holidayTrees, .holidayStar, #app.festive').length"
     with _dated(browser, 12, 20), serving(project, sample=sample, until=1462, speed=0.02) as url, opened(browser, url, holiday=True) as page:
         _paused(page)
         # (the forest is planted again a moment after the widths around it stopped changing: the replay's controls, the names)
@@ -4389,15 +4380,6 @@ def test_the_new_year_dress_has_a_forest_under_the_graph_glass_balls_for_passed_
         assert forest and forest["order"] == ["holidaySnow", True] and forest["trees"] >= 5 and forest["snowmen"] == 1, forest
         assert forest["onPanels"] == 0 and forest["stroked"] == 0, forest
         assert got["panels"] == ["gCaps:2", "gControls:6"], got["panels"]
-        # a glass ball hangs from the line under each test that passed (never under one that failed), in place of its dot:
-        # the dot is still the step's first mark (a keyboard's ring shows on it) and only its fill is gone; the ball has no
-        # move of its own, nothing to read or to tab to, and no click lands on it
-        tests = got["tests"]
-        assert any(t["ball"] for t in tests) and all(t["ok"] for t in tests if t["ball"]), tests
-        for t in tests:
-            assert t["dot"] == ("circle 0" if t["ball"] else "circle 1"), t
-            if t["ball"]:
-                assert t["hangs"] and t["own"] == "" and t["hidden"] == "true" and not t["takes"], t
         # the gold star stands on top of the now line, under the line's time; the line starts under it
         star = got["star"]
         assert star == {"under": True, "over": True, "on": True, "own": "", "takes": "none"}, star
@@ -4405,11 +4387,53 @@ def test_the_new_year_dress_has_a_forest_under_the_graph_glass_balls_for_passed_
         page.eval("window.__belloMap.settings.set('holiday', false); 0")
         page.wait_for(f"{extras} === 0 && {TOP_HEIGHT} === 58", message="the dress off")
         page.wait_for(AT_REST, message="at rest without the mood")
-        assert all(t["dot"] == "circle 1" and not t["ball"] for t in page.eval(DRESS)["tests"]), "each test has its dot again"
     # out of its season none of it, whatever the link asks
     with _dated(browser, 7, 1), serving(project, sample=sample, until=1462, speed=0.02) as url, opened(browser, url, holiday=True) as page:
         _paused(page)
         assert page.eval(extras) == 0 and page.eval(TOP_HEIGHT) == 58
+
+
+# A test step in the New Year mood (M, 2026-12-01: that the glass ball under a passed test opens its step was not
+# obvious): no ball hangs under it, nor anything else; it keeps its own dot, green where the tests passed and red where
+# some failed, and it and its panel say what the tests showed word for word as without the mood.
+TEST_STEPS = """(() => [...window.__belloMap.graph.nodeRecs.values()].filter((r) => r.n.step.kind === 'test').map((r) => {
+    const dot = r.g.firstElementChild, s = getComputedStyle(dot), d = dot.getBoundingClientRect();
+    return {id: r.n.id, ok: r.n.step.color === 'ok', dot: [dot.tagName, s.fill, s.fillOpacity, s.opacity, s.visibility, Math.round(d.width)],
+      marks: [...r.g.children].map((e) => e.tagName + '.' + (e.getAttribute('class') || '')),
+      label: r.g.getAttribute('aria-label') || '', title: (r.g.querySelector('title') || {}).textContent || '',
+      // (the hit area, drawn last, is a little larger than the dot; nothing else of the step reaches below the dot)
+      below: [...r.g.querySelectorAll('*')].filter((e) => { const b = e.getBoundingClientRect(); return e !== r.g.lastElementChild && b.height && b.bottom > d.bottom + 1; }).length}; }))()"""
+
+
+def test_a_test_step_looks_and_reads_in_the_new_year_mood_as_without_it(browser: Browser, tmp_path: Path) -> None:
+    project, sample = _project("activity-story", tmp_path)
+
+    def panels(page: Browser, steps: list) -> dict:
+        texts = {}
+        for t in steps:
+            page.eval(f"window.__belloMap.closePanel(); window.__belloMap.select('node', {_js(t['id'])}, {{}}); 0")
+            page.wait_for(f"{PANEL_OPEN} && !!{PANEL_TITLE} && {AT_REST}", message=f"the panel of {t['id']}")
+            texts[t["id"]] = page.eval(PANEL_TEXT)
+        page.eval("window.__belloMap.closePanel(); 0")
+        return texts
+
+    with _dated(browser, 12, 20), serving(project, sample=sample) as url, opened(browser, url, holiday=True) as page:
+        page.wait_for(f"{ENDED} && {AT_REST} && !!document.querySelector('#app.festive')", message="the finished run in the mood")
+        dressed = page.eval(TEST_STEPS)
+        assert any(t["ok"] for t in dressed), dressed
+        assert page.eval("document.querySelectorAll('.holidayBall').length") == 0, "no glass ball anywhere"
+        for t in dressed:
+            # its own dot, filled, and nothing of the step hangs below it
+            assert t["dot"][0] == "circle" and t["dot"][2:5] == ["1", "1", "visible"] and t["below"] == 0, t
+        texts = panels(page, dressed)
+        assert all(texts.values()), texts
+        # the same steps without the mood: the same dots in the same colours, the same words on the step and in its panel
+        page.eval("window.__belloMap.settings.set('holiday', false); 0")
+        page.wait_for(f"!document.querySelector('#app.festive') && {AT_REST}", message="the mood off")
+        assert page.eval(TEST_STEPS) == dressed
+        assert panels(page, dressed) == texts
+        ok = {t["dot"][1] for t in dressed if t["ok"]}
+        assert len(ok) == 1 and not ok & {t["dot"][1] for t in dressed if not t["ok"]}, dressed
 
 
 def test_the_new_year_snow_caps_take_no_click_no_hover_no_tab_stop_and_no_frame_of_their_own(browser: Browser, tmp_path: Path) -> None:
