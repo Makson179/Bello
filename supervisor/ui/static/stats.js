@@ -599,3 +599,27 @@ export class Stats {
           + 'A quality change on one run (it needs an A/B run; Bello\'s benchmarks say what each saver costs in quality).')));
   }
 }
+
+// ---- Design proposals: ?stats=a, ?stats=b or ?stats=c shows one concept of the badge, its card and the page, drawn
+// from the same /api/stats answer. Without the parameter, or with any other value, the page is the one above,
+// unchanged. A concept is a subclass of Stats in a block of its own below: it draws its own badge, card and page; how
+// the numbers are asked for, and how the card and the page open and close, stay the base class's.
+const DESIGNS = {};
+
+export function makeStats(button, opts) {
+  let key = '';
+  try { key = new URLSearchParams(window.location.search).get('stats') || ''; } catch (e) { key = ''; }
+  const Design = Object.prototype.hasOwnProperty.call(DESIGNS, key) ? DESIGNS[key] : null;
+  return Design ? new Design(button, opts) : new Stats(button, opts);
+}
+
+// ==== concept A: begin ====
+// ==== concept A: end ====
+
+
+// ==== concept B: begin ====
+// ==== concept B: end ====
+
+
+// ==== concept C: begin ====
+// ==== concept C: end ====

@@ -225,3 +225,16 @@
   .statsPage .hero { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 640px) { .savedWrap { display: none; } }
+
+/* ---- Design proposals (stats.js makeStats): each concept's rules sit under its own class, .sx-a, .sx-b or .sx-c,
+   on the badge's wrapper and on the stats page; without ?stats= none of them applies. ---- */
+/* ==== concept A: begin ==== */
+/* ==== concept A: end ==== */
+
+
+/* ==== concept B: begin ==== */
+/* ==== concept B: end ==== */
+
+
+/* ==== concept C: begin ==== */
+/* ==== concept C: end ==== */

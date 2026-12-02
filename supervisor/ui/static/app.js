@@ -14,7 +14,7 @@ import { Off, motion, run as everyFrame, still } from './motion.js';
 import { D } from './palette.js';
 import { Panel } from './panel.js';
 import { Settings, renderSettings } from './settings.js';
-import { Stats } from './stats.js';
+import { makeStats } from './stats.js';
 import { TerminalView } from './term.js';
 
 const $ = (id) => document.getElementById(id);
@@ -955,7 +955,7 @@ async function boot() {
   $('railSettings').addEventListener('click', () => toggleSettings());
   $('railHelp').addEventListener('click', () => toggleLegend());
   // savings and checks (stats.js): the badge in the header, its card and the stats page
-  stats = new Stats($('savedBtn'), {
+  stats = makeStats($('savedBtn'), {
     api: (path) => api(path),
     moving: runCanMove,
     mode: () => (model.run.replay ? 'replay' : (model.run.live === false || TERMINAL.has(model.run.status) ? 'recorded run' : 'live')),
