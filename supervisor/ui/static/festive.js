@@ -112,17 +112,27 @@ export function forest(width, height, from, avoid) {
     mound(g, x, base, w + 3);
     sprite(g, rows, px, x - w, base - tall, kind === 'gift' ? GIFT_COLORS[gifts++ % GIFT_COLORS.length] : null);
   };
+  const units = [];   // each thing with the present beside it: [kind, x, pixel size] lists
   for (const [f, kind, px, beside] of FEW) {
     let at = f * total;
     for (const [x0, x1] of spans) {
       if (at > x1 - x0) { at -= x1 - x0; continue; }
-      const x = Math.min(x1 - half(kind, px), Math.max(x0 + half(kind, px), x0 + at));
-      stand(kind, x, px);
+      const x = Math.min(x1 - half(kind, px), Math.max(x0 + half(kind, px), x0 + at)), unit = [[kind, x, px]];
       // its present on the side asked for, or on the other side where the stretch ends first
       const g = half('gift', GIFT_PX), fits = (gx) => gx - g >= x0 && gx + g <= x1;
-      if (beside) { const gx = fits(x + beside) ? x + beside : x - beside; if (fits(gx)) stand('gift', gx, GIFT_PX); }
+      if (beside) { const gx = fits(x + beside) ? x + beside : x - beside; if (fits(gx)) unit.push(['gift', gx, GIFT_PX]); }
+      units.push(unit);
       break;
     }
+  }
+  // left to right, each with its own room: one that would stand on the one before it stays out (a narrow strip holds fewer)
+  const left = (unit) => Math.min(...unit.map(([kind, x, px]) => x - half(kind, px)));
+  const right = (unit) => Math.max(...unit.map(([kind, x, px]) => x + half(kind, px)));
+  let edge = -Infinity;
+  for (const unit of units.sort((a, b) => left(a) - left(b))) {
+    if (left(unit) < edge + 4) continue;
+    for (const [kind, x, px] of unit) stand(kind, x, px);
+    edge = right(unit);
   }
   return svg;
 }

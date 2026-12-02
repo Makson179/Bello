@@ -4361,13 +4361,22 @@ DRESS = """(() => { const m = window.__belloMap, h = m.mascot().holiday, box = (
       area: [...area.children].map(name), panels: ['gCaps', 'gControls'].map((id) => [...document.getElementById(id).children].map(name)),
       forest: forest ? {order: [forest.previousElementSibling.className, !!(forest.compareDocumentPosition(document.getElementById('gScroll')) & 4)],
         things: [...forest.querySelectorAll('svg > g')].map((g) => { const b = g.getBBox(), cells = [...g.querySelectorAll('rect')];
-          return {kind: g.dataset.kind, x: b.x + b.width / 2, w: Math.max(...cells.map((c) => +c.getAttribute('x') + +c.getAttribute('width'))) - Math.min(...cells.map((c) => +c.getAttribute('x'))),
+          const x0 = Math.min(...cells.map((c) => +c.getAttribute('x'))), x1 = Math.max(...cells.map((c) => +c.getAttribute('x') + +c.getAttribute('width')));
+          return {kind: g.dataset.kind, x: b.x + b.width / 2, x0, x1, w: x1 - x0,
             h: Math.max(...cells.map((c) => +c.getAttribute('y') + +c.getAttribute('height'))) - Math.min(...cells.map((c) => +c.getAttribute('y')))}; }),
         onPanels: [...forest.querySelectorAll('rect')].filter((c) => { const b = box(c), x = (b.left + b.right) / 2; return panels.some((p) => x > p.left + 4 && x < p.right - 4); }).length,
         stroked: [...forest.querySelectorAll('rect')].filter((c) => getComputedStyle(c).stroke !== 'none').length} : null,
       panelTrees: document.querySelectorAll('.holidayTrees').length,
       star: s ? {under: s.top >= t.bottom - 3, over: l.top >= s.bottom - 0.5 && l.top <= s.bottom + 6, on: Math.abs((s.left + s.right) / 2 - (l.left + l.right) / 2) < 1,
         own: (star.getAttribute('transform') || '') + (star.getAttribute('style') || ''), takes: getComputedStyle(star).pointerEvents} : null}; })()"""
+
+
+def _none_on_another(things: list, where: str) -> None:
+    """No two of the things on the terminal's snow overlap by more than a pixel (a present may touch its tree)."""
+
+    for i, a in enumerate(things):
+        for b in things[i + 1:]:
+            assert not (a["x0"] < b["x1"] - 1 and b["x0"] < a["x1"] - 1), f"{where}: the {a['kind']} at {a['x']:.0f} stands on the {b['kind']} at {b['x']:.0f}"
 
 
 def test_the_new_year_dress_has_a_few_small_trees_a_snowman_and_presents_on_the_snow_and_a_star_on_the_now_line(
@@ -4400,9 +4409,18 @@ def test_the_new_year_dress_has_a_few_small_trees_a_snowman_and_presents_on_the_
         xs = sorted(s["x"] for s in things if s["kind"] != "gift")
         assert min(b - a for a, b in zip(xs, xs[1:])) >= 40, ("spread over the strip", xs)
         assert forest["onPanels"] == 0 and forest["stroked"] == 0, forest
+        _none_on_another(things, "1440 px")
         # the gold star stands on top of the now line, under the line's time; the line starts under it
         star = got["star"]
         assert star == {"under": True, "over": True, "on": True, "own": "", "takes": "none"}, star
+        # a narrow window has less free snow: fewer things stand there, never one on another
+        page.size(900, 700)
+        page.wait_for("(() => { const h = window.__belloMap.mascot().holiday; return innerWidth === 900 && !h.forestTimer && h.forestKey === h.forestSig(); })()",
+                      message="the trees planted again for the narrow window")
+        narrow = page.eval(DRESS)["forest"]
+        assert narrow and 3 <= len(narrow["things"]) < len(things) and narrow["onPanels"] == 0, narrow
+        _none_on_another(narrow["things"], "900 px")
+        page.size(1440, 900)
         # the switch takes all of it away, and the header is as it is without the mood
         page.eval("window.__belloMap.settings.set('holiday', false); 0")
         page.wait_for(f"{extras} === 0 && {TOP_HEIGHT} === 58", message="the dress off")
