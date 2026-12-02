@@ -4099,7 +4099,7 @@ def test_the_new_year_mood_is_on_in_its_season_quiet_and_never_over_words(browse
             return {on: h.on, bulbs: bulbs.length, paces: new Set(h.bulbs.map((b) => Math.round(b.period))).size,
               bottom: Math.max(...bulbs.map((b) => b.getBoundingClientRect().bottom)), words: Math.min(...words.map((r) => r.top)),
               snow: !!document.querySelector('#graphArea > canvas.holidaySnow'), flakes: h.flakes.length, setting: window.__belloMap.settings.get('holiday')}; })()""")
-        assert got["on"] and got["setting"] is True and got["bulbs"] >= 20 and got["paces"] >= 10, got
+        assert got["on"] and got["setting"] is True and got["bulbs"] >= 12 and got["paces"] >= 10, got
         assert got["bottom"] <= got["words"] + 1, "the bulbs hang above the header's words"
         assert got["snow"] and got["flakes"] >= 40, got
         # the snow lies under the graph (the scroller paints over it), never over the agents' names or the steps' words
@@ -4167,6 +4167,49 @@ def test_the_new_year_mood_is_on_in_its_season_quiet_and_never_over_words(browse
         assert page.eval(decorations) == 0 and page.eval("window.__belloMap.mascot().holiday.on") is False
 
 
+# The New Year garland is quiet (M, 2026-12-01: the big one was too much in the eye): small bulbs far apart, in soft
+# colours with a faint glow, each breathing slowly between brightnesses none of which is dark.
+GARLAND = """(() => { const h = window.__belloMap.mascot().holiday, lights = document.querySelector('.holidayLights');
+    const glass = [...lights.querySelectorAll('.holidayBulb')].map((b) => b.querySelector('ellipse').getBoundingClientRect());
+    const xs = glass.map((r) => (r.left + r.right) / 2), rgb = (c) => (c.match(/\\d+/g) || []).slice(0, 3).map(Number);
+    const colours = [...new Set([...lights.querySelectorAll('.holidayBulb')].map((b) => getComputedStyle(b.querySelector('ellipse')).fill))].map(rgb);
+    return {width: innerWidth, bulbs: glass.length, size: [Math.max(...glass.map((r) => r.width)), Math.max(...glass.map((r) => r.height))],
+      apart: Math.min(...xs.slice(1).map((x, i) => x - xs[i])), strip: lights.getBoundingClientRect().height,
+      glow: [Math.max(...[...lights.querySelectorAll('.holidayGlow')].map((g) => +g.getAttribute('r'))),
+        Math.max(...[...lights.querySelectorAll('radialGradient stop')].map((s) => +s.getAttribute('stop-opacity')))],
+      brightest: Math.max(...colours.map((c) => Math.max(...c))), chroma: Math.max(...colours.map((c) => Math.max(...c) - Math.min(...c))),
+      colours: colours.length, periods: [Math.min(...h.bulbs.map((b) => b.period)), Math.max(...h.bulbs.map((b) => b.period))],
+      fade: getComputedStyle(lights.querySelector('.holidayBulb')).transitionDuration}; })()"""
+# every bulb's brightness, looked at every 150 ms for 3 s: the brightnesses seen and how many times one changed
+BREATHS = """new Promise((done) => { const bulbs = window.__belloMap.mascot().holiday.bulbs, seen = new Set(); let was = null, changes = 0, n = 0;
+    const look = () => { const now = bulbs.map((b) => b.bulb.getAttribute('opacity'));
+      now.forEach((v, i) => { seen.add(v); if (was && was[i] !== v) changes += 1; }); was = now;
+      if (++n < 20) setTimeout(look, 150); else done({seen: [...seen].sort(), changes}); };
+    look(); })"""
+
+
+@pytest.mark.parametrize("size", [(1440, 900), (1260, 739)])
+def test_the_new_year_garland_is_small_sparse_and_soft_and_breathes_slowly_without_going_dark(browser: Browser, tmp_path: Path, size: tuple) -> None:
+    project, sample = _project("activity-story", tmp_path)
+    width, height = size
+    with _dated(browser, 12, 20), serving(project, sample=sample, until=1462, speed=0.02) as url, \
+            opened(browser, url, width=width, height=height, holiday=True) as page:
+        _paused(page)
+        got = page.eval(GARLAND)
+        # a bulb every 88 px or so across the whole window (16 at 1440 px, not 26), its glass no more than 9 by 12 px, in a
+        # strip 30 px tall; a glow of at most 10 px that stays faint
+        assert got["width"] / 100 <= got["bulbs"] <= got["width"] / 80 and got["apart"] >= 80, got
+        assert got["size"][0] <= 9 and got["size"][1] <= 12 and got["strip"] <= 30, got
+        assert got["glow"][0] <= 10 and got["glow"][1] <= 0.15, got
+        # soft colours: seven of them, none at full brightness and none as loud as the old pure red or orange
+        assert got["colours"] == 7 and got["brightest"] <= 235 and got["chroma"] <= 150, got
+        # each bulb breathes at its own slow pace, 6 to 12 s a breath, fading over more than a second from one brightness
+        # to the next, and never below 70 %
+        assert 6000 <= got["periods"][0] and got["periods"][1] <= 12000 and float(got["fade"].rstrip("s")) >= 1, got
+        breaths = page.eval(BREATHS)
+        assert breaths["changes"] >= 1 and set(breaths["seen"]) <= {"0.70", "0.85", "1.00"}, breaths
+
+
 # The New Year mood's snow caps (mascot.js Holiday): one on each step drawn as a big ring or as a mark (a "…" group, a
 # compression), none on a small ring; the pixels, the size and the place of the picture M saw (commit 3bd6453).
 SNOW_CAP = ["..wwwww..", ".wwwwwww.", "wwwwwwwww", "W.ww.w.wW"]  # w: white, W: its shade
@@ -4223,8 +4266,8 @@ CAPS_AND_WORDS = """(() => { const svg = document.getElementById('gSvg'), layers
     return out; })()"""
 WORDS_AT = "[...document.querySelectorAll('#gSvg .dCap text')].map((t) => [t.textContent, t.getAttribute('x'), t.getAttribute('y')])"
 CAPS = "document.querySelectorAll('.holidayCap').length"
-# The header is this much taller in the New Year mood: the garland hangs above its words (24 px), the icicles under them (14 px).
-MOOD_HEADER = 38
+# The header is this much taller in the New Year mood: the garland hangs above its words (14 px), the icicles under them (14 px).
+MOOD_HEADER = 28
 TOP_HEIGHT = "document.getElementById('top').getBoundingClientRect().height"
 
 
@@ -4369,7 +4412,7 @@ def test_the_new_year_dress_keeps_the_snow_without_a_forest_and_has_a_star_on_th
         _paused(page)
         got = page.eval(DRESS)
         # the header is taller: the garland of glass bulbs hangs above its words, the icicles under them
-        assert got["festive"] and got["top"] == 58 + MOOD_HEADER and got["bulbs"] >= 20 and got["glass"] == 2 * got["bulbs"], got
+        assert got["festive"] and got["top"] == 58 + MOOD_HEADER and got["bulbs"] >= 12 and got["glass"] == 2 * got["bulbs"], got
         # the snow falls behind the graph and lies on the terminal's top edge and on the two floating panels; no tree, no
         # present and no snowman stand on it: the graph's area holds the snow and what it holds without the mood, the
         # panels hold just what they hold without it

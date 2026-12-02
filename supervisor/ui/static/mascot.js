@@ -1249,8 +1249,8 @@ class Mascot {
 }
 
 // ---- a New Year mood (M's choice): on in the hat's season, a settings switch turns it off ------------------------
-// The whole window dressed for the New Year (festive.js draws the pictures, festive.css the rest). A big garland of
-// glass bulbs across the top, each twinkling at its own slow pace; snow falling slowly behind the graph (six-armed
+// The whole window dressed for the New Year (festive.js draws the pictures, festive.css the rest). A quiet garland of
+// small glass bulbs across the top, each breathing at its own slow pace; snow falling slowly behind the graph (six-armed
 // flakes, soft lights, small dots: never inside any words, hidden under the agents' names); snow caps on the logo,
 // the open view's button, the two floating panels and the terminal's top edge, icicles under the header, a gold star
 // for the stage "Done" and a candy-cane border around "Running"; on the graph, small white pixel snow caps on
@@ -1262,7 +1262,8 @@ const TREE_PX = ['.....s.....', '....sss....', '.....g.....', '....ggg....', '..
   '...ggggg...', '..ggggrgg..', '.ggggggggb.', '..ggggggg..', '.ggrggggggg', 'gggggggggGg', '.....t.....', '.....t.....'];
 const GIFT_PX = ['..y.y..', '...y...', 'ppppppp', 'pppyppp', 'pppyppp', 'pppyppp'];
 const CAP_PX = ['..wwwww..', '.wwwwwww.', 'wwwwwwwww', 'W.ww.w.wW'];
-const TWINKLE_MS = 400, LEVELS = [0.35, 0.68, 1];   // one look at the bulbs every 400 ms; three brightnesses (festive.css fades between them)
+const TWINKLE_MS = 400, LEVELS = [0.7, 0.85, 1];    // one look at the bulbs every 400 ms; three brightnesses, none of them dark (festive.css fades between them)
+const BREATH = [6000, 12000];                        // ms a bulb takes for one breath, each its own
 const SNOW_MS = 50;                                   // snow moves at about 20 frames a second
 const SNOW_NEAR = 14;                                 // px from any words within which a flake fades away
 const SWAY = 6.7, SWAY_MS = 10500;                    // px to either side and ms for one sway of a falling flake
@@ -1327,8 +1328,8 @@ class Holiday {
     this.sync();
   }
 
-  // ---- the lights: a wire that sags from hook to hook across the whole window, a glass bulb with its glow in the
-  // middle of each sag (festive.js garland), hanging above the header's words ----
+  // ---- the lights: a wire that sags from hook to hook across the whole window, a small glass bulb with its glow in
+  // the middle of each sag (festive.js garland), hanging above the header's words ----
   lights() {
     const app = document.getElementById('app');
     if (!app) return;
@@ -1339,8 +1340,8 @@ class Holiday {
     box.appendChild(svg);
     app.appendChild(box);
     this.lightsBox = box;
-    // each bulb at its own slow pace: 2.4 to 6 s a breath, from its own point in it
-    this.bulbs = bulbs.map(({ glow, bulb }) => ({ glow, bulb, period: lerp(2400, 6000), phase: Math.random() * 6.2832, level: -1 }));
+    // each bulb at its own slow pace: 6 to 12 s a breath, from its own point in it
+    this.bulbs = bulbs.map(({ glow, bulb }) => ({ glow, bulb, period: lerp(...BREATH), phase: Math.random() * 6.2832, level: -1 }));
     this.twinkle(performance.now(), true);
   }
 
