@@ -46,5 +46,12 @@
 .festive .status.live { border: 2px solid transparent; padding: 2px 9px;
   background: linear-gradient(#2c1f0d, #2c1f0d) padding-box, repeating-linear-gradient(45deg, #e5484d 0 6px, #fdf2f2 6px 12px) border-box !important; }
 
+/* ---- a few small pixel trees, presents and a snowman on the terminal's snow, under the graph ---- */
+.holidayForest { position: absolute; left: 0; right: 0; bottom: 0; height: 70px; overflow: hidden; pointer-events: none; }
+.holidayForest svg { display: block; overflow: visible; }
+.holidayForest svg, .holidayForest svg * { stroke: none; }
+.holidayTreeStar { animation: holidayTreeStar 2.2s ease-in-out infinite; }
+@keyframes holidayTreeStar { 50% { opacity: .55; } }
+
 /* ---- on the graph: a star on top of the now line ---- */
 .holidayStar { pointer-events: none; }

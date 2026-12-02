@@ -4389,10 +4389,12 @@ def test_a_new_year_snow_cap_stays_on_its_step_in_every_frame_whatever_the_step_
 
 
 # The rest of the New Year dress (festive.js, festive.css, mascot.js Holiday): the header's room for the garland and the
-# icicles, the snow over the terminal and on the two floating panels without a forest (M, 2026-12-01: far too many
-# trees; only the snow stays), and the star on top of the now line.
+# icicles, the snow over the terminal and on the two floating panels, a few small trees with a small snowman and some
+# presents on the terminal's snow instead of a forest (M, 2026-12-01: far too many trees; 2026-12-02: a few, smaller
+# still, with a snowman and presents), and the star on top of the now line.
 DRESS = """(() => { const m = window.__belloMap, h = m.mascot().holiday, box = (e) => e.getBoundingClientRect();
     const area = document.getElementById('graphArea'), name = (e) => e.tagName + (e.id ? '#' + e.id : '') + '.' + (e.getAttribute('class') || '').split(' ')[0];
+    const forest = area.querySelector(':scope > .holidayForest'), panels = ['gCaps', 'gControls'].map((id) => box(document.getElementById(id)));
     const capped = (e) => { const s = getComputedStyle(e, '::before'); return s.content !== 'none' && s.backgroundImage.startsWith('url("data:image/svg+xml'); };
     const star = document.querySelector('#gSvg .holidayStar'), line = document.querySelector('#gSvg .dNow'), time = document.querySelector('#gSvg .dNowClock');
     const s = star ? box(star.querySelector('path')) : null, l = line ? box(line) : null, t = time ? box(time) : null;
@@ -4400,24 +4402,46 @@ DRESS = """(() => { const m = window.__belloMap, h = m.mascot().holiday, box = (
       glass: document.querySelectorAll('.holidayBulb ellipse').length, bulbs: document.querySelectorAll('.holidayBulb').length,
       snow: {falls: !!area.querySelector(':scope > canvas.holidaySnow') && h.flakes.length, caps: ['.term', '#gCaps', '#gControls'].map((q) => capped(document.querySelector(q)))},
       area: [...area.children].map(name), panels: ['gCaps', 'gControls'].map((id) => [...document.getElementById(id).children].map(name)),
-      trees: document.querySelectorAll('.holidayForest, .holidayTrees, .holidayTreeStar').length,
+      forest: forest ? {order: [forest.previousElementSibling.className, !!(forest.compareDocumentPosition(document.getElementById('gScroll')) & 4)],
+        things: [...forest.querySelectorAll('svg > g')].map((g) => { const b = g.getBBox(), cells = [...g.querySelectorAll('rect')];
+          return {kind: g.dataset.kind, x: b.x + b.width / 2, w: Math.max(...cells.map((c) => +c.getAttribute('x') + +c.getAttribute('width'))) - Math.min(...cells.map((c) => +c.getAttribute('x'))),
+            h: Math.max(...cells.map((c) => +c.getAttribute('y') + +c.getAttribute('height'))) - Math.min(...cells.map((c) => +c.getAttribute('y')))}; }),
+        onPanels: [...forest.querySelectorAll('rect')].filter((c) => { const b = box(c), x = (b.left + b.right) / 2; return panels.some((p) => x > p.left + 4 && x < p.right - 4); }).length,
+        stroked: [...forest.querySelectorAll('rect')].filter((c) => getComputedStyle(c).stroke !== 'none').length} : null,
+      panelTrees: document.querySelectorAll('.holidayTrees').length,
       star: s ? {under: s.top >= t.bottom - 3, over: l.top >= s.bottom - 0.5 && l.top <= s.bottom + 6, on: Math.abs((s.left + s.right) / 2 - (l.left + l.right) / 2) < 1,
         own: (star.getAttribute('transform') || '') + (star.getAttribute('style') || ''), takes: getComputedStyle(star).pointerEvents} : null}; })()"""
 
 
-def test_the_new_year_dress_keeps_the_snow_without_a_forest_and_has_a_star_on_the_now_line(browser: Browser, tmp_path: Path) -> None:
+def test_the_new_year_dress_has_a_few_small_trees_a_snowman_and_presents_on_the_snow_and_a_star_on_the_now_line(
+        browser: Browser, tmp_path: Path) -> None:
     project, sample = _project("activity-story", tmp_path)
-    extras = "document.querySelectorAll('.holidaySnow, .holidayStar, #app.festive').length"
+    extras = "document.querySelectorAll('.holidaySnow, .holidayForest, .holidayStar, #app.festive').length"
     with _dated(browser, 12, 20), serving(project, sample=sample, until=1462, speed=0.02) as url, opened(browser, url, holiday=True) as page:
         _paused(page)
+        # (the trees are planted again a moment after the widths around them stopped changing: the replay's controls, the names)
+        page.wait_for("(() => { const h = window.__belloMap.mascot().holiday; return !h.forestTimer && h.forestKey === h.forestSig(); })()",
+                      message="the trees planted for the widths as they are")
         got = page.eval(DRESS)
         # the header is taller: the garland of glass bulbs hangs above its words, the icicles under them
         assert got["festive"] and got["top"] == 58 + MOOD_HEADER and got["bulbs"] >= 12 and got["glass"] == 2 * got["bulbs"], got
-        # the snow falls behind the graph and lies on the terminal's top edge and on the two floating panels; no tree, no
-        # present and no snowman stand on it: the graph's area holds the snow and what it holds without the mood, the
-        # panels hold just what they hold without it
+        # the snow falls behind the graph and lies on the terminal's top edge and on the two floating panels
         assert got["snow"]["falls"] >= 40 and got["snow"]["caps"] == [True, True, True], got["snow"]
-        assert got["trees"] == 0, got
+        # on the terminal's snow, under the graph and over the falling snow: four small trees, one small snowman and three
+        # presents, each beside a tree; the trees well under the 42 px of the smallest in the few-trees picture M chose
+        # (at most 24 by 34 px), the snowman 14 by 15, a present 9 by 8; nothing where the floating panels are and none
+        # on them; pixels without an outline
+        forest = got["forest"]
+        assert forest and forest["order"] == ["holidaySnow", True] and got["panelTrees"] == 0, forest
+        things = forest["things"]
+        kinds = {kind: [s for s in things if s["kind"] == kind] for kind in ("tree", "snowman", "gift")}
+        assert len(things) == 8 and [len(kinds[k]) for k in ("tree", "snowman", "gift")] == [4, 1, 3], things
+        assert all(s["w"] <= 24 and s["h"] <= 34 for s in kinds["tree"]) and max(s["h"] for s in kinds["tree"]) > min(s["h"] for s in kinds["tree"]), things
+        assert all(s["w"] <= 14 and s["h"] <= 15.5 for s in kinds["snowman"]) and all(s["w"] <= 9.5 and s["h"] <= 8 for s in kinds["gift"]), things
+        assert all(min(abs(g["x"] - tr["x"]) for tr in kinds["tree"]) <= 20 for g in kinds["gift"]), "each present beside a tree"
+        xs = sorted(s["x"] for s in things if s["kind"] != "gift")
+        assert min(b - a for a, b in zip(xs, xs[1:])) >= 40, ("spread over the strip", xs)
+        assert forest["onPanels"] == 0 and forest["stroked"] == 0, forest
         # the gold star stands on top of the now line, under the line's time; the line starts under it
         star = got["star"]
         assert star == {"under": True, "over": True, "on": True, "own": "", "takes": "none"}, star
@@ -4426,7 +4450,7 @@ def test_the_new_year_dress_keeps_the_snow_without_a_forest_and_has_a_star_on_th
         page.wait_for(f"{extras} === 0 && {TOP_HEIGHT} === 58", message="the dress off")
         page.wait_for(AT_REST, message="at rest without the mood")
         plain = page.eval(DRESS)
-        assert got["area"] == ["CANVAS.holidaySnow"] + plain["area"] and got["panels"] == plain["panels"], (got, plain)
+        assert got["area"] == ["CANVAS.holidaySnow", "DIV.holidayForest"] + plain["area"] and got["panels"] == plain["panels"], (got, plain)
         assert plain["snow"]["caps"] == [False, False, False], plain["snow"]
     # out of its season none of it, whatever the link asks
     with _dated(browser, 7, 1), serving(project, sample=sample, until=1462, speed=0.02) as url, opened(browser, url, holiday=True) as page:

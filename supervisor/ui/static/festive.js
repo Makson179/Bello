@@ -1,7 +1,8 @@
 // The New Year dress of the run view: what mascot.js Holiday draws beyond the snow caps on the steps and the tree by a
-// finished run's end. The big garland across the top, the falling snow (six-armed flakes, soft lights, small dots)
-// and the star on top of the now line. Decoration only: nothing here is in a pointer's way, takes the keyboard or is
-// read out, and all of it goes with the "New Year mood" setting.
+// finished run's end. The big garland across the top, the falling snow (six-armed flakes, soft lights, small dots),
+// a few small pixel trees, presents and a snowman on the terminal's snow and the star on top of the now line.
+// Decoration only: nothing here is in a pointer's way, takes the keyboard or is read out, and all of it goes with the
+// "New Year mood" setting.
 //
 // The page's Content Security Policy allows no inline styles: everything is drawn with attributes, classes of
 // festive.css and the style object.
@@ -99,6 +100,68 @@ export function drawFlake(ctx, f, x, y, alpha) {
     ctx.fillStyle = `rgba(235,244,252,${alpha.toFixed(3)})`;
     ctx.beginPath(); ctx.arc(x, y, f.size / 2, 0, 6.2832); ctx.fill();
   }
+}
+
+// ---- pixel sprites: a tree with a star, a present, a snowman -------------------------------------------------------
+const PAL = { Y: '#ffd84a', g: '#2f9e44', G: '#1f6f33', w: '#eef6ff', r: '#ef4444', b: '#38bdf8', y: '#facc15', t: '#7c4a1e', k: '#111827', o: '#f97316' };
+const TREE = [
+  '......Y......', '.....YYY.....', '......Y......', '......g......', '.....gwg.....', '....ggggg....',
+  '...gGgrgGg...', '....wgggw....', '...ggggggg...', '..gGgbgggGg..', '...wgggggw...', '..ggggggggg..',
+  '.gGggyggrgGg.', '..wgggggggw..', '.ggggggggggg.', 'gGggrgggbggGg', 'wwgggggggggww', '......t......', '.....ttt.....',
+];
+const GIFT = ['.y..y.', '..yy..', 'rryyrr', 'rryyrr', 'rryyrr'];
+const SNOWMAN = ['...kkk...', '..kkkkk..', '...www...', '..wkwkw..', '..wwoww..', '...rrr...', '..wwwww..', '.wwwkwww.', '.wwwwwww.', '..wwwww..'];
+const GIFT_COLORS = [{ r: '#ef4444', y: '#facc15' }, { r: '#38bdf8', y: '#f8fafc' }, { r: '#a78bfa', y: '#facc15' }, { r: '#22c55e', y: '#fecaca' }, { r: '#f472b6', y: '#f8fafc' }];
+const SPRITES = { tree: TREE, gift: GIFT, snowman: SNOWMAN };
+
+function sprite(parent, rows, px, x, y, colors) {
+  rows.forEach((row, j) => [...row].forEach((ch, i) => {
+    if (ch === '.') return;
+    S('rect', { x: n1(x + i * px), y: n1(y + j * px), width: n1(px + 0.05), height: n1(px + 0.05), fill: (colors && colors[ch]) || PAL[ch],
+      class: ch === 'Y' ? 'holidayTreeStar' : null }, parent);
+  }));
+}
+const mound = (parent, x, base, w) => S('ellipse', { cx: n1(x), cy: n1(base + 1), rx: w, ry: 4, fill: '#eef6ff', opacity: '.9' }, parent);
+
+function pixelSvg(width, height) {
+  return S('svg', { width, height, viewBox: `0 0 ${width} ${height}`, 'shape-rendering': 'crispEdges', stroke: 'none', 'aria-hidden': 'true' });
+}
+
+// A few small things on the terminal's snow (M's choice, 2026-12-02: small trees, one small snowman and presents
+// instead of a forest): FEW spread evenly over the strip from `from` on, never in the zones `avoid` ([x0, x1] pairs: the
+// floating panels), and a present beside some of the trees. Each stands with its foot on the strip's baseline and is a
+// group of its own (`data-kind`: tree, gift or snowman) that knows its box in the strip (`box`: x0, y0, x1, y1), so it
+// can make way for words of the graph that come over it.
+export const FEW = [   // [share of the free width, what, pixel size, a present beside it: px to its right (+) or left (-)]
+  [0.08, 'tree', 1.5, 15], [0.36, 'tree', 1.75, 0], [0.5, 'snowman', 1.5, 0], [0.64, 'tree', 1.25, -13], [0.92, 'tree', 1.5, 14],
+];
+const GIFT_PX = 1.5;   // the presents' pixel size
+export function forest(width, height, from, avoid) {
+  const svg = pixelSvg(width, height), base = height - 3;
+  let spans = [[from + 20, width - 20]];
+  for (const [a, b] of avoid) spans = spans.flatMap(([x0, x1]) => (b <= x0 || a >= x1 ? [[x0, x1]] : [[x0, a], [b, x1]].filter(([p, q]) => q - p > 40)));
+  const total = spans.reduce((sum, [x0, x1]) => sum + x1 - x0, 0);
+  const half = (kind, px) => (SPRITES[kind][0].length * px) / 2;
+  let gifts = 0;
+  const stand = (kind, x, px) => {
+    const rows = SPRITES[kind], w = half(kind, px), tall = rows.length * px;
+    const g = S('g', { 'data-kind': kind }, svg); g.box = [x - w, base - tall, x + w, base + 5];
+    mound(g, x, base, w + 3);
+    sprite(g, rows, px, x - w, base - tall, kind === 'gift' ? GIFT_COLORS[gifts++ % GIFT_COLORS.length] : null);
+  };
+  for (const [f, kind, px, beside] of FEW) {
+    let at = f * total;
+    for (const [x0, x1] of spans) {
+      if (at > x1 - x0) { at -= x1 - x0; continue; }
+      const x = Math.min(x1 - half(kind, px), Math.max(x0 + half(kind, px), x0 + at));
+      stand(kind, x, px);
+      // its present on the side asked for, or on the other side where the stretch ends first
+      const g = half('gift', GIFT_PX), fits = (gx) => gx - g >= x0 && gx + g <= x1;
+      if (beside) { const gx = fits(x + beside) ? x + beside : x - beside; if (fits(gx)) stand('gift', gx, GIFT_PX); }
+      break;
+    }
+  }
+  return svg;
 }
 
 // ---- on the graph: a star on top of the now line ------------------------------------------------------------------
