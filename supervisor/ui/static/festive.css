@@ -2,16 +2,10 @@
    it is in a pointer's way. All of it is on only while the mood is: `.festive` is on #app then, and the mood's own
    elements (.holiday…) exist only then. Without the mood the page is exactly as it is without this file. */
 
-/* ---- the garland across the very top: the header makes room for it above its words, and for its icicles under
-   them ---- */
-.festive .top { height: 86px; padding-top: 14px; padding-bottom: 14px; border-bottom-color: transparent; }
-@media (min-width: 641px) { .festive .rail { padding-top: 26px; } }
-@media (max-width: 640px) { .festive .top { height: 80px; } }
-.holidayLights { position: fixed; left: 0; right: 0; top: 0; height: 30px; z-index: 28; overflow: hidden; contain: strict; }
-.holidayLights svg { shape-rendering: auto; }
-.holidayWire { stroke: #2f3a2c; stroke-width: 1.5; }
-/* a bulb goes from one of its three brightnesses to the next in a slow fade (mascot.js twinkle) */
-.holidayBulb, .holidayGlow { transition: opacity 1.2s linear; }
+/* ---- the header makes room under its words for its icicles; the string of lights along its top edge (mascot.js,
+   style.css) takes none ---- */
+.festive .top { height: 72px; padding-bottom: 14px; border-bottom-color: transparent; }
+@media (max-width: 640px) { .festive .top { height: 66px; } }
 
 /* ---- the snow: thin lines and soft lights, drawn smooth ---- */
 .holidaySnow { image-rendering: auto; }

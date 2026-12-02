@@ -16,7 +16,7 @@
 // setting, it does nothing at all.
 
 import { el, timeText } from './fmt.js';
-import { drawFlake, flakeReach, forest, garland, graphDefs, makeFlakes, nowStar } from './festive.js';
+import { drawFlake, flakeReach, forest, graphDefs, makeFlakes, nowStar } from './festive.js';
 import { motion, reduced, run, still, stop } from './motion.js';
 
 const SVGNS = 'http://www.w3.org/2000/svg';
@@ -1249,22 +1249,25 @@ class Mascot {
 }
 
 // ---- a New Year mood (M's choice): on in the hat's season, a settings switch turns it off ------------------------
-// The whole window dressed for the New Year (festive.js draws the pictures, festive.css the rest). A quiet garland of
-// small glass bulbs across the top, each breathing at its own slow pace; snow falling slowly behind the graph (six-armed
-// flakes, soft lights, small dots: never inside any words, hidden under the agents' names); snow caps on the logo,
-// the open view's button, the two floating panels and the terminal's top edge, icicles under the header, a gold star
-// for the stage "Done" and a candy-cane border around "Running"; a few small pixel trees, presents and a snowman
-// standing on the terminal's snow; on the graph, small white pixel snow caps on the big steps and the marks ("…"
-// groups, compressions), a gold star on top of the now line, and a pixel tree and a present beside the end of a
-// finished run. A test step keeps its own green or red dot. What moves runs whenever
-// the page is seen; a hidden page and less motion keep everything still.
+// The whole window dressed for the New Year (festive.js draws the pictures, festive.css the rest). A string of warm
+// pixel lights along the top edge of the header, each bulb twinkling at its own slow pace; snow falling slowly behind
+// the graph (six-armed flakes, soft lights, small dots: never inside any words, hidden under the agents' names); snow
+// caps on the logo, the open view's button, the two floating panels and the terminal's top edge, icicles under the
+// header, a gold star for the stage "Done" and a candy-cane border around "Running"; a few small pixel trees, presents
+// and a snowman standing on the terminal's snow; on the graph, small white pixel snow caps on the big steps and the
+// marks ("…" groups, compressions), a gold star on top of the now line, and a pixel tree and a present beside the end
+// of a finished run. A test step keeps its own green or red dot. What moves runs whenever the page is seen; a hidden
+// page and less motion keep everything still.
 const HC = { g: '#4E9E68', G: '#347A4E', s: '#F2C46D', r: '#E07A7A', b: '#86BDEB', t: '#8A5E40', w: '#EEF7F8', W: '#BFD3D8', p: '#D9677A', y: '#F2C46D' };
 const TREE_PX = ['.....s.....', '....sss....', '.....g.....', '....ggg....', '...gggrg...', '....ggg....', '...ggggg...', '..gbggggg..',
   '...ggggg...', '..ggggrgg..', '.ggggggggb.', '..ggggggg..', '.ggrggggggg', 'gggggggggGg', '.....t.....', '.....t.....'];
 const GIFT_PX = ['..y.y..', '...y...', 'ppppppp', 'pppyppp', 'pppyppp', 'pppyppp'];
 const CAP_PX = ['..wwwww..', '.wwwwwww.', 'wwwwwwwww', 'W.ww.w.wW'];
-const TWINKLE_MS = 400, LEVELS = [0.7, 0.85, 1];    // one look at the bulbs every 400 ms; three brightnesses, none of them dark (festive.css fades between them)
-const BREATH = [6000, 12000];                        // ms a bulb takes for one breath, each its own
+// warm bulbs: red, amber, gold, warm white, orange
+const BULBS = ['#FF5F4F', '#FFAE3D', '#FFD36A', '#FFF1CC', '#FF8A3D'];
+const BULB_PX = ['.kk.', '.bb.', 'bBbb', 'bbbb', '.bb.'];  // a socket, then the glass with a glint (B)
+const HOOK_GAP = 72, BULB_GAP = 24, SAG = 3.5, BULB_UNIT = 1.25;   // px
+const TWINKLE_MS = 400, LEVELS = [0.45, 0.72, 1];                  // one look at the bulbs every 400 ms; three brightnesses
 const SNOW_MS = 50;                                   // snow moves at about 20 frames a second
 const SNOW_NEAR = 14;                                 // px from any words within which a flake fades away
 const SWAY = 6.7, SWAY_MS = 10500;                    // px to either side and ms for one sway of a falling flake
@@ -1336,20 +1339,50 @@ class Holiday {
     this.sync();
   }
 
-  // ---- the lights: a wire that sags from hook to hook across the whole window, a small glass bulb with its glow in
-  // the middle of each sag (festive.js garland), hanging above the header's words ----
+  // ---- the lights: a wire that sags between hooks, a warm pixel bulb hanging every BULB_GAP px, a soft glow ----
   lights() {
-    const app = document.getElementById('app');
-    if (!app) return;
+    const top = document.getElementById('top');
+    if (!top) return;
+    const w = top.clientWidth, spans = Math.max(2, Math.round(w / HOOK_GAP)), span = w / spans;
+    const wireY = (x) => { const f = (x % span) / span; return 1.5 + SAG * 4 * f * (1 - f); };
     const box = document.createElement('div');
     box.className = 'holidayLights';
     box.setAttribute('aria-hidden', 'true');
-    const { svg, bulbs } = garland(document.documentElement.clientWidth);
+    const svg = document.createElementNS(SVGNS, 'svg');
+    svg.setAttribute('width', w); svg.setAttribute('height', 16);
+    const defs = document.createElementNS(SVGNS, 'defs');
+    BULBS.forEach((color, i) => {
+      const grad = document.createElementNS(SVGNS, 'radialGradient');
+      grad.setAttribute('id', 'holidayGlow' + i);
+      for (const [off, op] of [['0%', 0.55], ['100%', 0]]) {
+        const stop = document.createElementNS(SVGNS, 'stop');
+        stop.setAttribute('offset', off); stop.setAttribute('stop-color', color); stop.setAttribute('stop-opacity', op);
+        grad.appendChild(stop);
+      }
+      defs.appendChild(grad);
+    });
+    svg.appendChild(defs);
+    const wire = document.createElementNS(SVGNS, 'path');
+    let d = 'M0 1.5';
+    for (let i = 0; i < spans; i++) d += ` Q${((i + 0.5) * span).toFixed(1)} ${(1.5 + 2 * SAG).toFixed(1)} ${((i + 1) * span).toFixed(1)} 1.5`;
+    wire.setAttribute('d', d); wire.setAttribute('class', 'holidayWire');
+    svg.appendChild(wire);
+    const n = Math.floor(w / BULB_GAP), u = BULB_UNIT;
+    for (let i = 0; i < n; i++) {
+      const x = (i + 0.5) * BULB_GAP, y = wireY(x), color = i % BULBS.length, c = BULBS[color];
+      const glow = document.createElementNS(SVGNS, 'circle');
+      glow.setAttribute('cx', x.toFixed(1)); glow.setAttribute('cy', (y + 4 * u).toFixed(1)); glow.setAttribute('r', '6');
+      glow.setAttribute('fill', `url(#holidayGlow${color})`); glow.setAttribute('class', 'holidayGlow');
+      const bulb = pixelGroup(BULB_PX, { k: '#2B3038', b: c, B: '#FFFBEF' }, u);
+      bulb.setAttribute('class', 'holidayBulb');
+      bulb.setAttribute('transform', `translate(${(x - 2 * u).toFixed(2)} ${y.toFixed(2)})`);
+      svg.appendChild(glow); svg.appendChild(bulb);
+      // each bulb at its own slow pace: 2.4 to 6 s a breath, from its own point in it
+      this.bulbs.push({ glow, bulb, period: lerp(2400, 6000), phase: Math.random() * 6.2832, level: -1 });
+    }
     box.appendChild(svg);
-    app.appendChild(box);
+    top.appendChild(box);
     this.lightsBox = box;
-    // each bulb at its own slow pace: 6 to 12 s a breath, from its own point in it
-    this.bulbs = bulbs.map(({ glow, bulb }) => ({ glow, bulb, period: lerp(...BREATH), phase: Math.random() * 6.2832, level: -1 }));
     this.twinkle(performance.now(), true);
   }
 
@@ -1360,7 +1393,7 @@ class Holiday {
       const level = this.calm() && !all ? b.level : Math.min(LEVELS.length - 1, Math.floor(wave * LEVELS.length));
       if (level === b.level) continue;
       b.level = level;
-      b.glow.setAttribute('opacity', LEVELS[level].toFixed(2));
+      b.glow.setAttribute('opacity', (0.25 + 0.75 * LEVELS[level]).toFixed(2));
       b.bulb.setAttribute('opacity', LEVELS[level].toFixed(2));
       this.drawn += all ? 0 : 1;
     }
