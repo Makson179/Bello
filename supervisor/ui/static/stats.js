@@ -1259,6 +1259,791 @@ export function makeStats(button, opts) {
 
 
 // ==== concept B: begin ====
+// Concept B, "The run, minute by minute": the savings and the checks told along the run's time axis, like the map
+// itself. The gap between "without savers" and "actual" opens at moments, and each moment is explained where it happens.
+{
+  const C = { blue: '#5EC8FF', grey: '#AEB6C1', amber: '#FFC266', green: '#63DB98', red: '#FF8E9C', base: '#A9B1BC', muted: '#8C95A2' };
+  const trim = (x) => String(+x.toFixed(2));
+  const tickTok = (v) => v >= 1e6 ? trim(v / 1e6) + 'M' : v >= 1e3 ? trim(v / 1e3) + 'K' : String(Math.round(v));
+  const minsIn = (s) => (s < 60 ? Math.max(0, Math.round(s)) + ' s' : Math.floor(s / 60) + ' min') + ' in';
+  const triLabelOf = (d) => (d.byRole.find((r) => r.id === 'triage') || {}).label || 'Cheap triage';
+  const cap = (s) => (s ? s[0].toUpperCase() + s.slice(1) : '');
+  // every number says what kind it is: a filled dot measured, a ring derived, a dashed ring (and ≈) an estimate
+  const mark = (kind, node) => { node.setAttribute('data-ev', kind); node.classList.add('ek', 'ek-' + kind); return node; };
+  const val = (kind, text, cls) => mark(kind, el('span', { class: 'bv' + (cls ? ' ' + cls : '') }, text));
+  const key = (k) => el('i', { class: 'key key-' + k, 'aria-hidden': 'true' });
+  const evHead = (text, kind) => [mark(kind, el('span', null, text))];
+  // inside svg the html ::after marks do not render: an svg number carries its mark as a glyph
+  const EVG = { m: '\u25CF', d: '\u25CB', e: '\u25CC' };
+  const evText = (kind, t) => { mark(kind, t); if (/\d/.test(t.textContent)) svg('tspan', { class: 'evg evg-' + kind, dx: 4 }, t, EVG[kind]); return t; };
+  // the time axis ends on a round step past now: a live run's curves grow to the right instead of rescaling on every refresh
+  function snapT(now) {
+    const T = Math.max(now || 0, 60), steps = [60, 120, 300, 600, 900, 1200, 1800, 3600, 7200];
+    const step = steps.find((x) => T / x <= 8) || 7200;
+    return Math.ceil(T / step - 1e-6) * step;
+  }
+  const tickAnchor = (t, x, xmax) => (t === 0 ? 'start' : x > xmax - 18 ? 'end' : 'middle');
+
+  function niceStep(raw) {
+    if (!(raw > 0)) return 1;
+    const p = Math.pow(10, Math.floor(Math.log10(raw))), f = raw / p;
+    return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10) * p;
+  }
+  function yAxis(vmax, n) {
+    const step = niceStep(Math.max(vmax, 1000) / n), top = Math.max(step, Math.ceil(vmax / step) * step), ticks = [];
+    for (let v = 0; v <= top + step / 2; v += step) ticks.push(v);
+    return { top, ticks };
+  }
+  function xTicks(T, n) {
+    const steps = [60, 120, 300, 600, 900, 1200, 1800, 3600, 7200];
+    const step = steps.find((s) => T / s <= n) || 7200, out = [];
+    for (let t = 0; t <= T + 1; t += step) out.push(t);
+    return out;
+  }
+  // labels that would collide are pushed apart; their leader lines keep pointing at the true value
+  function spread(items, gap, lo, hi) {
+    items.sort((a, b) => a.y - b.y);
+    for (const it of items) it.ly = it.y;
+    for (let pass = 0; pass < 40; pass++) {
+      let moved = false;
+      for (let i = 1; i < items.length; i++) {
+        const dy = items[i].ly - items[i - 1].ly;
+        if (dy < gap - 0.01) { const push = (gap - dy) / 2; items[i - 1].ly -= push; items[i].ly += push; moved = true; }
+      }
+      for (const it of items) it.ly = Math.max(lo, Math.min(hi, it.ly));
+      if (!moved) break;
+    }
+    return items;
+  }
+  const roleKind = (r) => (!r ? 'coder' : r.group === 'coder' ? 'coder' : r.group === 'subagents' ? 'sub'
+    : r.id === 'triage' ? 'tri' : r.id === 'supervisor' ? 'sup' : 'rev');
+  const KIND_COLOR = { coder: C.blue, sub: C.blue, rev: C.grey, sup: C.amber, tri: C.amber };
+  const roleColor = (r) => KIND_COLOR[roleKind(r)];
+
+  // ---- what happened when: the moments the chart numbers ----
+  function gapMoments(d) {
+    const s = d.series || [], derived = d.saved.derived || 0, out = [];
+    let prev = 0, pt = 0;
+    const steps = s.map((p) => { const g = p.cumBaseline - p.cumActual, o = { t0: pt, t1: p.t, v: g - prev }; prev = g; pt = p.t; return o; });
+    const ledger = d.ledger || [];
+    const first = ledger.length ? Math.min(...ledger.map((r) => r.t)) : Infinity;
+    const triLabel = triLabelOf(d), base = Math.max(1, derived), runs = [];
+    let cur = null;
+    for (const o of steps) {  // consecutive samples that widen the gap make one window
+      if (o.v > 0.02 * base) { if (cur && cur.t1 === o.t0) { cur.t1 = o.t1; cur.v += o.v; } else { cur = { t0: o.t0, t1: o.t1, v: o.v }; runs.push(cur); } } else cur = null;
+    }
+    for (const x of runs.filter((o) => o.v >= 0.12 * base).sort((a, b) => b.v - a.v).slice(0, 3)) {
+      const parts = ['samples ' + fmtT(x.t0) + '\u2013' + fmtT(x.t1)];
+      const held = (d.se.waits || []).filter((w) => w.t < x.t1 && w.t + w.dur > x.t0);
+      if (d.ledger && x.t0 >= first - 1) {
+        const n = ledger.filter((r) => r.role === triLabel && r.t > x.t0 && r.t <= x.t1).length;
+        if (n) parts.push(plural(n, 'triage call'));
+      }
+      if (held.length) parts.push('a held wait');
+      out.push({ t: x.t1, t0: x.t0, kind: 'gap', mark: 'gap', who: 'Gap', title: 'The gap grew by ' + fmtTok(x.v), sub: parts.join(' · '), amount: x.v, ev: 'd', share: true });
+    }
+    return out;
+  }
+  function moments(d, gaps) {
+    const out = [];
+    for (const w of d.se.waits || []) {
+      out.push({ t: w.t, end: w.t + w.dur, kind: 'se', mark: 'se', who: 'Smart Execution',
+        title: w.kind === 'subagents' ? 'Waited for subagents without polling' : 'Held a ' + fmtDur(w.dur) + ' command without polling',
+        sub: fmtDur(w.dur) + ' · ' + plural(w.polls, 'poll') + ' not sent · ' + w.label, amount: w.weighted, ev: 'd' });
+    }
+    for (const r of d.early.rows || []) {
+      const bug = r.kind !== 'false';
+      out.push({ t: r.t, kind: 'find', mark: bug ? 'find' : 'false', who: r.byLabel || cap(r.by),
+        title: (r.byLabel || cap(r.by)) + (bug ? ' found a bug' : ' raised a false alarm') + (r.outcome ? ' · ' + r.outcome : ''),
+        sub: r.title, amount: bug ? r.mid : null, ev: 'e', approx: true, fixedAt: r.fixedAt, confirmedAt: r.confirmedAt, outcome: r.outcome });
+    }
+    for (const m of d.markers || []) out.push({ t: m.t, kind: 'ready', mark: 'ready', who: 'Coder', title: 'Coder declared the work ready', sub: 'the completion review and the adversary check the work' });
+    for (const x of d.blocked || []) out.push({ t: x.t, kind: 'block', mark: 'block', who: 'Approval', title: 'Risky command blocked', sub: x.title || 'a command' });
+    for (const r of (d.keepWarm && d.keepWarm.rows) || []) {
+      out.push({ t: r.t, kind: 'cache', mark: 'cache', who: 'Cache', title: 'Cache rebuilt after a ' + dur(r.gap) + ' pause', sub: r.label + ' · ' + fmtTok(r.size) + ' written again', amount: r.extra, ev: 'm', cost: true });
+    }
+    for (const r of d.nnc.rows || []) {
+      out.push({ t: r.t, kind: 'nnc', mark: d.nnc.on ? 'nnc-on' : 'nnc', who: 'No Need For Context',
+        title: d.nnc.on ? 'No Need For Context compressed ' + r.label : 'No Need For Context would fire here (off)',
+        sub: r.label + ' context ' + fmtTok(r.before) + ' → ' + fmtTok(r.after) + ' · its cost ' + fmtTok(r.cost), ev: d.nnc.on ? 'd' : 'e' });
+    }
+    if (gaps) out.push(...gapMoments(d));
+    return out.sort((a, b) => a.t - b.t);
+  }
+  // what each saver waits for, while it has nothing to show yet
+  function waitsFor(d) {
+    const P = d.P, tr = d.triage, rows = [];
+    rows.push(['se', 'Smart Execution', d.se.on ? (d.se.longWaits ? plural(d.se.longWaits, 'long wait') + ' held' : 'on · saves on waits over ' + fmtDur(P.backgroundAfter) + ' · no such wait yet') : 'off for this run']);
+    rows.push(['tri', 'Cheap triage', tr.on ? (tr.calls ? plural(tr.calls, 'wake') + ' screened · ' + tr.noops + ' closed' : 'on · saves when it closes a supervisor wake · no wake yet') : 'off for this run']);
+    rows.push(['ready', 'Checks', d.markers.length ? 'the work was declared ready at ' + fmtT(d.markers[0].t) : 'the completion review and the adversary run when the coder declares the work ready · not yet']);
+    rows.push(['nnc', 'No Need For Context', (d.nnc.on ? 'on' : 'off') + ' · fires past ' + fmtTok(P.nnc.threshold) + ' of context · the coder is at ' + fmtTok(d.nnc.coderCtx)]);
+    return rows;
+  }
+
+  // ---- the figure: two cumulative lines, the gap as a wash, end labels with leader lines ----
+  function drawRun(host, d, o) {
+    const W = Math.max(300, Math.floor(o.width || host.clientWidth || 600)), H = o.height;
+    const L = o.padL, R = o.padR, top = o.padT, pb = o.padB, pw = W - L - R, ph = H - top - pb;
+    const T = snapT(d.now);
+    const X = (t) => L + (Math.max(0, Math.min(t, T)) / T) * pw;
+    const pts = [[0, 0, 0]].concat((d.series || []).map((p) => [p.t, p.cumActual, p.cumBaseline]));
+    const last = pts[pts.length - 1], saved = Math.max(0, last[2] - last[1]);
+    const ya = yAxis(Math.max(last[2], last[1], 1), o.yTicks || 4);
+    const Y = (v) => top + ph - (v / ya.top) * ph;
+    const root = svg('svg', { width: W, height: H, viewBox: `0 0 ${W} ${H}`, class: 'bx-svg', role: 'img', 'aria-label': o.label || 'Usage over the run' });
+    for (const v of ya.ticks) {
+      svg('line', { x1: L, x2: L + pw, y1: Y(v), y2: Y(v), class: v ? 'g' : 'ax' }, root);
+      svg('text', { x: L - 8, y: Y(v) + 3.5, 'text-anchor': 'end', class: 'tk' }, root, tickTok(v));
+    }
+    for (const t of xTicks(T, o.xTicks || 6)) {
+      svg('line', { x1: X(t), x2: X(t), y1: top + ph, y2: top + ph + 4, class: 'ax' }, root);
+      svg('text', { x: X(t), y: top + ph + 16, 'text-anchor': tickAnchor(t, X(t), L + pw), class: 'tk' }, root, fmtT(t));
+    }
+    const bands = svg('g', null, root);
+    const P = (i) => pts.map((p) => `${X(p[0]).toFixed(1)},${Y(p[i]).toFixed(1)}`);
+    if (saved > 0) {
+      svg('polygon', { points: P(2).concat(P(1).reverse()).join(' '), class: 'wash' }, root);
+      svg('polyline', { points: P(2).join(' '), class: 'ln-base' }, root);
+    }
+    svg('polyline', { points: P(1).join(' '), class: 'ln-act' }, root);
+    const ex = X(last[0]);
+    if (saved > 0) svg('circle', { cx: ex, cy: Y(last[2]), r: 3.5, class: 'dot-base' }, root);
+    svg('circle', { cx: ex, cy: Y(last[1]), r: 3.5, class: 'dot-act' }, root);
+    // end labels: never drawn on top of each other
+    const items = [{ y: Y(last[1]), k: 'act', name: 'Actual', v: fmtTok(last[1]), ev: 'm' }];
+    if (saved > 0) {
+      items.push({ y: Y(last[2]), k: 'base', name: o.short ? 'Without' : 'Without savers', v: fmtTok(last[2]), ev: 'd' });
+      items.push({ y: (Y(last[2]) + Y(last[1])) / 2, k: 'gap', name: 'Saved', v: fmtTok(saved) + (o.short ? '' : ' · ' + fmtPct(d.saved.pct, 1)), ev: 'd' });
+    }
+    spread(items, o.labelGap || 15, top + 4, top + ph);
+    const lx = ex + 16;
+    for (const it of items) {
+      svg('path', { d: `M${ex + 5} ${it.y.toFixed(1)} L${ex + 11} ${it.y.toFixed(1)} L${lx - 3} ${it.ly.toFixed(1)}`, class: 'leader' }, root);
+      if (it.k === 'gap') svg('rect', { x: lx, y: it.ly - 4, width: 8, height: 8, rx: 2, class: 'key-gap-s' }, root);
+      else svg('line', { x1: lx, x2: lx + 9, y1: it.ly, y2: it.ly, class: it.k === 'act' ? 'ln-act' : 'ln-base' }, root);
+      const tx = svg('text', { x: lx + 14, y: it.ly + 4, class: 'endl' }, root);
+      if (!o.short) svg('tspan', { class: 'nm' }, tx, it.name + ' ');
+      svg('tspan', { class: 'v' }, tx, it.v);
+      evText(it.ev, tx);
+    }
+    if (saved <= 0 && o.empty) svg('text', { x: L + 10, y: top + 14, class: 'tk note' }, root, o.empty);
+    host.replaceChildren(root);
+    return { root, bands, X, Y, T, L, pw, top, ph, W, pts };
+  }
+
+  // a lane of marks on the run's time axis (the card's event lane, the overview's rows)
+  function laneMarks(g0, list, X, y, h) {
+    const readies = list.filter((e) => e.kind === 'ready').map((e) => [X(e.t), e.t]);
+    for (const e of list) {
+      const x = X(e.t), g = svg('g', { class: 'lm' }, g0);
+      if (e.title) hover(g, tipLines(e));
+      if (e.kind === 'se') {
+        const x2 = Math.max(x + 3, X(e.end));
+        svg('rect', { x, y: y + h / 2 - 3, width: x2 - x, height: 6, rx: 3, class: 'm-se' }, g);
+      } else if (e.kind === 'find') {
+        if (e.fixedAt > e.t) {
+          let fx = X(e.fixedAt);
+          const q = readies.find((r) => Math.abs(r[0] - fx) < 8);  // a ready flag on the same spot: the ring steps aside, keeping the order in time
+          if (q) fx = e.fixedAt <= q[1] ? q[0] - 8 : q[0] + 9;
+          svg('line', { x1: x, x2: fx, y1: y + h / 2, y2: y + h / 2, class: 'm-fixline' }, g);
+          svg('circle', { cx: fx, cy: y + h / 2, r: 3.5, class: 'm-fixed' }, g);
+        }
+        svg('circle', { cx: x, cy: y + h / 2, r: 4, class: e.mark === 'false' ? 'm-false' : 'm-find' }, g);
+      } else if (e.kind === 'ready') {
+        svg('path', { d: `M${x} ${y + 2} V${y + h - 2} M${x} ${y + 2} h6 l-2 3 l2 3 h-6`, class: 'm-ready' }, g);
+      } else if (e.kind === 'block') {
+        svg('path', { d: `M${x - 3.5} ${y + h / 2 - 3.5} l7 7 M${x + 3.5} ${y + h / 2 - 3.5} l-7 7`, class: 'm-block' }, g);
+      } else if (e.kind === 'cache') {
+        svg('rect', { x: x - 1.5, y: y + 3, width: 3, height: h - 6, rx: 1.5, class: 'm-cache' }, g);
+      } else if (e.kind === 'nnc') {
+        svg('circle', { cx: x, cy: y + h / 2, r: 4, class: e.mark === 'nnc-on' ? 'm-nnc-on' : 'm-nnc' }, g);
+      }
+    }
+  }
+
+  const tipLines = (e) => [[fmtT(e.t), e.title], e.sub].concat(e.amount != null ? [(e.approx ? '≈ ' : '') + fmtTok(e.amount) + (e.cost ? ' extra cost' : e.kind === 'find' ? ' rework avoided (estimate)' : ' saved')] : []);
+
+  class StatsB extends Stats {
+    constructor(button, opts) {
+      super(button, opts);
+      this.wrap.classList.add('sx', 'sx-b');
+      document.documentElement.classList.add('sx-b-on');
+      this.bx = { card: null, parts: {} };
+      this.shown = '';
+      this.renderBadge();
+    }
+
+    // ---- the badge: a fixed-size mini chart of the two curves with the catches, and what was saved ----
+    renderBadge() {
+      const d = this.data, ok = this.recorded();
+      if (!this.badge) return false;
+      const saved = ok ? d.saved.weighted : 0;
+      const bugs = ok ? this.bugs().length : 0;
+      let line1, line2;
+      if (!d) { line1 = ['Savings', 'waiting']; line2 = 'for the first numbers'; }
+      else if (!ok) { line1 = ['Savings', 'not recorded']; line2 = 'by this older Bello'; }
+      else if (saved > 0) { line1 = ['Saved', fmtTok(saved), fmtPct(d.saved.pct, 1)]; line2 = (bugs ? plural(bugs, 'bug') + ' caught' : 'no bugs found') + ' · spent ' + fmtTok(d.spent.weighted); }
+      else { line1 = ['Saved', 'nothing yet']; line2 = minsIn(d.now) + ' · nothing to save yet'; }
+      const s = ok ? d.series : [];
+      const lastS = s.length ? s[s.length - 1] : null;
+      const k = JSON.stringify([line1, line2, s.length, lastS ? [Math.round(lastS.cumActual / 1e3), Math.round(lastS.cumBaseline / 1e3)] : 0, bugs, ok ? snapT(d.now) : 0]);
+      if (k === this.shown) return false;
+      this.shown = k;
+      const w = 56, h = 26, spark = svg('svg', { class: 'bxb-spark', width: w, height: h, viewBox: `0 0 ${w} ${h}`, 'aria-hidden': 'true' });
+      svg('line', { x1: 0, x2: w, y1: h - 1.5, y2: h - 1.5, class: 'ax' }, spark);
+      if (ok && s.length) {
+        const T = snapT(d.now), top = Math.max(1, lastS.cumBaseline, lastS.cumActual);
+        const X = (t) => (Math.min(t, T) / T) * (w - 4) + 1, Y = (v) => h - 2.5 - (v / top) * (h - 6);
+        const pts = [[0, 0, 0]].concat(s.map((p) => [p.t, p.cumActual, p.cumBaseline]));
+        const A = pts.map((p) => `${X(p[0]).toFixed(1)},${Y(p[1]).toFixed(1)}`), B = pts.map((p) => `${X(p[0]).toFixed(1)},${Y(p[2]).toFixed(1)}`);
+        if (saved > 0) { svg('polygon', { points: B.concat(A.slice().reverse()).join(' '), class: 'wash' }, spark); svg('polyline', { points: B.join(' '), class: 'ln-base' }, spark); }
+        svg('polyline', { points: A.join(' '), class: 'ln-act' }, spark);
+        for (const r of this.bugs()) svg('circle', { cx: X(r.t), cy: h - 1.5, r: 2.2, class: 'm-find' }, spark);
+      }
+      const v = span('bxb-v', span('bxb-word', line1[0]), el('span', { class: 'bxb-num' + (saved > 0 ? '' : ' quiet') }, line1[1]));
+      if (line1[2]) v.append(span('bxb-sep', '·'), span('bxb-pct', line1[2]));
+      this.badge.replaceChildren(span('bxb', spark, span('bxb-col', v, span('bxb-s', line2))));
+      this.badge.setAttribute('aria-label', ok
+        ? (saved > 0 ? `Saved ${fmtTok(saved)} price-weighted tokens, ${fmtPct(d.saved.pct, 1)} of what the run would have used without Bello's savers. ` : 'Nothing saved yet. ')
+          + `${plural(bugs, 'bug')} caught. Open the stats.`
+        : 'Savings and checks: nothing recorded yet. Open the stats.');
+      return true;
+    }
+
+    // ---- the card: the run so far as a small chart, its event lane and the latest moments ----
+    openCard() {
+      if (this.card || this.page) return;
+      this.card = true;
+      this.cardKey = '';
+      this.wrap.classList.add('open');
+      this.badge.setAttribute('aria-expanded', 'true');
+      this.cardEl.classList.toggle('festive', this.o.festive());
+      this.cardGarland.replaceChildren();  // no blinking garland: the card stays still
+      this.renderCard();
+      if (performance.now() - this.at >= CARD_MS) this.load();
+    }
+
+    renderCard() {
+      const d = this.data, ok = this.recorded();
+      const state = !d ? 'wait' : !ok ? 'old' : 'ok';
+      const bx = this.bx;
+      if (!bx.card || bx.state !== state) {
+        bx.state = state; bx.parts = {};
+        const asof = span('bxc-asof', '');
+        const head = div('bxc-head', div('bxc-t', span('bxc-title', 'Savings and checks'), asof), span('bxc-open', 'Open the report →'));
+        bx.asof = asof;
+        if (state !== 'ok') {
+          bx.card = div('bxc bxc-calm', head, el('p', { class: 'bxc-msg' }, state === 'wait' ? 'Waiting for the first numbers of the run…'
+            : 'This run was recorded by an older Bello: it kept no per-request usage, so there is nothing to count here.'));
+        } else {
+          bx.top = div('bxc-top'); bx.src = div('bxc-src'); bx.legend = div('bxc-leg'); bx.chart = div('bxc-chart'); bx.list = div('bxc-list'); bx.more = div('bxc-more');
+          bx.card = div('bxc', head, bx.top, bx.src, bx.legend, bx.chart, bx.list, bx.more);
+        }
+        this.cardBody.replaceChildren(bx.card);
+      }
+      if (bx.asof) bx.asof.textContent = d ? this.asof() : '';
+      if (state !== 'ok') return;
+      const set = (name, k, build) => { if (bx.parts[name] === k) return; bx.parts[name] = k; build(); };
+      const saved = d.saved.weighted, early = !(saved > 0);
+      set('top', JSON.stringify([fmtTok(saved), fmtPct(d.saved.pct, 1), fmtTok(d.saved.baseline), fmtTok(d.spent.weighted), d.spent.requests, this.bugs().length]), () => {
+        const left = early
+          ? div('bxc-kpi', span('bxc-l', 'Saved'), span('bxc-big quiet', 'nothing yet'), span('bxc-s', 'no saver has had its moment yet'))
+          : div('bxc-kpi', span('bxc-l', 'Saved'), val('d', fmtTok(saved), 'bxc-big'), span('bxc-s', fmtPct(d.saved.pct, 1) + ' of ', val('d', fmtTok(d.saved.baseline)), ' without savers'));
+        const bugs = this.bugs(), fixed = bugs.filter((r) => r.outcome === 'fixed').length;
+        const right = div('bxc-kpi r', span('bxc-l', 'Spent'), val('m', fmtTok(d.spent.weighted), 'bxc-mid'), span('bxc-s', plural(d.spent.requests, 'request')
+          + ' · ' + (bugs.length ? plural(bugs.length, 'bug') + ' caught' + (fixed === bugs.length ? ', fixed' : '') : 'no bugs found')));
+        bx.top.replaceChildren(left, right);
+        bx.legend.replaceChildren(...[span('', key('act'), 'actual'), early ? null : span('', key('base'), 'without savers'), early ? null : span('', key('gap'), 'saved'),
+          span('bxc-evl', mark('m', span('', 'measured')), mark('d', span('', 'derived')), mark('e', span('', 'estimate')))].filter(Boolean));
+      });
+      const srcs = d.saved.sources.filter((x) => x.v > 0).sort((a, b) => b.v - a.v);
+      set('src', JSON.stringify(srcs.map((x) => [x.id, fmtTok(x.v)])), () => {
+        if (!srcs.length) { bx.src.replaceChildren(span('bxc-srcn', 'From: each saver\u2019s share appears here once it saves')); return; }
+        const parts = [span('bxc-srcn', 'From')];
+        srcs.forEach((x, i) => {
+          const est = x.kind === 'estimate';
+          parts.push(span('bxc-srci' + (i ? '' : ' lead'), x.id === 'rework' ? 'Rework' : x.label, ' ', val(est ? 'e' : 'd', (est ? '\u2248 ' : '') + fmtTok(x.v))));
+        });
+        bx.src.replaceChildren(...parts);
+      });
+      const s = d.series, ls = s[s.length - 1] || { cumActual: 0, cumBaseline: 0 };
+      const evs = moments(d, false), real = evs.filter((e) => !(e.kind === 'nnc' && !d.nnc.on));
+      set('chart', JSON.stringify([s.length, Math.round(ls.cumActual / 500), Math.round(ls.cumBaseline / 500), snapT(d.now), evs.length]), () => {
+        const f = drawRun(bx.chart, d, { width: 428, height: 112, padL: 34, padR: 78, padT: 8, padB: 22, yTicks: 3, xTicks: 4, short: true, labelGap: 14,
+          empty: 'no gap yet: actual = without savers' });
+        const g = svg('g', { class: 'lane' }, f.root);
+        f.root.setAttribute('height', 112 + 22); f.root.setAttribute('viewBox', `0 0 ${f.W} ${112 + 22}`);
+        svg('line', { x1: f.L, x2: f.L + f.pw, y1: 112 + 11, y2: 112 + 11, class: 'g' }, g);
+        laneMarks(g, evs, f.X, 112 + 2, 18);
+        if (!evs.length) svg('text', { x: f.L + 6, y: 112 + 8, class: 'tk' }, g, 'the moments of the run will be marked here');
+      });
+      set('list', JSON.stringify([early, real.map((e) => [e.kind, Math.round(e.t), e.amount != null ? fmtTok(e.amount) : '']).slice(-2), early ? waitsFor(d) : 0]), () => {
+        if (early || !real.length) {
+          const box = div('bxc-wait', div('bxc-h', 'What each saver waits for'));
+          for (const [k, name, text] of waitsFor(d).slice(0, 3)) box.appendChild(div('bxc-row w', key(k), span('bxc-n', name), span('bxc-x', text)));
+          bx.list.replaceChildren(box);
+          return;
+        }
+        const box = div('bxc-ev', div('bxc-h', 'Latest moments'));
+        for (const e of real.slice(-2).reverse()) {
+          box.appendChild(div('bxc-row', span('bxc-tm', fmtT(e.t)), key(e.mark), div('bxc-x', span('bxc-n', e.title), span('bxc-sub', e.sub)),
+            e.amount != null ? val(e.ev, (e.approx ? '≈ ' : '') + fmtTok(e.amount), 'bxc-amt') : span('bxc-amt', '')));
+        }
+        bx.list.replaceChildren(box);
+      });
+      const top = this.top();
+      set('more', JSON.stringify(top ? [top.id, fmtTok(top.weighted), fmtPct(top.pct)] : []), () => {
+        bx.more.replaceChildren(top
+          ? div('bxc-could', span('bxc-l', span('bxc-h2', 'Switched off · '), top.label), val('e', '≈ ' + fmtTok(top.weighted) + ' · +' + fmtPct(top.pct)), span('bxc-hint', el('code', null, top.kind === 'proposal' ? 'a proposed mode' : top.how), ' · ' + top.quality))
+          : div('bxc-could calm', span('bxc-l', 'Could save more'), span('bxc-cn', 'Every saver that applies is on, or would save under 3%.')));
+      });
+    }
+
+    // ---- the page ----
+    buildPage() {
+      super.buildPage();
+      this.pageEl.classList.add('sx', 'sx-b');
+      for (const tab of this.pageEl.querySelectorAll('.sp-tabs button')) if (tab.dataset.tab === 'advanced') tab.textContent = 'Advanced';
+    }
+
+    renderPage(force) {
+      if (!this.page) return;
+      const d = this.data;
+      this.pageAsof.textContent = [this.o.title(), this.asof()].filter(Boolean).join(' · ');
+      if (d && this.bxTime && this.bxTime.isConnected) this.bxTime.firstChild.textContent = fmtT(d.now);
+      const ls = d && d.series && d.series.length ? d.series[d.series.length - 1] : null;
+      const k = !d ? 'none' : !this.recorded() ? 'old|' + this.tab + '|' + this.adv : JSON.stringify([d.spent.requests, fmtTok(d.spent.weighted), fmtTok(d.saved.weighted), ls ? [ls.t, fmtTok(ls.cumActual), fmtTok(ls.cumBaseline)] : 0,
+        snapT(d.now), (d.early.rows || []).length, (d.markers || []).length, (d.se.waits || []).length, this.tab, this.adv, d.ledger ? d.ledger.length : -1, window.innerWidth]);
+      if (!force && (k === this.pageKey || this.pageEl.querySelector('.bx-fig:hover, .bx-strip:hover, .bx-lanes:hover'))) return;
+      this.pageKey = k;
+      for (const tab of this.pageEl.querySelectorAll('.sp-tabs button')) {
+        const on = tab.dataset.tab === this.tab;
+        tab.classList.toggle('on', on);
+        tab.setAttribute('aria-selected', on ? 'true' : 'false');
+      }
+      const top = this.pageEl.scrollTop, sc = this.pageEl.querySelector('.bx-scroll'), scTop = sc ? sc.scrollTop : 0;
+      untip();
+      if (!this.recorded()) {
+        this.pageBody.replaceChildren(div('bx-calm', el('p', null, d
+          ? 'This run was recorded by an older Bello: it kept no per-request usage, so savings and checks cannot be counted for it.'
+          : 'Waiting for the first numbers of the run…')));
+      } else if (this.tab === 'overview') this.renderOverview();
+      else this.renderAdvanced();
+      this.pageEl.scrollTop = top;
+      const sc2 = this.pageEl.querySelector('.bx-scroll');  // the ledger keeps its scroll when new requests arrive
+      if (sc2 && scTop) sc2.scrollTop = scTop;
+    }
+
+    legendEv() {
+      return div('bx-evlegend', span('bx-evt', 'Every number says what it is:'), mark('m', span('', 'measured (read from the run)')),
+        mark('d', span('', 'derived (computed from measured data)')), mark('e', span('', '≈ estimate (a counterfactual, with a range)')));
+    }
+
+    renderOverview() {
+      const d = this.data, e = d.early, saved = d.saved.weighted, early = !(saved > 0);
+      const bugs = this.bugs(), fixed = bugs.filter((r) => r.outcome === 'fixed').length;
+      const kpi = (label, value, ...sub) => div('bx-kpi', div('bx-kl', label), div('bx-kv', value), div('bx-ks', ...sub));
+      const heads = div('bx-kpis',
+        early ? kpi('Saved', span('quiet', 'nothing yet'), 'no saver has had its moment yet')
+          : kpi('Saved', val('d', fmtTok(saved)), mark('d', span('', fmtPct(d.saved.pct, 1))), ' of ', val('d', fmtTok(d.saved.baseline)), ' without savers', this.topSource()),
+        kpi('Spent', val('m', fmtTok(d.spent.weighted)), plural(d.spent.requests, 'request') + ' · ', val('m', fmtPct(d.cacheHit)), ' from cache'),
+        bugs.length ? kpi('Caught', mark('m', span('', String(bugs.length), span('bx-ku', bugs.length === 1 ? ' bug' : ' bugs'))), (fixed === bugs.length ? 'all fixed' : fixed + ' fixed') + ' · ', val('e', '≈ ' + fmtTok(e.mid)), ' rework avoided')
+          : kpi('Caught', span('quiet', 'nothing yet'), d.markers.length ? 'the checks have found nothing so far' : 'the checks run when the coder declares the work ready'),
+        kpi('Time', this.bxTime = val('m', fmtT(d.now)), ...(!d.se.on ? ['Smart Execution is off'] : d.time.saved >= 1 ? ['Smart Execution saved ', val('d', fmtDur(d.time.saved))] : ['run time · no long wait to shorten yet'])));
+      // the main figure
+      const fig = div('bx-fig chart'), readout = div('bx-readout'), lanes = div('bx-lanes');
+      const side = div('bx-side');
+      const main = div('bx-main', div('bx-figcol', div('bx-fighead', el('h3', null, 'Usage over the run'), span('bx-unit', 'price-weighted tokens, cumulative · hover the chart for any moment')), readout, fig, lanes), side);
+      const where = this.whereBox(), more = this.moreBox(), roles = this.rolesBox();
+      this.pageBody.replaceChildren(heads, main, div('bx-three', where, more, roles), this.legendEv());
+
+      // drawn once the boxes are in the page (they are sized by them)
+      const H = Math.round(Math.max(210, Math.min(300, window.innerHeight * 0.34)));
+      const evs = early ? moments(d, false) : moments(d, true);
+      const f = drawRun(fig, d, { height: H, padL: 104, padR: 168, padT: 26, padB: 24, yTicks: 4, xTicks: 8, labelGap: 16,
+        empty: 'No gap yet: what the run used is what it would have used without savers.' });
+      // numbered moments on a rail above the plot, a hairline down to the curves
+      const rail = svg('g', { class: 'rail' }, f.root);
+      let prevX = -1e9;
+      evs.forEach((ev, i) => {
+        const x = f.X(ev.t);
+        if (ev.kind === 'se') svg('rect', { x, y: f.top, width: Math.max(2, f.X(ev.end) - x), height: f.ph, class: 'band' }, f.bands);
+        if (ev.kind === 'gap') svg('rect', { x: f.X(ev.t0), y: f.top, width: Math.max(2, x - f.X(ev.t0)), height: f.ph, class: 'band gapband' }, f.bands);
+        const cx = Math.max(x, prevX + 21);
+        prevX = cx;
+        svg('line', { x1: x, x2: x, y1: f.top, y2: f.top + f.ph, class: 'evl' }, f.bands);
+        const g = svg('g', { class: 'num', 'data-i': i + 1 }, rail);
+        if (Math.abs(cx - x) > 0.5) svg('path', { d: `M${cx} ${f.top - 6} L${x} ${f.top}`, class: 'leader' }, g);
+        svg('circle', { cx, cy: f.top - 13, r: 8, class: 'numc ' + ev.kind }, g);
+        svg('text', { x: cx, y: f.top - 9.5, 'text-anchor': 'middle', class: 'numt' }, g, String(i + 1));
+        hover(g, tipLines(ev));
+      });
+      this.crosshair(f, readout, d, evs.length > 0);
+      this.drawLanes(lanes, d, f, evs);
+      side.replaceChildren(early ? this.waitBox(d) : this.listBox(evs, f));
+    }
+
+    crosshair(f, readout, d, numbered) {
+      const s = [[0, 0, 0]].concat(d.series.map((p) => [p.t, p.cumActual, p.cumBaseline]));
+      const gap = s.some((q) => q[2] - q[1] > 0);
+      const rest = () => readout.replaceChildren(...[span('', key('act'), 'actual'), gap ? span('', key('base'), 'without savers') : null, gap ? span('', key('gap'), 'saved, the gap') : null,
+        span('bx-rhint', 'hover the chart for the exact values at any moment'), numbered ? span('bx-rn2', key('num'), 'numbered moments: listed right') : null].filter(Boolean));
+      const show = (p, now) => readout.replaceChildren(...[span('bx-rt', (now ? 'now ' : 'at ') + fmtT(p[0])),
+        span('', key('act'), 'Actual ', val('m', fmtTok(p[1]))), gap ? span('', key('base'), 'Without savers ', val('d', fmtTok(p[2]))) : null,
+        gap ? span('', key('gap'), 'Saved, the gap ', val('d', fmtTok(Math.max(0, p[2] - p[1])))) : null].filter(Boolean));
+      rest();
+      const g = svg('g', { class: 'xh' }, f.root);
+      const line = svg('line', { y1: f.top, y2: f.top + f.ph, class: 'xhl' }, g);
+      const da = svg('circle', { r: 3.5, class: 'dot-act' }, g), db = svg('circle', { r: 3.5, class: 'dot-base' }, g);
+      g.style.display = 'none';
+      const zone = svg('rect', { x: f.L, y: f.top, width: f.pw, height: f.ph, class: 'zone' }, f.root);
+      zone.addEventListener('mousemove', (ev) => {
+        const r = f.root.getBoundingClientRect(), t = ((ev.clientX - r.left - f.L) / f.pw) * f.T;
+        let p = s[s.length - 1];
+        for (const q of s) if (q[0] >= t) { p = q; break; }
+        const x = f.X(p[0]);
+        line.setAttribute('x1', x); line.setAttribute('x2', x);
+        da.setAttribute('cx', x); da.setAttribute('cy', f.Y(p[1])); db.setAttribute('cx', x); db.setAttribute('cy', f.Y(p[2]));
+        db.style.display = p[2] - p[1] > 0 ? '' : 'none';
+        g.style.display = '';
+        show(p, p === s[s.length - 1]);
+      });
+      zone.addEventListener('mouseleave', () => { g.style.display = 'none'; rest(); });
+    }
+
+    // the rows under the figure, on the same time axis: requests per role group, waits, checks, cache, NNC
+    drawLanes(host, d, f, evs) {
+      const ledger = d.ledger, byLabel = new Map(d.byRole.map((r) => [r.label, r]));
+      const rowsOf = (kind) => d.byRole.filter((r) => roleKind(r) === kind);
+      const sum = (rs, k) => rs.reduce((a, r) => a + r[k], 0);
+      const LH = 22, GAPY = 3;
+      const lanes = [
+        { k: 'coder', name: 'Coder', req: true }, { k: 'sub', name: 'Subagents', req: true }, { k: 'rev', name: 'Reviewers', req: true },
+        { k: 'sup', name: 'Supervisor', req: true }, { k: 'tri', name: 'Cheap triage', req: true },
+        { k: 'se', name: 'Smart Execution' }, { k: 'chk', name: 'Checks' }, { k: 'cache', name: 'Cache rebuilds' }, { k: 'nnc', name: d.nnc.on ? 'No Need For Ctx' : 'NNC (off)' },
+      ].filter((l) => !l.req || rowsOf(l.k).length || l.k === 'coder');
+      const H = lanes.length * (LH + GAPY) + 26;
+      const root = svg('svg', { width: f.W, height: H, viewBox: `0 0 ${f.W} ${H}`, class: 'bx-svg lanes', role: 'img', 'aria-label': 'What happened when, by role and saver' });
+      const maxW = ledger && ledger.length ? Math.max(...ledger.map((r) => r.weighted)) : 1;
+      const first = ledger && ledger.length ? Math.min(...ledger.map((r) => r.t)) : 0;
+      const partial = ledger && ledger.length < d.spent.requests;
+      const nReq = lanes.filter((l) => l.req).length;
+      if (partial && f.X(first) > f.L + 2) {
+        svg('rect', { x: f.L, y: 0, width: f.X(first) - f.L, height: nReq * (LH + GAPY) - GAPY, class: 'nodata' }, root);
+        if (f.X(first) - f.L > 120) svg('text', { x: f.L + 8, y: 14, class: 'tk' }, root, 'before the ledger (it keeps the last ' + ledger.length + ' requests)');
+      }
+      lanes.forEach((l, i) => {
+        const y = i * (LH + GAPY), mid = y + LH / 2;
+        svg('line', { x1: f.L, x2: f.L + f.pw, y1: y + LH, y2: y + LH, class: 'g' }, root);
+        svg('text', { x: f.L - 10, y: mid + 4, 'text-anchor': 'end', class: 'ln' }, root, l.name);
+        let right = '', ev = 'm';
+        const g = svg('g', null, root);
+        if (l.req) {
+          const rs = rowsOf(l.k);
+          right = plural(sum(rs, 'n'), 'request') + ' · ' + fmtTok(sum(rs, 'weighted'));
+          if (!ledger) svg('text', { x: f.L + 8, y: mid + 4, class: 'tk' }, root, 'loading the request ledger…');
+          else {
+            for (const r of ledger) {
+              if (roleKind(byLabel.get(r.role) || (r.role.startsWith('Subagent') ? { group: 'subagents' } : null)) !== l.k) continue;
+              const hh = 4 + (LH - 6) * Math.sqrt(Math.max(0, r.weighted) / maxW);
+              const m = svg('rect', { x: f.X(r.t) - 0.75, y: y + LH - 1 - hh, width: 1.5, height: hh, class: 'bar ' + l.k }, g);
+              m.style.fill = KIND_COLOR[l.k];
+            }
+          }
+        } else if (l.k === 'se') {
+          const list = evs.filter((e) => e.kind === 'se');
+          laneMarks(g, list, f.X, y, LH);
+          // labels beside their spans, the biggest wait first; a label that would touch a span or another label is left to the tooltip and the list
+          const used = list.map((e) => [f.X(e.t) - 2, Math.max(f.X(e.t) + 3, f.X(e.end)) + 2]);
+          const free = (a, b) => a >= f.L && b <= f.L + f.pw && used.every((u) => b <= u[0] || a >= u[1]);
+          for (const e of list.slice().sort((p, q) => (q.amount || 0) - (p.amount || 0))) {
+            const x1 = f.X(e.t), x2 = Math.max(x1 + 3, f.X(e.end)), label = fmtDur(e.end - e.t) + ' · ' + plural(Math.round((d.se.waits.find((w) => w.t === e.t) || {}).polls || 0), 'poll') + ' · ' + fmtTok(e.amount);
+            const room = label.length * 5.7 + 14;
+            if (free(x2 + 6, x2 + 8 + room)) { evText('d', svg('text', { x: x2 + 8, y: mid + 4, class: 'tk lab' }, root, label)); used.push([x2 + 6, x2 + 8 + room]); }
+            else if (free(x1 - 8 - room, x1 - 6)) { evText('d', svg('text', { x: x1 - 6 - room, y: mid + 4, class: 'tk lab' }, root, label)); used.push([x1 - 8 - room, x1 - 6]); }
+          }
+          right = !d.se.on ? 'off for this run' : d.se.longWaits ? plural(d.se.longWaits, 'wait') + ' · ' + fmtTok(d.se.weighted) + ' saved' : 'nothing held yet';
+          ev = 'd';
+          if (!list.length) svg('text', { x: f.L + 8, y: mid + 4, class: 'tk' }, root, d.se.on ? 'no wait over ' + fmtDur(d.P.backgroundAfter) + ' yet' : 'Smart Execution is off');
+        } else if (l.k === 'chk') {
+          const list = evs.filter((e) => e.kind === 'find' || e.kind === 'ready' || e.kind === 'block');
+          laneMarks(g, list, f.X, y, LH);
+          const bugs = this.bugs();
+          right = (bugs.length || d.markers.length || d.blocked.length) ? plural(bugs.length, 'bug') + ' · ' + plural(d.markers.length, 'ready mark') + (d.blocked.length ? ' · ' + d.blocked.length + ' blocked' : '') : 'not yet';
+          if (!list.length) svg('text', { x: f.L + 8, y: mid + 4, class: 'tk' }, root, 'the checks run when the coder declares the work ready');
+        } else if (l.k === 'cache') {
+          const list = evs.filter((e) => e.kind === 'cache');
+          laneMarks(g, list, f.X, y, LH);
+          right = d.rebuilds ? plural(d.rebuilds, 'rebuild') : 'none';
+          if (!list.length) svg('text', { x: f.L + 8, y: mid + 4, class: 'tk' }, root, 'no pause over ' + fmtDur(d.P.cacheTtl) + ': the cache stayed warm');
+        } else if (l.k === 'nnc') {
+          const list = evs.filter((e) => e.kind === 'nnc');
+          laneMarks(g, list, f.X, y, LH);
+          ev = d.nnc.on ? 'd' : 'e';
+          right = d.nnc.weighted > 0 ? (d.nnc.on ? '' : '≈ ') + fmtTok(d.nnc.weighted) + (d.nnc.on ? ' saved' : ' if on') : 'not reached yet';
+          if (!list.length) svg('text', { x: f.L + 8, y: mid + 4, class: 'tk' }, root, 'no thread past ' + fmtTok(d.P.nnc.threshold) + ' yet (the coder is at ' + fmtTok(d.nnc.coderCtx) + ')');
+        }
+        evText(ev, svg('text', { x: f.L + f.pw + 16, y: mid + 4, class: 'rv' }, root, right));
+      });
+      const yb = lanes.length * (LH + GAPY);
+      for (const t of xTicks(f.T, 8)) svg('text', { x: f.X(t), y: yb + 14, 'text-anchor': tickAnchor(t, f.X(t), f.L + f.pw), class: 'tk' }, root, fmtT(t));
+      host.replaceChildren(root);
+      if (partial) host.appendChild(el('p', { class: 'bx-note' }, 'Request rows come from the ledger, which keeps the last ' + ledger.length + ' of ' + d.spent.requests
+        + ' requests (from ' + fmtT(first) + '); the totals on the right count every request. Bar height: the request\'s price-weighted tokens.'));
+      else host.appendChild(el('p', { class: 'bx-note' }, 'One mark per model request; its height is the request\'s price-weighted tokens. Totals on the right count every request.'));
+    }
+
+    listBox(evs, f) {
+      const box = div('bx-list', el('h3', null, 'What happened, when'));
+      const tr = this.data.triage;
+      if (tr.on && tr.weighted > 0) {  // the biggest saver works all along the run: it leads the list
+        box.appendChild(div('bx-li thru', span('bx-n thru', '\u2211'), span('bx-tm', 'all run'), div('bx-lt', span('bx-ltt', 'Cheap triage closed ' + tr.noops + ' of ' + plural(tr.calls, 'supervisor wake')),
+          span('bx-lts', 'each closed wake skips a full review; triage calls are paid')), val('d', fmtTok(tr.weighted), 'bx-la')));
+      }
+      if (!evs.length) box.appendChild(el('p', { class: 'bx-note' }, 'No moment to mark yet.'));
+      evs.forEach((e, i) => {
+        const row = div('bx-li ' + e.kind, span('bx-n ' + e.kind, String(i + 1)), span('bx-tm', fmtT(e.t)),
+          div('bx-lt', e.share ? span('bx-ltt sh', 'The gap grew by ', val(e.ev, fmtTok(e.amount))) : span('bx-ltt', e.title), span('bx-lts', e.sub)),
+          e.amount == null || e.share ? span('bx-la', '')
+            : val(e.ev, (e.approx ? '\u2248 ' : '') + fmtTok(e.amount), 'bx-la'));
+        row.addEventListener('mouseenter', () => { const n = f.root.querySelector(`.num[data-i="${i + 1}"]`); if (n) n.classList.add('hl'); });
+        row.addEventListener('mouseleave', () => { const n = f.root.querySelector(`.num[data-i="${i + 1}"]`); if (n) n.classList.remove('hl'); });
+        box.appendChild(row);
+      });
+      // display arithmetic on the series only: how much of the final gap the numbered windows hold
+      const gaps = evs.filter((e) => e.share), s = this.data.series, ls = s[s.length - 1];
+      if (gaps.length && ls) {
+        const total = Math.max(0, ls.cumBaseline - ls.cumActual), inW = gaps.reduce((acc, e) => acc + e.amount, 0);
+        box.appendChild(div('bx-recon', span('', 'Gap at the end ', val('d', fmtTok(total))), span('', ' = numbered windows ', val('d', fmtTok(inW))),
+          span('', ' + the rest of the run ', val('d', fmtTok(Math.max(0, total - inW)))),
+          el('p', { class: 'bx-note' }, 'Gap rows show where the curves moved apart; the savers\u2019 totals (\u2211, the waits) sit inside that gap, not on top of it.')));
+      }
+      return box;
+    }
+
+    topSource() {
+      const d = this.data, src = d.saved.sources.filter((x) => x.v > 0).sort((a, b) => b.v - a.v)[0];
+      if (!src || !(d.saved.weighted > 0)) return null;
+      return div('bx-ktop', fmtPct(src.v / d.saved.weighted) + ' of it from ' + (src.id === 'triage' ? 'cheap triage' : src.label) + ' ', val(src.kind === 'estimate' ? 'e' : 'd', fmtTok(src.v)));
+    }
+
+    waitBox(d) {
+      const box = div('bx-list', el('h3', null, 'What each saver waits for'));
+      for (const [k, name, text] of waitsFor(d)) box.appendChild(div('bx-li w', key(k), div('bx-lt', span('bx-ltt', name), span('bx-lts', text))));
+      box.appendChild(div('bx-li w', key('cache'), div('bx-lt', span('bx-ltt', 'Cache'), span('bx-lts', fmtPct(d.cacheHit) + ' of input served from cache · ' + plural(d.rebuilds, 'rebuild') + ' after a pause'))));
+      box.appendChild(el('p', { class: 'bx-note' }, 'So far: ' + plural(d.spent.requests, 'request') + ', ' + fmtTok(d.spent.weighted) + ' spent. The moments will appear on the chart as they happen.'));
+      return box;
+    }
+
+    whereBox() {
+      const d = this.data, src = d.saved.sources.filter((s) => s.v > 0).sort((a, b) => b.v - a.v);
+      const box = div('bx-card', el('h3', null, 'Where the savings come from'));
+      if (!src.length) {
+        box.appendChild(el('p', { class: 'bx-note' }, 'Nothing saved yet. Smart Execution saves on long waits, cheap triage on closed supervisor wakes, the checks when they catch a bug.'));
+        return box;
+      }
+      const max = src[0].v;
+      for (const s of src) {
+        const est = s.kind === 'estimate';
+        box.appendChild(div('bx-rank', span('bx-rn', s.label), val(est ? 'e' : 'd', (est ? '≈ ' : '') + fmtTok(s.v), 'bx-rv'), span('bx-rp', fmtPct(s.v / d.saved.weighted)),
+          styled(div('bx-track', styled(el('b', { class: est ? 'est' : '' }), { width: Math.max(1.5, (s.v / max) * 100).toFixed(1) + '%' })), {})));
+      }
+      const sp = d.spent.weighted / Math.max(1, d.saved.baseline);
+      box.appendChild(div('bx-split', div('bx-sl', span('', 'Without savers '), val('d', fmtTok(d.saved.baseline)), span('', ' = spent + saved')),
+        div('bx-sbar', styled(el('b', { class: 'sp' }), { flex: String(sp) }), styled(el('b', { class: 'sv' }), { flex: String(1 - sp) })),
+        div('bx-sk', span('', key('act'), 'spent ', val('m', fmtTok(d.spent.weighted)), ' · ' + fmtPct(sp, 1)), span('', key('gap'), 'saved ', val('d', fmtTok(d.saved.weighted)), ' · ' + fmtPct(d.saved.pct, 1)))));
+      return box;
+    }
+
+    moreBox() {
+      const d = this.data, box = div('bx-card', el('h3', null, 'Could save more'));
+      const pot = (d.potential || []).slice().sort((a, b) => b.weighted - a.weighted);
+      const max = Math.max(1, ...pot.map((p) => p.weighted), d.saved.weighted);
+      for (const p of pot) {
+        box.appendChild(div('bx-rank off', span('bx-rn', p.label + (p.kind === 'proposal' ? ' (proposed)' : '')), p.shown ? val('e', '≈ ' + fmtTok(p.weighted), 'bx-rv') : val('e', 'under 3%', 'bx-rv quiet'),
+          span('bx-rp', p.shown ? '+' + fmtPct(p.pct) : ''), div('bx-track', styled(el('b', { class: 'off' }), { width: Math.max(1.5, (p.weighted / max) * 100).toFixed(1) + '%' })),
+          div('bx-rq', p.kind === 'proposal' ? 'a mode Bello does not have yet · ' + p.quality : el('code', null, p.how), p.kind === 'proposal' ? null : ' ' + p.quality)));
+      }
+      if (!pot.length) box.appendChild(el('p', { class: 'bx-note' }, 'Every saver that applies here is on.'));
+      return box;
+    }
+
+    rolesBox() {
+      const d = this.data, box = div('bx-card', el('h3', null, 'Spent by role'));
+      const rows = d.byRole.slice().sort((a, b) => b.weighted - a.weighted), max = Math.max(1, ...rows.map((r) => r.weighted));
+      for (const r of rows.slice(0, 7)) {
+        box.appendChild(div('bx-rank role', span('bx-rn', styled(el('i', { class: 'rk' }), { background: roleColor(r) }), r.label), val('m', fmtTok(r.weighted), 'bx-rv'),
+          span('bx-rp', fmtPct(d.spent.weighted ? r.weighted / d.spent.weighted : 0)), div('bx-track', styled(el('b'), { width: Math.max(1.5, (r.weighted / max) * 100).toFixed(1) + '%', background: roleColor(r) }))));
+      }
+      if (rows.length > 7) {
+        const rest = rows.slice(7);
+        box.appendChild(el('p', { class: 'bx-note' }, 'and ' + rest.map((r) => r.label + ' ' + fmtTok(r.weighted)).join(', ')));
+      }
+      box.appendChild(div('bx-keys', span('', styled(el('i', { class: 'rk' }), { background: C.blue }), 'the work'), span('', styled(el('i', { class: 'rk' }), { background: C.grey }), 'reviewers'),
+        span('', styled(el('i', { class: 'rk' }), { background: C.amber }), 'supervision')));
+      return box;
+    }
+
+    // ---- Advanced ----
+    renderAdvanced() {
+      if (!this.bxNav) {
+        this.bxNav = el('div', { class: 'adv-nav bx-subtabs', role: 'tablist' });
+        for (const [k, label] of [['mech', 'Savers'], ['rework', 'Rework math'], ['ledger', 'Request ledger'], ['method', 'Method and data']]) {
+          this.bxNav.appendChild(el('button', { type: 'button', role: 'tab', 'data-adv': k, onclick: () => { this.adv = k; this.renderPage(true); } }, label));
+        }
+        this.bxAdvBody = div('bx-advbody');
+      }
+      for (const btn of this.bxNav.children) {
+        const on = btn.dataset.adv === this.adv;
+        btn.classList.toggle('on', on);
+        btn.setAttribute('aria-selected', on ? 'true' : 'false');
+      }
+      const body = this.adv === 'mech' ? this.bxMech() : this.adv === 'rework' ? this.bxRework() : this.adv === 'ledger' ? this.bxLedger() : this.bxMethod();
+      if (this.pageBody.firstChild !== this.bxNav || this.pageBody.lastChild !== this.bxAdvBody) this.pageBody.replaceChildren(this.bxNav, this.bxAdvBody);
+      this.bxAdvBody.replaceChildren(body);
+      if (this.afterDraw) { const f = this.afterDraw; this.afterDraw = null; f(); }
+    }
+
+    // a run axis with marks, sized by its box once it is in the page
+    strip(marks, opts = {}) {
+      const host = div('bx-strip');
+      const draws = this.draws || (this.draws = []);
+      draws.push(() => {
+        const d = this.data, W = Math.max(300, host.clientWidth || 600), H = opts.h || 46, L = 8, R = opts.r || 8, T = snapT(d.now);
+        const X = (t) => L + (Math.max(0, Math.min(t, T)) / T) * (W - L - R);
+        const root = svg('svg', { width: W, height: H, viewBox: `0 0 ${W} ${H}`, class: 'bx-svg' });
+        svg('line', { x1: L, x2: W - R, y1: H - 18, y2: H - 18, class: 'ax' }, root);
+        for (const t of xTicks(T, 8)) svg('text', { x: X(t), y: H - 4, 'text-anchor': tickAnchor(t, X(t), W - R), class: 'tk' }, root, fmtT(t));
+        const g = svg('g', null, root);
+        marks(g, X, H - 18, W - R);
+        host.replaceChildren(root);
+      });
+      return host;
+    }
+
+    flushDraws() { const list = this.draws || []; this.draws = []; for (const f of list) f(); }
+
+    bxMech() {
+      const d = this.data, P = d.P, tr = d.triage;
+      const evs = moments(d, false), wf = new Map(waitsFor(d).map((r) => [r[0], r[2]]));
+      const quiet = (text) => el('p', { class: 'bx-wait' }, text + ' \u00b7 ' + plural(d.spent.requests, 'request') + ' so far');
+      const seHas = (d.se.waits || []).length > 0, triHas = tr.calls > 0, nncHas = d.nnc.rows.length > 0;
+      const se = div('bx-card wide', el('h3', null, 'Smart Execution · long waits held ', mark('d', span('', ''))),
+        el('p', { class: 'bx-why' }, `A command over ${fmtDur(P.backgroundAfter)}, or a wait for subagents. A plain agent would poll it every ${fmtDur(P.pollInterval)}, re-sending the whole context each time; Smart Execution waits without a model call.`),
+        ...(seHas ? [this.strip((g, X, y) => { laneMarks(g, evs.filter((e) => e.kind === 'se'), X, y - 16, 14); }),
+          this.table(['When', 'Thread', 'Waited for', ['Wait'], evHead('Polls not sent', 'd'), evHead('Saved', 'd')],
+            d.se.waits.map((w) => [mono(fmtT(w.t)), w.label, w.kind === 'subagents' ? 'subagents' : 'a command', fmtDur(w.dur), String(w.polls), fmtTok(w.weighted)])),
+          el('p', { class: 'bx-note' }, `Total ${plural(d.se.polls, 'poll')} not sent, ${fmtTok(d.se.weighted)}.` + (d.se.batches ? ` Parallel batches: ${d.se.batches}, wall time saved ${fmtDur(d.se.parallelSec)} (per batch: the sum of the durations minus the longest).` : ''))]
+          : [quiet('Smart Execution: ' + wf.get('se'))]));
+      const ledger = d.ledger || [], triLabel = triLabelOf(d);
+      const triRows = ledger.filter((r) => r.role === triLabel);
+      const triage = div('bx-card', el('h3', null, 'Cheap triage · supervisor wakes screened ', mark('d', span('', ''))),
+        el('p', { class: 'bx-why' }, 'Every supervisor wake goes to a small model first. A wake it closes saves one full review; every triage call is a cost.'),
+        ...(!triHas ? [quiet('Cheap triage: ' + wf.get('tri'))] : [this.strip((g, X, y) => { for (const r of triRows) svg('rect', { x: X(r.t) - 0.75, y: y - 14, width: 1.5, height: 12, class: 'bar tri' }, g); }),
+        el('p', { class: 'bx-note' }, d.ledger ? plural(triRows.length, 'triage call') + ' in the ledger' + (ledger.length < d.spent.requests ? ' (it keeps the last ' + ledger.length + ' requests)' : '') + '.' : 'Loading the ledger…'),
+        this.table(['', ['']], [
+          ['Wakes screened', mark('m', span('', String(tr.calls)))], ['Closed without a full review', mark('m', span('', String(tr.noops)))], ['Escalated', mark('m', span('', String(tr.escalations)))],
+          ['Full reviews run', mark('m', span('', String(tr.fullReviews)))],
+          [tr.avgSource === 'measured' ? 'Average full review' : 'Average full review (none ran: the skipped packets at the cache-write price)', mark(tr.avgSource === 'measured' ? 'm' : 'd', span('', fmtTok(tr.avgFull)))],
+          ['Gross saving: closed × average', mark('d', span('', fmtTok(tr.gross)))], ['Triage cost', mark('m', span('', fmtTok(tr.cost)))], [b('Net saved'), mark('d', b(fmtTok(tr.weighted)))]])]));
+      const kinds = d.distiller.kinds || [];
+      const distiller = d.distiller.on
+        ? div('bx-card', el('h3', null, 'Log distiller · on ', mark('d', span('', ''))), el('p', { class: 'bx-why' }, 'What the distiller cut from tool outputs, counted once at the cache-write price and then at the cache-read price for every later request that would have re-sent it.'),
+          this.table(['', ['']], [['Tokens cut', mark('m', span('', fmtTok(d.distiller.cut)))], [b('Saved'), mark('d', b(fmtTok(d.distiller.weighted)))]]))
+        : div('bx-card', el('h3', null, 'Log distiller · off · what it would cut ', mark('e', span('', ''))), el('p', { class: 'bx-why' }, 'Each tool output stays in the context and is re-sent with every later request. The kept shares are assumptions per kind of tool until a run with the distiller on measures them.'),
+          this.table(['Tool', ['Outputs'], ['Original'], ['Keeps'], ['Re-sends'], evHead('Would save', 'e')],
+            kinds.map((k) => [k.kind, String(k.n), fmtTok(k.orig), fmtPct(k.keep), (k.resends / Math.max(1, k.n)).toFixed(1), '≈ ' + fmtTok(k.weighted)]), 'No tool output it would shorten yet.'));
+      const nnc = div('bx-card wide', el('h3', null, 'No Need For Context · ' + (d.nnc.on ? 'on' : 'off · where it would fire') + ' ', mark(d.nnc.on ? 'd' : 'e', span('', ''))),
+        el('p', { class: 'bx-why' }, d.nnc.on ? 'Each compression: the context before and after, and what the summary call and the cache rebuild cost.'
+          : `The recorded context of each role replayed with the threshold ${fmtTok(P.nnc.threshold)} and the tail ${fmtTok(P.nnc.retain)}; the summary call and the cache rebuild are subtracted.`),
+        ...(nncHas ? [this.strip((g, X, y) => { laneMarks(g, evs.filter((e) => e.kind === 'nnc'), X, y - 16, 14); }),
+          this.table(['Thread', d.nnc.on ? 'Fired at' : 'Would fire at', ['Before'], ['After'], ['Its cost']],
+            d.nnc.rows.map((r) => [r.label, mono(fmtT(r.t)), fmtTok(r.before), fmtTok(r.after), fmtTok(r.cost)])),
+          el('p', { class: 'bx-note' }, 'Net so far: ', mark(d.nnc.on ? 'd' : 'e', span('', (d.nnc.on ? '' : '\u2248 ') + fmtTok(d.nnc.weighted))), '.' + (d.nnc.on ? '' : ' Shown on the badge and the card only above 3% of the run.'))]
+          : [quiet('No Need For Context: ' + wf.get('nnc'))]));
+      this.afterDraw = () => this.flushDraws();
+      return div('bx-adv', se, div('bx-two', triage, distiller), nnc);
+    }
+
+    bxRework() {
+      const d = this.data, P = d.P, rows = d.early.rows;
+      const box = div('bx-adv');
+      box.appendChild(div('bx-card wide', el('h3', null, 'Rework avoided, finding by finding ', mark('e', span('', ''))),
+        el('p', { class: 'bx-why' }, 'The fix itself is paid in both worlds, so it is not counted. Early detection avoids the extra context a later fix would carry, the work built on the defect in between, and a cold restart after handoff.')));
+      if (!rows.length) box.appendChild(div('bx-card wide', el('p', { class: 'bx-note' }, 'The checks have found nothing so far. ' + (d.markers.length ? 'The work was declared ready at ' + fmtT(d.markers[0].t) + '.' : 'The completion review and the adversary run when the coder declares the work ready.'))));
+      const readyT = d.markers.length ? d.markers[0].t : null;
+      for (const r of rows) {
+        const later = r.counterfactual === 'readiness' && readyT != null ? readyT : null;
+        const handoff = r.counterfactual === 'handoff' && r.kind !== 'false';
+        const tl = this.strip((g, X, y, xEnd) => {
+          const yy = y - 9;
+          const end = r.fixedAt > r.t ? r.fixedAt : r.t;
+          svg('line', { x1: X(r.t), x2: X(end), y1: yy, y2: yy, class: 'm-fixline' }, g);
+          if (r.confirmedAt > r.t) svg('circle', { cx: X(r.confirmedAt), cy: yy, r: 2.5, class: 'm-conf' }, g);
+          if (r.fixedAt > r.t) svg('circle', { cx: X(r.fixedAt), cy: yy, r: 4, class: 'm-fixed' }, g);
+          svg('circle', { cx: X(r.t), cy: yy, r: 4.5, class: r.kind === 'false' ? 'm-false' : 'm-find' }, g);
+          if (later != null) svg('path', { d: `M${X(later)} ${yy - 8} V${yy + 8}`, class: 'm-later' }, g);
+          const x0 = X(r.t);
+          svg('text', { x: x0 + 8, y: yy - 8, class: 'tk lab' }, g, 'found ' + fmtT(r.t) + (r.fixedAt > r.t ? ' \u2192 fixed ' + fmtT(r.fixedAt) : ''));
+          if (handoff) {  // past the run's end: where the defect would otherwise have surfaced
+            svg('path', { d: `M${xEnd + 6} ${yy} h44 m-5 -4 l5 4 l-5 4`, class: 'm-after' }, g);
+            svg('text', { x: xEnd + 62, y: yy + 4, class: 'tk lab' }, g, 'after handoff (you)');
+          }
+        }, { h: 52, r: handoff ? 176 : 8 });
+        const where = r.kind === 'false' ? 'a false alarm would cost one repair cycle'
+          : r.counterfactual === 'readiness' ? 'otherwise found by the completion review' + (readyT != null ? ' at ' + fmtT(readyT) : '') : 'otherwise found after handoff, by you';
+        const lines = r.counterfactual === 'handoff'
+          ? `end-of-run catch: avoided = cold rebuild ${fmtTok(r.rebuild)} + 0 / 0.5 / 1 \u00d7 one more review (high \u2212 low = ${fmtTok(Math.max(0, r.high - r.low))})  \u2192  ${fmtTok(r.low)} / ${fmtTok(r.mid)} / ${fmtTok(r.high)}`
+          : `mid-run catch: avoided = k·ΔS·${P.w.read} + ρ·W = ${r.k} × ${fmtTok(r.dS)} × ${P.w.read} + ρ × ${fmtTok(r.depW)}   (ρ = ${P.rework.low} / ${P.rework.mid} / ${P.rework.high})  →  ${fmtTok(r.low)} / ${fmtTok(r.mid)} / ${fmtTok(r.high)}`;
+        box.appendChild(div('bx-card wide bx-find', div('bx-fh', span('bx-fid', r.id || ''), span('bx-ft', r.title), span('bx-fo ' + r.outcome, r.outcome || '')),
+          div('bx-fsub', (r.byLabel || cap(r.by)) + ' · ' + where + (r.note ? ' · ' + r.note : '')), tl,
+          div('bx-nums' + (handoff ? ' ho' : ''),
+            div('na', span('bx-kl', 'Fix turns k'), mark('m', span('bx-kn', String(r.k)))),
+            div('na', span('bx-kl', 'ΔS context added'), mark('m', span('bx-kn', fmtTok(r.dS)))),
+            div('na', span('bx-kl', 'Reload k·ΔS·' + P.w.read), mark('d', span('bx-kn', fmtTok(r.reload)))),
+            div('na', span('bx-kl', 'Dependent work W'), mark('m', span('bx-kn', fmtTok(r.depW) + (r.depN ? ' · ' + plural(r.depN, 'turn') : '')))),
+            div('', span('bx-kl', 'Cold rebuild'), mark('d', span('bx-kn', r.rebuild ? fmtTok(r.rebuild) : 'none'))),
+            div('', span('bx-kl', 'Avoided low / mid / high'), mark('e', span('bx-kn', '≈ ' + fmtTok(r.low) + ' / ' + fmtTok(r.mid) + ' / ' + fmtTok(r.high)))),
+            handoff ? div('bx-nanote', 'k, \u0394S, reload and W are not used for an end-of-run catch: nothing was built on the defect after it was found.') : null),
+          el('span', { class: 'bx-formula' }, lines)));
+      }
+      box.appendChild(div('bx-card wide', el('p', { class: 'bx-note' }, 'ΔS is the context that piled up between the catch and the moment the defect would otherwise surface. W is the price-weighted spend of later requests that touched the files the fix changed. '
+        + 'ρ is the share of that work that would be redone; it is the one free parameter, so the range is shown everywhere. False alarm: 0.5 / 1 / 1.5 × the average measured fix cost (' + fmtTok(d.early.meanFix) + ').')));
+      this.afterDraw = () => this.flushDraws();
+      return box;
+    }
+
+    bxLedger() {
+      const d = this.data, rows = d.ledger || [], T = Math.max(d.now, 60);
+      const usd = rows.some((r) => r.usd != null);
+      const max = Math.max(1, ...rows.map((r) => r.weighted));
+      const byLabel = new Map(d.byRole.map((r) => [r.label, r]));
+      const head = ['Time', 'When in the run', 'Role', 'Model', ['Input'], ['Cache read'], ['Cache write'], ['Output'], evHead('Weighted', 'm')].concat(usd ? [['≈ $']] : [], ['Tag']);
+      const perTurn = rows.some((r) => r.out == null || r.outOf === 'turn');
+      const out = (r) => r.out == null ? span('quiet', '—') : r.outOf === 'turn' ? [span('quiet', 'turn '), fmtTok(r.out)] : fmtTok(r.out);
+      const pos = (t) => div('bx-pos', styled(el('i'), { left: ((Math.min(t, T) / T) * 100).toFixed(1) + '%' }));
+      const wbar = (r) => {
+        const w = Math.sqrt(Math.max(0, r.weighted) / max) * 56;
+        return [w >= 3 ? styled(el('i', { class: 'bx-wb' }), { width: w.toFixed(1) + 'px', background: roleColor(byLabel.get(r.role)) }) : el('i', { class: 'bx-wb none' }), fmtTok(r.weighted)];
+      };
+      const note = rows.length && rows.length < d.spent.requests ? ` · the ledger keeps the last ${rows.length} of ${d.spent.requests} requests` : '';
+      return div('bx-adv', div('bx-card wide', el('h3', null, `Request ledger · ${plural(rows.length, 'request')}${note} `, mark('m', span('', ''))),
+        el('p', { class: 'bx-why' }, 'Every model request: the base of every other number. Newest first; the bar is the request\'s price-weighted tokens on a square-root scale.'),
+        div('bx-scroll', this.table(head, rows.map((r) => [mono(fmtT(r.t)), pos(r.t), [styled(el('i', { class: 'rk' }), { background: roleColor(byLabel.get(r.role)) }), r.role], r.model, fmtTok(r.input), fmtTok(r.read), fmtTok(r.write), out(r), wbar(r)]
+          .concat(usd ? [r.usd != null ? r.usd.toFixed(3) : ''] : [], [r.tag ? span('pill', r.tag) : ''])), d.ledger ? 'No request yet.' : 'Loading…')),
+        perTurn ? el('p', { class: 'bx-note' }, 'Claude Code reports output once per turn, not per request. ', b('turn'), ' marks a turn\'s whole output, shown at its last request; ',
+          'the other requests of that turn show a dash. The weighted column counts that output once, in the marked row.') : null));
+    }
+
+    bxMethod() {
+      const base = this.advMethod();
+      return div('bx-adv', div('bx-card wide', el('h3', null, 'How to read the numbers'), this.legendEv(),
+        el('p', { class: 'bx-note' }, 'All amounts are price-weighted tokens: a cache read counts ' + this.data.P.w.read + ', a cache write ' + this.data.P.w.write + ', output ' + this.data.P.w.out + '. Times are run time (mm:ss from the start).')), base);
+    }
+  }
+
+  DESIGNS.b = StatsB;
+}
 // ==== concept B: end ====
 
 
