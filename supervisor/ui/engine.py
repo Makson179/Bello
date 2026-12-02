@@ -17,6 +17,7 @@ from .mapbuilder import TERMINAL, MapBuilder
 from .normalize import Normalizer
 from .safe_files import RunFiles, UnsafePath
 from .sources import RawRecord, ReadBatch, ReplayReader, RunReader
+from .stats import StatsLedger
 from .wire import json_bytes
 
 POLL_SECONDS = 0.3
@@ -101,6 +102,7 @@ class Engine:
         self._gone_since: float | None = None
         self.builder: MapBuilder
         self.normalizer: Normalizer
+        self.stats: StatsLedger
         self._new_model()
 
     # -- model -------------------------------------------------------------------
@@ -119,6 +121,7 @@ class Engine:
     def _new_model(self) -> None:
         self.normalizer = Normalizer()
         self.builder = MapBuilder(task_text=self._task_text(), project_name=self.files.project_root.name)
+        self.stats = StatsLedger()
         if self.replay is not None:
             self.builder.run["replay"] = self._replay_state()
 
@@ -204,10 +207,13 @@ class Engine:
                 self._new_model()
             events = self.normalizer.feed_all(batch.records)
             self.builder.apply(events)
+            self.stats.apply(events)
             if self.replay is not None:
                 if self.replay.finished() and not self._final_docs_sent:
                     self._final_docs_sent = True
-                    self.builder.apply(self.normalizer.feed_all(self.replay.final_docs()))
+                    final = self.normalizer.feed_all(self.replay.final_docs())
+                    self.builder.apply(final)
+                    self.stats.apply(final)
                     if pid_alive(self.builder.run.get("pid")) is False:
                         # The recording ends where the run stopped: its controller is gone, no end was recorded.
                         self.builder.note_stopped()
@@ -276,6 +282,39 @@ class Engine:
             for _, batch in batches:
                 ops.extend(batch)
             return epoch, batches[-1][0], ops, False
+
+    def runtime_model(self) -> str | None:
+        """The model this run's runtime supervisor ran on, as the run's own record names it; None when it names none.
+
+        The models a run got from ``--runtime-mod`` and the other model flags are not saved in the project's config:
+        the saved runtime model may be one this run never used, of a provider this account cannot reach. Whatever
+        asks a model about a run after it (the mascot's answers, ``bello describe``) follows the run.
+        """
+
+        with self.cond:
+            models = [info.get("model") for info in self.normalizer.threads.values()
+                      if isinstance(info, dict) and info.get("bello_role") == "runtime"]
+        for model in reversed(models):  # the latest runtime thread: the run that is in the folder now
+            if isinstance(model, str) and model.strip() and len(model) <= 200:
+                return model.strip()
+        return None
+
+    def stats_view(self, *, ledger: bool = False) -> bytes:
+        """Savings and checks as of the run's present moment (stats.py), serialized while the engine is locked."""
+
+        with self.cond:
+            run = self.builder.run
+            ended = run.get("status") in TERMINAL or bool(run.get("ended"))
+            if self.replay is not None:
+                now = self.replay.current_ts()
+            elif run.get("ended"):
+                now = run["ended"]
+            elif ended or not run.get("live") or run.get("alive") is False:
+                now = run.get("lastTs") or time.time()
+            else:
+                now = max(time.time(), run.get("lastTs") or 0)
+            view = self.stats.view(now=float(now), started=run.get("started"), config=self.normalizer.config, ended=ended, ledger=ledger)
+            return json_bytes(view)
 
     def node_details(self, node_id: str) -> dict[str, Any] | None:
         with self.cond:

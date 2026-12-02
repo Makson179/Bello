@@ -158,7 +158,12 @@ def test_built_wheel_contains_runtime_sources_but_not_node_modules(tmp_path: Pat
         "supervisor/ui/static/markdown.js",
         "supervisor/ui/static/term.js",
         "supervisor/ui/static/settings.js",
+        "supervisor/ui/static/festive.js",
+        "supervisor/ui/static/charts.js",
+        "supervisor/ui/static/stats.js",
         "supervisor/ui/static/style.css",
+        "supervisor/ui/static/stats.css",
+        "supervisor/ui/static/festive.css",
         "supervisor/ui/schema/ui-event-v1.json",
     }
     assert required <= files.keys()

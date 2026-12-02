@@ -413,6 +413,11 @@ class Asker:
                    "history": [{"question": e["question"], "answer": e.get("answer", "")} for e in self._history(entry)]}
             if browser:
                 job["browser_language"] = browser
+            # the model the run's runtime supervisor really ran on: a model given to the run by a flag is in no saved
+            # config, and the answer's model follows the run (as the describer beside a live run does)
+            runtime = self.engine.runtime_model() if hasattr(self.engine, "runtime_model") else None
+            if runtime:
+                job["runtime_model"] = runtime
             reply = self.runner(job)
         except Exception as exc:  # noqa: BLE001 - every failure is a failed answer with a plain reason
             reply = {"ok": False, "error": f"no answer ({type(exc).__name__})"}
