@@ -1254,13 +1254,9 @@ class Mascot {
 // the graph (six-armed flakes, soft lights, small dots: never inside any words, hidden under the agents' names); snow
 // caps on the two floating panels and the terminal's top edge, icicles under the header, a gold star for the stage
 // "Done" and a candy-cane border around "Running"; a few small pixel trees, presents and a snowman standing on the
-// terminal's snow; on the graph, a gold star on top of the now line and a pixel tree and a present beside the end of a
-// finished run, and nothing on the steps themselves (no snow caps; a test step keeps its own green or red dot). What
-// moves runs whenever the page is seen; a hidden page and less motion keep everything still.
-const HC = { g: '#4E9E68', G: '#347A4E', s: '#F2C46D', r: '#E07A7A', b: '#86BDEB', t: '#8A5E40', p: '#D9677A', y: '#F2C46D' };
-const TREE_PX = ['.....s.....', '....sss....', '.....g.....', '....ggg....', '...gggrg...', '....ggg....', '...ggggg...', '..gbggggg..',
-  '...ggggg...', '..ggggrgg..', '.ggggggggb.', '..ggggggg..', '.ggrggggggg', 'gggggggggGg', '.....t.....', '.....t.....'];
-const GIFT_PX = ['..y.y..', '...y...', 'ppppppp', 'pppyppp', 'pppyppp', 'pppyppp'];
+// terminal's snow; on the graph, a gold star on top of the now line, and nothing on the steps themselves or by a
+// finished run's end (no snow caps, no tree; a test step keeps its own green or red dot). What moves runs whenever the
+// page is seen; a hidden page and less motion keep everything still.
 // warm bulbs: red, amber, gold, warm white, orange
 const BULBS = ['#FF5F4F', '#FFAE3D', '#FFD36A', '#FFF1CC', '#FF8A3D'];
 const BULB_PX = ['.kk.', '.bb.', 'bBbb', 'bbbb', '.bb.'];  // a socket, then the glass with a glint (B)
@@ -1288,7 +1284,7 @@ const lerp = (a, b) => a + Math.random() * (b - a);
 class Holiday {
   constructor(graph) {
     this.graph = graph; this.on = false; this.layer = null; this.lightsBox = null; this.canvas = null; this.bulbs = [];
-    this.timer = 0; this.snowTimer = 0; this.flakes = []; this.tree = null; this.drawn = 0; this.snowFrames = 0; this.moving = false;
+    this.timer = 0; this.snowTimer = 0; this.flakes = []; this.drawn = 0; this.snowFrames = 0; this.moving = false;
     this.star = null; this.forestBox = null; this.forestKey = ''; this.forestTimer = 0;
     document.addEventListener('visibilitychange', () => this.motion());
     // (the forest stays as it is for a moment: it is planted for the new width once the width stops changing)
@@ -1306,7 +1302,6 @@ class Holiday {
     if (this.graph.geo) this.graph.schedule(true);
   }
 
-  ended() { const s = this.graph.story; return !!(s && (s.ended || s.stopped)); }
   // (whenever the page is seen: while a run goes on, on a finished run, in a replay paused or not)
   calm() { return document.hidden || reduced() || motion.off; }
 
@@ -1320,7 +1315,7 @@ class Holiday {
       this.forestBox = null; this.forestKey = '';
     }
     if (this.star) { if (this.graph.nowDeco === this.star) this.graph.nowDeco = null; this.star.el.remove(); }
-    this.lightsBox = null; this.canvas = null; this.layer = null; this.tree = null; this.flakes = []; this.bulbs = [];
+    this.lightsBox = null; this.canvas = null; this.layer = null; this.flakes = []; this.bulbs = [];
     this.star = null;
     const app = document.getElementById('app');
     if (app) app.classList.remove('festive');
@@ -1493,7 +1488,7 @@ class Holiday {
     }
   }
 
-  // ---- the tree: in its own layer in the graph's coordinates, beside the end of a finished run ----
+  // ---- the mood's own layer on the graph: what the now line's star is filled with ----
   ensureLayer() {
     const svg = this.graph.svg;
     if (!svg || !svg.parentNode) return false;
@@ -1575,25 +1570,7 @@ class Holiday {
     this.motion();
     this.starSync();
     this.forestSync();
-    const geo = this.graph.geo;
-    if (!geo || !this.ensureLayer()) return;
-    const end = this.ended() ? geo.nodes.find((n) => n.step && n.step.kind === 'end') : null;
-    if (!end) { if (this.tree) { this.tree.remove(); this.tree = null; } return; }
-    if (!this.tree) {
-      this.tree = document.createElementNS(SVGNS, 'g');
-      const t = pixelGroup(TREE_PX, HC, 2), gift = pixelGroup(GIFT_PX, HC, 2);
-      gift.setAttribute('transform', 'translate(24 20)');
-      this.tree.appendChild(t); this.tree.appendChild(gift);
-      this.layer.appendChild(this.tree);
-    }
-    // by the end mark, on the first spot clear of every caption and step: below it, to the left, above (38 x 32 px)
-    const W = 38, H = 32, x = end.x, y = end.y, r = end.r;
-    const spots = [[x + r - 4, y + r + 8], [x - r - W + 4, y + r + 8], [x - r - W - 6, y - H / 2], [x - r - W + 4, y - r - H - 8],
-      [x + r - 4, y - r - H - 8], [x + r - 4, y + r + 48]];
-    const clear = ([x0, y0]) => !geo.captions.some((c) => c.x0 < x0 + W && c.x1 > x0 && c.y0 < y0 + H && c.y1 > y0)
-      && !geo.nodes.some((n) => n.x - n.r < x0 + W && n.x + n.r > x0 && n.y - n.r < y0 + H && n.y + n.r > y0);
-    const [tx, ty] = spots.find(clear) || spots[0];
-    this.tree.setAttribute('transform', `translate(${tx.toFixed(1)} ${ty.toFixed(1)})`);
+    if (this.graph.geo) this.ensureLayer();
   }
 }
 

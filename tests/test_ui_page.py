@@ -4120,8 +4120,8 @@ def test_the_new_year_mood_is_on_in_its_season_quiet_and_never_over_words(browse
         # the switch turns it all off
         page.eval("window.__belloMap.settings.set('holiday', false); 0")
         page.wait_for(f"{decorations} === 0", message="all of it gone")
-    # a finished run: the tree by the end mark, clear of every caption; the snow falls and the lights twinkle there too,
-    # and no flake ever shows inside any words of the map
+    # a finished run: nothing stands by its end (M, 2026-12-02: no tree and no present there); the snow falls and the
+    # lights twinkle there too, and no flake ever shows inside any words of the map
     with _dated(browser, 12, 20), serving(project, sample=sample) as url, opened(browser, url, holiday=True) as page:
         page.wait_for(f"{ENDED} && {AT_REST}", message="the run")
         page.wait_for("window.__belloMap.mascot().holiday.drawn > 12", timeout=10, message="snow falling on the finished run")
@@ -4140,14 +4140,15 @@ def test_the_new_year_mood_is_on_in_its_season_quiet_and_never_over_words(browse
               return JSON.stringify({lit, boxes}); };
             const wait = () => (h.snowFrames > f0 + 2 ? done(look()) : requestAnimationFrame(wait)); wait(); })""", message="the snow around the words"))
         assert inside["boxes"] > 10 and inside["lit"] == 0, inside
-        got = page.eval("""(() => { const h = window.__belloMap.mascot().holiday, t = h.tree, geo = window.__belloMap.graph.geo;
-            if (!t) return null;
-            const [x, y] = (/translate\\(([-\\d.]+) ([-\\d.]+)\\)/.exec(t.getAttribute('transform')) || []).slice(1).map(Number), W = 38, H = 32;
-            const hit = geo.captions.filter((c) => c.x0 < x + W && c.x1 > x && c.y0 < y + H && c.y1 > y).map((c) => c.id);
-            return {hit, moving: h.moving, tree: document.querySelectorAll('.holidayLayer > g').length,
+        got = page.eval("""(() => { const h = window.__belloMap.mascot().holiday, layer = document.querySelector('.holidayLayer');
+            const end = window.__belloMap.graph.geo.nodes.find((n) => n.step.kind === 'end'), box = document.getElementById('gSvg').getBoundingClientRect();
+            const near = [...document.querySelectorAll('#gScroll rect, #gScroll g')].filter((e) => e.closest('.holidayLayer, .holidayForest, .holidayCap, .holidayTreeStar'))
+              .map((e) => e.getBoundingClientRect()).filter((r) => r.width && Math.abs(r.left + r.width / 2 - box.left - end.x) < 80 && Math.abs(r.top + r.height / 2 - box.top - end.y) < 80);
+            return {layer: layer ? [...layer.children].map((e) => e.tagName) : null, near: near.length, moving: h.moving,
               caps: document.querySelectorAll('#gSvg g[data-step] > .holidayCap').length}; })()""")
-        # (the tree is the one thing in its layer; no step wears a snow cap)
-        assert got and got["hit"] == [] and got["moving"] and got["tree"] == 1 and got["caps"] == 0, got
+        # the mood's layer on the graph holds only what the now line's star is filled with, nothing of the mood stands within
+        # 80 px of the end, and no step wears a snow cap
+        assert got == {"layer": ["defs"], "near": 0, "moving": True, "caps": 0}, got
     # less motion keeps everything still
     with _dated(browser, 12, 20), serving(project, sample=sample, until=1462, speed=0.02) as url, \
             opened(browser, url, holiday=True) as page:

@@ -1,6 +1,6 @@
-// The New Year dress of the run view: what mascot.js Holiday draws beyond the string of lights along the header and
-// the tree by a finished run's end. The falling snow (six-armed flakes, soft lights, small dots), a few small pixel
-// trees, presents and a snowman on the terminal's snow and the star on top of the now line.
+// The New Year dress of the run view: what mascot.js Holiday draws beyond the string of lights along the header. The
+// falling snow (six-armed flakes, soft lights, small dots), a few small pixel trees, presents and a snowman on the
+// terminal's snow and the star on top of the now line.
 // Decoration only: nothing here is in a pointer's way, takes the keyboard or is read out, and all of it goes with the
 // "New Year mood" setting.
 //
