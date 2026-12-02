@@ -1254,15 +1254,14 @@ class Mascot {
 // the graph (six-armed flakes, soft lights, small dots: never inside any words, hidden under the agents' names); snow
 // caps on the logo, the open view's button, the two floating panels and the terminal's top edge, icicles under the
 // header, a gold star for the stage "Done" and a candy-cane border around "Running"; a few small pixel trees, presents
-// and a snowman standing on the terminal's snow; on the graph, small white pixel snow caps on the big steps and the
-// marks ("…" groups, compressions), a gold star on top of the now line, and a pixel tree and a present beside the end
-// of a finished run. A test step keeps its own green or red dot. What moves runs whenever the page is seen; a hidden
-// page and less motion keep everything still.
-const HC = { g: '#4E9E68', G: '#347A4E', s: '#F2C46D', r: '#E07A7A', b: '#86BDEB', t: '#8A5E40', w: '#EEF7F8', W: '#BFD3D8', p: '#D9677A', y: '#F2C46D' };
+// and a snowman standing on the terminal's snow; on the graph, a gold star on top of the now line and a pixel tree and
+// a present beside the end of a finished run, and nothing on the steps themselves (no snow caps; a test step keeps its
+// own green or red dot). What moves runs whenever the page is seen; a hidden page and less motion keep everything
+// still.
+const HC = { g: '#4E9E68', G: '#347A4E', s: '#F2C46D', r: '#E07A7A', b: '#86BDEB', t: '#8A5E40', p: '#D9677A', y: '#F2C46D' };
 const TREE_PX = ['.....s.....', '....sss....', '.....g.....', '....ggg....', '...gggrg...', '....ggg....', '...ggggg...', '..gbggggg..',
   '...ggggg...', '..ggggrgg..', '.ggggggggb.', '..ggggggg..', '.ggrggggggg', 'gggggggggGg', '.....t.....', '.....t.....'];
 const GIFT_PX = ['..y.y..', '...y...', 'ppppppp', 'pppyppp', 'pppyppp', 'pppyppp'];
-const CAP_PX = ['..wwwww..', '.wwwwwww.', 'wwwwwwwww', 'W.ww.w.wW'];
 // warm bulbs: red, amber, gold, warm white, orange
 const BULBS = ['#FF5F4F', '#FFAE3D', '#FFD36A', '#FFF1CC', '#FF8A3D'];
 const BULB_PX = ['.kk.', '.bb.', 'bBbb', 'bbbb', '.bb.'];  // a socket, then the glass with a glint (B)
@@ -1290,7 +1289,7 @@ const lerp = (a, b) => a + Math.random() * (b - a);
 class Holiday {
   constructor(graph) {
     this.graph = graph; this.on = false; this.layer = null; this.lightsBox = null; this.canvas = null; this.bulbs = [];
-    this.timer = 0; this.snowTimer = 0; this.flakes = []; this.caps = new Map(); this.tree = null; this.drawn = 0; this.snowFrames = 0; this.moving = false;
+    this.timer = 0; this.snowTimer = 0; this.flakes = []; this.tree = null; this.drawn = 0; this.snowFrames = 0; this.moving = false;
     this.star = null; this.forestBox = null; this.forestKey = ''; this.forestTimer = 0;
     document.addEventListener('visibilitychange', () => this.motion());
     // (the forest stays as it is for a moment: it is planted for the new width once the width stops changing)
@@ -1321,10 +1320,8 @@ class Holiday {
       if (this.forestBox) this.forestBox.remove();
       this.forestBox = null; this.forestKey = '';
     }
-    // the caps are in the steps' own groups: all of them go, also one still fading out with its step
-    if (this.graph.svg) for (const el of this.graph.svg.querySelectorAll('.holidayCap')) el.remove();
     if (this.star) { if (this.graph.nowDeco === this.star) this.graph.nowDeco = null; this.star.el.remove(); }
-    this.lightsBox = null; this.canvas = null; this.layer = null; this.tree = null; this.flakes = []; this.bulbs = []; this.caps.clear();
+    this.lightsBox = null; this.canvas = null; this.layer = null; this.tree = null; this.flakes = []; this.bulbs = [];
     this.star = null;
     const app = document.getElementById('app');
     if (app) app.classList.remove('festive');
@@ -1497,45 +1494,6 @@ class Holiday {
     }
   }
 
-  // ---- the snow caps: one on each step drawn as a big ring or as a mark (a "…" group, a compression), none on the
-  // small rings; as wide as its step, on its top. Each is drawn in its step's own group, over the step's marks and
-  // under its hit area: whatever the step does (it fades in and grows, glides, dims, fades out) its cap does in the
-  // same frame, it is never in a pointer's way, and it asks for no frame of its own. A step drawn anew (graph.js draws
-  // a step's marks again when its place, size or look changes) gets its cap back in the same drawing.
-  snowCaps() {
-    const recs = this.graph.nodeRecs, seen = new Set();
-    for (const [id, rec] of recs) {
-      if (!rec.mile && !rec.mark) continue;
-      const n = rec.n, unit = Math.max(1, Math.round(((2 * n.r) / 9) * 2) / 2);
-      const x = (n.x - 4.5 * unit).toFixed(1), y = (n.y - n.r - 1.6 * unit).toFixed(1);
-      let cap = this.caps.get(id);
-      // (a cap that went into the step's old look, which fades out over its new one, stays there and fades with it)
-      if (!cap || (cap.el.parentNode && cap.el.parentNode !== rec.g)) {
-        const el = document.createElementNS(SVGNS, 'svg');
-        el.setAttribute('class', 'holidayCap'); el.setAttribute('aria-hidden', 'true');
-        // (drawn whole: a box of its own would cut a device pixel off its edges where they fall between two)
-        el.setAttribute('viewBox', '0 0 9 4'); el.setAttribute('shape-rendering', 'crispEdges'); el.setAttribute('overflow', 'visible');
-        el.appendChild(pixelGroup(CAP_PX, HC, 1));
-        cap = { el, x: '', y: '', unit: 0 };
-        this.caps.set(id, cap);
-      }
-      if (cap.el.parentNode !== rec.g) {
-        let hit = rec.g.lastElementChild;  // the hit area is drawn last; only the old look that fades out comes after it
-        while (hit && hit.classList.contains('dGhost')) hit = hit.previousElementSibling;
-        rec.g.insertBefore(cap.el, hit);
-      }
-      if (cap.x !== x || cap.y !== y) { cap.el.setAttribute('x', x); cap.el.setAttribute('y', y); cap.x = x; cap.y = y; }
-      if (cap.unit !== unit) { cap.el.setAttribute('width', 9 * unit); cap.el.setAttribute('height', 4 * unit); cap.unit = unit; }
-      seen.add(id);
-    }
-    for (const [id, cap] of this.caps) {
-      if (seen.has(id)) continue;
-      const rec = recs.get(id);
-      if (rec && cap.el.parentNode === rec.g) cap.el.remove();
-      this.caps.delete(id);
-    }
-  }
-
   // ---- the tree: in its own layer in the graph's coordinates, beside the end of a finished run ----
   ensureLayer() {
     const svg = this.graph.svg;
@@ -1616,7 +1574,6 @@ class Holiday {
   sync() {
     if (!this.on) return;
     this.motion();
-    this.snowCaps();
     this.starSync();
     this.forestSync();
     const geo = this.graph.geo;
