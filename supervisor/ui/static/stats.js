@@ -2048,4 +2048,740 @@ export function makeStats(button, opts) {
 
 
 // ==== concept C: begin ====
+// Concept C, "Plain answers": the badge, the card and the page answer, in order, the questions a person asks about a
+// run's savings, each with one sentence that states the answer with its numbers and one precise figure that proves it.
+// Every number carries its kind: a full dot = measured, a half dot = derived, an empty dot = an estimate (data-ev m/d/e).
+{
+  const GREEN = '#63DB98', RED = '#FF8E9C';
+  const GROUPS = [['coder', 'Coder', '#5EC8FF'], ['subagents', 'Subagents', '#A8E0FF'], ['supervision', 'Bello’s supervision', '#FFC266'], ['reviews', 'Reviews', '#AEB6C1']];
+  const SAVER = { triage: ['Cheap triage', '#63DB98'], se: ['Smart Execution', '#B4F0CD'], distiller: ['Log distiller', '#3FB879'], nnc: ['No Need For Context', '#D6F7E3'], rework: ['Rework avoided', '#63DB98'] };
+  const EVT = { m: 'measured: read from the run', d: 'derived: computed from measured usage with a stated assumption', e: 'estimate: a counterfactual, shown with its range' };
+  const share = (a, b) => (b > 0 && a > 0 ? a / b : 0);
+  // one precision rule for every share: one decimal (0.8%, 11.3%, 50.5%); a whole is 100%
+  const pct1 = (x) => (x >= 0.9995 ? '100%' : fmtPct(Math.max(0, x || 0), 1));
+  const pc = (a, b) => pct1(share(a, b));
+  const kindOf = (r) => r.group === 'coder' ? 'coder' : r.group === 'subagents' ? 'subagents' : (r.id === 'supervisor' || r.id === 'triage') ? 'supervision' : 'reviews';
+  const colorOf = (r) => GROUPS.find((g) => g[0] === kindOf(r))[2];
+  const reduced = () => !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  const list = (items) => items.length <= 1 ? items.join('') : items.slice(0, -1).join(', ') + ' and ' + items[items.length - 1];
+  const cap = (s) => s ? s[0].toUpperCase() + s.slice(1) : s;
+  const mins = (sec) => sec < 90 ? Math.round(sec) + ' seconds' : Math.floor(sec / 60) + ' minutes';
+
+  // the evidence mark: full, half or empty dot (9 px, a 1.5 px ring, sat on the x-height)
+  function mark(kind) {
+    const s = svg('svg', { class: 'cx-ev', width: 9, height: 9, viewBox: '0 0 10 10', 'aria-hidden': 'true' });
+    if (kind === 'm') svg('circle', { cx: 5, cy: 5, r: 4.6, fill: 'currentColor' }, s);
+    else {
+      svg('circle', { cx: 5, cy: 5, r: 4.1, fill: 'none', stroke: 'currentColor', 'stroke-width': 1.7 }, s);
+      if (kind === 'd') svg('path', { d: 'M5 0.9 A4.1 4.1 0 0 1 5 9.1 Z', fill: 'currentColor' }, s);
+    }
+    return s;
+  }
+  // a number with its kind of evidence
+  const n = (text, kind, cls) => el('span', { class: 'cx-n' + (cls ? ' ' + cls : ''), 'data-ev': kind, title: EVT[kind] }, text, mark(kind));
+  const key = (color, cls) => styled(el('i', { class: 'cx-key' + (cls ? ' ' + cls : '') }), { '--c': color });
+  const legendEv = () => div('cx-evleg', span('', mark('m'), 'measured'), span('', mark('d'), 'derived'), span('', mark('e'), 'estimate'));
+  const P = (...kids) => el('p', { class: 'cx-p' }, ...kids);
+  // a list of nodes joined as prose: a, b and c
+  const listN = (items) => items.flatMap((x, i) => i === 0 ? [x] : [i === items.length - 1 ? ' and ' : ', ', x]);
+  const nw = (...kids) => el('span', { class: 'cx-nw' }, ...kids);
+
+  // whole cells (each 1% of a total) by the largest remainder, so they always add up to 100
+  function cells(parts, total, count = 100) {
+    const raw = parts.map((p) => share(p.v, total) * count);
+    const out = raw.map(Math.floor);
+    let left = Math.min(count, Math.round(raw.reduce((a, x) => a + x, 0))) - out.reduce((a, x) => a + x, 0);
+    raw.map((x, i) => [x - Math.floor(x), i]).sort((a, b) => b[0] - a[0]).forEach(([, i]) => { if (left > 0) { out[i]++; left--; } });
+    return out;
+  }
+
+  class StatsC extends Stats {
+    constructor(button, opts) {
+      super(button, opts);
+      this.wrap.classList.add('sx', 'sx-c');
+      document.documentElement.classList.add('sx-c-on');
+      this.sigs = new Map();
+      this.shown = '';
+      this.renderBadge();
+    }
+
+    // ---- shared readings of the answer ----
+    groups() {
+      const d = this.data, sum = {};
+      for (const r of d.byRole) sum[kindOf(r)] = (sum[kindOf(r)] || 0) + r.weighted;
+      return GROUPS.map(([id, label, color]) => ({ id, label, color, v: sum[id] || 0 }));
+    }
+    savers() {
+      const d = this.data;
+      return d.saved.sources.filter((s) => s.v > 0).map((s) => ({ id: s.id, label: (SAVER[s.id] || [s.label])[0], color: (SAVER[s.id] || [0, GREEN])[1], v: s.v, est: s.kind === 'estimate', lo: s.lo, hi: s.hi }))
+        .sort((a, b) => (a.est - b.est) || (b.v - a.v));
+    }
+    onNames() {
+      const d = this.data, on = [];
+      if (d.se.on) on.push('Smart Execution');
+      if (d.triage.on) on.push('triage');
+      if (d.distiller.on) on.push('Log distiller');
+      if (d.nnc.on) on.push('No Need For Context');
+      return on;
+    }
+    // what each saver that is on waits for, said plainly (an early or quiet run)
+    waiting() {
+      const d = this.data, out = [];
+      if (d.se.on && d.se.weighted <= 0) out.push('Smart Execution saves on waits over ' + fmtDur(d.P.backgroundAfter));
+      if (d.triage.on && d.triage.weighted <= 0) out.push('triage when the supervisor wakes');
+      return out;
+    }
+    swap(slot, node, sig) {
+      if (this.sigs.get(slot) === sig && slot.firstChild) return false;
+      this.sigs.set(slot, sig);
+      slot.replaceChildren(node);
+      return true;
+    }
+
+    // ---- the badge: Saved 5.56M [strip] 50% / 1 bug caught before handoff ----
+    renderBadge() {
+      if (!this.sigs) return false;  // (the base constructor calls this before this class's fields exist)
+      const d = this.data, ok = this.recorded();
+      let word = 'Savings', value = '', pct = '', filled = 0, line2 = d ? 'not recorded by this Bello' : 'waiting for the first numbers', aria;
+      if (ok) {
+        const saved = d.saved.weighted, bugs = this.bugs().length;
+        if (saved > 0) {
+          word = 'Saved'; value = fmtTok(saved); pct = pct1(d.saved.pct); filled = Math.min(10, Math.round(d.saved.pct * 10));
+          line2 = bugs ? plural(bugs, 'bug') + ' caught before handoff' : d.markers.length ? 'checks found no bugs' : 'no bugs found yet';
+          aria = `Saved ${value} price-weighted tokens, ${pct} of what the run would have used without the savers. ${line2}. Open the report.`;
+        } else {
+          word = 'No saving yet';
+          const on = this.onNames();
+          line2 = on.length ? 'savers on: ' + on.join(', ') : 'no saver is switched on';
+          if (bugs) line2 = plural(bugs, 'bug') + ' caught before handoff';
+        }
+      }
+      const sig = JSON.stringify([word, value, pct, filled, line2]);
+      if (sig === this.shown) return false;
+      this.shown = sig;
+      const row1 = span('cx-b1', span('cx-bw', word));
+      if (value) {
+        // the strip only once something is saved: ten cells, each 10% of what the run would have used
+        const strip = span('cx-strip');
+        strip.setAttribute('aria-hidden', 'true');
+        for (let i = 0; i < 10; i++) strip.appendChild(el('i', { class: i < filled ? 'on' : '' }));
+        row1.append(span('cx-bval', value), span('cx-bs', strip, span('cx-bpct', pct)));
+      }
+      this.badge.replaceChildren(span('cx-badge', row1, span('cx-b2', line2)));
+      this.badge.setAttribute('aria-label', aria || ('Savings and checks: ' + word.toLowerCase() + ', ' + line2 + '. Open the report.'));
+      return true;
+    }
+
+    // ---- the card: three short answers ----
+    renderCard() {
+      const d = this.data;
+      if (!this.cc || !this.cardBody.contains(this.cc.root)) {
+        const asof = div('cx-asof');
+        const s = [div('cx-a'), div('cx-a'), div('cx-a')];
+        const root = div('cx-card', div('cx-head', div('', div('cx-title', 'Savings and checks'), asof), span('cx-open', 'Full report →')), ...s,
+          div('cx-foot', legendEv()));
+        this.cc = { root, asof, s };
+        this.cardBody.replaceChildren(root);
+        this.sigs.delete(s[0]); this.sigs.delete(s[1]); this.sigs.delete(s[2]);
+      }
+      const asof = d ? this.asof() : 'no numbers yet';
+      if (this.cc.asof.textContent !== asof) this.cc.asof.textContent = asof;
+      const parts = !d ? [this.cardNote('Waiting for the first numbers of the run.')] : !this.recorded()
+        ? [this.cardNote('This run was recorded by an older Bello. It kept no per-request usage, so there is nothing to count here; newer runs show their savings.')]
+        : [this.cardSaved(), this.cardCaught(), this.cardNext()];
+      this.cc.s.forEach((slot, i) => {
+        const node = parts[i] || null;
+        slot.hidden = !node;
+        if (node) this.swap(slot, node, node.dataset.key || node.textContent + '|' + (node.dataset.sig || ''));
+      });
+    }
+
+    cardNote(text) { return div('cx-ai cx-calm', P(text)); }
+
+    answer(label, sentence, figure, sig) {
+      const box = div('cx-ai', div('cx-al', label), div('cx-ab', sentence, figure || null));
+      if (sig) box.dataset.sig = sig;
+      return box;
+    }
+
+    // a thin bar of the run: spent by role, saved by saver, the possible extra as a dashed outline
+    runBar(withPossible) {
+      const d = this.data, base = d.saved.baseline || 1;
+      const bar = div('cx-rbar');
+      const add = (v, color, cls, label) => {
+        if (v <= 0) return;
+        const seg = styled(el('i', { class: cls || '' }), { flexGrow: String(v / base), '--c': color });
+        hover(seg, [[label, fmtTok(v) + ' · ' + pc(v, base) + ' of the run']]);
+        bar.appendChild(seg);
+      };
+      for (const s of this.savers()) add(s.v, s.color, s.est ? 'h' : '', s.label);
+      add(d.spent.weighted, '#3A424E', 'sp', 'Spent');
+      if (withPossible) {
+        const extra = (d.potential || []).filter((p) => p.shown && p.kind === 'switch').reduce((a, p) => a + p.weighted, 0);
+        if (extra > 0) bar.appendChild(styled(el('b', { class: 'cx-poss' }), { left: (share(d.saved.weighted, base) * 100).toFixed(3) + '%', width: (share(Math.min(extra, d.spent.weighted), base) * 100).toFixed(3) + '%' }));
+      }
+      return bar;
+    }
+
+    cardSaved() {
+      const d = this.data, s = d.saved;
+      if (s.weighted <= 0) {
+        const wait = this.waiting();
+        const t = mins(d.now);
+        const sentence = P(b('Nothing saved yet'), wait.length ? ': ' + list(wait) + '; ' + (wait.length > 1 ? 'neither has' : 'that has not') + ' happened in the first ' + t + '.'
+          : ': no saver that is on has had its moment yet.');
+        const fig = div('cx-fig cx-kv', span('', 'Spent so far ', n(fmtTok(d.spent.weighted), 'm', 'cx-strong'), ' · ' + plural(d.spent.requests, 'request') + ' · ',
+          n(pct1(d.cacheHit), 'm'), ' from cache'));
+        return this.answer('Saved', sentence, fig);
+      }
+      const src = this.savers();
+      const sentence = P(n(fmtTok(s.weighted), s.estimated > 0 && s.derived <= 0 ? 'e' : 'd', 'cx-big'), ' saved: ', b(pct1(s.pct)), ' of the ', n(fmtTok(s.baseline), 'd'), ' this run would have used without the savers.');
+      const leg = div('cx-mini');
+      for (const x of src.slice(0, 3)) leg.appendChild(span('', key(x.color, x.est ? 'h' : ''), span('cx-ml', x.label), n((x.est ? '≈' : '') + fmtTok(x.v), x.est ? 'e' : 'd')));
+      leg.appendChild(span('', key('#3A424E'), span('cx-ml', 'Spent'), n(fmtTok(d.spent.weighted), 'm')));
+      return this.answer('Saved', sentence, div('cx-fig', this.runBar(false), leg), src.map((x) => Math.round(share(x.v, s.baseline) * 400)).join(','));
+    }
+
+    cardCaught() {
+      const d = this.data, bugs = this.bugs(), fixed = bugs.filter((x) => x.outcome === 'fixed').length;
+      const cost = span('', 'The checks cost ', n(fmtTok(d.checks.weighted), 'm'), ', ' + pc(d.checks.weighted, d.spent.weighted) + ' of the spend.');
+      let sentence;
+      if (!bugs.length) {
+        sentence = d.markers.length ? P(b('No bugs found'), ': the completion review and the adversary checked the work at each “ready” and found nothing. ', cost)
+          : P(b('No bugs found yet'), ': the review and the adversary check when the coder declares the work ready (not yet). ', cost);
+      } else {
+        const state = fixed === bugs.length ? (bugs.length === 1 ? 'fixed' : 'all fixed') : (bugs.length - fixed) + ' being fixed';
+        sentence = P(b(plural(bugs.length, 'bug') + ' caught before handoff'), ', ' + state + '; rework avoided ', n('≈' + fmtTok(d.early.mid), 'e'), '. ', cost);
+      }
+      // the time line only once there is something on it; until then one line in the same reserved height
+      const fig = d.markers.length || d.early.rows.length ? this.timeline(false)
+        : div('cx-fig cx-tlbox cx-tlnone', span('cx-mute', 'The checks run at the coder’s first “ready”; none yet.'));
+      const box = this.answer('Caught', sentence, fig);
+      box.dataset.key = sentence.textContent + '|' + d.early.rows.map((x) => x.id + x.outcome).join(',') + '|' + d.markers.length + '|' + (fig.classList.contains('cx-tlnone') ? 0 : this.axisEnd() + '|' + Math.floor(d.now / 30));
+      return box;
+    }
+
+    axisEnd() {
+      const now = Math.max(this.data.now || 0, 60);
+      return this.o.moving() ? Math.ceil(now / 600) * 600 : now;
+    }
+
+    // the run's time line: the coder's "ready" moments and each finding
+    timeline(big) {
+      // a moving run's axis ends at the next 10 minutes, so nothing on it shifts while the numbers refresh
+      const d = this.data, W = big ? 520 : 362, H = big ? 40 : 30, T = this.axisEnd(), x = (t) => 4 + (Math.min(t, T) / T) * (W - 8);
+      const s = svg('svg', { class: 'cx-tl', width: W, height: H, viewBox: `0 0 ${W} ${H}`, 'aria-hidden': 'true' });
+      svg('line', { x1: 4, x2: W - 4, y1: 10, y2: 10, stroke: '#232932', 'stroke-width': 2 }, s);
+      svg('line', { x1: 4, x2: x(d.now), y1: 10, y2: 10, stroke: '#3A424E', 'stroke-width': 2 }, s);
+      for (const m of d.markers) {
+        svg('line', { x1: x(m.t), x2: x(m.t), y1: 3, y2: 17, stroke: '#5EC8FF', 'stroke-width': 1.5 }, s);
+      }
+      for (const r of d.early.rows) {
+        const c = svg('circle', { cx: x(r.t), cy: 10, r: 4.5, fill: r.kind === 'false' ? '#13171C' : RED, stroke: r.kind === 'false' ? '#8C95A2' : '#13171C', 'stroke-width': 2 }, s);
+        svg('title', null, c, r.id + ' · ' + fmtT(r.t) + ' · ' + r.title);
+      }
+      svg('text', { x: 4, y: H - 2, class: 'cx-tlx' }, s, '00:00');
+      svg('text', { x: W - 4, y: H - 2, class: 'cx-tlx', 'text-anchor': 'end' }, s, fmtT(T));
+      const leg = div('cx-tlleg');
+      if (d.early.rows.length) leg.appendChild(span('', key(RED, 'dot'), 'a bug found'));
+      if (d.markers.length) leg.appendChild(span('', key('#5EC8FF', 'tick'), 'coder: “ready”'));
+      const box = div('cx-fig cx-tlbox', s, leg.firstChild ? leg : null);
+      return box;
+    }
+
+    cardNext() {
+      const d = this.data, shown = (d.potential || []).filter((p) => p.shown);
+      if (!shown.length) return this.answer('Next', P('Every saver that applies here is on, or would save under ' + fmtPct(d.P.show) + ' of this run.'));
+      const t = shown[0], early = d.saved.weighted <= 0;
+      const sentence = P(b(t.label), t.kind === 'proposal' ? ' (a proposed mode)' : '', ' would save ', n('≈' + fmtTok(t.weighted), 'e', 'cx-strong'), ' more, ' + pct1(t.pct) + ' of ' + (early ? 'the ' + fmtTok(d.saved.baseline) + ' so far' : 'the run') + ': an estimate. ' + t.quality);
+      const more = shown.slice(1).map((p) => p.label + ' ≈' + fmtTok(p.weighted));
+      return this.answer('Next', sentence, div('cx-fig cx-cmd', t.kind === 'proposal' ? span('cx-mute', 'Not in Bello yet') : el('code', null, t.how), more.length ? span('cx-mute', 'also ' + more.join(', ')) : null));
+    }
+
+    // ---- the page ----
+    // a tab list: roving tabindex, Left/Right/Home/End move the choice
+    tablist(cls, attr, items, panelId, pick) {
+      const list = el('div', { class: cls, role: 'tablist' });
+      for (const [k, label] of items) {
+        list.appendChild(el('button', { type: 'button', role: 'tab', id: 'cx-tab-' + k, [attr]: k, 'aria-selected': 'false', 'aria-controls': panelId, tabindex: '-1', onclick: () => pick(k) }, label));
+      }
+      list.addEventListener('keydown', (e) => {
+        const tabs = [...list.querySelectorAll('[role=tab]')], i = tabs.indexOf(document.activeElement);
+        if (i < 0) return;
+        const j = e.key === 'ArrowRight' ? (i + 1) % tabs.length : e.key === 'ArrowLeft' ? (i - 1 + tabs.length) % tabs.length : e.key === 'Home' ? 0 : e.key === 'End' ? tabs.length - 1 : -1;
+        if (j < 0) return;
+        e.preventDefault();
+        tabs[j].focus();
+        tabs[j].click();
+      });
+      return list;
+    }
+    markTabs(list, attr, current) {
+      for (const tab of list.querySelectorAll('[role=tab]')) {
+        const on = tab.getAttribute(attr) === current;
+        tab.classList.toggle('on', on);
+        tab.setAttribute('aria-selected', on ? 'true' : 'false');
+        tab.tabIndex = on ? 0 : -1;
+      }
+    }
+
+    buildPage() {
+      const tabs = this.tablist('cx-tabs', 'data-tab', [['overview', 'Report'], ['advanced', 'Advanced']], 'cx-panel', (k) => { if (k !== this.tab) this.setTab(k); });
+      this.tabsEl = tabs;
+      this.pageAsof = div('cx-pasof');
+      this.pageBody = el('div', { class: 'cx-body', id: 'cx-panel', role: 'tabpanel' });
+      this.pageEl = el('div', { class: 'statsPage sx sx-c', id: 'statsPage', role: 'dialog', 'aria-label': 'Savings and checks', hidden: true },
+        el('header', { class: 'cx-phead' },
+          el('button', { type: 'button', class: 'back', onclick: () => this.closePage() }, '← Back to the run'),
+          div('cx-ptitle', el('h2', null, 'Savings and checks'), this.pageAsof), tabs),
+        this.pageBody);
+      document.body.appendChild(this.pageEl);
+      // the question being read is marked in the index
+      let raf = 0;
+      this.pageEl.addEventListener('scroll', () => { if (!raf) raf = requestAnimationFrame(() => { raf = 0; this.spy(); }); }, { passive: true });
+    }
+
+    spy() {
+      if (this.tab !== 'overview' || !this.ov || !this.ov.slots.length) return;
+      const at = this.pageEl.scrollTop + this.pageEl.clientHeight >= this.pageEl.scrollHeight - 4 ? this.ov.slots.length - 1
+        : Math.max(0, this.ov.slots.reduce((acc, slot, i) => slot.getBoundingClientRect().top <= 140 ? i : acc, 0));
+      this.ov.items.forEach((item, i) => item.classList.toggle('on', i === at));
+    }
+
+    renderPage(force) {
+      if (!this.page) return;
+      const d = this.data;
+      const asof = [this.o.title(), d ? this.asof() : 'waiting for the first numbers'].filter(Boolean).join(' · ');
+      if (this.pageAsof.textContent !== asof) this.pageAsof.textContent = asof;
+      this.markTabs(this.tabsEl, 'data-tab', this.tab);
+      this.pageBody.setAttribute('aria-labelledby', 'cx-tab-' + this.tab);
+      if (!this.recorded()) {
+        const text = d ? 'This run was recorded by an older Bello. It kept no per-request usage, so its savings and checks cannot be counted; runs of a newer Bello show them here.'
+          : 'Waiting for the first numbers of the run.';
+        if (this.pageKey !== text) { this.pageKey = text; this.pageBody.replaceChildren(div('cx-calmpage', el('p', null, text))); }
+        return;
+      }
+      const top = this.pageEl.scrollTop;
+      if (this.tab === 'overview') this.renderOverview(force); else this.renderAdvanced(force);
+      this.pageEl.scrollTop = top;
+    }
+
+    setTab(tab) { this.tab = tab; this.pageKey = ''; this.renderPage(true); this.pageEl.scrollTop = 0; }
+
+    renderOverview(force) {
+      if (force || !this.ov || this.pageKey !== 'overview' || !this.pageBody.contains(this.ov.root)) {
+        const idx = el('ol', { class: 'cx-idx' });
+        const ans = div('cx-ans');
+        const root = div('cx-ov', el('nav', { class: 'cx-nav', 'aria-label': 'Questions' }, div('cx-navh', 'Questions'), idx, legendEv()), ans);
+        this.ov = { root, idx, ans, slots: [], items: [], bodies: [], ias: [], links: null };
+        this.pageKey = 'overview';
+        this.pageBody.replaceChildren(root);
+      }
+      const qs = [
+        ['How much did this run save?', () => this.q1()],
+        ['Where did the saving come from?', () => this.q2()],
+        ['What did the checks catch, and what did they cost?', () => this.q3()],
+        ['What would save more?', () => this.q4()],
+        ['How sure are these numbers?', () => this.q5()],
+        ['Where did the spending go?', () => this.q6()],
+      ];
+      qs.forEach(([q, build], i) => {
+        if (!this.ov.slots[i]) {
+          const body = div('cx-qin');
+          const slot = el('section', { class: 'cx-q', id: 'cx-q' + (i + 1), 'aria-labelledby': 'cx-qt' + (i + 1) },
+            div('cx-qh', span('cx-qn', String(i + 1)), el('h3', { id: 'cx-qt' + (i + 1) }, q)), body);
+          const ia = span('cx-ia');
+          const item = el('li', null, el('button', { type: 'button', onclick: () => slot.scrollIntoView({ block: 'start', behavior: reduced() ? 'auto' : 'smooth' }) },
+            span('cx-in', String(i + 1)), span('cx-iq', q), ia));
+          this.ov.slots.push(slot); this.ov.items.push(item); this.ov.bodies.push(body); this.ov.ias.push(ia);
+          this.ov.ans.appendChild(slot); this.ov.idx.appendChild(item);
+          if (i === 4) { this.ov.links = div('cx-links'); slot.appendChild(this.ov.links); }
+        }
+        const [answer, node, sig] = build();
+        this.swap(this.ov.bodies[i], node, node.textContent + '|' + (sig || ''));
+        const ans = Array.isArray(answer) ? answer : [answer];
+        const text = ans.map((x) => typeof x === 'string' ? x : x.textContent).join('');
+        if (this.sigs.get(this.ov.ias[i]) !== text) { this.sigs.set(this.ov.ias[i], text); this.ov.ias[i].replaceChildren(...ans); }
+      });
+      this.q5links();
+      this.spy();
+    }
+
+    // Q1: the sentence, the token field and its legend table (both read in the same order)
+    q1() {
+      const d = this.data, s = d.saved, base = s.baseline, any = s.weighted > 0;
+      const groups = this.groups().filter((g) => g.v > 0), sav = this.savers();
+      const fg = groups.slice().reverse();  // the coder's cells sit next to the saving (and under the dashed ones)
+      const parts = fg.map((g) => ({ v: g.v, color: g.color, cls: 'sp', label: g.label + ' · spent' })).concat(sav.map((x) => ({ v: x.v, color: x.color, cls: x.est ? 'h' : 'sv', label: x.label + ' · saved' })));
+      const counts = cells(parts, base);
+      const spentN = counts.slice(0, groups.length).reduce((a, x) => a + x, 0);
+      const possible = (d.potential || []).filter((p) => p.kind === 'switch' && p.weighted > 0);
+      const possCells = cells(possible.map((p) => ({ v: p.weighted })), base);
+      const possN = Math.min(spentN, possCells.reduce((a, x) => a + x, 0));
+      const field = div('cx-field');
+      field.setAttribute('role', 'img');
+      field.setAttribute('aria-label', 'One hundred cells, each 1% of what the run would have used: ' + parts.map((p, i) => p.label + ' ' + counts[i]).join(', ') + (possN ? ', of the spent cells ' + possN + ' could be saved too' : ''));
+      let k = 0;
+      parts.forEach((p, i) => {
+        for (let j = 0; j < counts[i]; j++, k++) {
+          const poss = k >= spentN - possN && k < spentN;
+          const c = styled(el('i', { class: p.cls + (poss ? ' poss' : '') }), { '--c': p.color });
+          hover(c, [[p.label, fmtTok(p.v) + ' · ' + pc(p.v, base) + ' of ' + fmtTok(base)]].concat(poss ? ['could be saved too: ' + possible.map((x) => x.label).join(', ')] : []));
+          field.appendChild(c);
+        }
+      });
+      for (; k < 100; k++) field.appendChild(el('i', { class: 'none' }));
+      const rows = [];
+      const row = (cls, mk, label, value, ev, pctText, cellsN) => rows.push(el('tr', { class: cls }, el('td', { class: 'k' }, mk), el('td', null, label),
+        el('td', { class: 'v' }, value != null ? n(value, ev) : ''), el('td', { class: 'p' }, pctText), el('td', { class: 'c' }, cellsN == null ? '' : String(cellsN))));
+      // the table lists the parts in the field's order: reviews and supervision first, the coder next to the saving
+      row('grp', key('#3A424E'), b('Spent'), fmtTok(d.spent.weighted), 'm', any ? pc(d.spent.weighted, base) : '100%', spentN);
+      fg.forEach((g, i) => row('sub', key(g.color), g.label, fmtTok(g.v), 'm', pc(g.v, base), counts[i]));
+      if (any) {
+        row('grp', key(GREEN), b('Saved'), fmtTok(s.weighted), s.derived > 0 ? 'd' : 'e', pc(s.weighted, base), counts.slice(groups.length).reduce((a, x) => a + x, 0));
+        sav.forEach((x, i) => row('sub', key(x.color, x.est ? 'h' : ''), x.label + (x.est ? ' (' + fmtTok(x.lo) + '–' + fmtTok(x.hi) + ')' : ''), (x.est ? '≈' : '') + fmtTok(x.v), x.est ? 'e' : 'd', pc(x.v, base), counts[groups.length + i]));
+        row('tot', '', b('Without the savers'), fmtTok(base), 'd', '100%', 100);
+      }
+      possible.forEach((p, i) => row('poss', key('#C9CED6', 'dash'), p.label + ' (off)', '≈' + fmtTok(p.weighted), 'e', pc(p.weighted, base), ((c) => c > 0 ? c + ' dashed' : '0')(possible.length === 1 ? possN : possCells[i])));
+      const table = el('table', { class: 'cx-lt' }, el('tr', null, el('th', null, ''), el('th', null, ''), el('th', { class: 'v' }, 'tokens'), el('th', { class: 'p' }, any ? 'of the run' : 'of the spend'), el('th', { class: 'c' }, 'cells')), ...rows);
+      const each = fmtTok(base / 100);
+      const note = el('p', { class: 'cx-note' }, (any ? `Each cell is 1% of the run without the savers (${each}).` : `Each cell is 1% of what the run has spent so far (${each}).`)
+        + ' Cells are whole percents, rounded so they add up to 100: a part under half a percent may show no cell.'
+        + (possible.length ? ' A dashed ring marks a spent cell that the switched-off savers could also have saved; it is drawn on the coder’s cells, though the replay does not say whose spending it would cut.' : ''));
+      let sentence, answer;
+      if (any) {
+        sentence = el('p', { class: 'cx-lead' }, 'This run saved ', n(fmtTok(s.weighted), 'd', 'cx-hero'), ' price-weighted tokens: ', b(pct1(s.pct)), ' of the ', n(fmtTok(base), 'd'),
+          ' it would have used without the savers. It spent ', n(fmtTok(d.spent.weighted), 'm'), ' over ' + plural(d.spent.requests, 'request') + '.');
+        answer = [nw(fmtTok(s.weighted), mark('d'), '\u00a0·'), ' ', nw(pct1(s.pct) + ' of the run')];
+      } else {
+        const wait = this.waiting();
+        sentence = el('p', { class: 'cx-lead' }, 'Nothing yet. ', 'So far the run spent ', n(fmtTok(d.spent.weighted), 'm', 'cx-hero'), ' over ' + plural(d.spent.requests, 'request') + '. ',
+          wait.length ? cap(list(wait)) + '; ' + (wait.length > 1 ? 'neither has' : 'that has not') + ' happened in the first ' + mins(d.now) + '.' : 'No saver that is on has had its moment yet.');
+        answer = [nw('Nothing yet\u00a0·'), ' ', nw(fmtTok(d.spent.weighted), mark('m'), ' spent')];
+      }
+      return [answer, div('', sentence, div('cx-q1fig', div('cx-fieldbox', field, div('cx-fieldcap', '100 cells = ' + fmtTok(base))), div('cx-ltbox', table, note))), counts.join(',') + '|' + possN];
+    }
+
+    // Q2: ranked bars for what the savers that are on derived; the estimate under a hairline as text with its range
+    q2() {
+      const d = this.data, P = d.P, s = d.saved, sav = this.savers(), tr = d.triage, se = d.se;
+      const why = {
+        triage: tr.calls ? `${tr.noops} of ${plural(tr.calls, 'supervisor wake')} closed by a small model without a full review` : 'saves when the supervisor wakes; no wake yet',
+        se: se.longWaits ? `${plural(se.longWaits, 'long wait')} held without polling; ${plural(se.polls, 'poll')} avoided` : `saves on waits over ${fmtDur(P.backgroundAfter)}; no such wait yet`,
+        distiller: `cut ${fmtTok(d.distiller.cut)} tokens of tool output`,
+        nnc: plural(d.nnc.rows.length, 'compression') + ' of older history',
+      };
+      const der = sav.filter((x) => !x.est), est = sav.filter((x) => x.est);
+      // the savers that are on but have not had their moment: one plain line each, no empty bar
+      const idle = [];
+      if (se.on && !der.some((x) => x.id === 'se')) idle.push(['Smart Execution', `on · saves on waits over ${fmtDur(P.backgroundAfter)} · no such wait yet`]);
+      if (tr.on && !der.some((x) => x.id === 'triage')) idle.push(['Cheap triage', tr.calls ? `on · ${plural(tr.calls, 'wake')} screened, none closed yet` : 'on · saves when the supervisor wakes · no wake yet']);
+      if (d.distiller.on && !der.some((x) => x.id === 'distiller')) idle.push(['Log distiller', 'on · no long tool output yet']);
+      const max = Math.max(1, ...der.map((x) => x.v));
+      const bars = div('cx-bars');
+      if (der.length) bars.appendChild(div('cx-bar cx-barh', span('', ''), span('', ''), span('', 'tokens'), span('', 'of the saving')));
+      for (const x of der) {
+        const track = div('cx-track');
+        track.appendChild(styled(el('i'), { width: Math.max(0.6, share(x.v, max) * 100).toFixed(2) + '%', '--c': x.color }));
+        bars.appendChild(div('cx-bar', div('cx-bl', b(x.label), span('', why[x.id] || '')), track, div('cx-bv', n(fmtTok(x.v), 'd')), div('cx-bp', pc(x.v, s.weighted))));
+      }
+      for (const x of est) {
+        // an estimate is not drawn on the derived bars' scale: its range gets its own small strip, 0 to its high end
+        const strip = div('cx-rng cx-rng2');
+        strip.append(styled(el('b'), { left: (share(x.lo, x.hi) * 100).toFixed(1) + '%', width: (100 - share(x.lo, x.hi) * 100).toFixed(1) + '%' }), styled(el('i'), { left: (share(x.v, x.hi) * 100).toFixed(1) + '%' }));
+        bars.appendChild(div('cx-bar cx-bare', div('cx-bl', b(x.label + ' (an estimate)'), span('', plural(d.early.caught, 'bug') + ' caught before handoff; only the rework on top of the fix counts')),
+          div('cx-rngbox', strip, div('cx-rngx', share(x.lo, x.hi) >= 0.15 ? span('', '0') : null, styled(span('cx-rlo', fmtTok(x.lo)), { left: (share(x.lo, x.hi) * 100).toFixed(1) + '%' }), span('cx-rhi', fmtTok(x.hi)))),
+          div('cx-bv', n('≈' + fmtTok(x.v), 'e')), div('cx-bp', pc(x.v, s.weighted))));
+      }
+      const idleBox = idle.length ? div('cx-idle', ...idle.map(([name, text]) => div('', b(name), span('cx-mute', ' ' + text)))) : null;
+      const t = d.time;
+      const time = t.saved < 1 && t.checksAdded < 1 ? el('p', { class: 'cx-p cx-time' }, 'Time: no wall time saved yet, and the checks have not made the coder wait.') : el('p', { class: 'cx-p cx-time' }, 'Time: Smart Execution saved ', n(fmtDur(t.saved), 'd'), ' of wall time (no poll lag ' + fmtDur(t.lagSec) + ', parallel tools ' + fmtDur(t.parallelSec) + '); the checks added ', n(fmtDur(t.checksAdded), 'm'), ' while the coder waited for them.');
+      let sentence, answer;
+      if (s.weighted > 0) {
+        const top = der[0] || sav[0];
+        const rest = der.slice(1).map((x) => nw(x.label + ' ', n(fmtTok(x.v), 'd'))).concat(est.map((x) => nw('an estimated ', n('≈' + fmtTok(x.v), 'e'), ' of rework avoided')));
+        sentence = el('p', { class: 'cx-lead' }, top.est ? 'Only from the estimate: ' : (share(top.v, s.weighted) >= 0.995 ? 'All from ' : 'Mostly from ') + top.label.toLowerCase().replace('smart execution', 'Smart Execution') + ': ', n(fmtTok(top.v), top.est ? 'e' : 'd'), ', ' + pc(top.v, s.weighted) + ' of the saving.', ...(rest.length ? [' Then ', ...listN(rest), '.'] : []));
+        answer = der.length ? [(share(der[0].v, s.weighted) >= 0.995 ? 'All from ' : 'Mostly ') + (der[0].id === 'se' ? der[0].label : der[0].label.toLowerCase()) + ', ', nw(pc(der[0].v, s.weighted))] : 'Rework estimate only';
+      } else {
+        sentence = el('p', { class: 'cx-lead' }, idle.length ? 'Nothing yet: the savers that are on are waiting for their moment.' : 'Nothing: no saver is switched on for this run.');
+        answer = 'Nothing yet';
+      }
+      return [answer, div('', sentence, der.length || est.length ? bars : null, idleBox, time), sav.map((x) => Math.round(share(x.v, max) * 300)).join(',')];
+    }
+
+    // Q3: the findings and what the checks cost
+    q3() {
+      const d = this.data, e = d.early, bugs = this.bugs(), fixed = bugs.filter((x) => x.outcome === 'fixed').length;
+      const checks = d.byRole.filter((r) => r.group === 'checks').sort((a, b2) => b2.weighted - a.weighted);
+      const cost = d.checks.weighted;
+      const lst = div('cx-finds');
+      const max = Math.max(1, ...e.rows.map((r) => r.high || 0));
+      for (const r of e.rows) {
+        const range = div('cx-rng');
+        range.append(styled(el('b'), { left: (share(r.low, max) * 100).toFixed(1) + '%', width: Math.max(1, share(r.high - r.low, max) * 100).toFixed(1) + '%' }), styled(el('i'), { left: (share(r.mid, max) * 100).toFixed(1) + '%' }));
+        const by = d.byRole.find((x) => x.id === r.by);
+        lst.appendChild(div('cx-find', n(fmtT(r.t), 'm', 'cx-ft'), div('cx-fby', key(by ? colorOf(by) : '#AEB6C1'), r.byLabel), div('cx-fti', b(r.id + ' '), r.title, r.note ? el('small', null, r.note) : null),
+          span('cx-fst st-' + r.outcome, r.outcome), div('cx-fav', range, n(r.kind === 'false' ? '≈' + fmtTok(r.mid) : '≈' + fmtTok(r.mid), 'e'))));
+      }
+      if (!e.rows.length) lst.appendChild(div('cx-empty', d.markers.length ? 'The completion review and the adversary checked the work each time the coder declared it ready and found nothing.'
+        : 'The runtime supervisor watches while the coder works; the completion review and the adversary check when the coder declares the work ready, which it has not done yet.'));
+      const cbar = div('cx-cbar'), cleg = div('cx-cleg');
+      for (const [gid, gname] of [['supervision', 'Bello’s supervision'], ['reviews', 'Reviews']]) {
+        const part = checks.filter((r) => kindOf(r) === gid && r.weighted > 0);
+        if (!part.length) continue;
+        const sub = part.reduce((a, r) => a + r.weighted, 0);
+        const grp = styled(div('cx-cgrp'), { flexGrow: String(sub) });
+        for (const r of part) {
+          const seg = styled(el('i'), { flexGrow: String(r.weighted), '--c': colorOf(r) });
+          hover(seg, [[r.label, fmtTok(r.weighted) + ' · ' + pc(r.weighted, cost) + ' of the checks']]);
+          grp.appendChild(seg);
+        }
+        cbar.appendChild(grp);
+        cleg.appendChild(div('cx-cg', div('cx-cgh', key(colorOf(part[0])), b(gname + ' '), n(fmtTok(sub), 'm'), span('cx-mute', ' ' + pc(sub, cost) + ' of the checks')),
+          div('cx-cgi', ...part.map((r) => span('', r.label + ' ', n(fmtTok(r.weighted), 'm'))))));
+      }
+      const extra = el('p', { class: 'cx-note' }, plural(e.falseFiltered, 'false alarm') + ' filtered out by the findings checker · ' + (d.blocked.length ? plural(d.blocked.length, 'risky command') + ' blocked: ' + d.blocked.map((x) => x.title).join('; ') : 'no risky command blocked') + '.');
+      let sentence, answer;
+      if (bugs.length) {
+        sentence = el('p', { class: 'cx-lead' }, 'They caught ', b(plural(bugs.length, 'bug') + ' before handoff'), fixed === bugs.length ? (bugs.length === 1 ? '; it is fixed' : '; all are fixed') : '; ' + (bugs.length - fixed) + ' still being fixed',
+          '. They cost ', n(fmtTok(cost), 'm'), ', ' + pc(cost, d.spent.weighted) + ' of the spend, and avoided ', n('≈' + fmtTok(e.mid), 'e'), ' of rework (' + fmtTok(e.low) + '–' + fmtTok(e.high) + ').');
+        answer = [nw(plural(bugs.length, 'bug') + (fixed === bugs.length ? ', fixed' : '') + '\u00a0·'), ' ', nw('checks ' + fmtTok(cost), mark('m'))];
+      } else {
+        sentence = el('p', { class: 'cx-lead' }, d.markers.length ? 'No bugs found. The checks cost ' : 'No bugs so far. The checks have cost ', n(fmtTok(cost), 'm'), ', ' + pc(cost, d.spent.weighted) + ' of the spend.');
+        answer = [nw((d.markers.length ? 'No bugs found' : 'No bugs yet') + '\u00a0·'), ' ', nw('checks ' + fmtTok(cost), mark('m'))];
+      }
+      const head = div('cx-findh', span('', 'found'), span('', 'by'), span('', 'finding'), span('', 'status'), span('', 'rework avoided, low–high'));
+      return [answer, div('', sentence, e.rows.length ? head : null, lst, div('cx-sub', 'What the checks cost, by role'), cbar, cleg, extra), checks.map((r) => Math.round(r.weighted / 1000)).join(',')];
+    }
+
+    // Q4: the savers that are off
+    q4() {
+      const d = this.data, pot = d.potential || [], shown = pot.filter((p) => p.shown);
+      const rows = div('cx-offs');
+      const waits = { nnc: `fires at ${fmtTok(d.P.nnc.threshold)}; the coder is at ${fmtTok(d.nnc.coderCtx)}`, keepwarm: d.rebuilds ? 'nothing to save yet' : 'no pause yet', distiller: 'no long output yet' };
+      for (const p of pot) {
+        rows.appendChild(div('cx-off' + (p.shown ? ' shown' : ''), key('#C9CED6', 'dash'), div('cx-offn', b(p.label), span('', p.quality + (p.kind === 'proposal' ? ' A proposed mode: Bello does not have it yet.' : ''))),
+          div('cx-offv', p.weighted > 0 ? n('≈' + fmtTok(p.weighted), 'e') : span('cx-wait', cap(waits[p.id] || 'nothing to save on yet')), p.weighted > 0 ? span('cx-mute', pct1(p.pct) + ' of the run') : null),
+          div('cx-offc', p.kind === 'proposal' ? span('cx-mute', 'proposed') : el('code', null, p.how))));
+      }
+      let sentence, answer;
+      if (shown.length) {
+        const t = shown[0];
+        sentence = el('p', { class: 'cx-lead' }, 'Switching on ', b(t.label), ' would have saved ', n('≈' + fmtTok(t.weighted), 'e'), ' more, ' + pct1(t.pct) + ' of ' + (d.saved.weighted > 0 ? 'the run' : 'the ' + fmtTok(d.saved.baseline) + ' so far') + '; an estimate. ' + t.quality);
+        answer = [nw(t.label), ' ', nw('≈' + fmtTok(t.weighted), mark('e'))];
+      } else {
+        sentence = el('p', { class: 'cx-lead' }, 'Nothing worth switching on: every saver that applies is on, or would save under ' + fmtPct(d.P.show) + ' of this run.');
+        answer = 'Nothing above ' + fmtPct(d.P.show);
+      }
+      return [answer, div('', sentence, rows, el('p', { class: 'cx-note' }, 'A switched-off saver is suggested on the badge and the card only above ' + fmtPct(d.P.show) + ' of the run.')), ''];
+    }
+
+    // Q5: derived against estimated, the legend and the ways into the details
+    q5() {
+      const d = this.data, s = d.saved;
+      const fig = div('cx-sure');
+      if (s.weighted > 0) {
+        const bar = div('cx-surebar');
+        if (s.derived > 0) bar.appendChild(styled(el('i', { class: 'sv' }), { flexGrow: String(s.derived), '--c': GREEN }));
+        if (s.estimated > 0) bar.appendChild(styled(el('i', { class: 'h' }), { flexGrow: String(Math.max(s.estimated, s.weighted * 0.006)), '--c': GREEN }));
+        fig.append(bar, div('cx-sureleg', span('', key(GREEN), 'derived ', n(fmtTok(s.derived), 'd'), ' ' + pc(s.derived, s.weighted)),
+          s.estimated > 0 ? span('', key(GREEN, 'h'), 'estimate ', n('≈' + fmtTok(s.estimated), 'e'), ' ' + pc(s.estimated, s.weighted)) : span('cx-mute', 'no estimate in the saving')));
+      }
+      const kinds = el('dl', { class: 'cx-kinds' },
+        el('dt', null, mark('m'), 'Measured'), el('dd', null, 'Read from the run’s records: spending, spending by role, cache, requests, times.'),
+        el('dt', null, mark('d'), 'Derived'), el('dd', null, 'Computed from measured usage with one stated assumption: what the savers that are on saved.'),
+        el('dt', null, mark('e'), 'Estimate'), el('dd', null, 'A counterfactual with a range: rework avoided, and what the switched-off savers would save.'));
+      const offs = (d.potential || []).filter((p) => p.kind === 'switch' && p.weighted > 0);
+      const offText = offs.length ? listN(offs.map((p) => nw('the switched-off ' + p.label + ' would save (', n('≈' + fmtTok(p.weighted), 'e'), ')'))) : [];
+      let sentence, answer;
+      if (s.weighted > 0) {
+        sentence = s.estimated > 0
+          ? el('p', { class: 'cx-lead' }, b(pc(s.derived, s.weighted)), ' of the saving (', n(fmtTok(s.derived), 'd'), ') is derived from measured usage; ', b(pc(s.estimated, s.weighted)), ' (', n('≈' + fmtTok(s.estimated), 'e'), ') is an estimate with a range. What the run spent (', n(fmtTok(d.spent.weighted), 'm'), ') is measured.')
+          : el('p', { class: 'cx-lead' }, 'All of the saving (', n(fmtTok(s.derived), 'd'), ') is derived from measured usage; no part of it is an estimate. What the run spent (', n(fmtTok(d.spent.weighted), 'm'), ') is measured.'
+            + (offs.length ? ' The only estimates are what the switched-off savers would save.' : ''));
+        answer = s.estimated > 0 ? [nw(pc(s.derived, s.weighted) + ' derived\u00a0·'), ' ', nw(pc(s.estimated, s.weighted) + ' estimate')] : 'All derived; no estimate in it';
+      } else {
+        sentence = el('p', { class: 'cx-lead' }, 'What the run spent (', n(fmtTok(d.spent.weighted), 'm'), ') is measured. ',
+          ...(offs.length ? ['The only estimate shown so far is what ', ...offText, '.'] : ['Nothing else is shown yet: savings will be derived; rework and the switched-off savers are estimates.']));
+        answer = offs.length ? 'Spent is measured; one estimate' + (offs.length > 1 ? ' per switched-off saver' : '') : 'All measured so far';
+      }
+      return [answer, div('', sentence, fig, kinds), String(Math.round(share(s.derived, s.weighted) * 200))];
+    }
+
+    // Q5's ways into Advanced: built once, their words updated in place (a focused link survives a refresh)
+    q5links() {
+      const d = this.data, box = this.ov.links;
+      if (!box) return;
+      const items = [['mech', 'How did each saver earn its number?'], ['rework', d.early.rows.length ? 'Why is rework avoided ≈' + fmtTok(d.early.mid) + '?' : 'How is rework avoided counted?'],
+        ['ledger', 'Every request (' + d.spent.requests + ')'], ['method', 'How is each number counted?']];
+      if (!box.firstChild) {
+        for (const [k] of items) {
+          box.appendChild(el('button', { type: 'button', class: 'cx-link', 'data-go': k, onclick: () => {
+            this.tab = 'advanced'; this.adv = k; this.pageKey = ''; this.renderPage(true); this.pageEl.scrollTop = 0;
+            const tab = this.av && this.av.nav.querySelector('[data-adv="' + k + '"]');
+            if (tab) tab.focus({ preventScroll: true });
+          } }));
+        }
+      }
+      items.forEach(([k, text], i) => { const btn = box.children[i]; if (btn.textContent !== text + ' →') btn.textContent = text + ' →'; });
+    }
+
+    // Q6: spending by role
+    q6() {
+      const d = this.data, total = d.spent.weighted, rows = d.byRole.slice().sort((a, b2) => b2.weighted - a.weighted);
+      const max = Math.max(1, ...rows.map((r) => r.weighted));
+      const bars = div('cx-roles');
+      for (const r of rows) {
+        const track = div('cx-track');
+        track.appendChild(styled(el('i'), { width: Math.max(0.6, share(r.weighted, max) * 100).toFixed(2) + '%', '--c': colorOf(r) }));
+        bars.appendChild(div('cx-role', div('cx-rl', key(colorOf(r)), b(r.label), span('cx-mute', r.model ? r.model.replace(/^claude-/, '') : '')), track,
+          n(fmtTok(r.weighted), 'm', 'cx-rv'), span('cx-rp', pc(r.weighted, total)), span('cx-rn', plural(r.n, 'req.').replace('req.s', 'req.'))));
+      }
+      const g = this.groups();
+      const others = [[g[1], 'its subagents'], [g[2], 'Bello’s supervision'], [g[3], 'the reviews']].filter(([x]) => x.v > 0).map(([x, name]) => nw(name + ' ', n(fmtTok(x.v), 'm'), ' (' + pc(x.v, total) + ')'));
+      const sentence = el('p', { class: 'cx-lead' }, 'The coder spent ', n(fmtTok(g[0].v), 'm'), ' (' + pc(g[0].v, total) + ')', ...(others.length ? ['; ', ...listN(others)] : []), '. ',
+        n(pct1(d.cacheHit), 'm'), ' of the input was read from the cache, at a tenth of the price' + (d.rebuilds ? '; ' + plural(d.rebuilds, 'full rebuild') + ' after a pause.' : '; no full rebuild after a pause.'));
+      const leg = div('cx-glg');
+      for (const x of g) leg.appendChild(span('', key(x.color), x.label));
+      return [[nw('Coder ' + pc(g[0].v, total)), ' of ', nw(fmtTok(total), mark('m'))], div('', sentence, leg, bars), rows.map((r) => Math.round(r.weighted / 1000)).join(',')];
+    }
+
+    // ---- Advanced: the same voice, a question per tab ----
+    renderAdvanced(force) {
+      const d = this.data;
+      if (!this.av || this.pageKey !== 'advanced' || !this.pageBody.contains(this.av.root)) {
+        const nav = this.tablist('cx-adv', 'data-adv', [['mech', 'Savers'], ['rework', 'Rework math'], ['ledger', 'Request ledger'], ['method', 'Method and data']], 'cx-advpanel',
+          (k) => { if (k !== this.adv) { this.adv = k; this.renderAdvanced(true); } });
+        const panel = el('div', { class: 'cx-advbody', id: 'cx-advpanel', role: 'tabpanel' });
+        const root = div('cx-advp', nav, panel);
+        this.av = { root, nav, panel, sig: '', tab: '' };
+        this.pageKey = 'advanced';
+        this.pageBody.replaceChildren(root);
+        force = true;
+      }
+      this.markTabs(this.av.nav, 'data-adv', this.adv);
+      this.av.panel.setAttribute('aria-labelledby', 'cx-tab-' + this.adv);
+      const sig = JSON.stringify([this.adv, d.spent.requests, fmtTok(d.spent.weighted), fmtTok(d.saved.weighted), d.early.rows.map((r) => r.id + r.outcome), d.se.waits.length, d.nnc.rows.length, (d.ledger || []).length, !!d.ledger, d.triage.calls, d.markers.length]);
+      if (!force && this.av.sig === sig) return;
+      const sameTab = this.av.tab === this.adv, old = this.av.panel.querySelector('.cx-scroll'), keep = sameTab && old ? old.scrollTop : 0;
+      this.av.sig = sig; this.av.tab = this.adv;
+      const [q, lead, ...body] = this.adv === 'mech' ? this.advMechC() : this.adv === 'rework' ? this.advReworkC() : this.adv === 'ledger' ? this.advLedgerC() : this.advMethodC();
+      this.av.panel.replaceChildren(div('cx-advq', el('h3', null, q), el('p', { class: 'cx-lead' }, ...lead)), ...body);
+      const fresh = this.av.panel.querySelector('.cx-scroll');
+      if (fresh && keep) fresh.scrollTop = keep;
+    }
+
+    tbl(head, rows, empty) {
+      const t = el('table', { class: 'cx-t' });
+      t.appendChild(el('tr', null, ...head.map((c) => el('th', { class: typeof c === 'string' ? '' : 'num' }, typeof c === 'string' ? c : c[0]))));
+      for (const row of rows) {
+        t.appendChild(el('tr', null, ...row.map((cell, i) => {
+          const td = el('td', { class: typeof head[i] === 'string' ? '' : 'num' });
+          td.append(...(Array.isArray(cell) ? cell : [cell]).filter((x) => x != null));
+          return td;
+        })));
+      }
+      if (!rows.length) t.appendChild(el('tr', { class: 'empty' }, el('th', { colspan: head.length }, empty || 'Nothing yet.')));
+      return t;
+    }
+    block(title, ev, ...kids) { return div('cx-blk', el('h4', null, title, ev ? mark(ev) : null), ...kids); }
+    formula(text) { return el('pre', { class: 'cx-f' }, text); }
+
+    advMechC() {
+      const d = this.data, P = d.P, tr = d.triage, se = d.se, w = P.w;
+      const lead = [];
+      if (tr.on && tr.weighted > 0) lead.push('Cheap triage earned ', n(fmtTok(tr.weighted), 'd'), `: ${tr.noops} wakes closed without a full review × `, n(fmtTok(tr.avgFull), 'd'), ' per full review, less ', n(fmtTok(tr.cost), 'm'), ' for the triage calls. ');
+      if (se.on && se.weighted > 0) lead.push('Smart Execution earned ', n(fmtTok(se.weighted), 'd'), ` by holding ${plural(se.longWaits, 'long wait')} without the ${plural(se.polls, 'poll')} a plain agent would have sent.`);
+      if (!lead.length) lead.push(`Nothing yet. Smart Execution earns on waits over ${fmtDur(P.backgroundAfter)}, triage when the supervisor wakes; ` + (this.waiting().length ? 'neither has happened so far.' : 'see each below.'));
+      // a saver with nothing yet gets one plain answer instead of a table of zeros
+      const waits = this.block('Smart Execution: long waits held' + (se.on ? '' : ' (off)'), 'd',
+        el('p', { class: 'cx-p' }, `A command over ${fmtDur(P.backgroundAfter)}, or a wait for subagents. A plain agent polls every ${fmtDur(P.pollInterval)}, and each poll re-sends the whole context.`),
+        se.waits.length ? this.tbl(['When', 'Thread', 'Waited for', ['Wait'], ['Polls'], ['Tokens']], se.waits.map((x) => [mono(fmtT(x.t)), x.label, x.kind === 'subagents' ? 'subagents' : 'a command', fmtDur(x.dur), String(x.polls), fmtTok(x.weighted)]))
+          : el('p', { class: 'cx-plain' }, se.on ? `No command over ${fmtDur(P.backgroundAfter)} and no wait for subagents yet, so nothing to count.` : 'Smart Execution is off for this run.'),
+        se.waits.length ? this.formula(se.waits.map((x) => `${fmtT(x.t)}  ⌊${Math.round(x.dur)} s / ${P.pollInterval} s⌋ = ${x.polls} × (context × ${w.read} + ${P.pollMsg} × ${w.write} + ${P.pollOut} × ${w.out})\n       = ${fmtTok(x.weighted)}`).join('\n') + `\ntotal  ${fmtTok(se.weighted)}`) : null,
+        se.batches ? el('p', { class: 'cx-note' }, `Parallel batches: ${se.batches}, wall time saved ${fmtDur(se.parallelSec)} (per batch, the sum of the durations minus the longest).`) : null);
+      const triage = this.block('Cheap triage' + (tr.on ? '' : ' (off)'), 'd',
+        el('p', { class: 'cx-p' }, 'Every supervisor wake goes to a small model first. A wake it closes saves one full review; every triage call is a cost.'),
+        ...(tr.calls ? [this.tbl(['', ['']], [['Wakes screened', String(tr.calls)], ['Closed without a full review', String(tr.noops)], ['Escalated', String(tr.escalations)], ['Full reviews run', String(tr.fullReviews)],
+          [tr.avgSource === 'measured' ? 'Average full review (measured)' : 'Average full review (from the skipped packets)', fmtTok(tr.avgFull)]]),
+        this.formula(`${tr.noops} × ${fmtTok(tr.avgFull)} = ${fmtTok(tr.gross)}  gross\n${fmtTok(tr.gross)} − ${fmtTok(tr.cost)} triage = ${fmtTok(tr.weighted)}  net`.replace(/− 0 triage/, 'minus no triage cost'))]
+          : [el('p', { class: 'cx-plain' }, tr.on ? 'No supervisor wake yet, so nothing to count: the first wake goes to the small model first.' : 'Cheap triage is off for this run.')]));
+      const kinds = d.distiller.kinds || [];
+      const distiller = d.distiller.on
+        ? this.block('Log distiller (on)', 'd', this.tbl(['', ['']], [['Tokens cut', fmtTok(d.distiller.cut)], ['Saved', fmtTok(d.distiller.weighted)]]))
+        : this.block('Log distiller (off): what it would cut', 'e', el('p', { class: 'cx-p' }, 'A cut is counted once at the cache-write price and then at the cache-read price for each later request that would re-send it.'),
+          this.tbl(['Tool', ['Outputs'], ['Original'], ['Keeps'], ['Re-sends'], ['Would save']], kinds.map((k) => [k.kind, String(k.n), fmtTok(k.orig), fmtPct(k.keep), (k.resends / Math.max(1, k.n)).toFixed(1), fmtTok(k.weighted)]), 'No tool output it would shorten yet.'),
+          el('p', { class: 'cx-note' }, 'Total ', n('≈' + fmtTok(d.distiller.weighted), 'e'), '. The kept shares are assumptions per kind of tool until a run with the distiller on measures them.'));
+      const nnc = this.block('No Need For Context' + (d.nnc.on ? ' (on)' : ' (off): a replay'), d.nnc.on ? 'd' : 'e',
+        el('p', { class: 'cx-p' }, d.nnc.on ? 'Each compression: the context before and after, and what it cost.' : `Each role’s recorded context replayed with the threshold ${fmtTok(P.nnc.threshold)} and a tail of ${fmtTok(P.nnc.retain)}; the summary call and the cache rebuild are subtracted.`),
+        d.nnc.rows.length ? this.tbl(['Thread', d.nnc.on ? 'Fired at' : 'Would fire at', ['Before'], ['After'], ['Its cost']], d.nnc.rows.map((r) => [r.label, mono(fmtT(r.t)), fmtTok(r.before), fmtTok(r.after), fmtTok(r.cost)]))
+          : el('p', { class: 'cx-plain' }, `It fires at ${fmtTok(P.nnc.threshold)} of context; the coder is at ${fmtTok(d.nnc.coderCtx)}, so nothing to count yet.`),
+        d.nnc.weighted > 0 ? el('p', { class: 'cx-note' }, 'Net so far: ', n((d.nnc.on ? '' : '≈') + fmtTok(d.nnc.weighted), d.nnc.on ? 'd' : 'e'), '.') : null);
+      return ['How did each saver earn its number?', lead, div('cx-g2', waits, triage), div('cx-g2', distiller, nnc)];
+    }
+
+    advReworkC() {
+      const d = this.data, P = d.P, e = d.early, ready = d.markers.length ? fmtT(d.markers[0].t) : '';
+      const where = (r) => r.kind === 'false' ? 'one repair cycle' : r.counterfactual === 'readiness' ? 'the completion review' + (ready ? ' (' + ready + ')' : '') : 'after handoff, by you';
+      const lead = e.rows.length
+        ? ['Rework avoided is ', n('≈' + fmtTok(e.mid), 'e'), ` (${fmtTok(e.low)} to ${fmtTok(e.high)}): what ${e.rows.length === 1 ? 'this finding' : 'these ' + e.rows.length + ' findings'} would have cost on top of the fix had ${e.rows.length === 1 ? 'it' : 'they'} surfaced later. The fix itself is paid in both worlds, so it is not counted.`]
+        : ['Nothing to count yet: no finding so far. When the checks catch something, its row and its arithmetic appear here.'];
+      const tbl = this.tbl(['Finding', 'Otherwise found', ['k'], ['ΔS'], ['Reload'], ['Dependent W'], ['Cold rebuild'], ['Low / mid / high']],
+        e.rows.map((r) => {
+          const hand = r.counterfactual === 'handoff' || !!r.rebuild, na = () => span('cx-mute', '–');
+          return [[b(r.id), ' ' + r.title], where(r), hand ? na() : String(r.k), hand ? na() : fmtTok(r.dS), hand ? na() : fmtTok(r.reload), hand ? na() : fmtTok(r.depW) + (r.depN ? ' (' + plural(r.depN, 'turn') + ')' : ''), r.rebuild ? fmtTok(r.rebuild) : na(),
+            [fmtTok(r.low) + ' / ', b(fmtTok(r.mid)), ' / ' + fmtTok(r.high)]];
+        }), 'The checks have found nothing so far.');
+      const handNote = e.rows.some((r) => r.counterfactual === 'handoff' || r.rebuild) ? el('p', { class: 'cx-note' }, '– : not used by that row’s rule. A finding caught at the end is counted by the handoff rule (a cold rebuild plus up to one more review), which needs no k, ΔS, reload or W.') : null;
+      const worked = e.rows.map((r) => r.counterfactual === 'handoff' || r.rebuild
+        ? `${r.id}  cold rebuild ${fmtTok(r.rebuild)} + 0 / 0.5 / 1 × one more review (${fmtTok(Math.max(0, r.high - r.rebuild))})\n    =  ${fmtTok(r.low)} / ${fmtTok(r.mid)} / ${fmtTok(r.high)}`
+        : `${r.id}  ${r.k} × ${fmtTok(r.dS)} × ${P.w.read} + ${P.rework.low} / ${P.rework.mid} / ${P.rework.high} × ${fmtTok(r.depW)}\n    =  ${fmtTok(r.low)} / ${fmtTok(r.mid)} / ${fmtTok(r.high)}`).join('\n');
+      return [e.rows.length ? 'Why is rework avoided ≈' + fmtTok(e.mid) + '?' : 'How is rework avoided counted?', lead,
+        this.block('Finding by finding', 'e', tbl, handNote, worked ? this.formula(worked) : null),
+        this.block('The rule', null, this.formula(`caught mid-run:    avoided = k · ΔS · ${P.w.read} + ρ · W        ρ = ${P.rework.low} / ${P.rework.mid} / ${P.rework.high}\ncaught at the end: avoided = cold rebuild (task + files at the cache-write price) + 0…1 × one more review\nfalse alarm:       avoided = 0.5 / 1 / 1.5 × the average measured fix (${fmtTok(e.meanFix)})`),
+          el('p', { class: 'cx-note' }, 'ΔS is the context that piles up between the catch and the moment the defect would otherwise surface; W is the spend of later requests that touched the files the fix changed; ρ is the share of that work redone, the one free parameter, so the range is shown everywhere.'))];
+    }
+
+    advLedgerC() {
+      const d = this.data, rows = d.ledger || [];
+      const usd = rows.some((r) => r.usd != null);
+      const head = ['Time', 'Role', 'Model', ['Input'], ['Cache read'], ['Cache write'], ['Output'], ['Weighted']].concat(usd ? [['≈ $']] : [], ['Tag']);
+      const perTurn = rows.some((r) => r.out == null || r.outOf === 'turn');
+      const out = (r) => r.out == null ? span('cx-mute', '—') : r.outOf === 'turn' ? [span('cx-mute', 'turn '), fmtTok(r.out)] : fmtTok(r.out);
+      const lead = [plural(d.spent.requests, 'model request') + ', ', n(fmtTok(d.spent.weighted), 'm'), ` price-weighted (${fmtTok(d.spent.raw)} raw tokens). The newest first; every other number is built from these rows.`];
+      return ['Every request', lead, div('cx-blk cx-ledger', div('cx-scroll', this.tbl(head, rows.map((r) => [mono(fmtT(r.t)), r.role, span('cx-mute', r.model || ''), fmtTok(r.input), fmtTok(r.read), fmtTok(r.write), out(r), b(fmtTok(r.weighted))]
+        .concat(usd ? [r.usd != null ? r.usd.toFixed(3) : ''] : [], [r.tag ? span('cx-tag', r.tag) : ''])), d.ledger ? 'No request yet.' : 'Loading the ledger…')),
+        perTurn ? el('p', { class: 'cx-note' }, 'Claude Code reports output once per turn, not per request: ', b('turn'), ' marks a turn’s whole output, shown at its last request; the other requests of that turn show a dash. The weighted column counts that output once, in the marked row.') : null)];
+    }
+
+    advMethodC() {
+      const d = this.data, P = d.P, w = P.w, s = d.saved, tr = d.triage;
+      const term = (name, ev, ...text) => [el('dt', null, name, ev ? mark(ev) : null), el('dd', null, ...text)];
+      const src = [
+        ['Spent by role and model', 'measured', 'A context record per request (fresh input, cache read, cache write) and the turn’s usage (output).'],
+        ['Cheap triage', 'derived', 'Review records of the triage and of the full runtime reviews; the triage threads’ own usage.'],
+        ['Smart Execution', 'derived', 'Batch records, command durations, waits for subagents.'],
+        ['Log distiller', 'measured when on', 'Distill records; off: the sizes of the tool outputs, with assumed kept shares.'],
+        ['No Need For Context', 'measured when on', 'Compaction records; off: a replay of the recorded context.'],
+        ['Findings', 'measured counts', 'Runtime reviews, completion reviews, the findings checker’s kept and rejected claims. Severity is not recorded.'],
+        ['Risky commands blocked', 'measured', 'Approval records that were denied.'],
+      ];
+      const lead = ['All headline numbers are price-weighted tokens: fresh input ×' + w.fresh + ', cache write ×' + w.write + ', cache read ×' + w.read + ', output ×' + w.out + '. A raw count would be dominated by cheap cache reads.'];
+      return ['How is each number counted?', lead, div('cx-g2',
+        this.block('The formulas, with this run’s numbers', null, el('dl', { class: 'cx-dl' },
+          ...term('Saved %', 'd', this.formula(`saved / (spent + saved) = ${fmtTok(s.weighted)} / (${fmtTok(d.spent.weighted)} + ${fmtTok(s.weighted)}) = ${pct1(s.pct)}`), 'The checks are not subtracted: they buy quality, and their cost stands next to what they caught.'),
+          ...term('Smart Execution', 'd', this.formula(`Σ long waits ⌊wait / ${P.pollInterval} s⌋ × (context × ${w.read} + ${P.pollMsg} × ${w.write} + ${P.pollOut} × ${w.out}) = ${fmtTok(d.se.weighted)}`), `Assumption: a plain agent backgrounds commands over ${P.backgroundAfter} s and polls every ${P.pollInterval} s.`),
+          ...term('Cheap triage', 'd', this.formula(`closed wakes × average full review − triage calls\n= ${tr.noops} × ${fmtTok(tr.avgFull)} − ${fmtTok(tr.cost)} = ${fmtTok(tr.weighted)}`.replace(/− 0 =/, 'minus no triage cost =').replace(/− 0 triage/, 'minus no triage cost'))),
+          ...term('Log distiller' + (d.distiller.on ? ' (on)' : ' (off)'), d.distiller.on ? 'd' : 'e', this.formula(`Σ outputs (original − kept) × (${w.write} + ${w.read} × (later requests − 1)) ≈ ${fmtTok(d.distiller.weighted)}`)),
+          ...term('No Need For Context' + (d.nnc.on ? ' (on)' : ' (off)'), d.nnc.on ? 'd' : 'e', (d.nnc.on ? 'Each compression: the context before minus after, re-sent by later requests, minus the summary call and the cache rebuild: ' : 'A replay of each role’s recorded context with the threshold, minus the summary call and the cache rebuild: ≈') + fmtTok(d.nnc.weighted) + '.'),
+          ...term('Keep cache warm (a proposal)', 'e', this.formula(`rebuilt context × (${w.write} − ${w.read}) − pings × context × ${w.read}`)),
+          ...term('Rework avoided', 'e', 'See Rework math; always shown with its range.'),
+          ...term('Suggested only when it matters', null, `A switched-off saver appears on the badge and the card only above ${fmtPct(P.show)} of the run.`))),
+        this.block('Where the data comes from', null, this.tbl(['Number', 'Kind', 'Source'], src.map((r) => [b(r[0]), r[1], span('cx-mute', r[2])])),
+          el('h4', { class: 'cx-h4b' }, 'Left out on purpose'),
+          el('p', { class: 'cx-note' }, 'Raw token totals as a headline (cache reads inflate them). Counts of tool calls and lines (no cost or quality meaning). “Hours of your time saved” (no evidence in the run). A quality change on one run (it needs an A/B run).')))];
+    }
+  }
+  DESIGNS.c = StatsC;
+}
 // ==== concept C: end ====

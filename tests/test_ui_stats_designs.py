@@ -15,7 +15,7 @@ from tests.support.browser import Browser
 from tests.test_ui_page import _project, browser, opened, serving  # noqa: F401 - browser is a fixture
 from tests.test_ui_stats_page import CARD_OPEN, PAGE_OPEN, READY, STATS, _finished
 
-DESIGNS = ["a", "b"]  # the concepts this tree has
+DESIGNS = ["a", "b", "c"]  # the concepts this tree has
 WRAP = "document.getElementById('savedWrap')"
 WIDTH = f"{WRAP}.getBoundingClientRect().width"
 # the page's own number formats (charts.js), so the checks read the numbers as the page writes them
