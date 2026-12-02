@@ -1252,12 +1252,11 @@ class Mascot {
 // The whole window dressed for the New Year (festive.js draws the pictures, festive.css the rest). A string of warm
 // pixel lights along the top edge of the header, each bulb twinkling at its own slow pace; snow falling slowly behind
 // the graph (six-armed flakes, soft lights, small dots: never inside any words, hidden under the agents' names); snow
-// caps on the logo, the open view's button, the two floating panels and the terminal's top edge, icicles under the
-// header, a gold star for the stage "Done" and a candy-cane border around "Running"; a few small pixel trees, presents
-// and a snowman standing on the terminal's snow; on the graph, a gold star on top of the now line and a pixel tree and
-// a present beside the end of a finished run, and nothing on the steps themselves (no snow caps; a test step keeps its
-// own green or red dot). What moves runs whenever the page is seen; a hidden page and less motion keep everything
-// still.
+// caps on the two floating panels and the terminal's top edge, icicles under the header, a gold star for the stage
+// "Done" and a candy-cane border around "Running"; a few small pixel trees, presents and a snowman standing on the
+// terminal's snow; on the graph, a gold star on top of the now line and a pixel tree and a present beside the end of a
+// finished run, and nothing on the steps themselves (no snow caps; a test step keeps its own green or red dot). What
+// moves runs whenever the page is seen; a hidden page and less motion keep everything still.
 const HC = { g: '#4E9E68', G: '#347A4E', s: '#F2C46D', r: '#E07A7A', b: '#86BDEB', t: '#8A5E40', p: '#D9677A', y: '#F2C46D' };
 const TREE_PX = ['.....s.....', '....sss....', '.....g.....', '....ggg....', '...gggrg...', '....ggg....', '...ggggg...', '..gbggggg..',
   '...ggggg...', '..ggggrgg..', '.ggggggggb.', '..ggggggg..', '.ggrggggggg', 'gggggggggGg', '.....t.....', '.....t.....'];

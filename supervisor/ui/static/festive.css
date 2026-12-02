@@ -10,15 +10,11 @@
 /* ---- the snow: thin lines and soft lights, drawn smooth ---- */
 .holidaySnow { image-rendering: auto; }
 
-/* ---- snow caps on the logo, the open view's button, the two floating panels and the terminal's top edge ---- */
-.festive .railMark { position: relative; }
-.festive .railMark::before, .festive .railBtn[aria-current="page"]::before, .festive .gCaps::before, .festive .gControls::before,
-.festive .term::before {
+/* ---- snow caps on the two floating panels and the terminal's top edge (none on the rail's tiles) ---- */
+.festive .gCaps::before, .festive .gControls::before, .festive .term::before {
   content: ""; position: absolute; left: -3px; right: -3px; top: -7px; height: 12px; pointer-events: none; z-index: 2;
   background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='44' height='12' viewBox='0 0 44 12'%3E%3Cpath d='M0 3 Q11 0 22 2 T44 3 V7 Q40 12 35 8 Q31 5 27 9 Q22 12 18 7 Q14 4 9 9 Q4 12 0 7 Z' fill='%23f1f7ff'/%3E%3C/svg%3E") repeat-x 0 0 / 44px 12px;
   filter: drop-shadow(0 1px 0 rgba(148, 180, 210, .55)); border-radius: 8px 8px 0 0; }
-.festive .railMark::before { left: -4px; right: -4px; top: -6px; }
-.festive .railBtn[aria-current="page"]::before { top: -6px; }
 .festive .term::before { left: 0; right: 0; top: -6px; border-radius: 0; }
 /* the captions switch cuts what does not fit its width (graph.js): still to its sides, no longer above it, where its
    snow stands */

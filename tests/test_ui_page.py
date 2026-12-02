@@ -4355,7 +4355,9 @@ DRESS = """(() => { const m = window.__belloMap, h = m.mascot().holiday, box = (
     const s = star ? box(star.querySelector('path')) : null, l = line ? box(line) : null, t = time ? box(time) : null;
     return {festive: document.getElementById('app').classList.contains('festive'), top: box(document.getElementById('top')).height,
       cells: document.querySelectorAll('.holidayBulb rect').length, bulbs: document.querySelectorAll('.holidayBulb').length,
-      snow: {falls: !!area.querySelector(':scope > canvas.holidaySnow') && h.flakes.length, caps: ['.term', '#gCaps', '#gControls'].map((q) => capped(document.querySelector(q)))},
+      snow: {falls: !!area.querySelector(':scope > canvas.holidaySnow') && h.flakes.length, caps: ['.term', '#gCaps', '#gControls'].map((q) => capped(document.querySelector(q))),
+        rail: ['.railMark', '.railBtn[aria-current="page"]'].map((q) => { const e = document.querySelector(q), s = getComputedStyle(e, '::before');
+          return [s.content, s.backgroundImage, getComputedStyle(e).position]; })},
       area: [...area.children].map(name), panels: ['gCaps', 'gControls'].map((id) => [...document.getElementById(id).children].map(name)),
       forest: forest ? {order: [forest.previousElementSibling.className, !!(forest.compareDocumentPosition(document.getElementById('gScroll')) & 4)],
         things: [...forest.querySelectorAll('svg > g')].map((g) => { const b = g.getBBox(), cells = [...g.querySelectorAll('rect')];
@@ -4380,7 +4382,8 @@ def test_the_new_year_dress_has_a_few_small_trees_a_snowman_and_presents_on_the_
         got = page.eval(DRESS)
         # the header is taller by the icicles under its words; the string of warm pixel bulbs along its top edge
         assert got["festive"] and got["top"] == 58 + MOOD_HEADER and got["bulbs"] >= 20 and got["cells"] == 14 * got["bulbs"], got
-        # the snow falls behind the graph and lies on the terminal's top edge and on the two floating panels
+        # the snow falls behind the graph and lies on the terminal's top edge and on the two floating panels, not on the
+        # rail's "B" tile or its map button (M, 2026-12-02), which are as they are without the mood
         assert got["snow"]["falls"] >= 40 and got["snow"]["caps"] == [True, True, True], got["snow"]
         # on the terminal's snow, under the graph and over the falling snow: four small trees, one small snowman and three
         # presents, each beside a tree; the trees well under the 42 px of the smallest in the few-trees picture M chose
@@ -4407,6 +4410,7 @@ def test_the_new_year_dress_has_a_few_small_trees_a_snowman_and_presents_on_the_
         plain = page.eval(DRESS)
         assert got["area"] == ["CANVAS.holidaySnow", "DIV.holidayForest"] + plain["area"] and got["panels"] == plain["panels"], (got, plain)
         assert plain["snow"]["caps"] == [False, False, False], plain["snow"]
+        assert got["snow"]["rail"] == plain["snow"]["rail"] and all(r[0] == "none" and r[1] == "none" for r in got["snow"]["rail"]), (got["snow"], plain["snow"])
     # out of its season none of it, whatever the link asks
     with _dated(browser, 7, 1), serving(project, sample=sample, until=1462, speed=0.02) as url, opened(browser, url, holiday=True) as page:
         _paused(page)
