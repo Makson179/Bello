@@ -27,7 +27,7 @@
 .festive .railBtn[aria-current="page"]::before { top: -6px; }
 .festive .term::before { left: 0; right: 0; top: -6px; border-radius: 0; }
 /* the captions switch cuts what does not fit its width (graph.js): still to its sides, no longer above it, where its
-   snow and its trees stand */
+   snow stands */
 .festive .gCaps { overflow-x: clip; overflow-y: visible; }
 .festive .gCaps::before { left: 0; right: 0; }
 
@@ -45,15 +45,6 @@
 /* ---- a candy-cane border around the status of a run that goes on (the status keeps its size) ---- */
 .festive .status.live { border: 2px solid transparent; padding: 2px 9px;
   background: linear-gradient(#2c1f0d, #2c1f0d) padding-box, repeating-linear-gradient(45deg, #e5484d 0 6px, #fdf2f2 6px 12px) border-box !important; }
-
-/* ---- the pixel forest on the terminal's snow, under the graph; trees on the two floating panels ---- */
-.holidayForest { position: absolute; left: 0; right: 0; bottom: 0; height: 70px; overflow: hidden; pointer-events: none; }
-.holidayTrees { position: absolute; left: 0; right: 0; bottom: 100%; height: 60px; margin-bottom: 3px; pointer-events: none; }
-.holidayTrees.covered { display: none; }
-.holidayForest svg, .holidayTrees svg { display: block; overflow: visible; }
-.holidayForest svg, .holidayForest svg *, .holidayTrees svg, .holidayTrees svg * { stroke: none; }
-.holidayTreeStar { animation: holidayTreeStar 2.2s ease-in-out infinite; }
-@keyframes holidayTreeStar { 50% { opacity: .55; } }
 
 /* ---- on the graph: a star on top of the now line ---- */
 .holidayStar { pointer-events: none; }
