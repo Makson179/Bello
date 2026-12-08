@@ -23,6 +23,7 @@
 - [How Bello runs a task](#how-bello-runs-a-task)
 - [Results](#results)
 - [Configuration](#configuration)
+- [Sponsors](#sponsors)
 - [License](#license)
 
 ## TL;DR
@@ -391,6 +392,11 @@ and No Need For Context. `bello --help` lists the run flags.
   older context for long runs, off by default
 - [Native Codex distiller setup](./docs/native-codex-selection.md)
 - [Windows sandbox](./docs/windows.md)
+
+## Sponsors
+
+GPU compute for training Bello's log distiller is provided by a grant from
+[CloudRift](https://cloudrift.ai). Thank you for supporting the project!
 
 ## License
 
