@@ -150,6 +150,19 @@ export const POSES = Object.keys(FRAME_FNS);
 const ZZ = [[13, -2], [14, -2], [15, -2], [16, -2], [17, -2], [16, -1], [15, 0], [14, 1], [13, 2], [14, 2], [15, 2], [16, 2], [17, 2],
   [19, -7], [20, -7], [21, -7], [22, -7], [21, -6], [20, -5], [19, -4], [20, -4], [21, -4], [22, -4]];
 
+// The judge of the savings panel (stats.js): a hand up with a score paddle, and a question mark on it for a score.
+const ASKED = ['.xxx.', 'x...x', '....x', '..xx.', '..x..', '.....', '..x..'];
+frame('judge', (px) => {
+  body(px, 0, EYES.open); legs(px); arms(px, 'down', 'up');
+  add(px, [[15, -2], [15, -3], [15, -4]], 'w');
+  for (let y = 0; y < 11; y++) {
+    for (let x = 0; x < 11; x++) {
+      if (x % 10 === 0 && y % 10 === 0) continue;  // round corners
+      px.push([10 + x, y - 15, (ASKED[y - 2] || '')[x - 3] === 'x' ? 'e' : 'p', 1]);
+    }
+  }
+});
+
 // The outline: a dark unit round every solid pixel (wires and marks stay thin), so it reads on any line.
 function pixels(name, hat = false) {
   const px = framePixels(name, hat);
@@ -184,11 +197,14 @@ function group(px) {
   return g;
 }
 
-// A standalone sprite (the panel): `unit` CSS pixels per pixel of the map.
-export function spriteSvg(name, unit = 2, pad = 1, hat = hatSeason()) {
+// A standalone sprite (the panel): `unit` CSS pixels per pixel of the map. `asleep`: with the nap's z's beside it, and as
+// much room on the other side, so the body stands in the middle.
+export function spriteSvg(name, unit = 2, pad = 1, hat = hatSeason(), asleep = false) {
   const px = pixels(name, hat);
+  if (asleep) px.push(...ZZ.map(([x, y]) => [x, y, 'z', 0]));
   const xs = px.map((p) => p[0]), ys = px.map((p) => p[1]);
-  const x0 = Math.min(...xs) - pad, y0 = Math.min(...ys) - pad, w = Math.max(...xs) + 1 + pad - x0, h = Math.max(...ys) + 1 + pad - y0;
+  const right = Math.max(...xs) + 1 + pad, x0 = asleep ? 13 - right : Math.min(...xs) - pad;
+  const y0 = Math.min(...ys) - pad, w = right - x0, h = Math.max(...ys) + 1 + pad - y0;
   const svg = document.createElementNS(SVGNS, 'svg');
   svg.setAttribute('viewBox', `${x0} ${y0} ${w} ${h}`);
   svg.setAttribute('width', String(w * unit));

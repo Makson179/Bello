@@ -103,8 +103,9 @@ def slim_wake(record: dict[str, Any]) -> dict[str, Any]:
     if isinstance(decision, dict):
         decision = {key: (value[:_DECISION_LIMIT] if isinstance(value, str) else value) for key, value in decision.items()
                     if key in {"decision", "reason", "message_to_coder", "advisory_to_coder", "forward_to_coder", "report_to_coder",
-                               "behavior_surface", "files_reviewed", "uncovered_behaviors", "validation_gaps", "approval_decision"}}
-        for key in ("behavior_surface", "uncovered_behaviors", "validation_gaps"):
+                               "behavior_surface", "files_reviewed", "uncovered_behaviors", "validation_gaps", "claim_evidence_mismatches",
+                               "approval_decision"}}
+        for key in ("behavior_surface", "uncovered_behaviors", "validation_gaps", "claim_evidence_mismatches"):
             if isinstance(decision.get(key), list):
                 decision[key] = decision[key][:20]
         if isinstance(decision.get("files_reviewed"), list):

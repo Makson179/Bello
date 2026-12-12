@@ -410,10 +410,11 @@ fieldset.setRow .setSeg { grid-column: 2; grid-row: 1 / span 2; }
   .panel { position: absolute; right: 0; top: 0; bottom: var(--term-h, 0px); z-index: 20; width: min(380px, 92%); box-shadow: -12px 0 32px rgba(0, 0, 0, .45); }
   .nowText { display: none; }
 }
-@media (max-width: 900px) {
+@media (max-width: 1060px) {
   .stepLabel { display: none; }
   .step.cur .stepLabel { display: inline; }
 }
+@media (max-width: 840px) { .step.cur .stepLabel { display: none; } }
 /* ---- phones: the rail becomes a bottom bar, lane heads shrink to a dot and a tag, the panel opens full screen ---- */
 @media (max-width: 640px) {
   .shell { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) 50px; }

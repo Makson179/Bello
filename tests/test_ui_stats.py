@@ -7,6 +7,7 @@ card and the stats page) is checked in ``test_ui_page.py``.
 from __future__ import annotations
 
 import json
+import math
 import warnings
 from pathlib import Path
 from typing import Any
@@ -14,13 +15,18 @@ from typing import Any
 import pytest
 
 from supervisor.ui.engine import Engine
+from supervisor.ui.prices import INTRODUCTORY, LONG_PROMPT, PRICES, list_price, price_key, request_cost
 from supervisor.ui.safe_files import RunFiles
 from supervisor.ui.server import MapServer
-from supervisor.ui.stats import P, StatsLedger, _finding_titles, poll_cost, tool_kind, weight
+from supervisor.ui.stats import P, POINT_CHARS, StatsLedger, _finding_titles, _findings, poll_cost, score, tool_kind, weight
 from tests.support.scripted_runs import write
 from tests.test_ui_server import call, open_session
 
 T0 = 1_000_000.0
+# a model whose prices stand to one another as the weights of a run without prices do: 1, 1.25 (cache write), 0.1 (cache
+# read), 5 (output); the triage's model has the same ratios at a twentieth of its price
+MODEL, CHEAP = "claude-code/claude-sonnet-5", "claude-code/claude-haiku-5-5"
+UNIT = 2 / 1e6  # dollars per weighted token: the price of a fresh input token of MODEL
 CODER, SUPERVISOR, TRIAGE, REVIEWER, ADVERSARY, CHECKER = "coder-1", "runtime-1", "triage-1", "review-1", "adv-1", "check-1"
 
 
@@ -35,17 +41,17 @@ class Run:
         self.events.append({"ts": T0 + t, "kind": kind, "actor": {"thread": thread} if thread else None, "data": data or {}, "refs": refs or {},
                             "cursor": f"test:{len(self.events)}"})
 
-    def thread(self, thread: str, role: str, *, bound: str | None = None, model: str = "claude-code/claude-sonnet-5-5", parent: str | None = None,
-               async_tools: bool = True, t: float = 0.0) -> None:
+    def thread(self, thread: str, role: str, *, bound: str | None = None, model: str = MODEL, parent: str | None = None,
+               async_tools: bool = True, t: float = 0.0, effort: str | None = None) -> None:
         if bound:
             self.add(t, "thread.bound", thread, {"bound_role": bound})
-        self.add(t, "thread.started", thread, {"bello_role": role, "model": model, "engine": "claude-code", "parent": parent,
+        self.add(t, "thread.started", thread, {"bello_role": role, "model": model, "effort": effort, "engine": "claude-code", "parent": parent,
                                                "async_tools": async_tools, "nnfc": False, "nnfc_threshold": 244800})
 
     def cast(self) -> None:
         self.thread(CODER, "coder", bound="coder")
         self.thread(SUPERVISOR, "runtime")
-        self.thread(TRIAGE, "runtime", bound="triage", model="claude-code/claude-haiku-5-5")
+        self.thread(TRIAGE, "runtime", bound="triage", model=CHEAP)
         self.thread(REVIEWER, "completion_review", bound="completion_review")
         self.thread(ADVERSARY, "adversary", bound="adversary")
         self.thread(CHECKER, "completion_review", bound="adv_report_controller")
@@ -182,7 +188,7 @@ def test_cheap_triage_saves_the_full_reviews_it_closed_minus_its_own_cost() -> N
         run.review("triage", t, t + 2, decision=decision, packet_chars=40000)
     view = run.view(45)
     triage = view["triage"]
-    cost = 3 * (2000 * 1.25 + 40 * 5)
+    cost = 3 * (2000 * 1.25 + 40 * 5) / 20      # its own model's price
     assert (triage["calls"], triage["noops"], triage["escalations"], triage["fullReviews"]) == (3, 2, 1, 0)
     # no full review ran: the skipped packets, at the cache-write price
     assert triage["avgSource"] == "packet" and triage["gross"] == pytest.approx(2 * 10000 * 1.25)
@@ -213,7 +219,7 @@ def test_a_distiller_and_a_compression_that_ran_are_measured_savers() -> None:
     assert source(view, "distiller") == pytest.approx(10000 * (1.25 + 0.1 * (43 - 1)))
     saved = 270000 * 0.1 * 40 - (300000 * 0.1 + 4000 * 5 + 30000 * 1.25)
     assert view["nnc"]["on"] and len(view["nnc"]["rows"]) == 1 and source(view, "nnc") == pytest.approx(saved)
-    assert [item["id"] for item in view["potential"]] == ["keepwarm"]
+    assert view["potential"] == [], "every saver that can be switched on is on"
 
 
 # --------------------------------------------------------------------------- the savers that are off
@@ -259,9 +265,11 @@ def test_no_need_for_context_is_replayed_with_the_threshold() -> None:
     assert view["nnc"]["on"] is False and view["nnc"]["weighted"] == pytest.approx(saved)
     assert view["nnc"]["rows"] == [{"label": "Coder", "t": 20.0, "before": 250000, "after": after, "cost": pytest.approx(250000 * 0.1 + 4000 * 5 + after * 1.25)}]
     assert view["nnc"]["coderCtx"] == 251000
+    # the replay is for the Advanced tab only: the badge, the card and the page's switches do not offer it
+    assert [item["id"] for item in view["potential"]] == ["distiller"]
 
 
-def test_a_pause_longer_than_the_cache_rebuilds_the_context_and_keep_warm_would_avoid_it() -> None:
+def test_a_pause_longer_than_the_cache_rebuilds_the_context() -> None:
     run = Run()
     run.cast()
     run.request(10, CODER, write=40000)
@@ -269,12 +277,10 @@ def test_a_pause_longer_than_the_cache_rebuilds_the_context_and_keep_warm_would_
     run.request(620, CODER, write=41000)                   # ten minutes later the cache is gone
     run.request(630, CODER, read=41000, write=100)
     view = run.view(700)
-    extra = 40500 * (1.25 - 0.1)
-    pings = 2 * (40500 * 0.1 + P["pingOut"] * 5)
     assert view["rebuilds"] == 1
-    assert view["keepWarm"]["rows"] == [{"label": "Coder", "t": 620.0, "gap": 600.0, "size": 40500.0, "extra": pytest.approx(extra), "pings": 2,
-                                         "pingCost": pytest.approx(pings), "net": pytest.approx(extra - pings)}]
-    assert potential(view, "keepwarm")["weighted"] == pytest.approx(extra - pings) and potential(view, "keepwarm")["kind"] == "proposal"
+    assert view["rebuildRows"] == [{"label": "Coder", "t": 620.0, "gap": 600.0, "size": 40500.0, "extra": pytest.approx(40500 * (1.25 - 0.1))}]
+    # nothing is offered against it: Bello has no mode that keeps the cache warm
+    assert [item["id"] for item in view["potential"]] == ["distiller"]
 
 
 # --------------------------------------------------------------------------- what the checks caught
@@ -301,6 +307,10 @@ def test_the_adversary_s_claims_count_as_the_checker_sorted_them() -> None:
     assert [(row["id"], row["by"], row["kind"], row["outcome"], row["t"]) for row in early["rows"]] == [
         ("F1", "adversary", "defect", "fixing", 100.0), ("F2", "adversary", "defect", "fixing", 100.0), ("L1", "adversary", "false", "rejected", 100.0)]
     assert early["rows"][0]["title"] == "parse accepts a trailing newline."
+    # each finding keeps the points the checker wrote under it; a rejected claim has none
+    assert [row["points"] for row in early["rows"]] == [[["Cause", "the regex."]], [["Probe", "parse('')"]], []]
+    assert [(band["id"], band["label"], band["group"], band["n"]) for band in view["bands"]] == [
+        ("coder", "Coder", "coder", 2), ("reviewer", "Completion review", "checks", 1)]
     assert early["by"] == [{"by": "adversary", "label": "Adversary", "when": "after the work was declared ready", "n": 2}]
     # found at the end: a cold restart after handoff (the task and the files read), plus up to one more review
     cold = (6000 + 2000) * 1.25
@@ -320,6 +330,21 @@ def test_the_adversary_s_claims_count_as_the_checker_sorted_them() -> None:
     assert early["meanFix"] == pytest.approx(fix / 2) and early["rows"][2]["mid"] == pytest.approx(fix / 2)
     assert (early["rows"][2]["low"], early["rows"][2]["high"]) == pytest.approx((0.25 * fix, 0.75 * fix))
     assert [row["tag"] for row in run.view(150, ledger=True)["ledger"]] == ["fix:F1+F2", "", ""]  # the latest request first
+
+
+def test_a_finding_keeps_the_points_of_its_report_as_plain_text() -> None:
+    message = ("## Findings requiring correction\n- 1. **`sku.is_valid` accepts a trailing newline.**\n   - Cause: the regex uses `$`,\n"
+               "     which matches before a trailing newline.\n   - Observed: `True`.\n   - Why it matters: " + "a long reason " * 60 + "\n"
+               "- 2. **Empty input crashes.**\n\n## Observations requiring investigation\n- Slow: on big files.\n   - Cause: unknown.")
+    first, second = _findings(message)
+    assert first["title"] == "sku.is_valid accepts a trailing newline." and first["points"][:2] == [
+        ["Cause", "the regex uses $, which matches before a trailing newline."], ["Observed", "True."]]
+    label, text = first["points"][2]
+    assert label == "Why it matters" and len(text) <= POINT_CHARS + 1 and text.endswith("reason…")
+    assert second == {"title": "Empty input crashes.", "points": []}, "the observations under the next heading are not findings"
+    # a report the activity file cut short gives the titles and the points it still has
+    assert _findings(message[:130]) == [{"title": "sku.is_valid accepts a trailing newline.", "points": [["Cause", "the regex uses $, which ma"]]}]
+    assert _findings("") == [] and _findings("No findings.") == []
 
 
 def test_a_supervisor_that_stepped_in_and_a_review_that_sent_the_work_back_are_catches() -> None:
@@ -351,6 +376,144 @@ def test_a_supervisor_that_stepped_in_and_a_review_that_sent_the_work_back_are_c
     assert view["saved"]["estimated"] == view["early"]["mid"] and view["saved"]["baseline"] == pytest.approx(view["spent"]["weighted"] + view["saved"]["weighted"])
     assert view["saved"]["pct"] == pytest.approx(view["saved"]["weighted"] / view["saved"]["baseline"])
     assert {entry["by"]: entry["n"] for entry in view["early"]["by"]} == {"supervisor": 1, "reviewer": 1}
+
+
+# --------------------------------------------------------------------------- how the coder did
+def _role(view: dict[str, Any], name: str) -> dict[str, Any]:
+    [role] = [role for role in view["perf"]["roles"] if role["id"] == name]
+    return role
+
+
+SURFACE = [{"text": f"behavior {n}", "status": "required"} for n in range(7)] + [{"text": "other", "status": "out_of_scope"}]
+
+
+def test_a_score_never_reaches_its_ends_and_each_further_miss_costs_less() -> None:
+    assert score(7, 0) == round(100 * 10 / 11) and score(7, 2) == round(100 * 10 / 12)
+    assert 100 > score(1000, 0) > score(7, 0) > score(7, 1) > score(7, 100) > 50
+    drops = [score(0, n) - score(0, 2 * n + 2) for n in (0, 2, 6)]
+    assert drops == sorted(drops, reverse=True) and score(0, 10_000, 50) > 0
+    assert score(7, 2, 1) < score(7, 2) and score(7, 2, 0, 0.5) > score(7, 2), "an error counts in full, a miss by its weight"
+
+
+def test_the_coder_s_score_falls_slowly_with_what_the_checks_caught() -> None:
+    def run(*adversary: str, **returned: Any) -> dict[str, Any]:
+        run = Run()
+        run.cast()
+        run.review("runtime", 0, 1, decision="noop", summary="Startup structured-output self-test. Return decision noop.")
+        run.request(5, CODER, write=6000, out=500, turn="work")
+        run.add(50, "mark.ready", CODER, {})
+        run.review("completion", 51, 60, behavior_surface=SURFACE, **(returned or {"decision": "accept"}))
+        for reason in adversary:
+            run.review("adversary", 60, 70, findings=True)
+            run.review("adv_report", 70, 75, forward=True, reason=reason)
+        return run.view(100)
+
+    clean = run()
+    coder = _role(clean, "coder")
+    assert (coder["score"], coder["required"], coder["passed"], coder["bugs"]) == (score(7, 0), 7, 0, 0) and coder["by"] == {"supervisor": 0, "reviewer": 0, "adversary": 0}
+    # only who took part: the self-test before the coder starts is no supervision
+    assert [role["id"] for role in clean["perf"]["roles"]] == ["coder", "reviewer"]
+    # the checker's summary comes in several spellings; a rejected or downgraded finding is no miss
+    for reason in ("3 findings: 2 kept, 1 rejected, 0 downgraded; 2 observations carried.", "2 findings kept, 1 rejected, 4 downgraded",
+                   "Kept 2 findings, rejected 1 finding, downgraded 0 findings, and carried 1 observation."):
+        assert _role(run(reason), "coder")["score"] == score(7, 2), reason
+    many = _role(run("100 findings kept", decision="return", issues=9), "coder")
+    assert many["by"] == {"supervisor": 0, "reviewer": 9, "adversary": 100} and many["score"] == score(7, 109) > 55
+    assert _role(run(decision="return"), "coder")["by"]["reviewer"] == 1, "work sent back without a list is one problem"
+
+
+def test_a_coder_s_errors_count_in_full_and_unchecked_work_has_no_score() -> None:
+    run = Run()
+    run.cast()
+    run.request(1, CODER, write=6000, out=500, turn="work")
+    perf = run.view(2)["perf"]
+    assert (perf["checked"], perf["awake"], perf["score"]) == (False, False, None) and [(role["id"], role["score"]) for role in perf["roles"]] == [("coder", None)]
+    # the supervisor allows three commands and denies one; the adversary's own commands and Bello's fixed rules say nothing of the coder
+    for n, (thread, fields) in enumerate([(CODER, {"decision": "accept", "by": "runtime"})] * 3 + [(CODER, {"decision": "decline", "denied": True, "by": "runtime"}),
+                                          (ADVERSARY, {"decision": "decline", "denied": True, "by": "runtime"}), (CODER, {"decision": "accept", "by": "policy"})]):
+        run.add(3 + n, "approval.resolved", thread, {"request": f"r{n}", **fields})
+    assert run.view(15)["perf"]["awake"] is False, "commands let through are no check of the work"
+    run.review("runtime", 19, 20, decision="intervene", reason="Off the task.")
+    perf = run.view(30)["perf"]
+    # the supervisor found something: there is something to show, and still nobody has checked the work as a whole
+    assert (perf["checked"], perf["awake"], perf["score"], perf["open"]) == (False, True, None, ["Off the task."])
+    assert _role(run.view(30), "coder")["score"] is None and _role(run.view(30), "supervisor")["score"] is None
+    # returned twice in a row is an error; a return after the adversary's report is about something new
+    run.review("completion", 40, 41, decision="return", issues=2)
+    run.review("completion", 50, 51, decision="return", issues=1)
+    run.review("adv_report", 60, 61, forward=True, reason="1 kept, 0 rejected")
+    run.review("completion", 70, 71, decision="return", issues=1)
+    run.review("completion", 80, 81, status="error")
+    coder = _role(run.view(90), "coder")
+    assert coder["by"] == {"supervisor": 1, "reviewer": 4, "adversary": 1} and (coder["restarts"], coder["again"], coder["denied"], coder["passed"]) == (0, 1, 1, 3)
+    assert coder["score"] == score(math.log2(4), 6, 1.5)
+    assert _role(run.view(45), "coder")["by"]["reviewer"] == 2, "a replay counts up to its moment"
+
+
+def test_every_role_is_scored_by_the_one_after_it() -> None:
+    run = Run()
+    run.cast()
+    run.request(5, CODER, write=6000, out=500, turn="work")
+    run.review("runtime", 9, 10, decision="noop", reason="On the task.")
+    run.review("runtime", 19, 20, decision="intervene", reason="Wrong module.")
+    run.review("runtime", 24, 25, decision="intervene", reason="Still the wrong module.")   # the same remark again
+    run.add(30, "mark.ready", CODER, {})
+    run.review("completion", 31, 40, decision="return", issues=3, behavior_surface=SURFACE)
+    run.add(50, "mark.ready", CODER, {})
+    run.review("completion", 51, 60, decision="accept", behavior_surface=SURFACE)
+    run.review("adversary", 60, 80, findings=True)
+    run.review("adv_report", 80, 90, forward=True, reason="3 findings: 1 kept, 1 rejected, 1 downgraded")
+    run.add(100, "mark.ready", CODER, {})
+    run.review("completion", 101, 110, decision="accept", behavior_surface=SURFACE)
+
+    # the review runs: no one has checked the supervisor yet; the review itself is at work
+    perf = run.view(35)["perf"]
+    assert perf["doing"] == "review" and _role(run.view(35), "reviewer") == {"id": "reviewer", "label": "Completion review", "decision": "", "slipped": 0, "since": 31.0, "score": None}
+    # it sent the work back: the supervisor let three problems through, and said one thing twice
+    view = run.view(45)
+    assert _role(view, "supervisor")["score"] == score(1 + math.log2(2), 3, 0.5, 0.5) and (_role(view, "supervisor")["stopped"], _role(view, "supervisor")["slipped"]) == (2, 3)
+    assert view["perf"]["doing"] == "coder" and view["perf"]["score"] == score(7 + math.log2(2) + math.log2(1 + 2), 3)
+    # the adversary is at work: the review has no score before it is done, nor has the adversary
+    view = run.view(70)
+    assert view["perf"]["doing"] == "adversary" and (_role(view, "reviewer")["score"], _role(view, "reviewer")["decision"]) == (None, "accept")
+    assert (_role(view, "adversary")["since"], _role(view, "adversary")["score"]) == (60.0, None)
+    # its claims are sorted: what the review accepted did not hold
+    view = run.view(95)
+    assert _role(view, "reviewer")["score"] == score(3, 1) and _role(view, "reviewer")["slipped"] == 1
+    adversary = _role(view, "adversary")
+    assert (adversary["kept"], adversary["claims"], adversary["score"]) == (1, 3, score(1, 0, 1.5))
+    # the end: the second accept held
+    view = run.view(120, ended=True)
+    assert _role(view, "reviewer")["score"] == score(3 + 1, 1) and view["perf"]["open"] == []
+    assert view["perf"]["score"] == score(7 + math.log2(2) + math.log2(1 + 2 + 3 + 2), 0)
+    assert [(stage["name"], stage["t"]) for stage in view["stages"]] == [
+        ("Coding", 0.0), ("Review", 31.0), ("Fixes", 40.0), ("Review 2", 51.0), ("Adversary", 60.0), ("Fixes 2", 90.0), ("Review 3", 101.0)]
+
+
+def test_an_adversary_that_finds_nothing_confirms_the_review_and_has_no_score_itself() -> None:
+    run = Run()
+    run.cast()
+    run.request(5, CODER, write=6000)
+    run.review("completion", 10, 20, decision="accept", behavior_surface=SURFACE)
+    assert _role(run.view(25), "reviewer")["score"] is None
+    run.review("adversary", 20, 30, findings=False)
+    view = run.view(35)
+    assert _role(view, "reviewer")["score"] == score(1, 0) and (_role(view, "adversary")["score"], _role(view, "adversary")["done"]) == (None, True)
+    assert view["perf"]["doing"] == "coder"
+
+
+def test_a_run_that_ended_without_handing_the_work_over_leaves_its_bugs_open() -> None:
+    run = Run()
+    run.cast()
+    run.request(5, CODER, write=6000)
+    run.review("completion", 10, 20, decision="return", issues=2, reason="Empty input crashes.", behavior_surface=SURFACE)
+    run.request(25, CODER, read=6000, write=500)
+    assert run.view(30)["perf"]["open"] == ["Empty input crashes."]
+    given_up = run.view(30, ended=True, accepted=False)
+    assert given_up["perf"]["open"] == ["Empty input crashes."] and given_up["early"]["rows"][0]["outcome"] == "open" and given_up["early"]["fixed"] == 0
+    assert given_up["perf"]["score"] == score(7, 2)
+    done = run.view(30, ended=True, accepted=True)
+    assert done["perf"]["open"] == [] and done["perf"]["fixed"] == 1
 
 
 def test_denied_commands_are_listed_once() -> None:
@@ -398,6 +561,138 @@ def test_the_usage_curve_ends_at_the_totals() -> None:
     last = view["series"][-1]
     assert last["cumActual"] == pytest.approx(view["spent"]["weighted"]) and last["cumBaseline"] == pytest.approx(view["saved"]["baseline"])
     assert all(a["cumBaseline"] <= b["cumBaseline"] and a["cumActual"] <= a["cumBaseline"] + 1e-6 for a, b in zip(view["series"], view["series"][1:]))
+    # every saver's own curve ends at its total and never falls here; the roles' spend, cell by cell, is what was spent
+    assert source(view, "se") > 0 and last["saved"] == pytest.approx({item["id"]: item["v"] for item in view["saved"]["sources"]})
+    assert all(a["saved"]["se"] <= b["saved"]["se"] for a, b in zip(view["series"], view["series"][1:])) and view["series"][0]["saved"]["se"] == 0
+    assert sum(sum(point["byBand"].values()) for point in view["series"]) == pytest.approx(view["spent"]["weighted"])
+    assert [(band["id"], band["n"], band["weighted"]) for band in view["bands"]] == [("coder", 2, pytest.approx(view["spent"]["weighted"]))]
+
+
+def test_a_saver_whose_cost_comes_before_its_saving_never_shows_a_loss() -> None:
+    run = Run()
+    run.cast()
+    run.request(5, CODER, write=6000, out=200, turn="work")
+    run.request(20, TRIAGE, write=3000, out=40, turn="t1")           # the triage is paid first
+    run.review("triage", 19, 21, decision="noop", packet_chars=40000)
+    run.request(80, TRIAGE, write=3000, out=40, turn="t2")
+    run.review("triage", 79, 81, decision="noop", packet_chars=40000)
+    view = run.view(100)
+    curve = [point["saved"]["triage"] for point in view["series"]]
+    assert source(view, "triage") > 0 and curve[-1] == pytest.approx(source(view, "triage"))
+    assert min(curve) >= 0 and curve == sorted(curve) and curve[0] == 0, curve
+
+
+# --------------------------------------------------------------------------- the model mix
+def test_a_model_s_price_is_found_under_every_spelling_of_its_name() -> None:
+    for name in ("claude-code/claude-sonnet-5-5", "openrouter/anthropic/claude-sonnet-5.5", "claude-sonnet-5-5-20260928", "claude-sonnet-5-5[1m]"):
+        assert price_key(name) == "claude-sonnet-5-5", name
+    assert price_key("codex/gpt-5.6-luna") == "gpt-5-6-luna" and price_key(None) == ""
+    assert all(price_key(name) == name for name in PRICES) and set(LONG_PROMPT) <= set(PRICES)
+    million = {"fresh": 10_000, "read": 20_000, "write": 30_000, "out": 1_000, "input": 60_000}
+    assert request_cost("claude-sonnet-5-5", million) == pytest.approx((10_000 * 2 + 20_000 * 0.1 + 30_000 * 2.5 + 1_000 * 10) / 1e6)
+    assert request_cost("some-model", million) is None and request_cost("", million) is None
+
+
+def test_a_long_prompt_costs_more_but_a_whole_turn_is_not_one_prompt() -> None:
+    short = {"fresh": 0, "read": 100_000, "write": 0, "out": 1_000, "input": 100_000}
+    long = {"fresh": 1, "read": 100_000, "write": 0, "out": 1_000, "input": 100_001}
+    assert request_cost("claude-haiku-5-5", short) == pytest.approx((100_000 * 0.01 + 1_000 * 0.5) / 1e6)
+    assert request_cost("claude-haiku-5-5", long) == pytest.approx(5 * (0.1 + 100_000 * 0.01 + 1_000 * 0.5) / 1e6)
+    assert request_cost("claude-haiku-5-5", {**long, "wholeTurn": True}) == pytest.approx((0.1 + 100_000 * 0.01 + 1_000 * 0.5) / 1e6)
+    gpt = {"fresh": 300_000, "read": 0, "write": 0, "out": 1_000, "input": 300_000}
+    assert request_cost("gpt-6.2-sol", gpt) == pytest.approx((300_000 * 2 * 2 + 1_000 * 10 * 1.5) / 1e6)
+
+
+def test_an_introductory_price_holds_for_the_requests_made_before_its_end() -> None:
+    request = {"fresh": 1_000_000, "read": 0, "write": 0, "out": 0, "input": 1_000_000}
+    until, _ = INTRODUCTORY["gemini-3-8-flash"]
+    assert request_cost("gemini/gemini-3.8-flash", {**request, "t": until - 1}) == pytest.approx(0.75)
+    assert request_cost("gemini/gemini-3.8-flash", {**request, "t": until}) == pytest.approx(1.5)
+    assert list_price("gemini-3-8-flash", until - 1)[0] == 0.75 and list_price("gemini-3-8-flash")[0] == 1.5 and list_price("nobody") is None
+
+
+def test_the_model_mix_prices_the_same_tokens_at_the_dearest_model_of_the_run() -> None:
+    run = Run()
+    run.cast()
+    run.thread(CODER, "coder", bound="coder", model="claude-code/claude-sonnet-5-5")
+    run.request(10, CODER, write=10_000, out=1_000, turn="a")
+    run.request(20, TRIAGE, write=10_000, out=1_000, turn="b")
+    view = run.view(60)
+    mix = view["mix"]
+    sonnet, haiku = (10_000 * 2.5 + 1_000 * 10) / 1e6, (10_000 * 0.125 + 1_000 * 0.5) / 1e6
+    assert mix["shown"] and mix["ref"] == "claude-sonnet-5-5" and mix["unpriced"] == [] and mix["budget"] is False
+    assert mix["usd"] == pytest.approx(sonnet + haiku) and mix["refUsd"] == pytest.approx(2 * sonnet)
+    assert mix["pct"] == pytest.approx(1 - (sonnet + haiku) / (2 * sonnet))
+    assert {(row["label"], row["model"]): pytest.approx(row["refUsd"]) for row in mix["rows"]} == {
+        ("Coder", "claude-sonnet-5-5"): sonnet, ("Cheap triage", "claude-haiku-5-5"): sonnet}
+    assert view["saved"]["baseline"] == pytest.approx(view["spent"]["weighted"] + view["saved"]["weighted"])
+
+
+def test_what_was_saved_is_one_number_with_the_cheaper_models_in_it() -> None:
+    run = Run()
+    run.cast()
+    run.thread("checker-2", "completion_review", bound="adv_report_controller", model=CHEAP)
+    run.request(10, CODER, write=10_000, out=1_000, turn="a")
+    run.request(20, TRIAGE, write=2_000, out=40, turn="b")
+    run.review("triage", 19, 21, decision="noop", packet_chars=40_000)
+    run.request(30, "checker-2", write=10_000, out=1_000, turn="c")
+    view = run.view(60)
+    dollars = lambda weighted: weighted * view["unit"]  # noqa: E731
+    paid = ((10_000 * 2.5 + 1_000 * 10) + (2_000 * 0.125 + 40 * 0.5) + (10_000 * 0.125 + 1_000 * 0.5)) / 1e6
+    assert view["unit"] == pytest.approx(UNIT) and dollars(view["spent"]["weighted"]) == pytest.approx(paid)
+    # the checker's request on the dearest model, and the review the triage closed (its packet to read, at that model's price)
+    models = (10_000 * 2.5 + 1_000 * 10 - 10_000 * 0.125 - 1_000 * 0.5) / 1e6
+    triage = (10_000 * 2.5 - 2_000 * 0.125 - 40 * 0.5) / 1e6
+    assert dollars(source(view, "models")) == pytest.approx(models), "the triage's own cheaper model is in the triage's saving, not here too"
+    assert dollars(source(view, "triage")) == pytest.approx(triage)
+    assert dollars(view["saved"]["weighted"]) == pytest.approx(models + triage)
+    assert view["saved"]["pct"] == pytest.approx((models + triage) / (paid + models + triage))
+    assert view["P"]["w"] == {"fresh": 1.0, "write": 1.25, "read": 0.1, "out": 5.0}
+    # the card's chart ends at the same totals, and never shows more paid than it would have been
+    assert view["curve"][-1][1:] == pytest.approx([view["spent"]["weighted"], view["saved"]["baseline"]])
+    assert all(point[1] <= point[2] for point in view["curve"]) and [point[0] for point in view["curve"]] == sorted(point[0] for point in view["curve"])
+
+
+def test_the_weights_are_the_dearest_model_s_prices() -> None:
+    run = Run()
+    run.thread(CODER, "coder", bound="coder", model="claude-code/claude-sonnet-5-5")
+    run.request(10, CODER, read=100_000, out=1_000)
+    view = run.view(60)
+    assert view["P"]["w"] == {"fresh": 1.0, "write": 1.25, "read": 0.05, "out": 5.0} and view["spent"]["weighted"] == pytest.approx(5_000 + 5_000)
+    assert "models" not in [item["id"] for item in view["saved"]["sources"]], "one model: nothing is cheaper than it"
+    # a model without a price: tokens, weighted as ever, and no dollars
+    run.thread(REVIEWER, "completion_review", bound="completion_review", model="openrouter/nobody/new-model")
+    run.request(20, REVIEWER, read=1_000)
+    view = run.view(60)
+    assert view["unit"] is None and view["P"]["w"] == P["w"] and view["spent"]["weighted"] == pytest.approx(10_000 + 5_000 + 100)
+
+
+def test_the_model_mix_is_silent_with_one_model_or_an_unknown_price() -> None:
+    run = Run()
+    run.cast()
+    run.request(10, CODER, write=10_000, out=1_000, turn="a")
+    run.request(20, REVIEWER, write=10_000, out=1_000, turn="b")
+    one = run.view(60)["mix"]
+    assert one["shown"] is False and one["pct"] == pytest.approx(0) and len(one["rows"]) == 2
+    run.thread("other-1", "adversary", bound="adversary", model="openrouter/nobody/new-model")
+    run.request(30, "other-1", write=10_000, out=1_000, turn="c")
+    unknown = run.view(60)["mix"]
+    assert unknown["shown"] is False and unknown["unpriced"] == ["new-model"] and unknown["rows"] == []
+    assert Run().view(60)["mix"]["shown"] is False
+
+
+def test_the_efficient_budget_is_known_by_its_models_and_efforts() -> None:
+    def budget(**changed: str) -> bool:
+        run = Run()
+        for thread, role, bound, effort in ((CODER, "coder", "coder", "xhigh"), (REVIEWER, "completion_review", "completion_review", "xhigh"),
+                                            (ADVERSARY, "adversary", "adversary", "xhigh"), (SUPERVISOR, "runtime", None, "high")):
+            run.thread(thread, role, bound=bound, model=changed.get("model", "codex/gpt-5.6-luna") if thread == CODER else "codex/gpt-5.6-luna",
+                       effort=changed.get("effort", effort) if thread == CODER else effort)
+            run.request(10, thread, write=1_000, out=10, turn=thread)
+        return run.view(60)["mix"]["budget"]
+
+    assert budget() is True
+    assert budget(effort="high") is False and budget(model="codex/gpt-5.6-sol") is False
 
 
 def test_the_scripted_story_through_the_engine(tmp_path: Path) -> None:

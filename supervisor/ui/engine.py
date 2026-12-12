@@ -313,7 +313,8 @@ class Engine:
                 now = run.get("lastTs") or time.time()
             else:
                 now = max(time.time(), run.get("lastTs") or 0)
-            view = self.stats.view(now=float(now), started=run.get("started"), config=self.normalizer.config, ended=ended, ledger=ledger)
+            view = self.stats.view(now=float(now), started=run.get("started"), config=self.normalizer.config, ended=ended,
+                                   accepted=run.get("status") == "complete" if run.get("status") in TERMINAL else None, ledger=ledger)
             return json_bytes(view)
 
     def node_details(self, node_id: str) -> dict[str, Any] | None:

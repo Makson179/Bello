@@ -555,6 +555,19 @@ function buildLegend() {
           legendRow(sampleSel(), 'White ring: the step you opened')))));
 }
 
+// The savings panel (stats.js) lies over the graph from `left` on to the right, or is gone (null). With Follow on, now
+// stays left of it, and so does the end of a run that is over; a view the person moved themselves stays where it is.
+// The docked answer of "ask the mascot" does the same for itself, so nothing is done while one is open.
+function coverGraph(left) {
+  const box = graph.scroll, geo = graph.geo;
+  if (!box || !geo || (mascot && mascot.ask && mascot.ask.open && mascot.ask.open.docked)) return;
+  const covered = left == null ? 0 : Math.max(0, box.getBoundingClientRect().left + box.clientLeft + box.clientWidth - left);
+  const end = covered && graph.follow && !graph.fit && !geo.now ? graph.headWidth() + geo.contentRight - (box.clientWidth - covered) : 0;
+  graph.setCover(covered, end);
+  if (graph.follow && !graph.fit) graph.followNow(still());
+  if (!covered) graph.trimRoom();
+}
+
 function toggleLegend(open = !state.legend, { focus = false } = {}) {
   const legend = $('legend');
   if (open === state.legend) return false;
@@ -955,13 +968,14 @@ async function boot() {
   $('railSettings').addEventListener('click', () => toggleSettings());
   $('railHelp').addEventListener('click', () => toggleLegend());
   // savings and checks (stats.js): the badge in the header, its card and the stats page
-  stats = new Stats($('savedBtn'), {
+  stats = new Stats($('savedBtn'), {  // (its card lies over the graph's right side: the graph makes room for it)
     api: (path) => api(path),
     moving: runCanMove,
     mode: () => (model.run.replay ? 'replay' : (model.run.live === false || TERMINAL.has(model.run.status) ? 'recorded run' : 'live')),
     title: () => model.taskTitle() || '',
-    festive: () => !!(mascot && mascot.holiday && mascot.holiday.on),
     behind: () => [$('app')],
+    area: $('graphArea'),
+    cover: (left) => coverGraph(left),
   });
   $('taskTitle').addEventListener('click', () => { const root = model.rootId(); if (root) select('node', root, { from: 'header' }); });
   settings.on(() => applySettings());
