@@ -357,10 +357,14 @@ async def _shut_down(client: Any, root: Path) -> None:
         shutil.rmtree(root, ignore_errors=True)
 
 
-def model_for(project: Path) -> AskModel:
-    """claude-sonnet-5-5 at medium with Claude Code: chosen the way the describer's model is chosen."""
+def model_for(project: Path, runtime_model: Any = None) -> AskModel:
+    """claude-sonnet-5-5 at medium with Claude Code: chosen the way the describer's model is chosen.
 
-    settings = resolve_settings(project, enabled=True, effort=ASK_EFFORT)
+    ``runtime_model`` is the runtime model the run itself used, where its record names one (the map sends it with
+    the question): a model given to the run by a flag is not in the saved config, which then names another."""
+
+    ran_on = runtime_model.strip() if isinstance(runtime_model, str) and 0 < len(runtime_model.strip()) <= 200 else None
+    settings = resolve_settings(project, enabled=True, effort=ASK_EFFORT, runtime_model=ran_on)
     if settings is None:  # pragma: no cover - enabled=True always gives settings
         raise RuntimeError("no model for questions")
     return AskModel(project, settings.model, ASK_EFFORT)
@@ -384,7 +388,7 @@ async def answer_job(job: dict[str, Any], model: Any = None) -> dict[str, Any]:
     started = time.monotonic()
     try:
         prompt, ids = build_prompt(job)
-        model = model or model_for(Path(job["project"]))
+        model = model or model_for(Path(job["project"]), job.get("runtime_model"))
         # The call keeps ASK_TIMEOUT itself; the 15 s more are room for the runtime's stop after it (at most about 10 s:
         # Claude Code's backend waits that long for its thread), so this limit does not meet a stop that ends in time.
         reply, usage, ms = await asyncio.wait_for(model.answer(prompt, files=job.get("files", True)), timeout=ASK_TIMEOUT + 15)

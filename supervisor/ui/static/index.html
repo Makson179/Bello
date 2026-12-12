@@ -6,6 +6,8 @@
 <meta name="referrer" content="no-referrer">
 <title>Bello run graph</title>
 <link rel="stylesheet" href="/static/style.css">
+<link rel="stylesheet" href="/static/stats.css">
+<link rel="stylesheet" href="/static/festive.css">
 <script type="module" src="/static/app.js"></script>
 </head>
 <body>
@@ -28,7 +30,7 @@
       <span class="status" id="status"><span class="statusDot" id="statusDot"></span><span id="statusText">connecting</span></span>
       <span class="runClock" id="runClock" aria-hidden="true"></span>
       <span class="srOnly" id="statusLive" aria-live="polite"></span>
-      <button type="button" class="savedBtn" id="savedBtn" title="Tokens saved"><span class="savedLabel">Tokens saved</span><span class="savedValue" id="savedValue">–</span></button>
+      <button type="button" class="savedBadge" id="savedBtn" aria-label="Savings and checks"></button>
     </header>
     <div class="work" id="work">
       <div class="mapCol">

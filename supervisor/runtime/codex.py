@@ -282,13 +282,24 @@ class CodexBackend:
             self._catalog = catalog
         return deepcopy(self._catalog)
 
+    def _account_offer(self, catalog: list[dict[str, Any]]) -> str:
+        """Why a model may be missing: the catalog is the signed-in ChatGPT account's own, and it depends on the plan
+        (a free plan is offered fewer models). Names the plan and what the account is offered; no account detail else."""
+
+        plan = (self._auth or {}).get("planType")
+        offered = [m["id"] for m in catalog if not m.get("hidden")][:6]
+        said = ([f"plan: {plan}"] if isinstance(plan, str) and plan else []) + ([f"it is offered {', '.join(offered)}"] if offered else [])
+        return f" to this ChatGPT account ({'; '.join(said)})" if said else ""
+
     async def _validate(self, params: dict[str, Any], timeout: float) -> dict[str, Any]:
         if params.get("provider", "openai-codex") != "openai-codex":
             raise AppServerError("native Codex cannot change the requested provider/billing route")
         model = _model(params.get("model"))
-        descriptor = next((m for m in await self._models(timeout) if m["id"] == model), None)
+        catalog = await self._models(timeout)
+        descriptor = next((m for m in catalog if m["id"] == model), None)
         if descriptor is None:
-            raise AppServerError(f"native Codex did not advertise model {model!r}; no substitution is allowed")
+            raise AppServerError(f"native Codex did not advertise model {model!r}{self._account_offer(catalog)}; "
+                                 "no substitution is allowed")
         effort = _effort(params)
         if effort is not None and effort not in descriptor["supportedReasoningEfforts"]:
             raise AppServerError(f"native Codex model {model!r} does not support effort {effort!r}")

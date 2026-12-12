@@ -693,6 +693,31 @@ async def test_exact_model_validation_no_fallback(tmp_path, overrides, match):
         await backend.stop()
 
 
+@pytest.mark.parametrize("plan,models,said", [
+    ("free", [{"id": "luna", "model": "gpt-6-luna"}, {"id": "terra", "model": "gpt-6-terra"}, {"id": "reserve", "model": "gpt-reserve", "hidden": True}],
+     " to this ChatGPT account (plan: free; it is offered gpt-6-luna, gpt-6-terra)"),
+    (None, [{"id": "luna", "model": "gpt-6-luna"}], " to this ChatGPT account (it is offered gpt-6-luna)"),
+    ("plus", [], " to this ChatGPT account (plan: plus)"),
+    (None, [], ""),
+])
+async def test_a_model_the_account_is_not_offered_says_the_plan_and_what_it_is_offered(tmp_path, plan, models, said):
+    """The catalog is the signed-in account's own: a free plan is offered fewer models, and the refusal says so."""
+
+    def factory(**options):
+        client = FakeNative(**options)
+        client.account = {"type": "chatgpt", "email": "private@example.test", **({"planType": plan} if plan else {})}
+        client.models = deepcopy(models)
+        return client
+    backend = CodexBackend(state_dir=tmp_path / "state", emit=AsyncMock(), client_factory=factory)
+    try:
+        with pytest.raises(AppServerError) as refused:
+            await backend.request("model/validate", {"model": "gpt-6-astra", "effort": "high"})
+        assert str(refused.value) == f"native Codex did not advertise model 'gpt-6-astra'{said}; no substitution is allowed"
+        assert "private@example.test" not in str(refused.value)
+    finally:
+        await backend.stop()
+
+
 async def test_early_turn_events_use_host_ids_without_rewriting_text_or_item_ids(tmp_path):
     backend, events, clients = make_backend(tmp_path)
     try:

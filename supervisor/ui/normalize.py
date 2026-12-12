@@ -762,7 +762,8 @@ class Normalizer:
                       "behavior_surface": _checklist(decision.get("behavior_surface")),
                       "files_reviewed": len(decision.get("files_reviewed") or []),
                       "uncovered": [_short(x, 200) for x in (decision.get("uncovered_behaviors") or [])[:10]],
-                      "gaps": [_short(x, 200) for x in (decision.get("validation_gaps") or [])[:10]]}
+                      "gaps": [_short(x, 200) for x in (decision.get("validation_gaps") or [])[:10]],
+                      "issues": sum(len(decision.get(key) or []) for key in ("uncovered_behaviors", "validation_gaps", "claim_evidence_mismatches"))}
             event = self._review_event(raw, record, src="wakes")
             event["refs"]["file"] = f"supervisor_wakes.jsonl@{raw.offset}"
             return [event]

@@ -1472,6 +1472,17 @@ def _summary(totals: Totals, model: str) -> str:
             f"{totals.output:,} output tokens, {totals.ms / 1000:.1f} s of model time.")
 
 
+def _ran_on(path: Path) -> str | None:
+    """The runtime model of the run in this folder, from its own record: a model given by a flag is in no saved config."""
+
+    try:
+        view = RunView.open(path)
+        view.poll()
+        return view.engine.runtime_model()
+    except Exception:  # noqa: BLE001 - a run that cannot be read: the saved config decides
+        return None
+
+
 @click.command("describe", context_settings={"help_option_names": ["-h", "--help"]})
 @click.argument("path", type=click.Path(file_okay=False, exists=True, path_type=Path))
 @click.option("--model", default=None, help=("Model to use (default: the describer's saved model, else claude-sonnet-5-5 with "
@@ -1489,7 +1500,7 @@ def describe_command(path: Path, model: str | None, effort: str | None, again: b
     files = RunFiles.for_project(path)
     if not files.exists():
         raise click.ClickException(f"no .supervisor folder in {path}")
-    settings = resolve_settings(path, enabled=True, model=model, effort=effort)
+    settings = resolve_settings(path, enabled=True, model=model, effort=effort, runtime_model=_ran_on(path))
     assert settings is not None
     click.echo(f"Describing {files.project_root} with {settings.model} ({settings.effort})…")
     totals = asyncio.run(describe_run(path, settings, again=again, echo=click.echo))

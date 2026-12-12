@@ -1,11 +1,11 @@
 // Bello run graph: page bootstrap. Talks only to its own server.
 //
 // Layout: a narrow rail on the left (Bello, the graph, "?" and the gear), a one-line header
-// (the task, the stages, what happens now, the status, the clock, tokens saved), the graph in
+// (the task, the stages, what happens now, the status, the clock, what the run saved), the graph in
 // the middle (graph.js: a row per agent, named on the left), the terminal under it and a details
 // panel on the right that opens only when something is selected.
 
-import { clock, el, hexA, humanDur, isBusy, isPausedReplay, isStopped, kTok, num, savingsRecorded, timeText } from './fmt.js';
+import { clock, el, hexA, humanDur, isBusy, isPausedReplay, isStopped, timeText } from './fmt.js';
 import { GraphView } from './graph.js';
 import { attachMascot, spriteSvg } from './mascot.js';
 import { icon } from './icons.js';
@@ -14,6 +14,7 @@ import { Off, motion, run as everyFrame, still } from './motion.js';
 import { D } from './palette.js';
 import { Panel } from './panel.js';
 import { Settings, renderSettings } from './settings.js';
+import { Stats } from './stats.js';
 import { TerminalView } from './term.js';
 
 const $ = (id) => document.getElementById(id);
@@ -30,7 +31,7 @@ let stagesAt = 0;             // the time the stages were last moved for
 let stagesBack = 0;           // how far left of their place the stages wait until a shorter sentence has stood
 let stagesTimer = 0;          // the timer of that wait
 let stagesPlaced = false;     // whether the stages' places are known since they last came to rest
-let graph, term, panel, source = null, refreshSettings = null, mascot = null;
+let graph, term, panel, source = null, refreshSettings = null, mascot = null, stats = null;
 let wrote = false;            // the header's words changed while it was written
 
 async function api(path, options, seen) {
@@ -340,7 +341,7 @@ function renderStepper() {
   wrote = true;
   const kept = state.stages === names && !still();
   const items = kept ? [...box.children] : stages.map((stage, i) => {
-    const item = el('li', { class: 'step' });
+    const item = el('li', { class: 'step', 'data-stage': stage });
     if (i > 0) item.appendChild(el('span', { class: 'stepLine', 'aria-hidden': 'true' }));
     item.append(el('span', { class: 'stepDot', 'aria-hidden': 'true' }), el('span', { class: 'stepLabel', text: stage }));
     return item;
@@ -396,18 +397,12 @@ function renderHeader() {
     status.style.background = hexA(view.color, 0.12);
     $('statusDot').style.background = view.color;
   }
+  status.classList.toggle('live', !!view.live);  // (festive.css dresses a run that goes on)
   hint(status, view.title || '');
   $('statusDot').classList.toggle('blink', !!view.live && !isStopped(run) && !isPausedReplay(run));
   put($('statusLive'), view.text);
   const started = run.started;
   put($('runClock'), started != null ? clock((TERMINAL.has(run.status) && run.ended ? run.ended : nowSeconds()) - started) : '');
-  const savings = model.savings || {};
-  const recorded = savingsRecorded(run, savings);
-  const total = savings.total || 0;
-  put($('savedValue'), !recorded ? '–' : (total > 0 ? '≈ ' + kTok(total) : 'none'));
-  $('savedValue').classList.toggle('some', recorded && total > 0);
-  const parts = (savings.parts || []).map((part) => part.label + ': ' + (part.off ? 'off' : (part.tokens ? kTok(part.tokens) : 'none'))).join(' · ');
-  hint($('savedBtn'), (total ? num(total) + ' tokens saved' : 'No tokens saved yet') + (parts ? '. ' + parts : '') + '. Show the breakdown');
   if (wrote || !stagesPlaced) placeStages();
 }
 
@@ -415,7 +410,7 @@ function renderHeader() {
 // and a run that cannot move has nothing new to say, so the page then asks for nothing at all.
 function watchClock() {
   const on = runCanMove() && !model.run.replay;
-  if (on && !state.ticker) state.ticker = setInterval(() => { renderHeader(); renderReplay(); }, 1000);
+  if (on && !state.ticker) state.ticker = setInterval(() => { renderHeader(); renderReplay(); if (stats) stats.tick(false); }, 1000);
   else if (!on && state.ticker) { clearInterval(state.ticker); state.ticker = 0; }
 }
 
@@ -558,6 +553,19 @@ function buildLegend() {
           legendRow(sampleRuler(), 'Times on top and under captions: minutes since the start'),
           legendRow(sampleWords('Ready', 'legendCapStrong'), 'Bold words: a key step; plain words: another step worth reading'),
           legendRow(sampleSel(), 'White ring: the step you opened')))));
+}
+
+// The savings panel (stats.js) lies over the graph from `left` on to the right, or is gone (null). With Follow on, now
+// stays left of it, and so does the end of a run that is over; a view the person moved themselves stays where it is.
+// The docked answer of "ask the mascot" does the same for itself, so nothing is done while one is open.
+function coverGraph(left) {
+  const box = graph.scroll, geo = graph.geo;
+  if (!box || !geo || (mascot && mascot.ask && mascot.ask.open && mascot.ask.open.docked)) return;
+  const covered = left == null ? 0 : Math.max(0, box.getBoundingClientRect().left + box.clientLeft + box.clientWidth - left);
+  const end = covered && graph.follow && !graph.fit && !geo.now ? graph.headWidth() + geo.contentRight - (box.clientWidth - covered) : 0;
+  graph.setCover(covered, end);
+  if (graph.follow && !graph.fit) graph.followNow(still());
+  if (!covered) graph.trimRoom();
 }
 
 function toggleLegend(open = !state.legend, { focus = false } = {}) {
@@ -799,6 +807,7 @@ function notes() {
 
 // ---- keyboard ------------------------------------------------------------------------------------
 function closeTopmost() {
+  if (stats && stats.escape()) return true;  // the stats page, or the card under the badge
   if (closePop()) return true;
   if (toggleSettings(false)) return true;
   if (toggleLegend(false)) return true;
@@ -879,6 +888,7 @@ function onModel(change) {
   renderHeader();
   renderReplay();
   watchClock();
+  if (stats) stats.tick(true);
   graph.schedule(!change || change.structural || change.narr || change.reset);
   syncSelection();
   term.schedule();
@@ -957,7 +967,16 @@ async function boot() {
   $('railMap').addEventListener('click', () => { toggleSettings(false); toggleLegend(false); $('gScroll').focus({ preventScroll: true }); });
   $('railSettings').addEventListener('click', () => toggleSettings());
   $('railHelp').addEventListener('click', () => toggleLegend());
-  $('savedBtn').addEventListener('click', () => select('savings', 'savings', { from: 'header' }));
+  // savings and checks (stats.js): the badge in the header, its card and the stats page
+  stats = new Stats($('savedBtn'), {  // (its card lies over the graph's right side: the graph makes room for it)
+    api: (path) => api(path),
+    moving: runCanMove,
+    mode: () => (model.run.replay ? 'replay' : (model.run.live === false || TERMINAL.has(model.run.status) ? 'recorded run' : 'live')),
+    title: () => model.taskTitle() || '',
+    behind: () => [$('app')],
+    area: $('graphArea'),
+    cover: (left) => coverGraph(left),
+  });
   $('taskTitle').addEventListener('click', () => { const root = model.rootId(); if (root) select('node', root, { from: 'header' }); });
   settings.on(() => applySettings());
   wireKeys();
@@ -977,7 +996,7 @@ async function boot() {
   }
   // Automation hook (screenshots, tests). Read-only access to the page state.
   window.__belloMap = {
-    model, graph, term, panel, settings, select, closePanel, jumpTo, state, motion,
+    model, graph, term, panel, settings, select, closePanel, jumpTo, state, motion, stats,
     findNode: (text) => (model.rows.find((n) => (n.t || '').includes(text) || model.title(n).includes(text)) || {}).id,
     geometry: () => graph.geometry(),
     story: () => graph.story,
@@ -989,6 +1008,7 @@ async function boot() {
   graph.render(true);
   term.render();
   connectStream();
+  stats.connect(seen.headers && seen.headers.get('X-Bello-Stats') === '1');
   // ask the mascot (mascot.js Ask), once the session is open, when the map server takes questions: a click on a step
   // the answer names opens it
   mascot.ask.connect(seen.headers && seen.headers.get('X-Bello-Asks') === '1', {

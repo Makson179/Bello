@@ -25,6 +25,7 @@ from typing import Any
 import pytest
 
 import supervisor.asker as K
+import supervisor.describer as D
 import supervisor.ui.ask as A
 from supervisor.ui.engine import Engine, pid_alive
 from supervisor.ui.safe_files import RunFiles
@@ -226,6 +227,63 @@ def test_a_question_goes_to_the_answering_process_and_comes_back_checked(tmp_pat
     again = A.Asker(engine, runner=runner)
     assert [e["question"] for e in again.list()["asks"]] == ["What did the helpers do?", "And the second one?"]
     assert all(json.loads(line)["v"] == 1 for line in (engine.files.state_dir / "ask.jsonl").read_text().splitlines())
+
+
+def _run_on_flags(tmp_path: Path, *threads: tuple[str, str]) -> Engine:
+    """A run whose models came from flags: its record names them, its saved config names the project's default."""
+
+    state = tmp_path / ".supervisor"
+    state.mkdir(parents=True)
+    (state / "config.json").write_text(json.dumps({"review_limit_format": "explicit", "model": "gpt-5.5"}))
+    lines = [{"v": 1, "ts": START, "kind": "run.meta", "schema": 1, "run_id": "r", "bello_version": "0.8.1", "mode": "fresh",
+              "generation": 0, "first_seq": 0, "pid": 1, "platform": "linux"}]
+    for index, (role, model) in enumerate(threads, 1):
+        lines.append({"v": 1, "ts": START + index, "kind": "thread", "seq": index, "thread": f"thread-{index}", "model": model,
+                      "effort": "low", "engine": model.split("/")[0], "role": role})
+    (state / "activity.jsonl").write_text("".join(json.dumps(line) + "\n" for line in lines))
+    engine = Engine(RunFiles.for_project(tmp_path))
+    engine.step()
+    return engine
+
+
+def test_the_answer_s_model_follows_the_runtime_model_the_run_really_used(tmp_path, monkeypatch):
+    """``--runtime-mod`` is saved nowhere: the saved config may name a model of a provider this account cannot reach."""
+
+    haiku, sonnet = "claude-code/claude-haiku-5-5", "claude-code/claude-sonnet-5-5"
+    engine = _run_on_flags(tmp_path / "flags", ("coder", sonnet), ("runtime", "openai-codex/gpt-5.6-mini"), ("runtime", haiku))
+    assert engine.runtime_model() == haiku, "the latest runtime thread of the record"
+    assert _run_on_flags(tmp_path / "no-runtime", ("coder", sonnet)).runtime_model() is None
+    # bello describe reads the same from the folder (a folder with no run: the saved config decides)
+    assert D._ran_on(tmp_path / "flags") == haiku and D._ran_on(tmp_path / "no-runtime") is None and D._ran_on(tmp_path / "nowhere") is None
+    jobs: list[dict[str, Any]] = []
+    asker = A.Asker(engine, runner=lambda job: jobs.append(job) or {"ok": True, "answer": "Yes.", "refs": [], "facts": [], "where": ""})
+    _wait(asker, asker.ask("Is it done?")["id"])
+    assert jobs[0]["runtime_model"] == haiku
+    json.dumps(jobs[0])
+    # the answering process chooses the describer's model for that runtime model: Sonnet with Claude Code
+    project = tmp_path / "flags"
+    assert K.model_for(project).label == "gpt-5.5", "the saved config alone"
+    assert K.model_for(project, haiku).label == sonnet
+    assert K.model_for(project, "openai-codex/gpt-5.6-mini").label == "openai-codex/gpt-5.6-mini"
+    for broken in ("", "   ", 7, ["x"], "m" * 500):
+        assert K.model_for(project, broken).label == "gpt-5.5"
+    # a describer model the project names itself stays the answer's model
+    (project / ".supervisor" / "config.json").write_text(json.dumps(
+        {"review_limit_format": "explicit", "model": "gpt-5.5", "describer": {"enabled": True, "model": haiku, "effort": "low"}}))
+    assert K.model_for(project, "openai-codex/gpt-5.6-mini").label == haiku and K.model_for(project).label == haiku
+    # the job's runtime model reaches the choice
+    seen: list[Any] = []
+
+    class Model:
+        label = sonnet
+
+        async def answer(self, prompt, *, files=True):
+            return '{"answer": "Yes.", "refs": [], "facts": [], "where": ""}', {}, 5
+
+    monkeypatch.setattr(K, "model_for", lambda project, runtime_model=None: seen.append((str(project), runtime_model)) or Model())
+    assert asyncio.run(K.answer_job(_job(runtime_model=haiku)))["ok"]
+    assert asyncio.run(K.answer_job(_job()))["ok"]
+    assert seen == [("/tmp/p", haiku), ("/tmp/p", None)]
 
 
 def test_one_question_at_a_time_and_a_failure_says_why(tmp_path):
