@@ -21,10 +21,10 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.13'
       - name: Install host and offline test dependencies without model extras
@@ -43,7 +43,7 @@ jobs:
             --output-dir published-async-proof
       - name: Retain credential-free qualification results
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: published-native-async-${{ matrix.os }}-${{ github.sha }}-${{ github.run_attempt }}
           path: |

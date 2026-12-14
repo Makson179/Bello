@@ -14,7 +14,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { Check, Errors } from "typebox/value";
 
-export const PI_SDK_VERSION = "1.0.4";
+export const PI_SDK_VERSION = "1.10.0";
 const DIRECT_OPENAI_RESPONSE_ROUTES = new Set([
   "openai/openai-responses",
   "openai-codex/openai-codex-responses",

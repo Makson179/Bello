@@ -1143,7 +1143,7 @@ async def test_real_pi_offline_coder_completion_adversary_pipeline(
                     "allowModelNetwork": False,
                 },
             )
-            assert initialized["serverInfo"]["piSdkVersion"] == "1.0.4"
+            assert initialized["serverInfo"]["piSdkVersion"] == "1.10.0"
             client._engines["pi"] = transport
             inserted = True
 

@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=77", "wheel"]
+requires = ["setuptools>=84.2.1", "wheel>=0.48.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -23,12 +23,12 @@ classifiers = [
   "Programming Language :: Python :: 3.14",
 ]
 dependencies = [
-  "click>=8.1",
-  "packaging>=24.0",
-  "pydantic>=2.0",
-  "prompt-toolkit>=3.0",
-  "wcwidth>=0.2",
-  "jsonschema>=4.23,<5",
+  "click>=8.5.1",
+  "packaging>=26.4",
+  "pydantic>=2.14.4",
+  "prompt-toolkit>=3.0.53",
+  "wcwidth>=0.9.6",
+  "jsonschema>=4.26.0,<5",
 ]
 
 [project.urls]
@@ -38,23 +38,23 @@ Issues = "https://github.com/Makson179/Bello/issues"
 
 [project.optional-dependencies]
 log-distiller = [
-  "torch>=2.6,<3",
-  "transformers>=4.49,<5",
-  "safetensors>=0.5,<1",
-  "huggingface-hub>=0.28,<1",
+  "torch>=2.15.0,<3",
+  "transformers>=5.27.1,<6",
+  "safetensors>=0.8.0,<1",
+  "huggingface-hub>=2.7.0,<3",
 ]
 claude = [
   # One pin everywhere, including the official Windows wheel. Bello explicitly
-  # pairs this SDK (bundled CLI metadata 2.1.292) with its verified managed
-  # Claude Code 2.1.293 build (supervisor/runtime/claude_cli.py).
-  "claude-agent-sdk==0.2.164",
+  # pairs this SDK (bundled CLI metadata 2.1.346) with its verified managed
+  # Claude Code 2.1.347 build (supervisor/runtime/claude_cli.py).
+  "claude-agent-sdk==0.2.193",
 ]
 test = [
-  "pytest>=8.0",
-  "pytest-asyncio>=0.23",
-  "setuptools>=77",
-  "wheel>=0.45,<1",
-  "claude-agent-sdk==0.2.164",
+  "pytest>=9.2.0",
+  "pytest-asyncio>=1.5.0",
+  "setuptools>=84.2.1",
+  "wheel>=0.48.0,<1",
+  "claude-agent-sdk==0.2.193",
 ]
 
 [project.scripts]

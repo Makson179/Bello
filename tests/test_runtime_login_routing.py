@@ -15,7 +15,7 @@ def test_login_keeps_native_and_api_auth_routes_separate(monkeypatch, tmp_path, 
     monkeypatch.setattr("subprocess.run", lambda command, **kw: calls.append(command) or SimpleNamespace(returncode=0))
     def official_cli(*, prepare=False):
         readiness.append(prepare)
-        return OfficialCli(tmp_path / "claude", "managed-download", "2.1.293")
+        return OfficialCli(tmp_path / "claude", "managed-download", "2.1.347")
 
     monkeypatch.setattr("supervisor.runtime.claude.ClaudeBackend._official_cli", staticmethod(official_cli))
     worker = tmp_path / "worker.mjs"

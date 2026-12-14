@@ -1,7 +1,7 @@
 name: Claude Code on native Windows
 
-# Proves the explicit SDK 0.2.164 / official CLI 2.1.293 pairing on Windows.
-# The SDK declares bundled CLI 2.1.292; Bello must prefer its pinned 2.1.293
+# Proves the explicit SDK 0.2.193 / official CLI 2.1.347 pairing on Windows.
+# The SDK declares bundled CLI 2.1.346; Bello must prefer its pinned 2.1.347
 # download even when that older SDK bundle exists (size/SHA-256/private cache).
 # BELLO_RUNTIME_DIR stays unset: the proof uses the real default per-user cache,
 # %USERPROFILE%\.bello\runtime, not a shared runner directory.
@@ -34,8 +34,8 @@ jobs:
     env:
       BELLO_SKIP_UPDATE_CHECK: "1"
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python-version }}
       - name: Install pinned Windows helper toolchain

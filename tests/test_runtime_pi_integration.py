@@ -613,7 +613,7 @@ async def test_real_pi_sdk_runtime_client_toolhost_and_structured_output(
                     "agentDir": str(agent_dir),
                     "allowModelNetwork": False,
                 })
-                assert initialized["serverInfo"]["piSdkVersion"] == "1.0.4"
+                assert initialized["serverInfo"]["piSdkVersion"] == "1.10.0"
                 return backend
 
             transport = await start_worker()

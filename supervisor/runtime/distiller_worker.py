@@ -223,7 +223,8 @@ def load_selector(directory: Path) -> CPUSelector:
         raise ValueError("unsupported_base_architecture")
     config.reference_compile = False
     config.use_cache = False
-    encoder = AutoModel.from_config(config, torch_dtype=torch.float32,
+    # transformers 5 takes `dtype` (`torch_dtype` was its deprecated 4.x name).
+    encoder = AutoModel.from_config(config, dtype=torch.float32,
                                    attn_implementation="sdpa", trust_remote_code=False)
 
     class TokenModel(torch.nn.Module):

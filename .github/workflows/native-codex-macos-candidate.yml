@@ -34,14 +34,14 @@ jobs:
       CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
       CARGO_NET_GIT_FETCH_WITH_CLI: 'true'
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: Require the exact pushed commit
         run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
       - name: Require native ARM64 Darwin
         run: test "$(uname -s)" = Darwin && test "$(uname -m)" = arm64
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.13'
       - name: Identify the separate exact macOS build recipe
@@ -51,7 +51,7 @@ jobs:
           [[ "$key" =~ ^[0-9a-f]{64}$ ]]
           echo "key=$key" >> "$GITHUB_OUTPUT"
           echo "artifact-name=native-codex-candidate-0161-darwin-arm64-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache/restore@v4
+      - uses: actions/cache/restore@v6
         id: candidate
         with:
           path: native-candidate
@@ -64,7 +64,7 @@ jobs:
         run: |
           echo "CARGO_TARGET_DIR=$RUNNER_TEMP/bello-macos-candidate-0161-target" >> "$GITHUB_ENV"
           echo "CARGO_HOME=$RUNNER_TEMP/bello-macos-candidate-0161-cargo" >> "$GITHUB_ENV"
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         if: steps.candidate.outputs.cache-hit != 'true'
         with:
           repository: openai/codex
@@ -76,7 +76,7 @@ jobs:
         with:
           toolchain: '1.95.0'
           targets: aarch64-apple-darwin
-      - uses: actions/cache/restore@v4
+      - uses: actions/cache/restore@v6
         if: steps.candidate.outputs.cache-hit != 'true'
         id: cargo_cache
         with:
@@ -122,7 +122,7 @@ jobs:
       - name: Preserve successful recompilable Cargo state
         if: steps.candidate.outputs.cache-hit != 'true' && steps.cargo_cache.outputs.cache-hit != 'true'
         continue-on-error: true
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: |
             ${{ runner.temp }}/bello-macos-candidate-0161-cargo/registry
@@ -137,12 +137,12 @@ jobs:
       - name: Preserve exact verified candidate cache
         if: steps.candidate.outputs.cache-hit != 'true'
         continue-on-error: true
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: native-candidate
           key: ${{ steps.candidate.outputs.cache-primary-key }}
       - name: Preserve binaries independently of qualification
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ${{ steps.identity.outputs.artifact-name }}
           path: native-candidate/
@@ -159,17 +159,17 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: Require the exact pushed commit
         run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
       - name: Require native ARM64 Darwin
         run: test "$(uname -s)" = Darwin && test "$(uname -m)" = arm64
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.13'
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: ${{ needs.macos-build.outputs.artifact-name }}
           path: native-candidate
@@ -344,7 +344,7 @@ jobs:
           print(json.dumps({"bound": True, "source_sha": source, "target": target,
                             "binary_sha256": binary, "archive_sha256": archive_sha256}))
       - name: Preserve qualified archive and its checksums without publishing
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: native-codex-release-0161-darwin-arm64-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
@@ -357,7 +357,7 @@ jobs:
           retention-days: 14
       - name: Preserve bounded synthetic proof receipts even on failure
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: native-codex-candidate-0161-darwin-arm64-proof-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
@@ -373,7 +373,7 @@ jobs:
           retention-days: 14
       - name: Preserve bounded installed-proof receipts and the source binding even on failure
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: native-codex-installed-proof-0161-darwin-arm64-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: |

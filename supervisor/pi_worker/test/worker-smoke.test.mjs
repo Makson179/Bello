@@ -28,7 +28,7 @@ test("the real pinned SDK worker initializes and reads its offline model/account
     JSON.stringify({ id: 4, method: "model/list", params: { includeUnconfigured: true } }),
     JSON.stringify({ id: 5, method: "model/validate", params: {
       provider: "openai-codex",
-      model: "gpt-6-astra",
+      model: "gpt-6.3-astra",
       effort: "ultra",
     } }),
     "",
@@ -39,7 +39,7 @@ test("the real pinned SDK worker initializes and reads its offline model/account
   const frames = running.stdout.trim().split("\n").map((line) => JSON.parse(line));
   assert.deepEqual(frames.map((frame) => frame.id).sort(), [1, 2, 3, 4, 5]);
   const initialized = frames.find((frame) => frame.id === 1);
-  assert.equal(initialized.result.serverInfo.piSdkVersion, "1.0.4");
+  assert.equal(initialized.result.serverInfo.piSdkVersion, "1.10.0");
   const listed = frames.find((frame) => frame.id === 2).result;
   assert.deepEqual(listed.data, []);
   assert.equal(Object.hasOwn(listed, "catalog"), false);
@@ -49,7 +49,11 @@ test("the real pinned SDK worker initializes and reads its offline model/account
   assert.equal(account.configured, false);
   assert.deepEqual(account.configuredProviders, []);
   const catalog = frames.find((frame) => frame.id === 4).result.catalog;
-  const astra = catalog.find((model) => model.qualifiedId === "openai-codex/gpt-6-astra");
+  // Every Codex model Bello now uses by default is in the pinned Pi catalog.
+  for (const id of ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna"]) {
+    assert.ok(catalog.some((model) => model.qualifiedId === `openai-codex/${id}`), id);
+  }
+  const astra = catalog.find((model) => model.qualifiedId === "openai-codex/gpt-6.3-astra");
   assert.equal(astra.configured, false);
   assert.equal(astra.supportedEfforts.includes("ultra"), true);
   assert.equal(astra.supportedEfforts.includes("minimal"), false);

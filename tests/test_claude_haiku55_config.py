@@ -1,7 +1,7 @@
 """Haiku 5.5 discovery and saved-profile compatibility on the subscription route.
 
 The fixture contains the model rows captured on 2026-10-07 from official Claude
-Code 2.1.293 via claude-agent-sdk 0.2.164 (whose declared bundled CLI is 2.1.292).
+Code 2.1.347 via claude-agent-sdk 0.2.193 (whose declared bundled CLI is 2.1.346).
 The separate signed-out metadata probe used a verified official executable and
 sent no prompt or model request. These offline tests replay those rows, not a
 claim about authenticated account entitlement or live generation. Old CLI rows

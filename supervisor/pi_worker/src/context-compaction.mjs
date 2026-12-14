@@ -158,8 +158,18 @@ export function requestOverheadTokens(systemPrompt = "", tools = []) {
   return Math.ceil((systemPrompt.length + (schemas.length ? JSON.stringify(schemas).length : 0)) / 4);
 }
 
+// Pi's provider adapter counts request input at 3.5 characters per token
+// (pi-ai clampMaxTokensToContext) before fitting maxTokens into the window; the
+// compaction estimate above counts 4. Scale the hard guard to Pi's count so an
+// admitted request keeps at least min(maxTokens, 32768) output tokens.
+const PROVIDER_CHARS_PER_TOKEN = 3.5;
+
+function providerInputTokens(estimatedTokens) {
+  return Math.ceil(estimatedTokens * 4 / PROVIDER_CHARS_PER_TOKEN);
+}
+
 export function assertContextFits(messages, budget, systemPrompt = "", tools = []) {
-  if (tokens(messages) + requestOverheadTokens(systemPrompt, tools) >= budget.inputLimitTokens) {
+  if (providerInputTokens(tokens(messages) + requestOverheadTokens(systemPrompt, tools)) >= budget.inputLimitTokens) {
     throw new ProtocolError("Protected context or the indivisible recent tool group exceeds the model input budget; context was preserved", "context_budget_exceeded");
   }
 }

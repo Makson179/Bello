@@ -81,9 +81,9 @@ class OfficialCliRelease:
         return f"{OFFICIAL_RELEASE_BASE}{self.cli_version}/{self.platform}/{self.binary}"
 
 
-# The explicit SDK 0.2.164 / CLI 2.1.293 pair accepts only the SDK's 2.1.292
-# bundled-CLI metadata, while always executing the managed 2.1.293 build.
-# Sizes and SHA-256 values come from Anthropic's 2.1.293 release manifest
+# The explicit SDK 0.2.193 / CLI 2.1.347 pair accepts only the SDK's 2.1.346
+# bundled-CLI metadata, while always executing the managed 2.1.347 build.
+# Sizes and SHA-256 values come from Anthropic's 2.1.347 release manifest
 # (<version>/manifest.json on the host above). Its detached PGP signature is
 # not checked here: these source-pinned hashes are the trust anchor. Windows
 # CI additionally checks the downloaded executable's Authenticode signature.
@@ -91,29 +91,29 @@ class OfficialCliRelease:
 # not a supported Bello platform.
 MANAGED_RELEASES: dict[tuple[str, str], OfficialCliRelease] = {
     ("Darwin", "arm64"): OfficialCliRelease(
-        cli_version="2.1.293", sdk_version="0.2.164", sdk_bundled_cli_version="2.1.292",
-        platform="darwin-arm64", binary="claude", size=236_330_608,
-        sha256="4e21122a227857da1178aca3299700c1fd7f2b77c93f12e73c2c76db796a105e",
+        cli_version="2.1.347", sdk_version="0.2.193", sdk_bundled_cli_version="2.1.346",
+        platform="darwin-arm64", binary="claude", size=325_017_088,
+        sha256="5dc9dac5dede526b8c9fc7b8cceebc3c8b731f0bf705ba59b569897412894e57",
     ),
     ("Darwin", "x86_64"): OfficialCliRelease(
-        cli_version="2.1.293", sdk_version="0.2.164", sdk_bundled_cli_version="2.1.292",
-        platform="darwin-x64", binary="claude", size=244_819_072,
-        sha256="267af22d4eb187b8d65d1592e6fabf57b1df6c254913d5a6c5d8b956a02cd002",
+        cli_version="2.1.347", sdk_version="0.2.193", sdk_bundled_cli_version="2.1.346",
+        platform="darwin-x64", binary="claude", size=305_036_640,
+        sha256="39cf563e114bd99f1fddda6e12cd0732e2ca608aceafbe345ecfd48449dbea48",
     ),
     ("Linux", "arm64"): OfficialCliRelease(
-        cli_version="2.1.293", sdk_version="0.2.164", sdk_bundled_cli_version="2.1.292",
-        platform="linux-arm64", binary="claude", size=252_108_792,
-        sha256="a43629e888f0a7d96c5e8de62abf44852433a7ff2481574688db3e5b6399491f",
+        cli_version="2.1.347", sdk_version="0.2.193", sdk_bundled_cli_version="2.1.346",
+        platform="linux-arm64", binary="claude", size=335_341_208,
+        sha256="de4bc35db98b4fe09ebfb22ef405aa2f713b6fb51789540b82af90d765c34874",
     ),
     ("Linux", "x86_64"): OfficialCliRelease(
-        cli_version="2.1.293", sdk_version="0.2.164", sdk_bundled_cli_version="2.1.292",
-        platform="linux-x64", binary="claude", size=252_755_128,
-        sha256="8968405e26db478af44eabc4635ab5ca557057b702a54460a59c13e1b253e978",
+        cli_version="2.1.347", sdk_version="0.2.193", sdk_bundled_cli_version="2.1.346",
+        platform="linux-x64", binary="claude", size=313_025_280,
+        sha256="4e4eea994ca6eb684ac161b897e1871aa286d900b57cd7a0a813c96cdc394fb9",
     ),
     ("Windows", "x86_64"): OfficialCliRelease(
-        cli_version="2.1.293", sdk_version="0.2.164", sdk_bundled_cli_version="2.1.292",
-        platform="win32-x64", binary="claude.exe", size=256_155_808,
-        sha256="8693c4a02dde7441d0066ede68af8ddfc408bb982d77e12b506286268224e6fa",
+        cli_version="2.1.347", sdk_version="0.2.193", sdk_bundled_cli_version="2.1.346",
+        platform="win32-x64", binary="claude.exe", size=315_126_432,
+        sha256="b5a0a64845ce97f00069a31c10278ac5eb66dab56f186e53cd33a12ff66ea7d6",
     ),
 }
 _MAX_REDIRECTED_URL = 4096

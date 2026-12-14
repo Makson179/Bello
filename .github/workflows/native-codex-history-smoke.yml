@@ -21,10 +21,10 @@ jobs:
       run:
         shell: pwsh
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.13'
       - name: Install host dependencies only
@@ -38,7 +38,7 @@ jobs:
           exit $LASTEXITCODE
       - name: Upload synthetic-only diagnostic evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: native-history-${{ github.sha }}-${{ github.run_attempt }}
           path: |

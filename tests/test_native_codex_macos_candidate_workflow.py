@@ -47,7 +47,7 @@ def test_native_arm64_platform_and_exact_pins():
 
 def test_ready_cache_never_has_fallback_but_cargo_is_target_scoped():
     blocks = re.split(r"\n      - ", TEXT)
-    restores = [block for block in blocks if block.startswith("uses: actions/cache/restore@v4")]
+    restores = [block for block in blocks if block.startswith("uses: actions/cache/restore@v6")]
     assert len(restores) == 2
     ready = next(block for block in restores if "id: candidate" in block)
     cargo = next(block for block in restores if "id: cargo_cache" in block)
@@ -124,4 +124,4 @@ def test_qualification_package_install_upload_order_and_scope():
 def test_only_optional_cache_storage_can_continue_after_failure():
     for block in re.split(r"\n      - ", TEXT):
         if "continue-on-error:" in block:
-            assert "uses: actions/cache/save@v4" in block
+            assert "uses: actions/cache/save@v6" in block

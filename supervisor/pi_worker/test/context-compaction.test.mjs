@@ -29,7 +29,7 @@ function stream(message) {
 async function setup(t, overrides = {}) {
   const layout = temporaryLayout(t);
   const modelRuntime = await realPiSdk.createModelRuntime({ agentDir: layout.agentDir, allowModelNetwork: false });
-  const catalogModel = modelRuntime.getModel("openai-codex", "gpt-6.1-sol");
+  const catalogModel = modelRuntime.getModel("openai-codex", "gpt-6.2-sol");
   const model = overrides.model ? { ...catalogModel, ...overrides.model } : catalogModel;
   modelRuntime.hasConfiguredAuth = () => true;
   const summaries = [];
@@ -786,7 +786,8 @@ test("a 32K-window model keeps a 20K trigger and soft 5K tail through many tool 
 test("a 32K input guard includes Pi's safety reserve and never admits a starved output budget", () => {
   const model = { contextWindow: 32768, maxTokens: 4096 };
   const budget = contextBudget({ enabled: true, thresholdTokens: 20000, retainPercent: 25 }, model);
-  const safe = [{ role: "user", content: "x".repeat(98000) }];
+  // Pi counts 3.5 characters per token: 86000 characters leave room for the full 4096 output.
+  const safe = [{ role: "user", content: "x".repeat(86000) }];
   assert.doesNotThrow(() => assertContextFits(safe, budget));
   assert.equal(clampMaxTokensToContext(model, { messages: safe, systemPrompt: "", tools: [] }, 4096), 4096);
   const starved = [{ role: "user", content: "x".repeat(114680) }];

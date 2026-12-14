@@ -26,10 +26,10 @@ jobs:
       CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
       CARGO_NET_GIT_FETCH_WITH_CLI: 'true'
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.13'
       - name: Identify exact native inputs
@@ -39,7 +39,7 @@ jobs:
           [[ "$key" =~ ^[0-9a-f]{64}$ ]]
           echo "key=$key" >> "$GITHUB_OUTPUT"
           echo "artifact-name=bello-native-linux-candidate-${{ github.run_id }}-${{ github.run_attempt }}" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache/restore@v4
+      - uses: actions/cache/restore@v6
         id: candidate
         with:
           path: native-candidate
@@ -52,7 +52,7 @@ jobs:
         run: |
           echo "CARGO_TARGET_DIR=$RUNNER_TEMP/bello-native-target" >> "$GITHUB_ENV"
           echo "CARGO_HOME=$RUNNER_TEMP/bello-cargo" >> "$GITHUB_ENV"
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         if: steps.candidate.outputs.cache-hit != 'true'
         with:
           repository: openai/codex
@@ -68,7 +68,7 @@ jobs:
         if: steps.candidate.outputs.cache-hit != 'true'
         with:
           targets: x86_64-unknown-linux-gnu
-      - uses: actions/cache/restore@v4
+      - uses: actions/cache/restore@v6
         if: steps.candidate.outputs.cache-hit != 'true'
         id: cargo_cache
         with:
@@ -111,7 +111,7 @@ jobs:
       - name: Preserve successful Cargo build cache
         if: steps.candidate.outputs.cache-hit != 'true' && steps.cargo_cache.outputs.cache-hit != 'true'
         continue-on-error: true
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: |
             ${{ runner.temp }}/bello-cargo/registry
@@ -126,12 +126,12 @@ jobs:
       - name: Cache exact ready candidate
         if: steps.candidate.outputs.cache-hit != 'true'
         continue-on-error: true
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: native-candidate
           key: ${{ steps.candidate.outputs.cache-primary-key }}
       - name: Upload CI-only build candidate before any proof
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ${{ steps.identity.outputs.artifact-name }}
           path: native-candidate/

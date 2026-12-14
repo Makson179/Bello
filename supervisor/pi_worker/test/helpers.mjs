@@ -183,7 +183,7 @@ export function createFakeSdk({ models = [fakeModel()], behavior = async (sessio
   const created = [];
   const modelRuntime = new FakeModelRuntime(models);
   return {
-    version: "1.0.4-test",
+    version: "1.10.0-test",
     created,
     modelRuntime,
     async createModelRuntime() {

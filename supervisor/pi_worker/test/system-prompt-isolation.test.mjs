@@ -18,7 +18,7 @@ async function createOfflineSession(t, layout, systemPrompt) {
     agentDir: layout.agentDir,
     allowModelNetwork: false,
   });
-  const model = modelRuntime.getModel("openai-codex", "gpt-6.1-sol");
+  const model = modelRuntime.getModel("openai-codex", "gpt-6.2-sol");
   assert.ok(model, "the pinned offline catalog must contain the selected model");
   const session = await realPiSdk.createSession({
     cwd: layout.workspace,
@@ -64,7 +64,7 @@ function assertSessionScope(session, explicitSystemPrompt) {
     assert.ok(session.systemPrompt.includes(EXPLICIT_SYSTEM_PROMPT));
   } else {
     // Disabling ambient files must not silently remove Pi's generic base prompt.
-    assert.ok(session.systemPrompt.includes("operating inside pi"));
+    assert.ok(session.systemPrompt.includes("inside pi, a coding agent harness"));
   }
   assert.deepEqual(session.getActiveToolNames(), [TEST_TOOL.name]);
   assert.equal(session.getToolDefinition(TEST_TOOL.name).description, TEST_TOOL.description);

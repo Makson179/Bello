@@ -176,7 +176,7 @@ def test_workflow_uses_published_downloads_without_training_or_auth_by_default()
     assert "windows-modernbert-proof/native-regressions/report.json" in workflow
     assert "windows-2025" in workflow
     assert "https://download.pytorch.org/whl/cpu" in workflow
-    assert "actions/upload-artifact@v4" in workflow
+    assert "actions/upload-artifact@v7" in workflow
     assert "windows-modernbert-proof/*/provider-request-*.json" in workflow
     assert "native-codex-windows-build" not in workflow
 

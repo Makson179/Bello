@@ -25,11 +25,11 @@ jobs:
             os: windows-2025
             python-version: "3.14"
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python-version }}
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: "24"
           cache: npm
@@ -119,7 +119,7 @@ jobs:
           if ($testExit -ne 0) { throw "Native Rust unit tests failed with exit $testExit" }
       - name: Upload native Rust test output immediately
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: windows-native-rust-tests-${{ matrix.os }}
           path: ${{ runner.temp }}/bello-native-rust-tests.log
@@ -177,7 +177,7 @@ jobs:
             -OutputDirectory (Join-Path $env:RUNNER_TEMP "bello-file-trace")
       - name: Upload only filtered file-access diagnostics
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: windows-file-trace-${{ matrix.os }}
           path: |
@@ -298,7 +298,7 @@ jobs:
           }
       - name: Upload native packages and timing reports
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: windows-sandbox-${{ matrix.os }}-py${{ matrix.python-version }}
           path: |

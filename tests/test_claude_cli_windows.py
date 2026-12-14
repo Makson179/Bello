@@ -680,13 +680,13 @@ def test_windows_verifier_accepts_explicit_pair_with_an_older_sdk_bundle(windows
 
     verifier = _verifier()
     # Historical fixture versions, with an explicit newer managed CLI.
-    release = replace(windows.release, cli_version="2.1.293", sdk_bundled_cli_version="2.1.284")
+    release = replace(windows.release, cli_version="2.1.347", sdk_bundled_cli_version="2.1.284")
     monkeypatch.setattr(claude_cli, "MANAGED_RELEASES", {("Windows", "x86_64"): release})
     (windows.package / "_bundled" / "claude.exe").write_bytes(b"older SDK bundle")
     verifier.check_sdk()
     output = capsys.readouterr().out
     assert "bundled executable present: True" in output
-    assert "explicitly paired managed CLI: 2.1.293" in output
+    assert "explicitly paired managed CLI: 2.1.347" in output
 
 
 @pytest.mark.parametrize("defect", [None, "missing-haiku", "wrong-alias", "wrong-efforts"])

@@ -48,18 +48,18 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python }}
       - name: Install CPU inference and credential-free proof dependencies
         run: |
           if [[ "$RUNNER_OS" == 'macOS' ]]; then
-            python -m pip install 'torch>=2.6,<3'
+            python -m pip install 'torch>=2.15.0,<3'
           else
-            python -m pip install 'torch>=2.6,<3' --index-url https://download.pytorch.org/whl/cpu
+            python -m pip install 'torch>=2.15.0,<3' --index-url https://download.pytorch.org/whl/cpu
           fi
           python -m pip install -e '.[log-distiller,test]'
       - name: Test published release verifier contracts
@@ -143,7 +143,7 @@ jobs:
           PY
       - name: Preserve bounded public receipts even on failure
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: native-codex-0161-https-proof-${{ matrix.os }}-py${{ matrix.python }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
@@ -156,7 +156,7 @@ jobs:
           retention-days: 14
       - name: Preserve bounded installed-wheel default-delivery evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: native-codex-0161-wheel-default-${{ matrix.os }}-py${{ matrix.python }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: |

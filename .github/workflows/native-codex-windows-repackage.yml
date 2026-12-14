@@ -20,16 +20,16 @@ jobs:
         shell: pwsh
         working-directory: final
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           path: final
           persist-credentials: false
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: de7aa1f89ef9ab624a66cba0a22c6012a5e156ac
           path: provenance
           persist-credentials: false
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.13'
       - name: Install host and offline regression dependencies
@@ -49,7 +49,7 @@ jobs:
           python -B scripts/repackage_native_codex_windows_candidate.py qualify --artifact "$env:GITHUB_WORKSPACE/native-repackaged" --runtime-root "$runtimeRoot" --output "$env:GITHUB_WORKSPACE/repackage-proof"
           exit $LASTEXITCODE
       - name: Preserve full qualified archive, manifest and proof bindings
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: native-windows-repackaged-${{ github.sha }}-${{ github.run_attempt }}
           path: |
@@ -64,7 +64,7 @@ jobs:
           if-no-files-found: error
       - name: Preserve UNQUALIFIED archive and scoped setup diagnostics
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: native-windows-repackage-UNQUALIFIED-${{ github.sha }}-${{ github.run_attempt }}
           path: |

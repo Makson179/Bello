@@ -19,7 +19,7 @@ from supervisor.runtime.claude import ClaudeBackend
 
 
 PROJECT = Path(__file__).resolve().parents[1] / "pyproject.toml"
-PINNED_SDK = "0.2.164"
+PINNED_SDK = "0.2.193"
 
 
 def sdk_requirements(extra):
@@ -95,9 +95,9 @@ def test_managed_cli_is_paired_with_the_pinned_sdk_release(platform):
     for extra in ("claude", "test"):
         (requirement,) = sdk_requirements(extra)
         assert str(requirement.specifier) == f"=={release.sdk_version}"
-    assert release.cli_version == "2.1.293"
-    assert release.sdk_bundled_cli_version == "2.1.292"
-    assert release.url == (f"https://downloads.claude.ai/claude-code-releases/2.1.293/"
+    assert release.cli_version == "2.1.347"
+    assert release.sdk_bundled_cli_version == "2.1.346"
+    assert release.url == (f"https://downloads.claude.ai/claude-code-releases/2.1.347/"
                            f"{release.platform}/{release.binary}")
     assert len(release.sha256) == 64 and int(release.sha256, 16) >= 0
     assert set(claude_cli.MANAGED_RELEASES) == {

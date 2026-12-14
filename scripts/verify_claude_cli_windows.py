@@ -4,8 +4,8 @@
 Phases (run in order on a fresh runner with BELLO_RUNTIME_DIR unset, so the
 proof covers the default per-user runtime directory %USERPROFILE%\\.bello\\runtime):
 
-* ``sdk``     - claude-agent-sdk is the pinned release 0.2.164, importable and
-                declaring bundled CLI 2.1.292 (wheel or sdist installation).
+* ``sdk``     - claude-agent-sdk is the pinned release 0.2.193, importable and
+                declaring bundled CLI 2.1.346 (wheel or sdist installation).
 * ``before``  - readiness fails closed with the setup command; doctor warns.
                 Nothing is downloaded.
 * ``runner-temp`` - informational and read-only: whether Bello's containing-
@@ -15,7 +15,7 @@ proof covers the default per-user runtime directory %USERPROFILE%\\.bello\\runti
                 in the default directory is used, its SHA-256 matches the pin,
                 real Windows ACLs are private from ``.bello`` down to claude.exe,
                 Windows reports a valid Authenticode signature by Anthropic, and
-                ``claude.exe --version`` reports 2.1.293, not the older SDK bundle.
+                ``claude.exe --version`` reports 2.1.347, not the older SDK bundle.
 * ``metadata``- a signed-out metadata handshake through Bello's own backend
                 (SDK initialize/get_server_info in an isolated CLAUDE_CONFIG_DIR)
                 lists claude-sonnet-5-5 and claude-haiku-5-5. No login, no prompt,

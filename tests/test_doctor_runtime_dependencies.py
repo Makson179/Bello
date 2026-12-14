@@ -28,7 +28,7 @@ def isolated_dependencies(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Si
     monkeypatch.setattr(doctor.platform, "freedesktop_os_release", lambda: {"ID": "ubuntu"})
 
     readiness = SimpleNamespace(
-        cli=claude_cli.OfficialCli(tmp_path / "verified-managed" / "claude", "managed-download", "2.1.293"),
+        cli=claude_cli.OfficialCli(tmp_path / "verified-managed" / "claude", "managed-download", "2.1.347"),
         error=None,
     )
 
@@ -190,7 +190,7 @@ def test_official_claude_is_detected_without_path(monkeypatch: pytest.MonkeyPatc
         assert "SDK bundle" in result.message
         assert "_bundled" in result.message
     else:
-        assert "CLI 2.1.293" in result.message
+        assert "CLI 2.1.347" in result.message
         assert "Bello-verified download" in result.message
         assert str(isolated_dependencies.cli.path) in result.message
     assert "bello runtime login claude-code" in result.detail
@@ -211,7 +211,7 @@ def test_standalone_claude_does_not_replace_missing_sdk(monkeypatch: pytest.Monk
 def test_incomplete_official_cli_is_optional_warning(isolated_dependencies, kind) -> None:
     message = {
         "missing-bundle": "the official CLI bundled with claude-agent-sdk is missing",
-        "not-prepared": f"official Claude Code CLI 2.1.293 is not prepared; run {claude_cli.INSTALL_COMMAND}",
+        "not-prepared": f"official Claude Code CLI 2.1.347 is not prepared; run {claude_cli.INSTALL_COMMAND}",
         "sdk-mismatch": "installed SDK does not match the pinned SDK/CLI pair",
         "invalid-cache": "cached Claude Code CLI checksum does not match the pinned official build",
     }[kind]
@@ -242,7 +242,7 @@ def test_pi_failure_does_not_hide_sandbox_and_claude_results(
     results = doctor._runtime_dependency_results()
     assert any(result.level == "warn" and "Pi runtime" in result.message for result in results)
     assert any(result.level == "ok" and "OS sandbox" in result.message for result in results)
-    assert any(result.level == "ok" and "Claude Code CLI 2.1.293" in result.message
+    assert any(result.level == "ok" and "Claude Code CLI 2.1.347" in result.message
                and "Bello-verified download" in result.message for result in results)
 
 
