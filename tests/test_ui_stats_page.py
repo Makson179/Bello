@@ -10,8 +10,10 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from tests.support.browser import Browser
-from tests.test_ui_page import PAUSE, _dated, _project, browser, opened, serving  # noqa: F401 - browser is a fixture
+from tests.test_ui_page import PAUSE, _dated, _flagged, _project, browser, opened, serving  # noqa: F401 - browser is a fixture
 
 STATS = "window.__belloMap.stats"
 READY = f"!!({STATS}.data && {STATS}.data.recorded)"
@@ -370,3 +372,37 @@ def test_the_numbers_follow_a_replay_and_the_open_card_with_them(browser: Browse
         page.eval("fetch('/api/replay', {method: 'POST', headers: {'Content-Type': 'application/json', 'X-Bello-CSRF': '1'}, body: JSON.stringify({action: 'play'})}); 0")
         page.wait_for(f"{STATS}.data.now >= 2000 && {STATS}.data.early.fixed === 3", timeout=30, message="the numbers at the end of the replay")
         assert page.eval("document.querySelector('#savedCard .q-sum').textContent") == "80.9Ktokens", "the open card follows the run"
+
+
+# The card's design variants for M to choose from (2026-12-14), behind ?card=a…d: each about 420 px wide and as tall as
+# what it says. a: what was saved over a lower chart and a row of score chips, no dials; b: one small dial for the run's
+# score, the roles' scores beside it; c: the roles as thin bars, the run's score in the card's head; d: what was saved
+# and the run's score side by side, the bugs caught in one line, no chart and no dials. ?open=a…c changes only how the
+# card meets the badge.
+VCARD = """(() => { const c = document.querySelector('#savedCard .nv-card'), r = c.getBoundingClientRect(), t = (s) => [...c.querySelectorAll(s)].map((e) => e.textContent);
+    return {html: document.documentElement.className, w: Math.round(r.width), h: Math.round(r.height), dials: c.querySelectorAll('.q-dial').length,
+      charts: c.querySelectorAll('.q-chart svg').length, chips: t('.vc-chip'), lines: t('.vc-rl'), bars: t('.vc-bar'), head: t('.nv-head .vc-score'),
+      nums: t('.vc-num'), line: t('.vc-line'), open: t('.nv-open'), badge: getComputedStyle(document.getElementById('savedBtn')).backgroundColor}; })()"""
+
+
+@pytest.mark.parametrize("card", ["a", "b", "c", "d"])
+def test_the_card_has_design_variants_behind_a_flag(browser: Browser, tmp_path: Path, card: str) -> None:
+    project, sample = _project("activity-story", tmp_path)
+    with serving(project, sample=sample) as url, opened(browser, _flagged(url, f"card={card}&open=c")) as page:
+        data = _finished(page)
+        page.eval(f"{STATS}.openCard(); 0")
+        page.wait_for("document.getElementById('savedCard').getAnimations().length === 0", message="the card, come in")
+        got = page.eval(VCARD)
+        roles = data["perf"]["roles"]
+        assert got["html"] == f"card-{card} open-c" and got["w"] == 420 and got["h"] < 420 and got["open"] == ["Open stats →"], got
+        # open, the badge is as dark as the card under it
+        assert got["badge"] == "rgb(7, 9, 9)", got
+        if card == "a":
+            assert got["dials"] == 0 and got["charts"] == 1 and len(got["chips"]) == 1 + len(roles) and got["chips"][0] == f"Overall{data['perf']['score']}", got
+        elif card == "b":
+            assert got["dials"] == 1 and got["charts"] == 1 and len(got["lines"]) == len(roles), got
+        elif card == "c":
+            assert got["dials"] == 0 and got["charts"] == 1 and len(got["bars"]) == len(roles) and got["head"] == [f"Overall{data['perf']['score']}"], got
+        else:
+            assert got["dials"] == 0 and got["charts"] == 0 and len(got["nums"]) == 2 and got["nums"][1].startswith(f"Overall{data['perf']['score']}"), got
+            assert got["line"] == ["3 bugs caught before handoff · all fixed"], got

@@ -253,3 +253,57 @@
 }
 @media (max-width: 780px) { .savedWrap { display: none; } }
 @media (prefers-reduced-motion: reduce) { .savedCard { transform: none; } }
+
+/* ---- design variants of the card (?card=a…d, stats.js variantCard): narrower, and as tall as what it says ---- */
+.nv-card.vc { width: min(420px, calc(100vw - 52px)); min-height: 0; padding: 12px 18px 14px; }
+.vc .q-wide { padding: 10px 12px 6px; }
+.vc .q-pct { font-size: 24px; }
+.vc > .q-scene { padding: 12px 0 16px; }
+.vc-foot { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding-top: 9px; border-top: 1px solid var(--dock-line); }
+/* a: a row of small score chips */
+.vc-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.vc-chip { display: inline-flex; align-items: baseline; gap: 7px; padding: 5px 10px; border: 1px solid var(--dock-line); border-radius: 7px;
+  background: rgba(6, 8, 9, .28); font-size: 12px; color: var(--st-text2); }
+.vc-chip b { font-size: 14px; font-weight: 650; font-variant-numeric: tabular-nums; color: var(--strong); }
+.vc-chip.all { border-color: rgba(99, 219, 152, .32); }
+.vc-chip.all b { color: var(--st-green); }
+.vc-chip.weak b, .vc-rl.weak b, .vc-bar.weak b, .vc-num.weak b, .vc-score.weak b { color: #FFC266; }
+.vc-chip.none b, .vc-rl.none b, .vc-bar.none b, .vc-num.none b { color: var(--st-muted); font-weight: 500; }
+/* b: one small dial, the roles' scores beside it */
+.vc-dialrow { flex-direction: row; align-items: center; gap: 22px; padding: 10px 16px; text-align: left; }
+.vc-dialcol { flex: none; display: flex; flex-direction: column; align-items: center; gap: 2px; }
+.vc-lines { flex: 1; display: grid; gap: 6px; font-size: 12.5px; color: var(--st-text2); }
+.vc-rl { display: flex; justify-content: space-between; gap: 10px; padding-bottom: 5px; border-bottom: 1px solid var(--dock-line); }
+.vc-rl:last-child { padding-bottom: 0; border-bottom: 0; }
+.vc-rl b { font-weight: 600; font-variant-numeric: tabular-nums; color: var(--strong); }
+/* c: the roles as thin bars, the run's score in the head */
+.vc-score { display: flex; align-items: baseline; gap: 7px; white-space: nowrap; }
+.vc-score small { font-size: 11.5px; color: var(--st-text2); }
+.vc-score b { font-size: 26px; font-weight: 650; line-height: 1; font-variant-numeric: tabular-nums; color: var(--strong); }
+.vc-bars { display: grid; gap: 8px; padding: 2px 2px 0; }
+.vc-bar { display: grid; grid-template-columns: 74px minmax(0, 1fr) 24px; align-items: center; gap: 10px; font-size: 12.5px; color: var(--st-text2); }
+.vc-track { height: 4px; border-radius: 2px; background: #20262D; overflow: hidden; }
+.vc-track i { display: block; height: 100%; border-radius: 2px; background: var(--st-text); }
+.vc-bar.weak .vc-track i { background: #FFC266; }
+.vc-bar b { text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--strong); }
+/* d: two numbers side by side, one line under them */
+.vc-pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
+.vc-num { display: flex; flex-direction: column; gap: 3px; min-width: 0; padding: 11px 14px 12px; border: 1px solid var(--dock-line); border-radius: 10px; background: rgba(6, 8, 9, .28); }
+.vc-num b { font-size: 30px; font-weight: 650; letter-spacing: -.015em; line-height: 1.15; font-variant-numeric: tabular-nums; color: var(--strong); }
+.vc-num.saved b { color: var(--st-green); }
+.vc-num small { font-size: 11.5px; color: var(--st-muted); }
+.vc-line { font-size: 12.5px; line-height: 1.45; color: var(--st-text2); }
+
+/* ---- design variants of how the open card meets the green badge (?open=a…c) ----
+   a: the card's top takes the badge's green and fades into the dark over 120 px, with no edge */
+.open-a .nv-card { border-top-color: transparent;
+  background: linear-gradient(rgba(99, 219, 152, .07), rgba(99, 219, 152, 0) 120px),
+    radial-gradient(358px 288px at 50% var(--glow-y, 50%), rgba(var(--light), .24) 0%, rgba(var(--light), .09) 45%, rgba(var(--light), 0) 80%) var(--dock); }
+/* b: the badge and the card are one panel on one dark green ground, the card's border going on from the badge's */
+.open-b { --vg-ground: #0E1F17; --vg-line: rgba(99, 219, 152, .34); }
+.open-b .savedWrap.open .savedBadge { background: var(--vg-ground); border-left-color: var(--vg-line); }
+.open-b .nv-card { border-left-color: var(--vg-line); border-top-color: var(--vg-line);
+  background: radial-gradient(358px 288px at 50% var(--glow-y, 50%), rgba(var(--light), .2) 0%, rgba(var(--light), .07) 45%, rgba(var(--light), 0) 80%) var(--vg-ground); }
+.open-b .nv-head, .open-b .vc-foot { border-color: rgba(99, 219, 152, .12); }
+/* c: open, the badge loses its green and is as dark as the card: one dark surface, green only in its numbers and line */
+.open-c .savedWrap.open .savedBadge { background: var(--dock); border-left-color: var(--b1); }

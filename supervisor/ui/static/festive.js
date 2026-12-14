@@ -7,6 +7,8 @@
 // The page's Content Security Policy allows no inline styles: everything is drawn with attributes, classes of
 // festive.css and the style object.
 
+import { VARIANT } from './fmt.js';
+
 const SVGNS = 'http://www.w3.org/2000/svg';
 
 function S(tag, attrs, parent) {
@@ -21,15 +23,15 @@ const n1 = (v) => (Math.round(v * 10) / 10).toString();
 // ---- the snow: six-armed flakes with side branches, soft lights out of focus, small dots --------------------------
 const rand = (a, b) => a + Math.random() * (b - a);
 
-export function makeFlakes(width, height) {
-  const count = Math.round((width * height) / 16000);
+export function makeFlakes(width, height, look = LOOK) {
+  const count = Math.round(((width * height) / 16000) * look.many);
   return Array.from({ length: count }, () => {
-    const r = Math.random(), kind = r < 0.42 ? 'flake' : r < 0.58 ? 'light' : 'dot';
+    const r = Math.random(), kind = look.snow === 'dots' ? 'dot' : r < 0.42 ? 'flake' : r < 0.58 ? 'light' : 'dot';
     return {
       kind, x: Math.random(), y: Math.random(), ph: Math.random() * 6.2832,
-      size: kind === 'flake' ? rand(10, 19) : kind === 'light' ? rand(5, 12) : rand(1.6, 3.2),
-      a: kind === 'flake' ? rand(0.55, 0.95) : kind === 'light' ? rand(0.08, 0.18) : rand(0.5, 0.8),
-      v: rand(5, 17), rot: Math.random() * 6.2832, spin: rand(-0.3, 0.3),
+      size: (kind === 'flake' ? rand(10, 19) : kind === 'light' ? rand(5, 12) : rand(1.6, 3.2)) * look.size,
+      a: (kind === 'flake' ? rand(0.55, 0.95) : kind === 'light' ? rand(0.08, 0.18) : rand(0.5, 0.8)) * look.alpha,
+      v: rand(5, 17) * look.speed, rot: Math.random() * 6.2832, spin: rand(-0.3, 0.3),
     };
   });
 }
@@ -99,7 +101,25 @@ export const FEW = [   // [share of the free width, what, pixel size, a present 
   [0.08, 'tree', 1.5, 15], [0.36, 'tree', 1.75, 0], [0.5, 'snowman', 1.5, 0], [0.64, 'tree', 1.25, -13], [0.92, 'tree', 1.5, 14],
 ];
 const GIFT_PX = 1.5;   // the presents' pixel size
-export function forest(width, height, from, avoid) {
+
+// What the dress wears (?deco=…, fmt.js VARIANT); without a flag, all of it. `lights`: the string of lights along the
+// header; `snow`: all of the falling snow, its small dots only, or none ('') with how many (`many`), how big, how fast
+// and how bright against today's; `forest`: what stands on the terminal's snow (null: nothing); `caps`: the snow caps on
+// the panels and the terminal, the gold star of the stage "Done" and the candy-cane border (festive.css .festiveAll).
+// The star on the now line and the mascot's hat are always there.
+const DECO = {
+  '': { lights: true, snow: 'all', many: 1, size: 1, speed: 1, alpha: 1, forest: FEW, caps: true },
+  // today's, quieter: half the snow, about half its size, slower and fainter; fewer trees and presents
+  a: { lights: true, snow: 'all', many: 0.5, size: 0.5, speed: 0.55, alpha: 0.6, caps: true,
+    forest: [[0.15, 'tree', 1.5, 14], [0.5, 'snowman', 1.25, 0], [0.85, 'tree', 1.25, 0]] },
+  // the garland and a sparse snow of small dots
+  b: { lights: true, snow: 'dots', many: 0.6, size: 0.75, speed: 0.7, alpha: 0.75, forest: null, caps: false },
+  c: { lights: true, snow: '', forest: null, caps: false },   // the garland
+  d: { lights: false, snow: '', forest: null, caps: false },  // the hat and the star only
+};
+export const LOOK = DECO[VARIANT.deco] || DECO[''];
+
+export function forest(width, height, from, avoid, few = LOOK.forest || FEW) {
   const svg = pixelSvg(width, height), base = height - 3;
   let spans = [[from + 20, width - 20]];
   for (const [a, b] of avoid) spans = spans.flatMap(([x0, x1]) => (b <= x0 || a >= x1 ? [[x0, x1]] : [[x0, a], [b, x1]].filter(([p, q]) => q - p > 40)));
@@ -113,7 +133,7 @@ export function forest(width, height, from, avoid) {
     sprite(g, rows, px, x - w, base - tall, kind === 'gift' ? GIFT_COLORS[gifts++ % GIFT_COLORS.length] : null);
   };
   const units = [];   // each thing with the present beside it: [kind, x, pixel size] lists
-  for (const [f, kind, px, beside] of FEW) {
+  for (const [f, kind, px, beside] of few) {
     let at = f * total;
     for (const [x0, x1] of spans) {
       if (at > x1 - x0) { at -= x1 - x0; continue; }

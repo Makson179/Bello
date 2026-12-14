@@ -16,7 +16,7 @@
 // setting, it does nothing at all.
 
 import { el, timeText } from './fmt.js';
-import { drawFlake, flakeReach, forest, graphDefs, makeFlakes, nowStar } from './festive.js';
+import { LOOK, drawFlake, flakeReach, forest, graphDefs, makeFlakes, nowStar } from './festive.js';
 import { motion, reduced, run, still, stop } from './motion.js';
 
 const SVGNS = 'http://www.w3.org/2000/svg';
@@ -1334,14 +1334,16 @@ class Holiday {
     this.lightsBox = null; this.canvas = null; this.layer = null; this.flakes = []; this.bulbs = [];
     this.star = null;
     const app = document.getElementById('app');
-    if (app) app.classList.remove('festive');
+    if (app) app.classList.remove('festive', 'festiveAll');
   }
 
   // (the page's dress first, so the snow is given the graph's area as it then is)
   draw() {
     const app = document.getElementById('app');
-    if (app) app.classList.add('festive');
-    this.lights(); this.snow();
+    if (app) app.classList.add(...(LOOK.caps ? ['festive', 'festiveAll'] : ['festive']));
+    // (a variant of the dress may leave the lights or the snow out: festive.js LOOK)
+    if (LOOK.lights) this.lights();
+    if (LOOK.snow) this.snow();
     this.star = nowStar(); this.graph.nowDeco = this.star;
     this.sync();
   }
@@ -1540,6 +1542,7 @@ class Holiday {
   }
 
   forestSync() {
+    if (!LOOK.forest) return;
     const key = this.forestSig();
     if (key === this.forestKey) { this.treesClear(); return; }
     if (!this.forestBox && !this.forestTimer) { this.plant(key); return; }   // the first time: at once

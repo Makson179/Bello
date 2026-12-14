@@ -5,16 +5,17 @@
 /* ---- the snow: thin lines and soft lights, drawn smooth ---- */
 .holidaySnow { image-rendering: auto; }
 
-/* ---- snow caps on the two floating panels and the terminal's top edge (none on the rail's tiles) ---- */
-.festive .gCaps::before, .festive .gControls::before, .festive .term::before {
+/* ---- snow caps on the two floating panels and the terminal's top edge (none on the rail's tiles). These and the
+   candy-cane border are on while all of the dress is (.festiveAll; a variant of it leaves them out) ---- */
+.festiveAll .gCaps::before, .festiveAll .gControls::before, .festiveAll .term::before {
   content: ""; position: absolute; left: -3px; right: -3px; top: -7px; height: 12px; pointer-events: none; z-index: 2;
   background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='44' height='12' viewBox='0 0 44 12'%3E%3Cpath d='M0 3 Q11 0 22 2 T44 3 V7 Q40 12 35 8 Q31 5 27 9 Q22 12 18 7 Q14 4 9 9 Q4 12 0 7 Z' fill='%23f1f7ff'/%3E%3C/svg%3E") repeat-x 0 0 / 44px 12px;
   filter: drop-shadow(0 1px 0 rgba(148, 180, 210, .55)); border-radius: 8px 8px 0 0; }
-.festive .term::before { left: 0; right: 0; top: -6px; border-radius: 0; }
+.festiveAll .term::before { left: 0; right: 0; top: -6px; border-radius: 0; }
 /* the captions switch cuts what does not fit its width (graph.js): still to its sides, no longer above it, where its
    snow stands */
 .festive .gCaps { overflow-x: clip; overflow-y: visible; }
-.festive .gCaps::before { left: 0; right: 0; }
+.festiveAll .gCaps::before { left: 0; right: 0; }
 
 /* ---- the stage "Done" waits under a gold star instead of its ring ---- */
 .festive .step[data-stage="Done"] .stepDot { border-color: transparent; background-color: transparent; }
@@ -24,7 +25,7 @@
   filter: drop-shadow(0 0 5px rgba(251, 191, 36, .65)); }
 
 /* ---- a candy-cane border around the status of a run that goes on (the status keeps its size) ---- */
-.festive .status.live { border: 2px solid transparent; padding: 2px 9px;
+.festiveAll .status.live { border: 2px solid transparent; padding: 2px 9px;
   background: linear-gradient(#2c1f0d, #2c1f0d) padding-box, repeating-linear-gradient(45deg, #e5484d 0 6px, #fdf2f2 6px 12px) border-box !important; }
 
 /* ---- a few small pixel trees, presents and a snowman on the terminal's snow, under the graph ---- */
@@ -36,3 +37,8 @@
 
 /* ---- on the graph: a star on top of the now line ---- */
 .holidayStar { pointer-events: none; }
+
+/* ---- design variants of the dress (?deco=a…d, festive.js LOOK) ----
+   a: today's, quieter: the snow on the terminal's top edge half as tall */
+.deco-a .festiveAll .term::before { top: -3px; height: 6px;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='44' height='6' viewBox='0 0 44 6' preserveAspectRatio='none'%3E%3Cpath d='M0 1.5 Q11 0 22 1 T44 1.5 V3.5 Q40 6 35 4 Q31 2.5 27 4.5 Q22 6 18 3.5 Q14 2 9 4.5 Q4 6 0 3.5 Z' fill='%23f1f7ff'/%3E%3C/svg%3E") repeat-x 0 0 / 44px 6px; }

@@ -7,7 +7,7 @@
 // having checked the work it holds up a paddle with a question mark. A click on either opens the page. Everything is
 // built through DOM calls: the page's Content Security Policy allows no inline styles and no markup from strings.
 
-import { el } from './fmt.js';
+import { VARIANT, el } from './fmt.js';
 import { fmtPct, fmtT, fmtTok, fmtUsd, stackChart, svg, untip } from './charts.js';
 import { spriteSvg } from './mascot.js';
 import { modelText } from './palette.js';
@@ -23,6 +23,7 @@ const REST_MS = 110;       // the pointer rests on the badge this long before th
 const WEAK = 70;           // a score under this is weak: its dial is yellow
 const OPEN_MAX = 3;        // open bugs named on the card, at most
 const CHART_H = 118, CHART_MIN = 56;  // px: the card's chart, and how low it goes where the card is short of room
+const CHART_V = 64;        // px: the chart of the card's design variants (?card=a…c)
 
 const b = (text) => el('b', null, text);
 const mono = (text, cls) => el('span', { class: 'mono' + (cls ? ' ' + cls : '') }, text);
@@ -190,6 +191,7 @@ export class Stats {
     const key = d ? JSON.stringify([d.now, d.ended, d.saved, p, this.o.mode()]) : 'none';
     if (key === this.cardKey) return;
     this.cardKey = key;
+    if (VARIANT.card) { this.variantCard(look, p); return; }
     const card = div('nv-card' + (look === 'score' && p.open.length ? ' alarm' : ''));
     card.appendChild(div('nv-head', div('', div('nv-title', 'Savings and checks'), div('nv-asof mono', this.asof())), span('nv-open', 'Open stats →')));
     const chart = look !== 'start' && this.recorded() ? div('q-chart') : null;
@@ -217,6 +219,58 @@ export class Stats {
     }
     if (card.scrollHeight > card.clientHeight + 1 && card.querySelectorAll('.q-roles > *').length === 3) card.classList.add('tight');
     const lit = card.querySelector('.q-all, .q-scene');
+    if (lit) card.style.setProperty('--glow-y', Math.round(lit.offsetTop + lit.offsetHeight / 2) + 'px');
+  }
+
+  // ---- design variants of the card (?card=a…d, fmt.js VARIANT): narrower and much shorter, as tall as what it says.
+  // a: what was saved over a lower chart, and a row of small score chips; b: one small dial for the run's score with the
+  // roles' scores beside it; c: the roles as thin bars, the run's score in the card's head; d: what was saved and the
+  // run's score side by side, the bugs caught in one line, and nothing else.
+  variantCard(look, p) {
+    const d = this.data, v = VARIANT.card, scored = !!(d && p) && look === 'score';
+    const card = div('nv-card vc vc-' + v + (scored && p.open.length ? ' alarm' : ''));
+    const asof = div('nv-asof mono', this.asof()), open = span('nv-open', 'Open stats →');
+    const short = (r) => ({ coder: 'Coder', supervisor: 'Supervisor', reviewer: 'Review', adversary: 'Adversary' })[r.id] || r.label;
+    const weak = (score) => score != null && score < WEAK ? ' weak' : score == null ? ' none' : '';
+    const roles = scored ? p.roles : [];
+    if (v === 'd') {
+      const saved = this.recorded() && look !== 'start';
+      card.appendChild(div('vc-pair',
+        div('vc-num saved', div('q-l', 'Saved'), b(saved ? this.money(d.saved.weighted) : '–'),
+          el('small', null, saved ? '−' + fmtPct(d.saved.pct, 1) + ' of the ' + (d.unit ? 'cost' : 'tokens') : 'nothing to count yet')),
+        div('vc-num vc-lit' + (scored ? weak(p.score) : ' none'), div('q-l', d && d.ended ? 'Overall' : 'Overall so far'), b(scored && p.score != null ? String(p.score) : '–'),
+          el('small', null, scored && p.score != null ? 'of 100' : look === 'judge' ? 'no judges, no score' : 'after the first check'))));
+      const e = d && this.recorded() ? d.early : null, n = scored ? p.open.length : 0;
+      card.appendChild(div('vc-line', e ? [plural(e.caught, 'bug') + ' caught before handoff', e.caught && e.fixed === e.caught ? 'all fixed' : '', n ? plural(n, 'bug') + ' open' : '']
+        .filter(Boolean).join(' · ') : 'Waiting for the first numbers of the run'));
+      card.appendChild(div('vc-foot', asof, open));
+    } else {
+      const head = div('nv-head', div('', div('nv-title', 'Savings and checks'), asof));
+      if (v === 'c' && scored) head.appendChild(span('vc-score vc-lit' + weak(p.score), el('small', null, d.ended ? 'Overall' : 'Overall so far'), b(p.score != null ? String(p.score) : '–')));
+      else head.appendChild(open);
+      card.appendChild(head);
+      const chart = look !== 'start' && this.recorded() ? div('q-chart') : null;
+      if (chart) card.appendChild(this.savedTile(chart));
+      if (d && !p) card.appendChild(this.scene('nap', 'An older map server is running', 'Restart the run map to see the numbers.'));
+      else if (look === 'start') card.appendChild(this.scene('nap', 'Nothing here yet, folks', 'Wake me up after the first check.'));
+      else if (look === 'judge') card.appendChild(this.scene('judge', 'No judges, no score', 'Add a review to the next run.'));
+      else if (v === 'a') {
+        const chip = (name, score, cls) => span('vc-chip' + cls + weak(score), name, b(score != null ? String(score) : '–'));
+        card.appendChild(div('vc-chips vc-lit', chip('Overall', p.score, ' all'), ...roles.map((r) => chip(short(r), r.score, ''))));
+      } else if (v === 'b') {
+        card.appendChild(div('q-t vc-dialrow vc-lit',
+          div('vc-dialcol', p.score != null ? this.dial(p.score, 'Overall performance', false) : div('q-word', '–'), div('q-l', d.ended ? 'Overall' : 'Overall so far')),
+          div('vc-lines', ...roles.map((r) => div('vc-rl' + weak(r.score), span('', short(r)), b(r.score != null ? String(r.score) : '–'))))));
+      } else {
+        card.appendChild(div('vc-bars', ...roles.map((r) => div('vc-bar' + weak(r.score), span('', short(r)),
+          span('vc-track', styled(el('i'), { width: (r.score != null ? r.score : 0) + '%' })), b(r.score != null ? String(r.score) : '–')))));
+      }
+      if (v === 'c' && scored) card.appendChild(div('vc-foot', span('', ''), open));
+    }
+    this.cardBody.replaceChildren(card);
+    const low = card.querySelector('.q-chart');
+    if (low) this.runChart(low, CHART_V);   // (sized by its box: drawn once the card is in the page)
+    const lit = card.querySelector('.vc-lit, .q-scene');
     if (lit) card.style.setProperty('--glow-y', Math.round(lit.offsetTop + lit.offsetHeight / 2) + 'px');
   }
 

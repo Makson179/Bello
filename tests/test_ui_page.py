@@ -4380,6 +4380,50 @@ def _none_on_another(things: list, where: str) -> None:
             assert not (a["x0"] < b["x1"] - 1 and b["x0"] < a["x1"] - 1), f"{where}: the {a['kind']} at {a['x']:.0f} stands on the {b['kind']} at {b['x']:.0f}"
 
 
+def _flagged(url: str, flags: str) -> str:
+    """The page's address with these design flags (?deco=b&card=a ...) before its fragment."""
+
+    base, _, frag = url.partition("#")
+    return base + ("&" if "?" in base else "?") + flags + ("#" + frag if frag else "")
+
+
+# The New Year dress's design variants for M to choose from (2026-12-14), behind ?deco=a…d; none has icicles. a: today's
+# set, quieter (half the snow, about half its size, slower and fainter; the terminal's snow half as tall, fewer things on
+# it); b: the garland and a sparse snow of small dots, nothing on the terminal's snow; c: the garland; d: only the hat
+# and the star. Without the flag the dress is as it is.
+DECO_LOOK = """(() => { const h = window.__belloMap.mascot().holiday, cap = (q) => getComputedStyle(document.querySelector(q), '::before').content !== 'none';
+    return {html: document.documentElement.className, bulbs: document.querySelectorAll('.holidayBulb').length, snow: !!document.querySelector('canvas.holidaySnow'),
+      kinds: [...new Set(h.flakes.map((f) => f.kind))].sort(), flakes: h.flakes.length, size: Math.max(0, ...h.flakes.map((f) => f.size)),
+      things: document.querySelectorAll('.holidayForest svg > g').length, caps: ['.term', '#gCaps', '#gControls'].map(cap),
+      termCap: getComputedStyle(document.querySelector('.term'), '::before').height, star: !!h.star,
+      icicles: getComputedStyle(document.getElementById('top'), '::after').content}; })()"""
+
+
+@pytest.mark.parametrize("deco", ["", "a", "b", "c", "d"])
+def test_the_new_year_dress_has_design_variants_behind_a_flag(browser: Browser, tmp_path: Path, deco: str) -> None:
+    project, sample = _project("activity-story", tmp_path)
+    with _dated(browser, 12, 20), serving(project, sample=sample, until=1462, speed=0.02) as url, \
+            opened(browser, _flagged(url, f"deco={deco}") if deco else url, holiday=True) as page:
+        _paused(page)
+        if deco in ("", "a"):
+            page.wait_for("(() => { const h = window.__belloMap.mascot().holiday; return !h.forestTimer && h.forestKey === h.forestSig(); })()",
+                          message="the trees planted")
+        got = page.eval(DECO_LOOK)
+        assert got["icicles"] == "none" and got["html"] == (f"deco-{deco}" if deco else "") and got["star"], got
+        if deco == "":
+            assert got["bulbs"] >= 20 and got["snow"] and got["kinds"] == ["dot", "flake", "light"] and got["things"] == 8, got
+            assert got["caps"] == [True, True, True] and got["termCap"] == "12px", got
+        elif deco == "a":
+            assert got["bulbs"] >= 20 and got["snow"] and got["kinds"] == ["dot", "flake", "light"] and got["size"] <= 9.5, got
+            assert 3 <= got["things"] <= 5 and got["caps"] == [True, True, True] and got["termCap"] == "6px", got
+        elif deco == "b":
+            assert got["bulbs"] >= 20 and got["snow"] and got["kinds"] == ["dot"] and got["size"] <= 2.5, got
+            assert got["things"] == 0 and got["caps"] == [False, False, False], got
+        else:
+            assert (got["bulbs"] >= 20) is (deco == "c") and not got["snow"] and got["flakes"] == 0, got
+            assert got["things"] == 0 and got["caps"] == [False, False, False], got
+
+
 def test_the_new_year_dress_has_a_few_small_trees_a_snowman_and_presents_on_the_snow_and_a_star_on_the_now_line(
         browser: Browser, tmp_path: Path) -> None:
     project, sample = _project("activity-story", tmp_path)
