@@ -1268,7 +1268,7 @@ class Mascot {
 // The whole window dressed for the New Year (festive.js draws the pictures, festive.css the rest). A string of warm
 // pixel lights along the top edge of the header, each bulb twinkling at its own slow pace; snow falling slowly behind
 // the graph (six-armed flakes, soft lights, small dots: never inside any words, hidden under the agents' names); snow
-// caps on the two floating panels and the terminal's top edge, icicles under the header, a gold star for the stage
+// caps on the two floating panels and the terminal's top edge, a gold star for the stage
 // "Done" and a candy-cane border around "Running"; a few small pixel trees, presents and a snowman standing on the
 // terminal's snow; on the graph, a gold star on top of the now line, and nothing on the steps themselves or by a
 // finished run's end (no snow caps, no tree; a test step keeps its own green or red dot). What moves runs whenever the
@@ -1314,7 +1314,7 @@ class Holiday {
     this.clear();
     this.on = want;
     if (want) this.draw();
-    // the header is taller in the mood, and the now line starts under its star: the graph is laid out and drawn again
+    // the now line starts under its star: the graph is laid out and drawn again
     if (this.graph.geo) this.graph.schedule(true);
   }
 
@@ -1337,7 +1337,7 @@ class Holiday {
     if (app) app.classList.remove('festive');
   }
 
-  // (the page's dress first: the header is taller in it, so the snow is given the graph's area as it then is)
+  // (the page's dress first, so the snow is given the graph's area as it then is)
   draw() {
     const app = document.getElementById('app');
     if (app) app.classList.add('festive');

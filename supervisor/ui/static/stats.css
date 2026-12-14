@@ -20,8 +20,6 @@
   cursor: pointer; text-align: left; color: var(--st-text); transition: background-color .12s, border-color .12s; }
 .savedBadge:hover, .savedBadge:focus-visible, .savedWrap.open .savedBadge { border-left-color: var(--st-line2); background: linear-gradient(rgba(99, 219, 152, .17), rgba(99, 219, 152, .07)) var(--dock); }
 .savedWrap.open .savedBadge { z-index: 46; margin-bottom: -2px; padding-bottom: 2px; }
-/* in the New Year dress the header keeps a strip for its icicles (festive.css): the lit badge goes down through it */
-.festive .savedWrap.open .savedBadge { margin-bottom: -16px; padding-bottom: 16px; }
 .nb-row { display: flex; align-items: center; gap: 9px; }
 .nb-spark { flex: none; display: block; }
 /* the badge keeps one width whatever it says: the numbers come after the page's first drawing and change as the run
@@ -44,7 +42,6 @@
   background: radial-gradient(358px 288px at 50% var(--glow-y, 50%), rgba(var(--light), .24) 0%, rgba(var(--light), .09) 45%, rgba(var(--light), 0) 80%) var(--dock);
   color: var(--st-text); font-family: var(--sans); font-size: 13px; text-align: left; }
 .nv-card.alarm { --light: 255, 142, 156; }
-.festive .nv-card { max-height: calc(100vh - 72px); }
 .nv-card > * { flex: none; }
 .nv-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding-bottom: 10px; border-bottom: 1px solid var(--dock-line); }
 .nv-title { font-size: 14px; font-weight: 600; color: var(--strong); }
@@ -119,19 +116,10 @@
 .sp-title { min-width: 0; }
 .sp-title h2 { margin: 0; font-size: 16px; font-weight: 600; color: var(--strong); }
 .sp-asof { font-size: 12px; margin-top: 2px; color: var(--st-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.sp-tabs { margin-left: auto; flex: none; display: flex; gap: 2px; background: transparent; border: 1px solid var(--st-line2); border-radius: 9px; padding: 3px; }
-.sp-tabs button { padding: 6px 14px; border-radius: 6px; border: 0; background: transparent; color: var(--st-text2); font-size: 13px; font-weight: 500; }
-.sp-tabs button.on { background: var(--st-panel3); color: var(--strong); }
 .sp-body { padding: 20px 36px 60px; max-width: 1500px; }
 .sp-body > * { position: relative; }
 .statsPage .card { border: 1px solid var(--st-line); border-radius: 14px; padding: 16px 18px; min-width: 0; background: var(--st-panel); }
-.statsPage .card h3 { margin: 0 0 3px; font-size: 14px; color: var(--strong); font-weight: 600;
-  display: flex; justify-content: space-between; align-items: center; gap: 10px; }
-.statsPage .card h3.gap { margin-top: 18px; }
-.statsPage .why { color: var(--st-muted); font-size: 12.5px; margin: 0 0 10px; line-height: 1.45; }
 .statsPage .evDot { width: 9px; height: 9px; flex: none; }
-.statsPage .ev { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 400; color: var(--st-text2); white-space: nowrap; }
-.statsPage .grid2b { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; margin-bottom: 14px; }
 .statsPage .chart { position: relative; }
 .statsPage .chart svg { display: block; max-width: 100%; }
 .statsPage .chart svg text { fill: var(--st-text2); font-size: 11px; font-family: var(--sans); }
@@ -228,31 +216,12 @@
 .saver.off .saver-value { color: var(--st-muted); }
 .saver-note { margin-top: 6px; font-size: 12.5px; line-height: 1.5; color: var(--st-muted); }
 .saver code { display: inline-block; margin-top: 8px; padding: 2px 6px; }
-.statsPage table.t { width: 100%; border-collapse: collapse; font-size: 13px; }
-.statsPage table.t th { text-align: left; color: var(--lanehead); font-weight: 500; font-size: 11.5px; padding: 8px 10px;
-  border-bottom: 1px solid var(--st-line2); white-space: nowrap; }
-.statsPage table.t td { padding: 9px 10px; border-bottom: 1px solid var(--st-line); color: var(--st-text2); vertical-align: top; }
-.statsPage table.t td b { color: var(--st-text); font-weight: 600; }
-.statsPage table.t td.num, .statsPage table.t th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.statsPage table.t tr:hover td { background: var(--st-panel2); }
 .statsPage .status-fixed { color: var(--st-green); }
 .statsPage .status-fixing, .statsPage .status-open { color: #FF8E9C; }
 .statsPage .status-rejected { color: var(--st-muted); }
 .statsPage code { font-family: var(--mono); font-size: 11.5px; color: var(--body); background: transparent; border: 1px solid var(--st-line2); border-radius: 5px; padding: 1px 5px; }
-.statsPage .adv-nav { display: flex; gap: 6px; margin: 4px 0 14px; flex-wrap: wrap; }
-.statsPage .adv-nav button { padding: 7px 13px; border-radius: 9px; border: 1px solid var(--st-line); color: var(--st-text2); background: var(--st-panel); }
-.statsPage .adv-nav button.on { color: var(--st-text); border-color: var(--st-line2); background: var(--st-panel3); }
-.statsPage .method dl { margin: 0; }
-.statsPage .method dt { font-weight: 700; margin-top: 14px; color: var(--st-text); }
-.statsPage .method dd { margin: 4px 0 0; color: var(--st-text2); line-height: 1.55; font-size: 13.5px; }
-.statsPage .formula { font-family: var(--mono); font-size: 12.5px; color: var(--body); background: transparent; border: 1px solid var(--st-line2); border-radius: 8px; padding: 8px 10px; margin: 6px 0;
-  display: block; white-space: pre-wrap; }
 .statsPage .note { color: var(--st-muted); font-size: 12.5px; line-height: 1.5; }
-.statsPage table.t .quiet { color: var(--st-muted); font-family: var(--sans, inherit); font-size: 11px; letter-spacing: .02em; }
 .statsPage p.note { margin: 10px 0 0; }
-.statsPage .scroll { max-height: 460px; overflow: auto; }
-.statsPage .scroll.tall { max-height: 620px; }
-.statsPage .pill { display: inline-block; border: 1px solid var(--st-line2); border-radius: 20px; padding: 1px 8px; font-size: 11.5px; color: var(--st-text2); }
 .statsPage .saver a { color: var(--st-cyan); text-underline-offset: 3px; }
 
 .chartTip { position: fixed; z-index: 100; pointer-events: none; background: var(--card2); border: 1px solid var(--st-line2); border-radius: 9px; padding: 8px 10px; font-size: 12.5px;
@@ -265,7 +234,6 @@
   .lit-num { font-size: clamp(60px, 11vw, 92px); }
   .lit-num.n6 { font-size: clamp(48px, 8.4vw, 70px); }
   .lit-num.n8 { font-size: clamp(38px, 6.5vw, 54px); }
-  .statsPage .grid2b { grid-template-columns: minmax(0, 1fr); }
 }
 /* the badge gives way step by step, so that the header always ends at the window's edge */
 @media (max-width: 1220px) {

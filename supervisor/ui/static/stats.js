@@ -1,4 +1,4 @@
-// Savings and checks: the header badge, the card it opens on hover and the full stats page with its Advanced tabs.
+// Savings and checks: the header badge, the card it opens on hover and the full stats page.
 // Every number comes from one place, the map server's /api/stats (supervisor/ui/stats.py), so the three always agree.
 //
 // The badge says what the run saved so far. Hovering or focusing it opens the card, a dark panel over the graph's right
@@ -8,7 +8,7 @@
 // built through DOM calls: the page's Content Security Policy allows no inline styles and no markup from strings.
 
 import { el } from './fmt.js';
-import { fmtDur, fmtPct, fmtT, fmtTok, fmtUsd, stackChart, svg, untip } from './charts.js';
+import { fmtPct, fmtT, fmtTok, fmtUsd, stackChart, svg, untip } from './charts.js';
 import { spriteSvg } from './mascot.js';
 import { modelText } from './palette.js';
 
@@ -52,8 +52,6 @@ function mark(kind) {
   }
   return s;
 }
-const evTag = (kind) => el('span', { class: 'ev ' + kind, title: KIND[kind] }, mark(kind), KIND_WORD[kind]);
-const EV = { m: () => evTag('m'), d: () => evTag('d'), e: () => evTag('e') };
 
 export class Stats {
   // opts: api(path), moving(), mode() -> 'live' | 'replay' | 'recorded run', title() -> the task's short title,
@@ -63,7 +61,7 @@ export class Stats {
     this.o = opts;
     this.data = null;        // the latest /api/stats answer
     this.enabled = false;    // the server counts savings (connect)
-    this.card = false; this.page = false; this.tab = 'overview'; this.adv = 'mech';
+    this.card = false; this.page = false;
     this.at = -1e9; this.loading = false; this.dirty = true; this.timer = 0; this.rest = 0; this.shown = ''; this.cardKey = ''; this.pageKey = '';
     this.badge = button;
     this.wrap = el('div', { class: 'savedWrap', id: 'savedWrap' });
@@ -115,16 +113,12 @@ export class Stats {
     this.loading = true;
     this.at = performance.now();
     const asked = this.dirty;
-    const full = this.page;  // the page's answer carries the request ledger
     this.dirty = false;
-    this.o.api('/api/stats' + (full ? '?ledger=1' : '')).then((data) => {
+    this.o.api('/api/stats').then((data) => {
       this.data = data;
       this.loading = false;
       this.render();
-      // the page opened while numbers asked for the badge were on their way: its ledger is asked for at once, not at
-      // the page's next refresh (seconds later)
-      if (this.page && !full) { this.dirty = true; this.load(); }
-      else if (this.dirty) this.tick(false);
+      if (this.dirty) this.tick(false);
     }).catch(() => { this.loading = false; this.dirty = this.dirty || asked; });
   }
 
@@ -362,48 +356,31 @@ export class Stats {
   escape() { return this.closePage() || this.closeCard(); }
 
   buildPage() {
-    const tabs = el('div', { class: 'sp-tabs', role: 'tablist' });
-    for (const [key, label] of [['overview', 'Overview'], ['advanced', 'Advanced stats']]) {
-      tabs.appendChild(el('button', { type: 'button', role: 'tab', 'data-tab': key, onclick: () => this.setTab(key) }, label));
-    }
     this.pageAsof = div('sp-asof mono');
     this.pageBody = div('sp-body');
     this.pageEl = el('div', { class: 'statsPage', id: 'statsPage', role: 'dialog', 'aria-label': 'Savings and checks', hidden: true },
       el('header', { class: 'sp-head' },
         el('button', { type: 'button', class: 'back', onclick: () => this.closePage() }, '← Back to run'),
-        div('sp-title', el('h2', null, 'Savings and checks'), this.pageAsof),
-        tabs),
+        div('sp-title', el('h2', null, 'Savings and checks'), this.pageAsof)),
       this.pageBody);
     document.body.appendChild(this.pageEl);
   }
 
-  setTab(tab) { this.tab = tab; this.renderPage(true); this.pageEl.scrollTop = 0; }
-
   renderPage(force) {
     if (!this.page) return;
     const d = this.data;
-    const key = d ? JSON.stringify([d.now, d.spent.requests, this.tab, this.adv, !!d.ledger]) : 'none';
+    const key = d ? JSON.stringify([d.now, d.ended, d.unit, d.spent, d.saved, d.mix]) : 'none';
     if (!force && (key === this.pageKey || this.pageEl.querySelector('.chart:hover, .bug-track:hover'))) return;  // a chart or a card being read stays as it is
     this.pageKey = key;
     this.pageAsof.textContent = [this.o.title(), this.asof()].filter(Boolean).join(' · ');
-    for (const tab of this.pageEl.querySelectorAll('.sp-tabs button')) {
-      const on = tab.dataset.tab === this.tab;
-      tab.classList.toggle('on', on);
-      tab.setAttribute('aria-selected', on ? 'true' : 'false');
-    }
     const top = this.pageEl.scrollTop;
     untip();
     if (!this.recorded()) {
       this.pageBody.replaceChildren(div('card', el('p', { class: 'note' }, d
         ? 'This run was recorded by an older Bello: it kept no per-request usage, so savings and checks cannot be counted for it.'
         : 'Waiting for the first numbers of the run…')));
-    } else if (this.tab === 'overview') this.renderOverview();
-    else this.renderAdvanced();
+    } else this.renderOverview();
     this.pageEl.scrollTop = top;
-  }
-
-  section(title, ev, why, ...body) {
-    return div('card', el('h3', null, span('', title), ev || null), why ? el('p', { class: 'why' }, why) : null, ...body);
   }
 
   // A number with light around it: the words that lead to it, the number, and one line under it. The light is green
@@ -438,13 +415,13 @@ export class Stats {
         'Wall time saved by running tools side by side and by holding long waits without model calls.'));
     const savers = div('chart'), roles = div('chart');
 
-    // what every saver could save together: what the run saved, and what the switched-off ones would have added
-    const more = d.potential.reduce((a, p) => a + p.weighted, 0), reach = d.saved.weighted + more, without = d.saved.baseline + more;
+    // what the run saved, of what it would have cost: nothing is added for the savers that are off
+    const reach = d.saved.weighted, without = d.saved.baseline;
     const bands = this.roleBands();
     const body = [heroes,
       this.gallery(),
       this.glowing('savers', reach > 0 ? 'green' : 'dim', 'You can save up to', fmtPct(without ? reach / without : 0, 1),
-        `with every saver switched on · ${$(reach)} of the ${$(without)} this run would have ${d.unit ? 'cost' : 'used'}`,
+        `${$(reach)} of the ${$(without)} this run would have ${d.unit ? 'cost' : 'used'}`,
         savers, div('legendGrid', ...this.savers().map((x) => this.saverItem(x)))),
       this.glowing('roles', 'plain', 'The checks took', fmtPct(d.spent.weighted ? d.checks.weighted / d.spent.weighted : 0),
         `of the ${$(d.spent.weighted)} this run spent` + (e.caught ? ` · the price of the ${plural(e.caught, 'bug')} caught before handoff` : ''),
@@ -489,20 +466,6 @@ export class Stats {
     stackChart(roles, spendBands, { times, tMax, height: 340, look: 'light', glow: '#F2F4F7', markers: moments, fmt: $, unit: d.unit || 1,
       title: d.unit ? 'Spent so far, by role, at API list prices' : 'Price-weighted tokens spent so far, by role', total: [$(d.spent.weighted), 'spent'],
       label: 'Spend over the run, stacked by role: ' + bands.map((x) => x.label + ' ' + $(x.weighted)).join(', ') + '.' });
-  }
-
-  table(head, rows, empty) {
-    const t = el('table', { class: 't' });
-    t.appendChild(el('tr', null, ...head.map((cell) => el('th', { class: typeof cell === 'string' ? '' : 'num' }, typeof cell === 'string' ? cell : cell[0]))));
-    for (const row of rows) {
-      t.appendChild(el('tr', null, ...row.map((cell, i) => {
-        const td = el('td', { class: typeof head[i] === 'string' ? '' : 'num' });
-        td.append(...(Array.isArray(cell) ? cell : [cell]).filter((x) => x != null));
-        return td;
-      })));
-    }
-    if (!rows.length) t.appendChild(el('tr', null, el('td', { colspan: head.length }, empty || 'Nothing yet.')));
-    return t;
   }
 
   // ---- Caught early: a card per bug, in a row that scrolls sideways once there are more than three ----
@@ -622,141 +585,5 @@ export class Stats {
       div('saver-top', styled(el('i'), { '--c': x.color }), span('saver-name', x.label), span('saver-state', x.model ? modelText(x.model) : '')),
       div('saver-value', this.money(x.weighted), el('small', null, fmtPct(total ? x.weighted / total : 0))),
       div('saver-note', plural(x.n, 'request')));
-  }
-
-  // ---- Advanced: Savers, Rework math, Request ledger, Method and data ----
-  renderAdvanced() {
-    const nav = div('adv-nav');
-    for (const [key, label] of [['mech', 'Savers'], ['rework', 'Rework math'], ['ledger', 'Request ledger'], ['method', 'Method and data']]) {
-      nav.appendChild(el('button', { type: 'button', class: this.adv === key ? 'on' : '', 'data-adv': key, onclick: () => { this.adv = key; this.renderPage(true); } }, label));
-    }
-    const body = this.adv === 'mech' ? this.advMech() : this.adv === 'rework' ? this.advRework() : this.adv === 'ledger' ? this.advLedger() : this.advMethod();
-    this.pageBody.replaceChildren(nav, body);
-  }
-
-  advMech() {
-    const d = this.data, P = d.P, tr = d.triage;
-    const waits = this.section('Smart Execution · long waits held', EV.d(),
-      `A command over ${fmtDur(P.backgroundAfter)}, or a wait for subagents. A plain agent polls it every ${fmtDur(P.pollInterval)}; each poll re-sends the whole context.`,
-      div('scroll', this.table(['When', 'Thread', 'Wait for', ['Wait'], ['Polls'], ['Saved']],
-        d.se.waits.map((w) => [mono(fmtT(w.t)), w.label, w.kind === 'subagents' ? 'subagents' : 'a command', fmtDur(w.dur), String(w.polls), this.money(w.weighted)]),
-        d.se.on ? 'No long wait yet.' : 'Smart Execution is off for this run.')),
-      el('p', { class: 'note' }, `Total ${plural(d.se.polls, 'poll')}, ${this.money(d.se.weighted)}. Parallel batches: ${d.se.batches}, wall time saved ${fmtDur(d.se.parallelSec)} (per batch: the sum of the durations minus the longest).`));
-    const triage = this.section('Cheap triage', EV.d(), 'Every supervisor wake goes to a small model first. A wake it closes saves one full review; every triage call is a cost.',
-      this.table(['', ['']], [
-        ['Wakes screened', String(tr.calls)], ['Closed without a full review', String(tr.noops)], ['Escalated', String(tr.escalations)],
-        ['Full reviews run', String(tr.fullReviews)],
-        [tr.avgSource === 'measured' ? 'Average full review (measured)' : 'Average full review (no full review ran: the skipped packets at the cache-write price)', this.money(tr.avgFull)],
-        ['Gross saving', this.money(tr.gross)], ['Triage cost', '−' + this.money(tr.cost)], [b('Net'), b(this.money(tr.weighted))]]),
-      tr.on ? null : el('p', { class: 'note' }, 'Cheap triage is off for this run.'));
-    const kinds = d.distiller.kinds;
-    const distiller = d.distiller.on
-      ? this.section('Log distiller · on', EV.d(), 'What the distiller cut from tool outputs, counted once at the cache-write price and then at the cache-read price for every later request that would have re-sent it.',
-        this.table(['', ['']], [['Tokens cut', fmtTok(d.distiller.cut)], [b('Saved'), b(this.money(d.distiller.weighted))]]))
-      : this.section('Log distiller · off · what it would cut', EV.e(), 'Each tool output stays in the context and is re-sent with every later request, so a cut is counted once at the cache-write price and then at the cache-read price per re-send.',
-        this.table(['Tool', ['Outputs'], ['Original'], ['Keeps'], ['Avg re-sends'], ['Would save']],
-          kinds.map((k) => [k.kind, String(k.n), fmtTok(k.orig), fmtPct(k.keep), (k.resends / k.n).toFixed(1), this.money(k.weighted)]), 'No tool output it would shorten yet.'),
-        el('p', { class: 'note' }, 'The kept shares are assumptions per kind of tool until a run with the distiller on measures them. File reads, edits and command help pass through unchanged.'));
-    const nnc = this.section('No Need For Context · ' + (d.nnc.on ? 'on' : 'off · replay'), d.nnc.on ? EV.d() : EV.e(),
-      d.nnc.on ? 'Each compression: the context before and after, and what the summary call and the cache rebuild cost.'
-        : `The recorded context of each role is replayed with the threshold ${fmtTok(P.nnc.threshold)} and the tail ${fmtTok(P.nnc.retain)}; the summary call and the cache rebuild are subtracted.`,
-      this.table(['Thread', d.nnc.on ? 'Fired at' : 'Would fire at', ['Before'], ['After'], ['Its cost']],
-        d.nnc.rows.map((r) => [r.label, mono(fmtT(r.t)), fmtTok(r.before), fmtTok(r.after), this.money(r.cost)]),
-        `No role has reached the threshold yet (the coder is at ${fmtTok(d.nnc.coderCtx)}).`),
-      el('p', { class: 'note' }, `Net so far: ${this.money(d.nnc.weighted)}.`));
-    return el('div', null, div('grid2b', waits, triage), div('grid2b', distiller, nnc), this.advMix());
-  }
-
-  advMix() {
-    const mix = this.data.mix, ref = modelText(mix.ref);
-    const why = 'Each request\'s recorded tokens at its own model\'s API list price, and the same tokens at the price of the dearest model of the run. '
-      + 'It compares prices, not results: that model might have needed more or fewer tokens, and might have done better or worse.';
-    if (!mix.rows.length) {
-      return this.section('Cheaper models', EV.d(), why, el('p', { class: 'note' }, mix.unpriced.length
-        ? 'Not counted: Bello knows no list price for ' + mix.unpriced.map((name) => name || 'a model the run did not name').join(', ') + '.' : 'No request yet.'));
-    }
-    return this.section('Cheaper models', EV.d(), why,
-      this.table(['Role', 'Model', ['Requests'], ['At its own price'], ['On ' + ref]],
-        mix.rows.map((r) => [r.label, modelText(r.model), String(r.n), usdText(r.usd), usdText(r.refUsd)])
-          .concat([[b('Total'), '', '', b(usdText(mix.usd)), b(usdText(mix.refUsd))]])),
-      el('p', { class: 'note' }, mix.shown ? `${fmtPct(mix.pct, 1)} cheaper. It is part of what the run saved; the row of cheap triage is counted in the triage's own saving. ` : 'One price for every role, so there is nothing to save here. ',
-        `List prices as of ${mix.asOf}, long prompts at their higher price. A subscription is not billed by them.`));
-  }
-
-  advRework() {
-    const d = this.data, P = d.P, ready = d.markers.length ? fmtT(d.markers[0].t) : '';
-    const where = (r) => r.kind === 'false' ? 'would cost one repair cycle' : r.counterfactual === 'readiness' ? 'the completion review' + (ready ? ' (' + ready + ')' : '') : 'after handoff, by you';
-    return this.section('Rework avoided, finding by finding', EV.e(),
-      'The fix itself is paid in both worlds, so it is not counted. What early detection avoids is the extra context the fix would carry later, the work built on the defect in between, and a cold restart after handoff.',
-      this.table(['Finding', 'If not caught here, found at', ['Fix turns k'], ['ΔS context added'], ['Reload k·ΔS·' + P.w.read], ['Dependent work W'], ['Cold rebuild'], ['Low / mid / high']],
-        d.early.rows.map((r) => [[b(r.id), ' ' + r.title], where(r), String(r.k), fmtTok(r.dS), this.money(r.reload),
-          this.money(r.depW) + (r.depN ? ' (' + plural(r.depN, 'turn') + ')' : ''), r.rebuild ? this.money(r.rebuild) : '—',
-          [this.money(r.low) + ' / ', b(this.money(r.mid)), ' / ' + this.money(r.high)]]), 'The checks have found nothing so far.'),
-      el('span', { class: 'formula' }, `mid-run catch:    avoided = k·ΔS·${P.w.read} + ρ·W        ρ = ${P.rework.low} / ${P.rework.mid} / ${P.rework.high}\n`
-        + 'end-of-run catch: avoided = cold rebuild (task + files at the cache-write price) + 0…1 × one more review\n'
-        + `false alarm:      avoided = 0.5 / 1 / 1.5 × the average measured fix cost (${this.money(d.early.meanFix)})`),
-      el('p', { class: 'note' }, 'ΔS is the context that piled up between the catch and the moment the defect would otherwise surface. W is the price-weighted spend of later requests that touched the files the fix changed. '
-        + 'ρ is the share of that work that would be redone; it is the one free parameter, so the range is shown everywhere. Findings of one adversary report share one cold restart and one review.'));
-  }
-
-  advLedger() {
-    const rows = this.data.ledger || [];
-    const usd = rows.some((r) => r.usd != null);
-    const head = ['Time', 'Role', 'Model', ['Input'], ['Cache read'], ['Cache write'], ['Output'], [this.data.unit ? 'Cost' : 'Weighted']].concat(usd ? [['≈ $']] : [], ['Tag']);
-    // An engine that reports output once per turn (Claude Code) records no output for a single request: the turn's
-    // whole output stands at its last request, marked; the turn's other requests show a dash, never a made-up zero.
-    const perTurn = rows.some((r) => r.out == null || r.outOf === 'turn');
-    const out = (r) => r.out == null ? span('quiet', '—') : r.outOf === 'turn' ? [span('quiet', 'turn '), fmtTok(r.out)] : fmtTok(r.out);
-    return this.section(`Request ledger · last ${rows.length}`, EV.m(), 'Every model request: the base of every other number.',
-      div('scroll tall', this.table(head, rows.map((r) => [mono(fmtT(r.t)), r.role, r.model, fmtTok(r.input), fmtTok(r.read), fmtTok(r.write), out(r), this.money(r.weighted)]
-        .concat(usd ? [r.usd != null ? r.usd.toFixed(3) : ''] : [], [r.tag ? span('pill', r.tag) : ''])), this.data.ledger ? 'No request yet.' : 'Loading…')),
-      perTurn ? el('p', { class: 'note' }, 'Claude Code reports output once per turn, not per request. ', b('turn'), ' marks a turn\'s whole output, shown at its last request; ',
-        'the other requests of that turn show a dash. The last column counts that output once, in the marked row.') : null);
-  }
-
-  advMethod() {
-    const P = this.data.P;
-    const term = (name, ...text) => [el('dt', null, name), el('dd', null, ...text)];
-    const formula = (text) => el('span', { class: 'formula' }, text);
-    const src = [
-      ['Spent by role and model', 'measured', 'activity.jsonl: a context record per request (fresh input, cache read, cache write) and the turn\'s usage (output).', 'Available. Codex: from its token-usage updates. Dollars at API list prices; a cost the engine itself reports (Pi) is named beside them.'],
-      ['Cheaper models, and dollars', 'derived', 'the same request records, and the API list prices Bello ships (as of ' + this.data.mix.asOf + ').', 'When every model of the run has a known price; else the numbers are price-weighted tokens.'],
-      ['Cheap triage', 'derived', 'review records of the triage and of the full runtime reviews; the triage threads\' own usage.', 'Available.'],
-      ['Performance', 'derived', 'review records of the supervisor, the completion review and the adversary; the checker\'s verdicts; the commands allowed or denied.', 'A role has a score once another role has checked its work.'],
-      ['Smart Execution', 'derived', 'batch records (calls that ran side by side), command durations, waits for subagents.', 'Available.'],
-      ['Log distiller', 'measured when on', 'distill records: bytes before and after. Off: the sizes of the tool outputs.', 'Off: an estimate with assumed kept shares per kind of tool.'],
-      ['No Need For Context', 'measured when on', 'compaction records: tokens before and after.', 'Off: a replay of the recorded context.'],
-      ['Findings and catches', 'measured counts', 'runtime reviews that stepped in, completion reviews that sent the work back, the findings checker\'s count of kept and rejected claims.', 'No record per finding yet: titles come from the checker\'s report, severity is not recorded.'],
-      ['Files per request', 'measured', 'the paths of file reads and edits, and file names in commands.', 'Approximate for shell commands.'],
-      ['Risky commands blocked', 'measured', 'approval records that were denied.', 'Available.'],
-    ];
-    return div('grid2b',
-      div('card method', el('h3', null, span('', 'How each number is counted')), el('dl', null,
-        ...term('The unit', (this.data.unit ? `Dollars at API list prices. What the run spent is every request at its own model's price; what did not happen is priced on ${modelText(this.data.mix.ref)}, the dearest model of the run. `
-          : 'Tokens weighted by price, since a model of this run has no list price Bello knows. ') + `A raw count of tokens would be dominated by cheap cache reads. One fresh input token weighs ${P.w.fresh}, a cache write ${P.w.write}, a cache read ${P.w.read}, an output token ${P.w.out}.`),
-        ...term('Saved', formula('saved / (spent + saved)'), 'The denominator is this run with every role on its dearest model and without the savers that are on. The checks are not subtracted: they buy quality, and their cost is shown next to what they caught. '
-          + 'A subscription is not billed at API prices; the percent still says how much less the run used.'),
-        ...term('Smart Execution', formula(`Σ long waits ⌊wait / ${P.pollInterval} s⌋ × (context × ${P.w.read} + ${P.pollMsg} × ${P.w.write} + ${P.pollOut} × ${P.w.out})`),
-          `Assumption: a plain agent backgrounds commands over ${P.backgroundAfter} s and polls every ${P.pollInterval} s. Time: per batch, the sum of the durations minus the longest, plus half a poll interval per long wait.`),
-        ...term('Cheap triage', formula('wakes closed without a full review × average full review − all triage calls')),
-        ...term('Cheaper models', formula('Σ requests at the dearest model\'s price − Σ the same requests at their own model\'s price'),
-          'The dearest model is the one of this run that would make the same tokens cost the most. It compares prices, not results: that model might have needed more or fewer tokens. The requests of cheap triage are left out, since its own saving holds them.'),
-        ...term('Performance', formula(`100 × (good + ${P.score.prior}) / (good + ${P.score.prior} + log₂(2 + missed) + errors)`),
-          'Every role is expected to miss something, and the roles after it are there to catch that: each further miss counts less, an error counts in full, and no score reaches 0 or 100. A role has a score once another role has checked its work. ',
-          b('Coder'), `: good is what the review required and log₂(1 + the steps the supervisor let through); missed, what the checks found after it; errors, a restart, work sent back twice in a row and a denied command (${P.score.half}). `,
-          b('Runtime supervisor'), `: good is what it stopped in time and log₂(1 + the steps it checked); missed (at ${P.score.watch} of the weight), what the review found; errors, a remark it repeated (${P.score.half}). `,
-          b('Completion review'), ': good is what it found and every accept that held; missed, what the adversary found after it. ',
-          b('Adversary'), `: good is its confirmed claims; errors, its rejected ones and the downgraded ones (${P.score.half}). `,
-          b('Overall'), ': good is what the review required, log₂(1 + the steps let through) and log₂(1 + the bugs fixed); missed, the bugs still open; errors, a restart and work sent back twice in a row. '
-          + 'The weights are Bello\'s choice: they are not fitted to a benchmark\'s results.'),
-        ...term('Log distiller (off)', formula(`Σ outputs (original − kept) × (${P.w.write} + ${P.w.read} × (later requests − 1))`)),
-        ...term('No Need For Context (off)', 'A replay of the recorded context per role with the threshold; minus the summary call and the cache rebuild.'),
-        ...term('Rework avoided', 'See the Rework math tab. Always shown with its range.'),
-        ...term('Shown only when it matters', 'A switched-off saver is named only above 3% of the run: below that it would not pay.'))),
-      div('card', el('h3', null, span('', 'Where the data comes from')), el('p', { class: 'why' }, 'What Bello records for a run today, and what each number still lacks.'),
-        this.table(['Metric', 'Kind', 'Source', 'Status'], src.map((r) => [b(r[0]), r[1], el('span', { class: 'note' }, r[2]), el('span', { class: 'note' }, r[3])])),
-        el('h3', { class: 'gap' }, span('', 'Left out on purpose')),
-        el('p', { class: 'note' }, 'Raw token totals as a headline (cache reads inflate them). Counts of tool calls and lines (no cost or quality meaning). "Hours of your time saved" (no evidence in the run). '
-          + 'A quality change on one run (it needs an A/B run; Bello\'s benchmarks say what each saver costs in quality).')));
   }
 }

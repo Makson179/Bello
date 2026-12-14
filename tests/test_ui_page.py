@@ -4172,7 +4172,7 @@ def test_the_new_year_mood_is_on_in_its_season_quiet_and_never_over_words(browse
 # ours was): along the top edge of the header and only there, a bulb every 24 px on a wire that sags 3.5 px between hooks
 # about 72 px apart; each bulb 4 by 5 pixels of 1.25 px (a socket, the glass, a glint) in five warm colours in turn, with
 # a soft glow of its own; each moves between three brightnesses at its own pace of 2.4 to 6 s, at once, with no fade. It
-# takes no room: the header is only taller by the icicles under its words.
+# takes no room: the header is as tall as without the mood.
 LIGHTS = """(() => { const h = window.__belloMap.mascot().holiday, top = document.getElementById('top'), lights = document.querySelector('.holidayLights');
     const t = top.getBoundingClientRect(), l = lights.getBoundingClientRect(), bulbs = [...lights.querySelectorAll('.holidayBulb')];
     const at = (b) => Number((/translate\\(([-\\d.]+) /.exec(b.getAttribute('transform')) || [])[1]), cells = bulbs.map((b) => [...b.querySelectorAll('rect')]);
@@ -4239,9 +4239,9 @@ STEPS_DRESSED = """(() => { const m = window.__belloMap, g = m.graph, geo = g.ge
     return out; })()"""
 WORDS_AT = "[...document.querySelectorAll('#gSvg .dCap text')].map((t) => [t.textContent, t.getAttribute('x'), t.getAttribute('y')])"
 CAPS = "document.querySelectorAll('.holidayCap').length"
-# The header is this much taller in the New Year mood: the icicles hang under its words (14 px); the string of lights along
-# its top edge takes no room.
-MOOD_HEADER = 14
+# The header is this much taller in the New Year mood: none (M, 2026-12-14: no icicles under it); the string of lights
+# along its top edge takes no room.
+MOOD_HEADER = 0
 TOP_HEIGHT = "document.getElementById('top').getBoundingClientRect().height"
 
 
@@ -4265,8 +4265,7 @@ def test_the_new_year_mood_puts_no_snow_cap_on_any_step_big_small_or_a_group(bro
         assert sizes.count("big") >= 5 and sizes.count("mark") >= 2 and sizes.count("small") >= 10, sizes
         _bare_steps(got, "the finished run")
         # each step holds just what it holds without the mood; the switch changes nothing on the steps, and with the mood
-        # on again the words stand where they stood with it (the mood's header is taller by its icicles, so the graph is
-        # laid out for the room it has each time)
+        # on again the words stand where they stood with it (the graph is laid out for the room it has each time)
         placed = page.eval(WORDS_AT)
         page.eval("window.__belloMap.settings.set('holiday', false); 0")
         page.wait_for(f"{TOP_HEIGHT} === 58 && !document.querySelector('#app.festive')", message="the mood off")
@@ -4345,8 +4344,8 @@ def test_no_new_year_snow_cap_comes_onto_a_step_in_any_frame_whatever_the_step_d
         assert any(i > again and frame["rows"] > rows for i, frame in enumerate(frames)), "the moment after the jump drawn"
 
 
-# The rest of the New Year dress (festive.js, festive.css, mascot.js Holiday): the header's room for the icicles (the
-# string of lights along its top takes none), the snow over the terminal and on the two floating panels, a few small
+# The rest of the New Year dress (festive.js, festive.css, mascot.js Holiday): no icicles and no room for them under
+# the header (the string of lights along its top takes none), the snow over the terminal and on the two floating panels, a few small
 # trees with a small snowman and some presents on the terminal's snow instead of a forest (M, 2026-12-01: far too many
 # trees; 2026-12-02: a few, smaller still, with a snowman and presents), and the star on top of the now line.
 DRESS = """(() => { const m = window.__belloMap, h = m.mascot().holiday, box = (e) => e.getBoundingClientRect();
@@ -4391,8 +4390,9 @@ def test_the_new_year_dress_has_a_few_small_trees_a_snowman_and_presents_on_the_
         page.wait_for("(() => { const h = window.__belloMap.mascot().holiday; return !h.forestTimer && h.forestKey === h.forestSig(); })()",
                       message="the trees planted for the widths as they are")
         got = page.eval(DRESS)
-        # the header is taller by the icicles under its words; the string of warm pixel bulbs along its top edge
+        # the header as tall as without the mood; the string of warm pixel bulbs along its top edge
         assert got["festive"] and got["top"] == 58 + MOOD_HEADER and got["bulbs"] >= 20 and got["cells"] == 14 * got["bulbs"], got
+        assert page.eval("getComputedStyle(document.getElementById('top'), '::after').content") == "none", "no icicles under the header"
         # the snow falls behind the graph and lies on the terminal's top edge and on the two floating panels, not on the
         # rail's "B" tile or its map button (M, 2026-12-02), which are as they are without the mood
         assert got["snow"]["falls"] >= 40 and got["snow"]["caps"] == [True, True, True], got["snow"]
