@@ -138,11 +138,11 @@ models. For example, when these models are available in your accounts:
 
 | Role | Model |
 | --- | --- |
-| Coder | GPT-5.6 Sol |
-| Coder subagents, three in parallel | Claude Sonnet, GLM, GPT-5.6 Luna |
-| Runtime supervisor | GPT-5.6 Terra |
+| Coder | GPT-6.2 Sol |
+| Coder subagents, three in parallel | Claude Sonnet, GLM, GPT-6 Luna |
+| Runtime supervisor | GPT-6.1 Terra |
 | Completion reviewer | Claude Fable |
-| Adversary | GPT-6 Astra |
+| Adversary | GPT-6.3 Astra |
 | Log distiller | ModernBERT on your machine |
 
 You do not have to pick all of this by hand. The advisor in the Codex and

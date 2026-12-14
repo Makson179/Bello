@@ -251,12 +251,11 @@ Session creation checks that model configuration still matches the catalog;
 changed endpoints or capabilities require refresh, and an existing session
 whose model metadata changed requires a fresh session.
 
-New configurations default the four primary roles to GPT-6 Astra at `xhigh`
-through the existing Codex subscription route. Saved selections, including
-GPT-5.6 variants, remain unchanged; omitted model fields in older saved files
-retain the historical GPT-5.6 Sol default. Children and command triage retain
-their existing defaults. A newer model is selectable only through its actual
-discovered provider identity and capabilities.
+New configurations default the four primary roles to GPT-6.3 Astra at `xhigh`
+through the existing Codex subscription route. Saved selections remain
+unchanged; omitted model fields in older saved files use GPT-6.2 Sol. Children
+and command triage default to GPT-6 Luna. A newer model is selectable only
+through its actual discovered provider identity and capabilities.
 
 As checked October 6, 2026, [OpenAI announces GPT-5.5 retirement from Codex with
 ChatGPT sign-in on October 14, 2026](https://developers.openai.com/codex/models#gpt-55-retirement).
@@ -452,7 +451,7 @@ Outside-sandbox escalation is unavailable in this mode. The final patch skips
 the name-based guesses for secret-like files and grading/hidden-looking paths;
 declared protected paths and controller/Git state stay protected.
 
-Cheap triage uses `gpt-5.6-luna` at `medium` effort through the Codex login by
+Cheap triage uses `gpt-6-luna` at `medium` effort through the Codex login by
 default. `BELLO_RUNTIME_TRIAGE_MODEL` overrides the model and
 `BELLO_RUNTIME_TRIAGE_EFFORT` its effort; the selected backend validates an
 explicit effort against the model's advertised capabilities.

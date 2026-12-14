@@ -2,7 +2,7 @@
 
 This reference targets Bello 0.8.1's user-facing `ProjectConfig`. The persistent file is `.supervisor/config.json`, but it also contains runtime state after a run starts. Never replace that file directly or feed it directly to the advisor validator; first extract the project settings with `scripts/inspect_config.py`.
 
-New configurations default the five parent roles to `openai-codex/gpt-6-astra` at `xhigh` (stored using the compatible bare `gpt-6-astra` alias). Existing partial configuration files retain their previous `gpt-5.6-sol` fallback, and explicit selections are preserved. Default children and cheap runtime triage retain `gpt-5.6-luna`; do not infer availability of newer Sol/Luna ids from their announcement. Recommendations use the current catalog and the role-fit guidance in `MODEL_ECONOMICS.md`. The complete shape below illustrates independently selectable fields, not a universal recommendation or the new-project defaults.
+New configurations default the five parent roles to `openai-codex/gpt-6.3-astra` at `xhigh` (stored using the compatible bare `gpt-6.3-astra` alias). Existing partial configuration files use `gpt-6.2-sol` for roles they leave unset, and explicit selections are preserved. Default children and cheap runtime triage use `gpt-6-luna`. Recommendations use the current catalog and the role-fit guidance in `MODEL_ECONOMICS.md`. The complete shape below illustrates independently selectable fields, not a universal recommendation or the new-project defaults.
 
 The inspector deliberately preserves valid dormant values such as saved review budgets, cheap-runtime preference, and a distiller path while their feature is off. Its `current_project_config` is for safe application after selection, not evidence for choosing the setup, and is not necessarily valid under the advisor's stricter canonical output policy. Overlay the selected switches and review fields, zero inactive budgets, and set cheap runtime false when runtime is off before running `validate_config.py`. The inspector checks source syntax, not model capabilities or bundle availability.
 
@@ -15,12 +15,12 @@ The inspector deliberately preserves valid dormant values such as saved review b
   "goal": false,
   "goal_adversary_after_returns": 0,
   "goal_runtime": true,
-  "coder_mod": "openai-codex/gpt-5.6-luna",
+  "coder_mod": "openai-codex/gpt-6-luna",
   "revision_coder_enabled": false,
-  "revision_coder_mod": "openai-codex/gpt-5.6-luna",
-  "runtime_mod": "openai-codex/gpt-5.6-luna",
-  "completion_mod": "openai-codex/gpt-5.6-luna",
-  "adversary_mod": "openai-codex/gpt-5.6-luna",
+  "revision_coder_mod": "openai-codex/gpt-6-luna",
+  "runtime_mod": "openai-codex/gpt-6-luna",
+  "completion_mod": "openai-codex/gpt-6-luna",
+  "adversary_mod": "openai-codex/gpt-6-luna",
   "coder_intelligence": "xhigh",
   "revision_coder_intelligence": "xhigh",
   "runtime_intelligence": "high",
@@ -52,36 +52,36 @@ The inspector deliberately preserves valid dormant values such as saved review b
     "enabled": false,
     "max_concurrent": 4,
     "default": {
-      "model": "openai-codex/gpt-5.6-luna",
+      "model": "openai-codex/gpt-6-luna",
       "intelligence": "high"
     },
     "allowed": {
-      "openai-codex/gpt-5.6-luna": ["medium", "high", "xhigh"],
-      "openai-codex/gpt-5.6-terra": ["medium", "high"]
+      "openai-codex/gpt-6-luna": ["medium", "high", "xhigh"],
+      "openai-codex/gpt-6.1-terra": ["medium", "high"]
     }
   },
   "completion_multi_agent": {
     "enabled": false,
     "max_concurrent": 4,
     "default": {
-      "model": "openai-codex/gpt-5.6-luna",
+      "model": "openai-codex/gpt-6-luna",
       "intelligence": "high"
     },
     "allowed": {
-      "openai-codex/gpt-5.6-luna": ["medium", "high", "xhigh"],
-      "openai-codex/gpt-5.6-terra": ["medium", "high"]
+      "openai-codex/gpt-6-luna": ["medium", "high", "xhigh"],
+      "openai-codex/gpt-6.1-terra": ["medium", "high"]
     }
   },
   "adversary_multi_agent": {
     "enabled": false,
     "max_concurrent": 4,
     "default": {
-      "model": "openai-codex/gpt-5.6-luna",
+      "model": "openai-codex/gpt-6-luna",
       "intelligence": "high"
     },
     "allowed": {
-      "openai-codex/gpt-5.6-luna": ["medium", "high", "xhigh"],
-      "openai-codex/gpt-5.6-terra": ["medium", "high"]
+      "openai-codex/gpt-6-luna": ["medium", "high", "xhigh"],
+      "openai-codex/gpt-6.1-terra": ["medium", "high"]
     }
   }
 }
@@ -206,12 +206,12 @@ This illustrates a child policy shape, not a required default or provider choice
   "enabled": true,
   "max_concurrent": 2,
   "default": {
-    "model": "openai-codex/gpt-5.6-luna",
+    "model": "openai-codex/gpt-6-luna",
     "intelligence": "high"
   },
   "allowed": {
-    "openai-codex/gpt-5.6-luna": ["medium", "high", "xhigh"],
-    "openai-codex/gpt-5.6-terra": ["medium", "high"]
+    "openai-codex/gpt-6-luna": ["medium", "high", "xhigh"],
+    "openai-codex/gpt-6.1-terra": ["medium", "high"]
   }
 }
 ```
@@ -231,7 +231,7 @@ The inspector may return `task: null` as a baseline when the saved configuration
 - `protected_path`: derive only from an explicit task requirement or user preference; otherwise emit `[]`. Bello denies both reads and writes to these roots, so this is not a read-only-file mechanism. Do not add the task file, whose integrity Bello already checks, or a reference executable that the task requires the coder to use.
 - `speed`: use `usual`; `fast` requests the `priority` service tier, not a universal speed boost. It affects coder, active revision coder, runtime, completion/report-controller, and applicable child turns. Use it only when all affected profiles expose that tier. In particular, do not assume the official Claude Code backend accepts Bello's Fast setting.
 
-`cheap_runtime` is a Boolean, canonicalized to false when runtime is off. The default triage route is `openai-codex/gpt-5.6-luna`; `BELLO_RUNTIME_TRIAGE_MODEL` is an advanced existing model override. There is no separate triage model/effort field in `ProjectConfig`. Bello explicitly sends `medium` for that default Luna model (qualified or bare ID); for a different model override it omits the effort and uses the engine default. Enable triage only when runtime is on and its effective route is available and allowed by the user's preferences. For a Claude-only setup without that route, choose `false`; do not invent an extra subscription or a saved field. Do not choose a separate triage effort or change environment overrides just to make a recommendation work.
+`cheap_runtime` is a Boolean, canonicalized to false when runtime is off. The default triage route is `openai-codex/gpt-6-luna`; `BELLO_RUNTIME_TRIAGE_MODEL` is an advanced existing model override. There is no separate triage model/effort field in `ProjectConfig`. Bello explicitly sends `medium` for that default Luna model (qualified or bare ID); for a different model override it omits the effort and uses the engine default. Enable triage only when runtime is on and its effective route is available and allowed by the user's preferences. For a Claude-only setup without that route, choose `false`; do not invent an extra subscription or a saved field. Do not choose a separate triage effort or change environment overrides just to make a recommendation work.
 
 The validator uses that default triage route. If an existing `BELLO_RUNTIME_TRIAGE_MODEL` override has been explicitly verified, pass its exact qualified ID with `--triage-model`; that option validates the existing route and does not configure or change it.
 

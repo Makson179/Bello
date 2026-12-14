@@ -9,14 +9,14 @@ I recommend this Bello setup for `TASK.md`:
 
 - Connection: the OpenAI subscription for all models below.
 - Planning: no separate plan.
-- Coding: GPT-5.6 Sol at high effort.
+- Coding: GPT-6.2 Sol at high effort.
 - Execution mode: normal speed.
 - Smart Execution: on.
 - Goal: off.
 - NNC: off.
-- Runtime supervision: GPT-5.6 Sol at medium effort, with cheap runtime triage enabled.
+- Runtime supervision: GPT-6.2 Sol at medium effort, with cheap runtime triage enabled.
 - Log distiller: off.
-- Completion review: GPT-5.6 Sol at high effort may return work to the coder once.
+- Completion review: GPT-6.2 Sol at high effort may return work to the coder once.
 - Adversarial testing: off.
 - Revision coder: off.
 - Sub-agents:
