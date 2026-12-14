@@ -1341,8 +1341,8 @@ class Holiday {
   draw() {
     const app = document.getElementById('app');
     if (app) app.classList.add(...(LOOK.caps ? ['festive', 'festiveAll'] : ['festive']));
-    // (a variant of the dress may leave the lights or the snow out: festive.js LOOK)
-    if (LOOK.lights) this.lights();
+    // (a variant of the dress may leave the snow out: festive.js LOOK)
+    this.lights();
     if (LOOK.snow) this.snow();
     this.star = nowStar(); this.graph.nowDeco = this.star;
     this.sync();

@@ -102,20 +102,19 @@ export const FEW = [   // [share of the free width, what, pixel size, a present 
 ];
 const GIFT_PX = 1.5;   // the presents' pixel size
 
-// What the dress wears (?deco=…, fmt.js VARIANT); without a flag, all of it. `lights`: the string of lights along the
-// header; `snow`: all of the falling snow, its small dots only, or none ('') with how many (`many`), how big, how fast
-// and how bright against today's; `forest`: what stands on the terminal's snow (null: nothing); `caps`: the snow caps on
-// the panels and the terminal, the gold star of the stage "Done" and the candy-cane border (festive.css .festiveAll).
-// The star on the now line and the mascot's hat are always there.
+// What the dress wears (?deco=a…c, fmt.js VARIANT: snows for M to compare); without a flag, all of it. `snow`: all of
+// the falling snow, its small dots only, or none (''), with how many (`many`), how big, how fast and how bright against
+// today's; `forest`: what stands on the terminal's snow (null: nothing); `caps`: the snow caps on the panels and the
+// terminal and the candy-cane border (festive.css .festiveAll). The garland, the stars and the mascot's hat are always
+// there.
 const DECO = {
-  '': { lights: true, snow: 'all', many: 1, size: 1, speed: 1, alpha: 1, forest: FEW, caps: true },
-  // today's, quieter: half the snow, about half its size, slower and fainter; fewer trees and presents
-  a: { lights: true, snow: 'all', many: 0.5, size: 0.5, speed: 0.55, alpha: 0.6, caps: true,
+  '': { snow: 'all', many: 1, size: 1, speed: 1, alpha: 1, forest: FEW, caps: true },
+  // today's, quieter: 70% of the snow, about half its size, slower and fainter; fewer trees and presents
+  a: { snow: 'all', many: 0.7, size: 0.5, speed: 0.55, alpha: 0.6, caps: true,
     forest: [[0.15, 'tree', 1.5, 14], [0.5, 'snowman', 1.25, 0], [0.85, 'tree', 1.25, 0]] },
   // the garland and a sparse snow of small dots
-  b: { lights: true, snow: 'dots', many: 0.6, size: 0.75, speed: 0.7, alpha: 0.75, forest: null, caps: false },
-  c: { lights: true, snow: '', forest: null, caps: false },   // the garland
-  d: { lights: false, snow: '', forest: null, caps: false },  // the hat and the star only
+  b: { snow: 'dots', many: 0.9, size: 0.75, speed: 0.7, alpha: 0.75, forest: null, caps: false },
+  c: { snow: '', forest: null, caps: false },   // no snow at all
 };
 export const LOOK = DECO[VARIANT.deco] || DECO[''];
 

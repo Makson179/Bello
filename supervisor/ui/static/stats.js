@@ -1,13 +1,13 @@
 // Savings and checks: the header badge, the card it opens on hover and the full stats page.
 // Every number comes from one place, the map server's /api/stats (supervisor/ui/stats.py), so the three always agree.
 //
-// The badge says what the run saved so far. Hovering or focusing it opens the card, a dark panel over the graph's right
-// side: what was saved, how the run did as a whole, and every role that took part. A role has a score once another role
+// The badge says what the run saved so far. Hovering or focusing it opens the card, a small dark panel under it: what
+// was saved, the run's score on a small dial, and every role's score beside it. A role has a score once another role
 // has checked its work; before the first check of the run the mascot naps there instead, and when a run ends with nobody
 // having checked the work it holds up a paddle with a question mark. A click on either opens the page. Everything is
 // built through DOM calls: the page's Content Security Policy allows no inline styles and no markup from strings.
 
-import { VARIANT, el } from './fmt.js';
+import { el } from './fmt.js';
 import { fmtPct, fmtT, fmtTok, fmtUsd, stackChart, svg, untip } from './charts.js';
 import { spriteSvg } from './mascot.js';
 import { modelText } from './palette.js';
@@ -21,9 +21,7 @@ const GHOST = '#7D8693';
 const CARD_MS = 1000, PAGE_MS = 8000, BADGE_MS = 3000;   // how often the numbers are asked for again while a run moves
 const REST_MS = 110;       // the pointer rests on the badge this long before the card opens: passing over it opens nothing
 const WEAK = 70;           // a score under this is weak: its dial is yellow
-const OPEN_MAX = 3;        // open bugs named on the card, at most
-const CHART_H = 118, CHART_MIN = 56;  // px: the card's chart, and how low it goes where the card is short of room
-const CHART_V = 64;        // px: the chart of the card's design variants (?card=a…c)
+const CHART_H = 64;        // px: the card's chart
 
 const b = (text) => el('b', null, text);
 const mono = (text, cls) => el('span', { class: 'mono' + (cls ? ' ' + cls : '') }, text);
@@ -56,7 +54,7 @@ function mark(kind) {
 
 export class Stats {
   // opts: api(path), moving(), mode() -> 'live' | 'replay' | 'recorded run', title() -> the task's short title,
-  // behind() -> what the stats page covers, area -> the graph's element, cover(left) -> the card lies over the graph from
+  // behind() -> what the stats page covers, cover(left) -> the card lies over the graph from
   // there on to the right (null: it is gone)
   constructor(button, opts) {
     this.o = opts;
@@ -83,8 +81,6 @@ export class Stats {
     button.addEventListener('blur', () => { if (!this.wrap.matches(':hover')) this.closeCard(); });
     button.addEventListener('click', () => this.openPage());
     this.cardEl.addEventListener('click', () => this.openPage());
-    // the card is as tall as the graph it covers, also when the window or the terminal under it changes
-    if (opts.area && typeof ResizeObserver === 'function') new ResizeObserver(() => { if (this.card) { this.cardKey = ''; this.renderCard(); } }).observe(opts.area);
     this.renderBadge();
   }
 
@@ -191,7 +187,6 @@ export class Stats {
     const key = d ? JSON.stringify([d.now, d.ended, d.saved, p, this.o.mode()]) : 'none';
     if (key === this.cardKey) return;
     this.cardKey = key;
-    if (VARIANT.card) { this.variantCard(look, p); return; }
     const card = div('nv-card' + (look === 'score' && p.open.length ? ' alarm' : ''));
     card.appendChild(div('nv-head', div('', div('nv-title', 'Savings and checks'), div('nv-asof mono', this.asof())), span('nv-open', 'Open stats →')));
     const chart = look !== 'start' && this.recorded() ? div('q-chart') : null;
@@ -199,79 +194,20 @@ export class Stats {
     if (d && !p) card.appendChild(this.scene('nap', 'An older map server is running', 'Restart the run map to see the numbers.'));
     else if (look === 'start') card.appendChild(this.scene('nap', 'Nothing here yet, folks', 'Wake me up after the first check.'));
     else if (look === 'judge') card.appendChild(this.scene('judge', 'No judges, no score', 'Add a review to the next run.'));
-    else card.append(this.overallTile(p), div('q-roles', ...p.roles.map((r) => this.roleTile(r))));
-    const top = this.cardBody.firstChild ? this.cardBody.firstChild.scrollTop : 0;
+    else card.appendChild(this.scoreTile(p));
     this.cardBody.replaceChildren(card);
-    this.fitCard(card, chart);
-    card.scrollTop = top;
-  }
-
-  // The card fills the graph's height; what it says may need more, so its chart gives way first, then the card goes on
-  // down over the terminal. Where even the window is too low for it, three roles stand in one row, and only then it
-  // scrolls. The light stands behind the run's score.
-  fitCard(card, chart) {
-    const tall = this.o.area ? this.o.area.clientHeight + 1 : 0;  // (and the header's line, which the card covers)
-    card.style.setProperty('--dock-h', tall + 'px');
-    if (chart) {
-      this.runChart(chart, CHART_H);
-      const over = card.scrollHeight - tall;
-      if (tall && over > 0) this.runChart(chart, Math.max(CHART_MIN, CHART_H - over));
-    }
-    if (card.scrollHeight > card.clientHeight + 1 && card.querySelectorAll('.q-roles > *').length === 3) card.classList.add('tight');
-    const lit = card.querySelector('.q-all, .q-scene');
+    if (chart) this.runChart(chart, CHART_H);   // (sized by its box: drawn once the card is in the page)
+    const lit = card.querySelector('.q-score, .q-scene');
     if (lit) card.style.setProperty('--glow-y', Math.round(lit.offsetTop + lit.offsetHeight / 2) + 'px');
   }
 
-  // ---- design variants of the card (?card=a…d, fmt.js VARIANT): narrower and much shorter, as tall as what it says.
-  // a: what was saved over a lower chart, and a row of small score chips; b: one small dial for the run's score with the
-  // roles' scores beside it; c: the roles as thin bars, the run's score in the card's head; d: what was saved and the
-  // run's score side by side, the bugs caught in one line, and nothing else.
-  variantCard(look, p) {
-    const d = this.data, v = VARIANT.card, scored = !!(d && p) && look === 'score';
-    const card = div('nv-card vc vc-' + v + (scored && p.open.length ? ' alarm' : ''));
-    const asof = div('nv-asof mono', this.asof()), open = span('nv-open', 'Open stats →');
-    const short = (r) => ({ coder: 'Coder', supervisor: 'Supervisor', reviewer: 'Review', adversary: 'Adversary' })[r.id] || r.label;
-    const weak = (score) => score != null && score < WEAK ? ' weak' : score == null ? ' none' : '';
-    const roles = scored ? p.roles : [];
-    if (v === 'd') {
-      const saved = this.recorded() && look !== 'start';
-      card.appendChild(div('vc-pair',
-        div('vc-num saved', div('q-l', 'Saved'), b(saved ? this.money(d.saved.weighted) : '–'),
-          el('small', null, saved ? '−' + fmtPct(d.saved.pct, 1) + ' of the ' + (d.unit ? 'cost' : 'tokens') : 'nothing to count yet')),
-        div('vc-num vc-lit' + (scored ? weak(p.score) : ' none'), div('q-l', d && d.ended ? 'Overall' : 'Overall so far'), b(scored && p.score != null ? String(p.score) : '–'),
-          el('small', null, scored && p.score != null ? 'of 100' : look === 'judge' ? 'no judges, no score' : 'after the first check'))));
-      const e = d && this.recorded() ? d.early : null, n = scored ? p.open.length : 0;
-      card.appendChild(div('vc-line', e ? [plural(e.caught, 'bug') + ' caught before handoff', e.caught && e.fixed === e.caught ? 'all fixed' : '', n ? plural(n, 'bug') + ' open' : '']
-        .filter(Boolean).join(' · ') : 'Waiting for the first numbers of the run'));
-      card.appendChild(div('vc-foot', asof, open));
-    } else {
-      const head = div('nv-head', div('', div('nv-title', 'Savings and checks'), asof));
-      if (v === 'c' && scored) head.appendChild(span('vc-score vc-lit' + weak(p.score), el('small', null, d.ended ? 'Overall' : 'Overall so far'), b(p.score != null ? String(p.score) : '–')));
-      else head.appendChild(open);
-      card.appendChild(head);
-      const chart = look !== 'start' && this.recorded() ? div('q-chart') : null;
-      if (chart) card.appendChild(this.savedTile(chart));
-      if (d && !p) card.appendChild(this.scene('nap', 'An older map server is running', 'Restart the run map to see the numbers.'));
-      else if (look === 'start') card.appendChild(this.scene('nap', 'Nothing here yet, folks', 'Wake me up after the first check.'));
-      else if (look === 'judge') card.appendChild(this.scene('judge', 'No judges, no score', 'Add a review to the next run.'));
-      else if (v === 'a') {
-        const chip = (name, score, cls) => span('vc-chip' + cls + weak(score), name, b(score != null ? String(score) : '–'));
-        card.appendChild(div('vc-chips vc-lit', chip('Overall', p.score, ' all'), ...roles.map((r) => chip(short(r), r.score, ''))));
-      } else if (v === 'b') {
-        card.appendChild(div('q-t vc-dialrow vc-lit',
-          div('vc-dialcol', p.score != null ? this.dial(p.score, 'Overall performance', false) : div('q-word', '–'), div('q-l', d.ended ? 'Overall' : 'Overall so far')),
-          div('vc-lines', ...roles.map((r) => div('vc-rl' + weak(r.score), span('', short(r)), b(r.score != null ? String(r.score) : '–'))))));
-      } else {
-        card.appendChild(div('vc-bars', ...roles.map((r) => div('vc-bar' + weak(r.score), span('', short(r)),
-          span('vc-track', styled(el('i'), { width: (r.score != null ? r.score : 0) + '%' })), b(r.score != null ? String(r.score) : '–')))));
-      }
-      if (v === 'c' && scored) card.appendChild(div('vc-foot', span('', ''), open));
-    }
-    this.cardBody.replaceChildren(card);
-    const low = card.querySelector('.q-chart');
-    if (low) this.runChart(low, CHART_V);   // (sized by its box: drawn once the card is in the page)
-    const lit = card.querySelector('.vc-lit, .q-scene');
-    if (lit) card.style.setProperty('--glow-y', Math.round(lit.offsetTop + lit.offsetHeight / 2) + 'px');
+  // The run's score on a small dial, and every role's score beside it (a dash where nobody has checked its work yet).
+  scoreTile(p) {
+    const short = { coder: 'Coder', supervisor: 'Supervisor', reviewer: 'Review', adversary: 'Adversary' };
+    const weak = (score) => score == null ? ' none' : score < WEAK ? ' weak' : '';
+    return div('q-t q-score',
+      div('q-dialcol', p.score != null ? this.dial(p.score, 'Overall performance') : div('q-word', '–'), div('q-l', this.data.ended ? 'Overall' : 'Overall so far')),
+      div('q-lines', ...p.roles.map((r) => div('q-rl' + weak(r.score), span('', short[r.id] || r.label), b(r.score != null ? String(r.score) : '–')))));
   }
 
   // Nothing to show but the mascot and a word from it.
@@ -315,67 +251,17 @@ export class Stats {
     host.replaceChildren(root);
   }
 
-  // A dial of small pieces, as many lit as the score: white, or yellow where the score is weak. The run's own has a needle.
-  dial(score, name, big) {
-    const [w, h, R, thick, count] = big ? [160, 82, 66, 6, 24] : [112, 58, 48, 5, 18];
-    const cx = w / 2, cy = h - (big ? 7 : 4), pitch = 100 / count, gap = (3 / (Math.PI * R)) * 100, lit = Math.round((score / 100) * count);
+  // A dial of small pieces, as many lit as the score: white, or yellow where the score is weak.
+  dial(score, name) {
+    const [w, h, R, thick, count] = [112, 58, 48, 5, 18];
+    const cx = w / 2, cy = h - 4, pitch = 100 / count, gap = (3 / (Math.PI * R)) * 100, lit = Math.round((score / 100) * count);
     const at = (v, r) => { const a = Math.PI * (1 - v / 100); return (cx + r * Math.cos(a)).toFixed(2) + ' ' + (cy - r * Math.sin(a)).toFixed(2); };
     const root = svg('svg', { width: w, height: h, viewBox: `0 0 ${w} ${h}`, role: 'img', class: 'q-dial' + (score < WEAK ? ' weak' : ''), 'aria-label': `${name}: ${score} of 100` });
     for (let i = 0; i < count; i++) {
       svg('path', { d: `M${at(i * pitch + gap / 2, R)} A${R} ${R} 0 0 1 ${at((i + 1) * pitch - gap / 2, R)}`, 'stroke-width': thick, class: i < lit ? 'on' : '' }, root);
     }
-    if (big) {
-      svg('path', { d: `M${at(score + 50, 2.6)} L${at(score, R - 14)} L${at(score - 50, 2.6)} Z`, class: 'q-needle' }, root);
-      svg('circle', { cx, cy, r: 4.5, class: 'q-needle' }, root);
-    } else svg('text', { x: cx, y: cy - 2, 'text-anchor': 'middle', class: 'q-n' }, root, String(score));
+    svg('text', { x: cx, y: cy - 2, 'text-anchor': 'middle', class: 'q-n' }, root, String(score));
     return root;
-  }
-
-  overallTile(p) {
-    const ended = this.data.ended, n = p.open.length, fixed = p.fixed, reviewer = p.roles.find((r) => r.id === 'reviewer');
-    const note = div('q-c');
-    if (n) {
-      note.append(el('b', { class: 'q-red' }, plural(n, 'bug') + ' open'), ended ? ', never fixed' : p.doing === 'review' ? ', the review is checking the work'
-        : p.doing === 'adversary' ? ', the adversary is testing the work' : ', the coder is fixing ' + (n === 1 ? 'it' : 'them'));
-    } else if (ended) {
-      if (fixed) note.append(b(String(fixed)), (fixed === 1 ? ' bug' : ' bugs') + ' caught and fixed before handoff'); else note.append('the checks found no bugs');
-    } else if (p.doing === 'adversary') note.append((reviewer && reviewer.decision === 'accept' ? 'passed the review, ' : '') + 'the adversary is testing it');
-    else if (p.doing === 'review') note.append('the review is checking the work');
-    else if (reviewer && reviewer.decision === 'accept') note.append('passed the review');
-    else note.append(plural(fixed, 'bug') + ' caught and fixed on the way');
-    const tile = div('q-t q-all', div('q-l', ended ? 'Overall performance' : 'Overall so far'),
-      p.score != null ? this.dial(p.score, 'Overall performance', true) : null,
-      p.score != null ? div('q-big mono', String(p.score)) : div('q-word', 'No score yet'), note);
-    if (n) {
-      const list = div('q-open');
-      for (const title of p.open.slice(0, OPEN_MAX)) list.appendChild(el('div', { title }, span('', title.replace(/\.$/, ''))));
-      if (n > OPEN_MAX) list.appendChild(div('q-rest', `and ${n - OPEN_MAX} more`));
-      tile.appendChild(list);
-    }
-    return tile;
-  }
-
-  // One role: its score and the one thing behind it, or what it is doing while nobody has checked its work.
-  roleTile(r) {
-    const ended = this.data.ended, p = this.data.perf, known = r.score != null;
-    let word = '', note = '', hint = '';
-    if (r.id === 'coder') {
-      word = p.doing === 'coder' ? 'Coding' : 'Waiting';
-      note = !known ? 'scored after the review' : r.bugs ? r.bugs + ' missed, caught later' : ended ? 'nothing missed' : 'nothing missed so far';
-      hint = [[r.again, 'sent back again'], [r.restarts, 'restarted'], [r.denied, 'denied commands']].filter((x) => x[0]).map((x) => x[1] + ': ' + x[0]).join(', ');
-    } else if (r.id === 'supervisor') {
-      word = r.stopped ? 'Stepped in' : 'On watch';
-      note = !known ? (ended ? 'nobody reviewed the work after it' : 'scored after the review') : r.slipped ? plural(r.slipped, 'bug') + ' slipped past it'
-        : r.stopped ? 'stepped in ' + (r.stopped === 1 ? 'once' : r.stopped + ' times') : plural(r.passed, 'step') + ' checked';
-    } else if (r.id === 'reviewer') {
-      word = !r.decision ? 'Reviewing' : r.decision === 'accept' ? 'Accepted' : 'Sent it back';
-      note = known ? (r.slipped ? plural(r.slipped, 'bug') + ' slipped past it' : 'nothing slipped past it') : r.since != null ? 'since ' + fmtT(r.since)
-        : ended ? 'nobody checked the review' : p.doing === 'adversary' ? 'scored after the adversary' : 'nobody has checked it yet';
-    } else {
-      word = r.since != null ? 'Looking for bugs' : r.done ? 'Found nothing' : 'Claims sent';
-      note = known ? `${r.kept} of ${r.claims} claims confirmed` : r.since != null ? 'since ' + fmtT(r.since) : r.done ? 'no claims to confirm' : ended ? 'nobody checked them' : 'they are being checked';
-    }
-    return el('div', { class: 'q-t', title: hint || null }, div('q-l', r.label), known ? this.dial(r.score, r.label, false) : div('q-word', word), div('q-c', note));
   }
 
   // ---- the page ----

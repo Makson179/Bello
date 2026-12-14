@@ -4387,19 +4387,19 @@ def _flagged(url: str, flags: str) -> str:
     return base + ("&" if "?" in base else "?") + flags + ("#" + frag if frag else "")
 
 
-# The New Year dress's design variants for M to choose from (2026-12-14), behind ?deco=a…d; none has icicles. a: today's
-# set, quieter (half the snow, about half its size, slower and fainter; the terminal's snow half as tall, fewer things on
-# it); b: the garland and a sparse snow of small dots, nothing on the terminal's snow; c: the garland; d: only the hat
-# and the star. Without the flag the dress is as it is.
+# The New Year dress's snows for M to compare (2026-12-14), behind ?deco=a…c; none has icicles. a: today's set, quieter
+# (70% of the snow, about half its size, slower and fainter; the terminal's snow half as tall, fewer things on it); b: the
+# garland and a sparse snow of small dots (1.5 times as many as before), nothing on the terminal's snow; c: no falling
+# snow at all. Without the flag the dress is as it is.
 DECO_LOOK = """(() => { const h = window.__belloMap.mascot().holiday, cap = (q) => getComputedStyle(document.querySelector(q), '::before').content !== 'none';
     return {html: document.documentElement.className, bulbs: document.querySelectorAll('.holidayBulb').length, snow: !!document.querySelector('canvas.holidaySnow'),
       kinds: [...new Set(h.flakes.map((f) => f.kind))].sort(), flakes: h.flakes.length, size: Math.max(0, ...h.flakes.map((f) => f.size)),
       things: document.querySelectorAll('.holidayForest svg > g').length, caps: ['.term', '#gCaps', '#gControls'].map(cap),
-      termCap: getComputedStyle(document.querySelector('.term'), '::before').height, star: !!h.star,
+      termCap: getComputedStyle(document.querySelector('.term'), '::before').height, star: !!h.star, area: (() => { const a = document.getElementById('graphArea'); return a.clientWidth * a.clientHeight; })(),
       icicles: getComputedStyle(document.getElementById('top'), '::after').content}; })()"""
 
 
-@pytest.mark.parametrize("deco", ["", "a", "b", "c", "d"])
+@pytest.mark.parametrize("deco", ["", "a", "b", "c"])
 def test_the_new_year_dress_has_design_variants_behind_a_flag(browser: Browser, tmp_path: Path, deco: str) -> None:
     project, sample = _project("activity-story", tmp_path)
     with _dated(browser, 12, 20), serving(project, sample=sample, until=1462, speed=0.02) as url, \
@@ -4415,12 +4415,14 @@ def test_the_new_year_dress_has_design_variants_behind_a_flag(browser: Browser, 
             assert got["caps"] == [True, True, True] and got["termCap"] == "12px", got
         elif deco == "a":
             assert got["bulbs"] >= 20 and got["snow"] and got["kinds"] == ["dot", "flake", "light"] and got["size"] <= 9.5, got
+            assert got["flakes"] == round(got["area"] / 16000 * 0.7), got
             assert 3 <= got["things"] <= 5 and got["caps"] == [True, True, True] and got["termCap"] == "6px", got
         elif deco == "b":
             assert got["bulbs"] >= 20 and got["snow"] and got["kinds"] == ["dot"] and got["size"] <= 2.5, got
+            assert got["flakes"] == round(got["area"] / 16000 * 0.9), got
             assert got["things"] == 0 and got["caps"] == [False, False, False], got
         else:
-            assert (got["bulbs"] >= 20) is (deco == "c") and not got["snow"] and got["flakes"] == 0, got
+            assert got["bulbs"] >= 20 and not got["snow"] and got["flakes"] == 0, got
             assert got["things"] == 0 and got["caps"] == [False, False, False], got
 
 

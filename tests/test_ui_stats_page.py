@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 from tests.support.browser import Browser
-from tests.test_ui_page import PAUSE, _dated, _flagged, _project, browser, opened, serving  # noqa: F401 - browser is a fixture
+from tests.test_ui_page import PAUSE, _dated, _project, browser, opened, serving  # noqa: F401 - browser is a fixture
 
 STATS = "window.__belloMap.stats"
 READY = f"!!({STATS}.data && {STATS}.data.recorded)"
@@ -35,11 +35,11 @@ def _draw(page: Browser, **fields: object) -> None:
 
 
 CARD = """(() => { const c = document.querySelector('#savedCard .nv-card'), t = (s, e = c) => [...e.querySelectorAll(s)].map((x) => x.textContent);
-    const tile = (e) => ({name: t('.q-l', e)[0], score: (t('.q-n', e)[0] || t('.q-big', e)[0] || null), word: t('.q-word', e)[0] || null, note: t('.q-c', e)[0],
-      lit: e.querySelectorAll('.q-dial path.on').length, weak: !!e.querySelector('.q-dial.weak')});
-    const all = c.querySelector('.q-all');
-    return {saved: t('.q-pct')[0] || null, sum: t('.q-sum')[0] || null, against: t('.q-tag')[0] || null, all: all ? tile(all) : null, open: t('.q-open > div'),
-      roles: [...c.querySelectorAll('.q-roles .q-t')].map(tile), scene: t('.q-scene-t, .q-scene-s'), sprite: !!c.querySelector('.q-scene svg'), alarm: c.classList.contains('alarm')}; })()"""
+    const all = c.querySelector('.q-score');
+    return {saved: t('.q-pct')[0] || null, sum: t('.q-sum')[0] || null, against: t('.q-tag')[0] || null,
+      all: all ? {name: t('.q-dialcol .q-l')[0], score: t('.q-dialcol .q-n, .q-dialcol .q-word')[0], lit: all.querySelectorAll('.q-dial path.on').length, weak: !!all.querySelector('.q-dial.weak')} : null,
+      roles: [...c.querySelectorAll('.q-rl')].map((e) => [e.children[0].textContent, e.children[1].textContent, e.classList.contains('weak')]),
+      scene: t('.q-scene-t, .q-scene-s'), sprite: !!c.querySelector('.q-scene svg'), alarm: c.classList.contains('alarm')}; })()"""
 
 
 def test_the_badge_says_what_the_run_saved_and_how_many_bugs_were_caught(browser: Browser, tmp_path: Path) -> None:
@@ -85,7 +85,7 @@ def test_the_header_ends_at_the_window_s_edge_at_every_width(browser: Browser, t
             assert got == {"shown": width > 780, "past": 0, "cut": 0}, (width, got)
 
 
-def test_the_card_covers_the_graph_s_right_side_with_what_was_saved_and_every_role_s_score(browser: Browser, tmp_path: Path) -> None:
+def test_the_card_under_the_badge_says_what_was_saved_and_every_role_s_score(browser: Browser, tmp_path: Path) -> None:
     project, sample = _project("activity-story", tmp_path)
     with serving(project, sample=sample) as url, opened(browser, url) as page:
         data = _finished(page)
@@ -97,26 +97,22 @@ def test_the_card_covers_the_graph_s_right_side_with_what_was_saved_and_every_ro
         place = page.eval("""(() => { const r = document.querySelector('#savedCard .nv-card').getBoundingClientRect(), g = document.getElementById('graphArea').getBoundingClientRect(),
               c = document.querySelector('#savedCard .nv-card'), hits = (x, y) => !!document.elementFromPoint(x, y).closest('#savedCard');
             const dark = (e) => getComputedStyle(e).backgroundColor.match(/\\d+/g).slice(0, 3).reduce((a, x) => a + +x, 0);
-            return {width: r.width, right: innerWidth - r.right, top: Math.abs(r.top - g.top), bottom: r.bottom - g.bottom, scrolls: c.scrollHeight - c.clientHeight, inWindow: innerHeight - r.bottom,
+            return {width: r.width, right: innerWidth - r.right, top: Math.abs(r.top - g.top), height: r.height, badge: getComputedStyle(document.getElementById('savedBtn')).backgroundColor, scrolls: c.scrollHeight - c.clientHeight, inWindow: innerHeight - r.bottom,
               over: [hits(r.left + 5, r.top + 20), hits(r.right - 5, r.bottom - 20)], darker: dark(c) < dark(document.body),
               title: c.querySelector('.nv-title').textContent, asof: c.querySelector('.nv-asof').textContent, link: c.querySelector('.nv-open').textContent,
               expanded: document.getElementById('savedBtn').getAttribute('aria-expanded'), font: getComputedStyle(c.querySelector('.q-n')).fontFamily === getComputedStyle(document.body).fontFamily}; })()""")
-        assert place["width"] == 560 and place["right"] == 0 and place["top"] <= 1.5 and place["over"] == [True, True] and place["darker"], place
-        # it ends where the graph does, or goes on over the terminal where it says more than fits there; all of it is in the window
-        assert place["bottom"] >= -1 and place["inWindow"] >= 0 and place["scrolls"] <= 1, place
+        assert place["width"] == 420 and place["right"] == 0 and place["top"] <= 1.5 and place["over"] == [True, True] and place["darker"], place
+        # it is as tall as what it says, all of it in the window; open, the badge is as dark as the card (M, 2026-12-14)
+        assert place["height"] < 420 and place["inWindow"] >= 0 and place["scrolls"] <= 1 and place["badge"] == "rgb(7, 9, 9)", place
         assert place["title"] == "Savings and checks" and place["asof"] == "as of 35:02 · replay" and place["link"] == "Open stats →" and place["font"], place
         assert place["expanded"] == "true"
         got = page.eval(CARD)
         assert (got["saved"], got["sum"], got["against"]) == ("−43.1%", "80.9Ktokens", "against the run without Bello"), got
-        # every score is the server's: the run's on the big dial, then the roles that took part, two in a row
-        assert got["all"]["name"] == "Overall performance" and got["all"]["score"] == str(data["perf"]["score"]) and got["all"]["note"] == "3 bugs caught and fixed before handoff", got
-        assert [(x["name"], x["score"], x["note"]) for x in got["roles"]] == [
-            ("Coder", "56", "3 missed, caught later"), ("Runtime supervisor", "89", "stepped in once"), ("Completion review", "67", "2 bugs slipped past it"),
-            ("Adversary", "83", "2 of 2 claims confirmed")] and [x["score"] for x in data["perf"]["roles"]] == [56, 89, 67, 83], (got, data["perf"])
-        assert [x["weak"] for x in got["roles"]] == [True, False, True, False], "a score under 70 is yellow"
-        rows = page.eval("[...document.querySelectorAll('#savedCard .q-roles .q-t')].map((e) => Math.round(e.getBoundingClientRect().top))")
-        assert rows[0] == rows[1] < rows[2] == rows[3]
-        assert not got["alarm"] and got["open"] == []
+        # every score is the server's: the run's on a small dial, and beside it the roles that took part (a score under
+        # 70 is yellow)
+        assert got["all"]["name"] == "Overall" and got["all"]["score"] == str(data["perf"]["score"]), got
+        assert got["roles"] == [["Coder", "56", True], ["Supervisor", "89", False], ["Review", "67", True], ["Adversary", "83", False]], got
+        assert [x["score"] for x in data["perf"]["roles"]] == [56, 89, 67, 83] and not got["alarm"], data["perf"]
         # the chart ends at the badge's numbers, and names the run's stretches
         chart = page.eval("[...document.querySelectorAll('#savedCard .q-chart text')].map((e) => e.textContent)")
         assert chart[-4:] == ["187K", "without savings", "107K", "used"] and chart[0] == "Coding", chart
@@ -153,23 +149,20 @@ def test_the_card_says_what_the_run_is_at_and_gives_no_score_nobody_checked(brow
         # the review accepted, the adversary is at work
         _draw(page, ended=False, perf=perf)
         got = page.eval(CARD)
-        assert got["all"]["name"] == "Overall so far" and got["all"]["score"] == "91" and got["all"]["note"] == "passed the review, the adversary is testing it", got
-        assert [(x["score"], x["word"], x["note"]) for x in got["roles"]] == [
-            ("91", None, "nothing missed so far"), (None, "Accepted", "scored after the adversary"), (None, "Looking for bugs", "since 01:24")], got
-        # bugs are open: their names, and the light turns red
+        assert got["all"]["name"] == "Overall so far" and got["all"]["score"] == "91", got
+        assert got["roles"] == [["Coder", "91", False], ["Review", "–", False], ["Adversary", "–", False]], got
+        # bugs are open: the light turns red
         titles = ["Empty input crashes.", "A newline is accepted.", "Wide rows are cut.", "No header, no row."]
         _draw(page, ended=False, perf={**perf, "doing": "coder", "open": titles, "score": 80, "roles": [{**coder, "bugs": 4, "score": 79}]})
         got = page.eval(CARD)
-        assert got["alarm"] and got["all"]["note"] == "4 bugs open, the coder is fixing them" and got["open"] == [
-            "Empty input crashes", "A newline is accepted", "Wide rows are cut", "and 1 more"], got
+        assert got["alarm"] and got["all"]["score"] == "80" and got["roles"] == [["Coder", "79", False]], got
         _draw(page, ended=True, perf={**perf, "doing": "coder", "open": titles[:1], "score": 80, "roles": [{**coder, "bugs": 1, "score": 79}]})
-        assert page.eval(CARD)["all"]["note"] == "1 bug open, never fixed"
+        assert page.eval(CARD)["alarm"] is True
         # the supervisor caught something before any review: there is something to say, and no score yet
         _draw(page, ended=False, perf={**perf, "checked": False, "doing": "coder", "open": titles[:1], "score": None, "roles": [
             {**coder, "bugs": 1, "score": None}, {"id": "supervisor", "label": "Runtime supervisor", "stopped": 1, "passed": 3, "slipped": 0, "score": None}]})
         got = page.eval(CARD)
-        assert (got["all"]["score"], got["all"]["word"]) == (None, "No score yet") and [(x["word"], x["note"]) for x in got["roles"]] == [
-            ("Coding", "scored after the review"), ("Stepped in", "scored after the review")], got
+        assert got["all"]["score"] == "–" and got["roles"] == [["Coder", "–", False], ["Supervisor", "–", False]], got
         # over, and nobody checked the work: what was saved, and the mascot with its paddle
         _draw(page, ended=True, perf={**perf, "checked": False, "awake": False, "score": None, "roles": [{**coder, "score": None}]})
         got = page.eval(CARD)
@@ -184,22 +177,21 @@ def test_a_dial_lights_as_many_pieces_as_the_score(browser: Browser, tmp_path: P
     project, sample = _project("activity-story", tmp_path)
     with serving(project, sample=sample) as url, opened(browser, url) as page:
         _finished(page)
-        dial = f"""((score, big) => {{ const d = {STATS}.dial(score, 'Coder', big), p = [...d.querySelectorAll('path:not(.q-needle)')], n = d.querySelector('path.q-needle');
+        dial = f"""((score) => {{ const d = {STATS}.dial(score, 'Coder'), p = [...d.querySelectorAll('path')];
             return {{lit: p.filter((x) => x.classList.contains('on')).length, all: p.length, weak: d.classList.contains('weak'), name: d.getAttribute('aria-label'),
-              tip: n ? n.getAttribute('d').split('L')[1].trim().split(' ').map(Number) : null}}; }})"""
-        assert page.eval(f"{dial}(50, false)") == {"lit": 9, "all": 18, "weak": True, "name": "Coder: 50 of 100", "tip": None}
-        assert page.eval(f"{dial}(70, false).weak") is False and page.eval(f"{dial}(69, false).weak") is True
-        # the needle's hub is at 80, 75: 0 points left, 50 straight up, 100 right
-        assert [page.eval(f"{dial}({score}, true)")["tip"] for score in (0, 50, 100)] == [[28, 75], [80, 23], [132, 75]]
-        assert [page.eval(f"{dial}({score}, true)")["lit"] for score in (0, 50, 100)] == [0, 12, 24]
+              n: d.querySelector('text').textContent}}; }})"""
+        assert page.eval(f"{dial}(50)") == {"lit": 9, "all": 18, "weak": True, "name": "Coder: 50 of 100", "n": "50"}
+        assert page.eval(f"{dial}(70).weak") is False and page.eval(f"{dial}(69).weak") is True
+        assert [page.eval(f"{dial}({score})")["lit"] for score in (0, 50, 100)] == [0, 9, 18]
 
 
 def test_the_graph_s_end_stays_left_of_the_open_card(browser: Browser, tmp_path: Path) -> None:
     project, sample = _project("activity-story", tmp_path)
-    with serving(project, sample=sample) as url, opened(browser, url) as page:
+    # (a window narrow enough that the run's end is where the card opens)
+    with serving(project, sample=sample) as url, opened(browser, url, width=1200) as page:
         _finished(page)
         end = """(() => { const g = window.__belloMap.graph, b = g.scroll.getBoundingClientRect();
-            return {end: b.left + g.headWidth() + g.geo.contentRight - g.scroll.scrollLeft, left: g.scroll.scrollLeft, card: innerWidth - 560}; })()"""
+            return {end: b.left + g.headWidth() + g.geo.contentRight - g.scroll.scrollLeft, left: g.scroll.scrollLeft, card: innerWidth - 420}; })()"""
         before = page.eval(end)
         assert before["end"] > before["card"], "this run's end is where the card opens"
         page.eval(f"{STATS}.openCard(); 0")
@@ -373,36 +365,3 @@ def test_the_numbers_follow_a_replay_and_the_open_card_with_them(browser: Browse
         page.wait_for(f"{STATS}.data.now >= 2000 && {STATS}.data.early.fixed === 3", timeout=30, message="the numbers at the end of the replay")
         assert page.eval("document.querySelector('#savedCard .q-sum').textContent") == "80.9Ktokens", "the open card follows the run"
 
-
-# The card's design variants for M to choose from (2026-12-14), behind ?card=a…d: each about 420 px wide and as tall as
-# what it says. a: what was saved over a lower chart and a row of score chips, no dials; b: one small dial for the run's
-# score, the roles' scores beside it; c: the roles as thin bars, the run's score in the card's head; d: what was saved
-# and the run's score side by side, the bugs caught in one line, no chart and no dials. ?open=a…c changes only how the
-# card meets the badge.
-VCARD = """(() => { const c = document.querySelector('#savedCard .nv-card'), r = c.getBoundingClientRect(), t = (s) => [...c.querySelectorAll(s)].map((e) => e.textContent);
-    return {html: document.documentElement.className, w: Math.round(r.width), h: Math.round(r.height), dials: c.querySelectorAll('.q-dial').length,
-      charts: c.querySelectorAll('.q-chart svg').length, chips: t('.vc-chip'), lines: t('.vc-rl'), bars: t('.vc-bar'), head: t('.nv-head .vc-score'),
-      nums: t('.vc-num'), line: t('.vc-line'), open: t('.nv-open'), badge: getComputedStyle(document.getElementById('savedBtn')).backgroundColor}; })()"""
-
-
-@pytest.mark.parametrize("card", ["a", "b", "c", "d"])
-def test_the_card_has_design_variants_behind_a_flag(browser: Browser, tmp_path: Path, card: str) -> None:
-    project, sample = _project("activity-story", tmp_path)
-    with serving(project, sample=sample) as url, opened(browser, _flagged(url, f"card={card}&open=c")) as page:
-        data = _finished(page)
-        page.eval(f"{STATS}.openCard(); 0")
-        page.wait_for("document.getElementById('savedCard').getAnimations().length === 0", message="the card, come in")
-        got = page.eval(VCARD)
-        roles = data["perf"]["roles"]
-        assert got["html"] == f"card-{card} open-c" and got["w"] == 420 and got["h"] < 420 and got["open"] == ["Open stats →"], got
-        # open, the badge is as dark as the card under it
-        assert got["badge"] == "rgb(7, 9, 9)", got
-        if card == "a":
-            assert got["dials"] == 0 and got["charts"] == 1 and len(got["chips"]) == 1 + len(roles) and got["chips"][0] == f"Overall{data['perf']['score']}", got
-        elif card == "b":
-            assert got["dials"] == 1 and got["charts"] == 1 and len(got["lines"]) == len(roles), got
-        elif card == "c":
-            assert got["dials"] == 0 and got["charts"] == 1 and len(got["bars"]) == len(roles) and got["head"] == [f"Overall{data['perf']['score']}"], got
-        else:
-            assert got["dials"] == 0 and got["charts"] == 0 and len(got["nums"]) == 2 and got["nums"][1].startswith(f"Overall{data['perf']['score']}"), got
-            assert got["line"] == ["3 bugs caught before handoff · all fixed"], got

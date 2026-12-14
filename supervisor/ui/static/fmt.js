@@ -141,15 +141,14 @@ export function el(tag, attrs, ...children) {
 
 export function clear(node) { while (node.firstChild) node.removeChild(node.firstChild); return node; }
 
-// Design variants for M to choose from (2026-12-14), behind flags in the page's address that combine
-// (?deco=b&card=a&open=c): `deco` the New Year dress (a to d), `card` the card the Saved badge opens (a to d), `open` how
-// that card meets the badge (a to c). Without a flag the page is as it is. Read once, as the page loads, and put on
-// <html> as classes (deco-b, card-a, open-c) for the style sheets.
+// Design variants for M to choose from (2026-12-14), behind a flag in the page's address: ?deco=a…c, the snow of the New
+// Year dress (festive.js). Without it the page is as it is. Read once, as the page loads, and put on <html> as a class
+// (deco-b) for the style sheets.
 export const VARIANT = (() => {
   let asked = null;
   try { asked = new URLSearchParams(window.location.search); } catch (err) { asked = null; }
   const pick = (key, allowed) => { const v = asked ? asked.get(key) : null; return v && v.length === 1 && allowed.includes(v) ? v : ''; };
-  const out = Object.freeze({ deco: pick('deco', 'abcd'), card: pick('card', 'abcd'), open: pick('open', 'abc') });
+  const out = Object.freeze({ deco: pick('deco', 'abc') });
   if (typeof document !== 'undefined' && document.documentElement) {
     for (const key of Object.keys(out)) if (out[key]) document.documentElement.classList.add(key + '-' + out[key]);
   }

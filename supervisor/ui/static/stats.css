@@ -18,8 +18,9 @@
 .savedWrap { flex: none; align-self: stretch; display: flex; margin-right: -20px; }
 .savedBadge { position: relative; display: flex; align-items: center; padding: 0 20px 0 16px; border: 0; border-left: 1px solid transparent; border-radius: 0; background: transparent;
   cursor: pointer; text-align: left; color: var(--st-text); transition: background-color .12s, border-color .12s; }
-.savedBadge:hover, .savedBadge:focus-visible, .savedWrap.open .savedBadge { border-left-color: var(--st-line2); background: linear-gradient(rgba(99, 219, 152, .17), rgba(99, 219, 152, .07)) var(--dock); }
-.savedWrap.open .savedBadge { z-index: 46; margin-bottom: -2px; padding-bottom: 2px; }
+.savedBadge:hover, .savedBadge:focus-visible { border-left-color: var(--st-line2); background: linear-gradient(rgba(99, 219, 152, .17), rgba(99, 219, 152, .07)) var(--dock); }
+/* open, the badge loses its green and is as dark as the card: one dark surface, green only in its numbers and line */
+.savedWrap.open .savedBadge { z-index: 46; margin-bottom: -2px; padding-bottom: 2px; border-left-color: var(--b1); background: var(--dock); }
 .nb-row { display: flex; align-items: center; gap: 9px; }
 .nb-spark { flex: none; display: block; }
 /* the badge keeps one width whatever it says: the numbers come after the page's first drawing and change as the run
@@ -32,12 +33,12 @@
 .nb-v em { font-style: normal; font-size: 12.5px; font-weight: 500; color: var(--st-green); }
 .nb-s { font-size: 11.5px; color: var(--st-muted); white-space: nowrap; line-height: 1.2; min-height: 14px; }
 
-/* ---- the card: over the graph's whole right side, under the badge (its height: stats.js fitCard) ---- */
+/* ---- the card: under the badge, over the graph's right side, as tall as what it says ---- */
 .savedCard { position: absolute; right: 0; top: 100%; z-index: 45; opacity: 0; transform: translateX(12px);
   pointer-events: none; visibility: hidden; transition: opacity .16s ease, transform .16s ease, visibility 0s .16s; cursor: pointer; }
 .savedWrap.open .savedCard { opacity: 1; transform: none; pointer-events: auto; visibility: visible; transition: opacity .16s ease, transform .16s ease; }
-.nv-card { --light: 99, 219, 152; position: relative; box-sizing: border-box; width: min(560px, calc(100vw - 52px)); min-height: var(--dock-h, 0); max-height: calc(100vh - 58px);
-  display: flex; flex-direction: column; gap: 10px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--b3) transparent; padding: 13px 20px 12px;
+.nv-card { --light: 99, 219, 152; position: relative; box-sizing: border-box; width: min(420px, calc(100vw - 52px)); max-height: calc(100vh - 58px);
+  display: flex; flex-direction: column; gap: 10px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--b3) transparent; padding: 12px 18px 14px;
   border-left: 1px solid var(--b1); border-top: 1px solid var(--b1); box-shadow: -26px 0 60px rgba(0, 0, 0, .5); clip-path: inset(0 0 0 -90px);
   background: radial-gradient(358px 288px at 50% var(--glow-y, 50%), rgba(var(--light), .24) 0%, rgba(var(--light), .09) 45%, rgba(var(--light), 0) 80%) var(--dock);
   color: var(--st-text); font-family: var(--sans); font-size: 13px; text-align: left; }
@@ -49,34 +50,18 @@
 .nv-open { color: var(--st-text2); font-size: 12px; white-space: nowrap; }
 .savedCard:hover .nv-open { color: var(--strong); }
 
-/* what was saved, the whole run's score, and every role's under it, two in a row */
+/* what was saved, and the run's score with every role's beside it */
 .q-t { box-sizing: border-box; display: flex; flex-direction: column; align-items: center; gap: 5px; min-width: 0; padding: 11px 13px 12px; text-align: center;
   background: rgba(6, 8, 9, .28); border: 1px solid var(--dock-line); border-radius: 10px; }
 .q-l { font-size: 12.5px; line-height: 18px; font-weight: 600; color: var(--st-text2); }
-.q-c { font-size: 12.5px; line-height: 1.45; color: var(--st-text2); }
-.q-c b { color: var(--strong); font-weight: 600; }
-.q-c b.q-red { color: #FF8E9C; }
-.q-wide { align-items: stretch; gap: 6px; text-align: left; }
+.q-wide { align-items: stretch; gap: 6px; padding: 10px 12px 6px; text-align: left; }
 .q-wide .q-l { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .q-tag { font-size: 11px; font-weight: 400; color: var(--st-muted); white-space: nowrap; }
 .q-saved { display: flex; align-items: baseline; gap: 10px; }
-.q-pct { font-size: 28px; font-weight: 650; letter-spacing: -.015em; line-height: 1.15; color: var(--st-green); }
+.q-pct { font-size: 24px; font-weight: 650; letter-spacing: -.015em; line-height: 1.15; color: var(--st-green); }
 .q-sum { font-size: 15px; font-weight: 650; color: var(--strong); }
 .q-sum small { margin-left: 4px; font-size: 11.5px; font-weight: 400; color: var(--st-text2); }
-.q-big { font-size: 28px; font-weight: 650; line-height: 1.05; color: var(--strong); }
-.q-roles { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
-.q-roles .q-t { width: calc(50% - 5px); }
-.tight .q-roles { flex-wrap: nowrap; }
-.tight .q-roles .q-t { flex: 1 1 0; width: auto; padding: 11px 6px 12px; }
-.tight .q-roles .q-word { font-size: 15px; }
-.q-word { display: flex; align-items: center; min-height: 58px; font-size: 17px; font-weight: 600; color: var(--strong); }
-.q-all .q-word { min-height: 40px; }
-.q-open { align-self: stretch; display: grid; gap: 5px; margin-top: 5px; padding-top: 10px; border-top: 1px solid var(--dock-line); text-align: left; font-size: 12.5px; line-height: 18px; color: var(--st-text); }
-.q-open > div { display: flex; align-items: center; gap: 9px; min-width: 0; }
-.q-open > div::before { content: ""; flex: none; width: 7px; height: 7px; border-radius: 50%; background: #FF8E9C; }
-.q-open span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.q-open .q-rest { color: var(--st-text2); }
-.q-open .q-rest::before { background: transparent; }
+.q-word { display: flex; align-items: center; min-height: 58px; font-size: 24px; font-weight: 600; color: var(--strong); }
 /* the chart: what was paid, and over it what it would have been */
 .q-chart svg { display: block; max-width: 100%; }
 .q-chart text { font-family: var(--sans); font-variant-numeric: tabular-nums; }
@@ -90,15 +75,23 @@
 .c-high, .c-low { fill: none; stroke: var(--st-green); stroke-width: 1.5; }
 .c-low { stroke: var(--st-cyan); stroke-width: 2; }
 .c-axis { stroke: var(--b3); }
+/* the run's score on a small dial, every role's score beside it */
+.q-score { flex-direction: row; align-items: center; gap: 22px; padding: 10px 16px; text-align: left; }
+.q-dialcol { flex: none; display: flex; flex-direction: column; align-items: center; gap: 2px; }
+.q-lines { flex: 1; display: grid; gap: 6px; font-size: 12.5px; color: var(--st-text2); }
+.q-rl { display: flex; justify-content: space-between; gap: 10px; padding-bottom: 5px; border-bottom: 1px solid var(--dock-line); }
+.q-rl:last-child { padding-bottom: 0; border-bottom: 0; }
+.q-rl b { font-weight: 600; font-variant-numeric: tabular-nums; color: var(--strong); }
+.q-rl.weak b { color: #FFC266; }
+.q-rl.none b { color: var(--st-muted); font-weight: 500; }
 /* the dials: small pieces, white, or yellow where the score is weak */
 .q-dial { display: block; }
 .q-dial path { fill: none; stroke: #20262D; }
 .q-dial path.on { stroke: var(--st-text); }
 .q-dial.weak path.on { stroke: #FFC266; }
-.q-dial .q-needle { fill: var(--strong); stroke: none; }
 .q-n { font-size: 24px; font-weight: 650; fill: var(--strong); font-family: var(--sans); font-variant-numeric: tabular-nums; }
 /* the mascot alone: before the first check, and where nobody checked the work */
-.nv-card > .q-scene { flex: 1 0 auto; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 24px 0 72px; text-align: center; }
+.nv-card > .q-scene { display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 12px 0 16px; text-align: center; }
 .q-scene-t { margin-top: 12px; font-size: 18px; line-height: 24px; font-weight: 650; letter-spacing: -.01em; color: var(--strong); }
 .q-scene-s { margin-top: 4px; font-size: 13px; line-height: 19px; color: var(--st-text2); }
 
@@ -253,57 +246,3 @@
 }
 @media (max-width: 780px) { .savedWrap { display: none; } }
 @media (prefers-reduced-motion: reduce) { .savedCard { transform: none; } }
-
-/* ---- design variants of the card (?card=a…d, stats.js variantCard): narrower, and as tall as what it says ---- */
-.nv-card.vc { width: min(420px, calc(100vw - 52px)); min-height: 0; padding: 12px 18px 14px; }
-.vc .q-wide { padding: 10px 12px 6px; }
-.vc .q-pct { font-size: 24px; }
-.vc > .q-scene { padding: 12px 0 16px; }
-.vc-foot { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding-top: 9px; border-top: 1px solid var(--dock-line); }
-/* a: a row of small score chips */
-.vc-chips { display: flex; flex-wrap: wrap; gap: 6px; }
-.vc-chip { display: inline-flex; align-items: baseline; gap: 7px; padding: 5px 10px; border: 1px solid var(--dock-line); border-radius: 7px;
-  background: rgba(6, 8, 9, .28); font-size: 12px; color: var(--st-text2); }
-.vc-chip b { font-size: 14px; font-weight: 650; font-variant-numeric: tabular-nums; color: var(--strong); }
-.vc-chip.all { border-color: rgba(99, 219, 152, .32); }
-.vc-chip.all b { color: var(--st-green); }
-.vc-chip.weak b, .vc-rl.weak b, .vc-bar.weak b, .vc-num.weak b, .vc-score.weak b { color: #FFC266; }
-.vc-chip.none b, .vc-rl.none b, .vc-bar.none b, .vc-num.none b { color: var(--st-muted); font-weight: 500; }
-/* b: one small dial, the roles' scores beside it */
-.vc-dialrow { flex-direction: row; align-items: center; gap: 22px; padding: 10px 16px; text-align: left; }
-.vc-dialcol { flex: none; display: flex; flex-direction: column; align-items: center; gap: 2px; }
-.vc-lines { flex: 1; display: grid; gap: 6px; font-size: 12.5px; color: var(--st-text2); }
-.vc-rl { display: flex; justify-content: space-between; gap: 10px; padding-bottom: 5px; border-bottom: 1px solid var(--dock-line); }
-.vc-rl:last-child { padding-bottom: 0; border-bottom: 0; }
-.vc-rl b { font-weight: 600; font-variant-numeric: tabular-nums; color: var(--strong); }
-/* c: the roles as thin bars, the run's score in the head */
-.vc-score { display: flex; align-items: baseline; gap: 7px; white-space: nowrap; }
-.vc-score small { font-size: 11.5px; color: var(--st-text2); }
-.vc-score b { font-size: 26px; font-weight: 650; line-height: 1; font-variant-numeric: tabular-nums; color: var(--strong); }
-.vc-bars { display: grid; gap: 8px; padding: 2px 2px 0; }
-.vc-bar { display: grid; grid-template-columns: 74px minmax(0, 1fr) 24px; align-items: center; gap: 10px; font-size: 12.5px; color: var(--st-text2); }
-.vc-track { height: 4px; border-radius: 2px; background: #20262D; overflow: hidden; }
-.vc-track i { display: block; height: 100%; border-radius: 2px; background: var(--st-text); }
-.vc-bar.weak .vc-track i { background: #FFC266; }
-.vc-bar b { text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--strong); }
-/* d: two numbers side by side, one line under them */
-.vc-pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
-.vc-num { display: flex; flex-direction: column; gap: 3px; min-width: 0; padding: 11px 14px 12px; border: 1px solid var(--dock-line); border-radius: 10px; background: rgba(6, 8, 9, .28); }
-.vc-num b { font-size: 30px; font-weight: 650; letter-spacing: -.015em; line-height: 1.15; font-variant-numeric: tabular-nums; color: var(--strong); }
-.vc-num.saved b { color: var(--st-green); }
-.vc-num small { font-size: 11.5px; color: var(--st-muted); }
-.vc-line { font-size: 12.5px; line-height: 1.45; color: var(--st-text2); }
-
-/* ---- design variants of how the open card meets the green badge (?open=a…c) ----
-   a: the card's top takes the badge's green and fades into the dark over 120 px, with no edge */
-.open-a .nv-card { border-top-color: transparent;
-  background: linear-gradient(rgba(99, 219, 152, .07), rgba(99, 219, 152, 0) 120px),
-    radial-gradient(358px 288px at 50% var(--glow-y, 50%), rgba(var(--light), .24) 0%, rgba(var(--light), .09) 45%, rgba(var(--light), 0) 80%) var(--dock); }
-/* b: the badge and the card are one panel on one dark green ground, the card's border going on from the badge's */
-.open-b { --vg-ground: #0E1F17; --vg-line: rgba(99, 219, 152, .34); }
-.open-b .savedWrap.open .savedBadge { background: var(--vg-ground); border-left-color: var(--vg-line); }
-.open-b .nv-card { border-left-color: var(--vg-line); border-top-color: var(--vg-line);
-  background: radial-gradient(358px 288px at 50% var(--glow-y, 50%), rgba(var(--light), .2) 0%, rgba(var(--light), .07) 45%, rgba(var(--light), 0) 80%) var(--vg-ground); }
-.open-b .nv-head, .open-b .vc-foot { border-color: rgba(99, 219, 152, .12); }
-/* c: open, the badge loses its green and is as dark as the card: one dark surface, green only in its numbers and line */
-.open-c .savedWrap.open .savedBadge { background: var(--dock); border-left-color: var(--b1); }
