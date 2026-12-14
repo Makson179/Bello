@@ -5,7 +5,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from supervisor.controller import BelloController, _sandbox_matches_mode
 from supervisor.coder import CODEX_FAST_SERVICE_TIER, CoderSession, build_multi_agent_developer_instructions, coder_thread_params, coder_thread_resume_params, coder_turn_params
-from supervisor.project_config import MODEL_GPT_5_6_LUNA, MODEL_GPT_5_6_TERRA, MultiAgentConfig, SubagentDefaultConfig
+from supervisor.project_config import MODEL_GPT_5_6_LUNA, MODEL_GPT_6_1_TERRA, MultiAgentConfig, SubagentDefaultConfig
 from supervisor.schemas import BelloConfig
 from supervisor.state import StateStore
 
@@ -24,7 +24,7 @@ def test_coder_thread_resume_params_restore_policy_and_multi_agent(tmp_path: Pat
     params = coder_thread_resume_params(
         "thread-1",
         tmp_path,
-        model=MODEL_GPT_5_6_TERRA,
+        model=MODEL_GPT_6_1_TERRA,
         intelligence="high",
         multi_agent=config,
     )
@@ -33,7 +33,7 @@ def test_coder_thread_resume_params_restore_policy_and_multi_agent(tmp_path: Pat
     assert params["cwd"] == str(tmp_path.resolve())
     assert params["approvalPolicy"] == "on-request"
     assert params["approvalsReviewer"] == "user"
-    assert params["model"] == MODEL_GPT_5_6_TERRA
+    assert params["model"] == MODEL_GPT_6_1_TERRA
     assert params["effort"] == "high"
     assert params["config"]["agents"]["enabled"] is True
     assert params["config"]["agents"]["max_concurrent_threads_per_session"] == 3
@@ -143,7 +143,7 @@ def test_coder_thread_applies_structured_multi_agent_config_and_separate_instruc
         default=SubagentDefaultConfig(MODEL_GPT_5_6_LUNA, "xhigh"),
         allowed={
             MODEL_GPT_5_6_LUNA: ("high", "xhigh"),
-            MODEL_GPT_5_6_TERRA: ("medium", "high"),
+            MODEL_GPT_6_1_TERRA: ("medium", "high"),
         },
     )
 
@@ -163,7 +163,7 @@ def test_coder_thread_applies_structured_multi_agent_config_and_separate_instruc
     assert instructions == build_multi_agent_developer_instructions(multi_agent)
     assert "fastest and least expensive allowed profile" in instructions
     assert f"- {MODEL_GPT_5_6_LUNA}: high, xhigh" in instructions
-    assert f"- {MODEL_GPT_5_6_TERRA}: medium, high" in instructions
+    assert f"- {MODEL_GPT_6_1_TERRA}: medium, high" in instructions
     assert "Wait for every subagent whose result affects task completion." in instructions
     assert "instructions" not in multi_agent.to_json_data()
 

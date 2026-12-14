@@ -10,14 +10,19 @@ from click.testing import CliRunner
 
 from supervisor.adversary_agent import AdversaryAgent
 from supervisor.coder import CoderSession
-from supervisor.config_editor import EditorState, available_model_choices, parameter_defs, render_editor, select_current
+from supervisor.config_editor import (
+    MODEL_LABELS,
+    EditorState,
+    available_model_choices,
+    parameter_defs,
+    render_editor,
+    select_current,
+)
 from supervisor.main import _resolve_run_settings, cli
 from supervisor.project_config import (
     DEFAULT_MODEL,
     MODEL_GPT_5_5,
     MODEL_GPT_5_6_LUNA,
-    MODEL_GPT_5_6_SOL,
-    MODEL_GPT_5_6_TERRA,
     MODEL_GPT_6_1_TERRA,
     MODEL_GPT_6_2_SOL,
     MODEL_GPT_6_3_ASTRA,
@@ -45,15 +50,13 @@ def test_astra_catalog_preserves_existing_models_and_effort_limits() -> None:
         MODEL_GPT_6_1_TERRA,
         MODEL_GPT_6_LUNA,
         MODEL_GPT_6_ASTRA,
-        MODEL_GPT_5_6_SOL,
-        MODEL_GPT_5_6_TERRA,
         MODEL_GPT_5_6_LUNA,
         MODEL_GPT_5_5,
     )
-    assert DEFAULT_MODEL == MODEL_GPT_6_ASTRA
+    assert DEFAULT_MODEL == MODEL_GPT_6_3_ASTRA
     assert intelligence_choices_for_model(MODEL_GPT_6_ASTRA) == ASTRA_EFFORTS
-    assert intelligence_choices_for_model(MODEL_GPT_5_6_SOL) == ASTRA_EFFORTS
-    assert intelligence_choices_for_model(MODEL_GPT_5_6_TERRA) == ASTRA_EFFORTS
+    assert intelligence_choices_for_model(MODEL_GPT_6_2_SOL) == ASTRA_EFFORTS
+    assert intelligence_choices_for_model(MODEL_GPT_6_1_TERRA) == ASTRA_EFFORTS
     assert intelligence_choices_for_model(MODEL_GPT_5_6_LUNA) == ASTRA_EFFORTS[:-1]
     assert intelligence_choices_for_model(MODEL_GPT_5_5) == ASTRA_EFFORTS[:-2]
 
@@ -141,7 +144,7 @@ def _select_option(config: ProjectConfig, key: str, label: str) -> ProjectConfig
 @pytest.mark.parametrize("role", ROLES)
 @pytest.mark.parametrize(
     ("destination", "expected_effort"),
-    [(MODEL_GPT_5_6_SOL, "ultra"), (MODEL_GPT_5_6_LUNA, "max"), (MODEL_GPT_5_5, "xhigh")],
+    [(MODEL_GPT_6_2_SOL, "ultra"), (MODEL_GPT_5_6_LUNA, "max"), (MODEL_GPT_5_5, "xhigh")],
 )
 def test_editor_switches_astra_per_role_and_restores_model_specific_efforts(
     role: str, destination: str, expected_effort: str
@@ -154,13 +157,9 @@ def test_editor_switches_astra_per_role_and_restores_model_specific_efforts(
     assert getattr(config, f"{role}_intelligence") == "ultra"
     parameters = {parameter.key: parameter for parameter in parameter_defs(config)}
     assert parameters[f"{role}_mod"].value == "GPT-6 Astra"
-    assert f"{role}_mod_variant" not in parameters
     assert tuple(option.label for option in parameters[f"{role}_intelligence"].options) == ASTRA_EFFORTS
 
-    family = "GPT-5.5" if destination == MODEL_GPT_5_5 else "GPT-5.6"
-    config = _select_option(config, f"{role}_mod", family)
-    if destination == MODEL_GPT_5_6_LUNA:
-        config = _select_option(config, f"{role}_mod_variant", "Luna")
+    config = _select_option(config, f"{role}_mod", MODEL_LABELS[destination])
     assert getattr(config, f"{role}_mod") == destination
     assert getattr(config, f"{role}_intelligence") == expected_effort
     parameters = {parameter.key: parameter for parameter in parameter_defs(config)}
@@ -169,7 +168,6 @@ def test_editor_switches_astra_per_role_and_restores_model_specific_efforts(
     config = _select_option(config, f"{role}_mod", "GPT-6 Astra")
     assert getattr(config, f"{role}_intelligence") == expected_effort
     parameters = {parameter.key: parameter for parameter in parameter_defs(config)}
-    assert f"{role}_mod_variant" not in parameters
     assert tuple(option.label for option in parameters[f"{role}_intelligence"].options) == ASTRA_EFFORTS
     assert replace(config, **{f"{role}_mod": DEFAULT_MODEL, f"{role}_intelligence": "xhigh"}) == original
 
@@ -179,7 +177,7 @@ def test_editor_lists_newest_family_models_first_with_openai_labels() -> None:
     coder = next(parameter for parameter in parameter_defs(config, model_choices=SUPPORTED_MODEL_CHOICES)
                  if parameter.key == "coder_mod")
     assert [option.label for option in coder.options] == [
-        "GPT-6.3 Astra", "GPT-6.2 Sol", "GPT-6.1 Terra", "GPT-6 Luna", "GPT-6 Astra", "GPT-5.6", "GPT-5.5",
+        "GPT-6.3 Astra", "GPT-6.2 Sol", "GPT-6.1 Terra", "GPT-6 Luna", "GPT-6 Astra", "GPT-5.6 Luna", "GPT-5.5",
     ]
     assert [option.value for option in coder.options][:4] == [
         MODEL_GPT_6_3_ASTRA, MODEL_GPT_6_2_SOL, MODEL_GPT_6_1_TERRA, MODEL_GPT_6_LUNA,
@@ -195,14 +193,13 @@ def test_editor_lists_newest_family_models_first_with_openai_labels() -> None:
         ("GPT-6 Luna", MODEL_GPT_6_LUNA, "max"),
     ],
 )
-def test_editor_selects_newest_family_model_without_variant_row(label: str, model: str, expected_effort: str) -> None:
+def test_editor_selects_newest_family_model(label: str, model: str, expected_effort: str) -> None:
     config = ProjectConfig(coder_mod=MODEL_GPT_6_ASTRA, coder_intelligence="ultra")
     config = _select_option(config, "coder_mod", label)
     assert config.coder_mod == model
     assert config.coder_intelligence == expected_effort
     parameters = {parameter.key: parameter for parameter in parameter_defs(config, model_choices=SUPPORTED_MODEL_CHOICES)}
     assert parameters["coder_mod"].value == label
-    assert "coder_mod_variant" not in parameters
     assert tuple(option.label for option in parameters["coder_intelligence"].options) == intelligence_choices_for_model(model)
     unavailable = {parameter.key: parameter for parameter in parameter_defs(config, model_choices=(MODEL_GPT_6_ASTRA,))}
     assert unavailable["coder_mod"].value == f"{label} (unavailable)"
@@ -210,7 +207,7 @@ def test_editor_selects_newest_family_model_without_variant_row(label: str, mode
 
 @pytest.mark.parametrize(
     "reported",
-    [(MODEL_GPT_6_ASTRA,), (), (MODEL_GPT_5_6_SOL,)],
+    [(MODEL_GPT_6_ASTRA,), (), (MODEL_GPT_6_2_SOL,)],
     ids=["live-astra", "empty-live-catalog", "live-other-model"],
 )
 def test_astra_discovery_uses_only_live_models(
@@ -249,7 +246,6 @@ def test_editor_renders_astra_family_and_six_efforts() -> None:
     )
 
     assert "GPT-6 Astra" in output
-    assert "coder-5.6-variant" not in output
     for effort in ASTRA_EFFORTS:
         assert effort in output
 

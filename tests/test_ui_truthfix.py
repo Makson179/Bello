@@ -270,8 +270,8 @@ def test_g8_a_budget_finish_says_the_last_changes_were_not_reviewed(tmp_path: Pa
     ("escalated", "escalated: accepted snapshot could not be applied to the real workspace; snapshot preserved at /x: "
                   "error: patch failed: textkit/slug.py:3", "Escalated: the coder's changes could not be applied to the project"),
     ("provider_failure", "model availability preflight failed before coder start: selected model(s) are not available from "
-                         "the execution engine: coder=gpt-5.6-sol. Available models: claude-code/claude-haiku-5-5.",
-     "Provider failure: a selected model is not available (coder=gpt-5.6-sol)"),
+                         "the execution engine: coder=gpt-6.2-sol. Available models: claude-code/claude-haiku-5-5.",
+     "Provider failure: a selected model is not available (coder=gpt-6.2-sol)"),
 ])
 def test_g8_the_end_vertex_titles_bellos_result(tmp_path: Path, status: str, result: str, title: str) -> None:
     run = RealRun(tmp_path / "p")
@@ -438,7 +438,7 @@ def test_g6_a_queued_command_keeps_its_wait_in_bellos_real_record_order(tmp_path
 
 def test_g7_an_engine_outage_and_a_new_coder_thread_are_on_the_map(tmp_path: Path) -> None:
     from supervisor.schemas import AppEventSource
-    run = RealRun(tmp_path / "p", coder_model="openai-codex/gpt-5.6-sol")
+    run = RealRun(tmp_path / "p", coder_model="openai-codex/gpt-6.2-sol")
     run.at(5).command("npm test", output="# pass 3\n# fail 0\n")
     run.at(400).event("coder/progressStalled", source=AppEventSource.APP_SERVER, thread=run.coder, turn=run.turn,
                       reason="Coder has no new progress; checking native turn status without restarting it. Native turn status: inProgress")
@@ -454,7 +454,7 @@ def test_g7_an_engine_outage_and_a_new_coder_thread_are_on_the_map(tmp_path: Pat
     run.log({"type": "coder_transport_recovery_fallback_thread", "previous_thread_id": run.coder, "new_thread_id": new})
     run.at(413).log({"type": "app_server_transport_recovered", "attempt": 2, "phase": "coder", "coder_thread_id": new,
                      "active_coder_turn_id": None})
-    run.at(414).thread(new, model="openai-codex/gpt-5.6-sol", effort="high", role="coder", engine="codex")
+    run.at(414).thread(new, model="openai-codex/gpt-6.2-sol", effort="high", role="coder", engine="codex")
     run.at(420).command("npm test", output="# pass 4\n# fail 0\n", thread=new)
     run.at(425).event("coder/completionRecovered", source=AppEventSource.APP_SERVER, thread=new, turn=run.turn,
                       reason="Recovered terminal status from native thread/read; no task replay")
@@ -495,7 +495,7 @@ def test_g7_an_engine_outage_and_a_new_coder_thread_are_on_the_map(tmp_path: Pat
 # --- G10: Codex's own compaction is not NNFC -------------------------------------------------------------------
 
 def _codex_compaction_run(project: Path, *, nnfc: bool) -> MapBuilder:
-    run = RealRun(project, coder_model="openai-codex/gpt-5.6-sol", nnfc=nnfc)
+    run = RealRun(project, coder_model="openai-codex/gpt-6.2-sol", nnfc=nnfc)
 
     def usage(context: int) -> None:
         run.note("thread/tokenUsage/updated", {"threadId": run.coder, "turnId": run.turn, "tokenUsage": {
@@ -583,7 +583,7 @@ def test_g14_a_goal_continuation_is_one_row(tmp_path: Path) -> None:
 
 def test_g16_cleanup_errors_warnings_and_metrics_are_not_dropped(tmp_path: Path) -> None:
     from supervisor.schemas import AppEventSource
-    run = RealRun(tmp_path / "p", coder_model="openai-codex/gpt-5.6-sol")
+    run = RealRun(tmp_path / "p", coder_model="openai-codex/gpt-6.2-sol")
     run.at(5).write("textkit/slug.py")
     run.event("configWarning", source=AppEventSource.APP_SERVER)
     run.event("deprecationNotice", source=AppEventSource.APP_SERVER)
@@ -720,9 +720,9 @@ def test_g4_a_reviewers_engine_error_is_on_its_check(tmp_path: Path) -> None:
     run.at(5).ready()
     wake = run.seq + 10
     thread = "c0c00000-0000-4000-8000-0000000000e1"
-    run.activity.review("started", "completion", wake=wake, seq=run.seq, model="openai-codex/gpt-5.6-sol", attempt=1)
+    run.activity.review("started", "completion", wake=wake, seq=run.seq, model="openai-codex/gpt-6.2-sol", attempt=1)
     run.activity.bind("completion_review", thread)
-    run.thread(thread, model="openai-codex/gpt-5.6-sol", effort="low", role="completion_review", engine="codex")
+    run.thread(thread, model="openai-codex/gpt-6.2-sol", effort="low", role="completion_review", engine="codex")
     run.note("error", {"threadId": thread, "turnId": "t", "error": {"message": "Overloaded (529)"}, "willRetry": True},
              thread=thread, turn="t")
     _engine, builder = build(tmp_path / "p")

@@ -57,8 +57,8 @@ def test_bello_config_preserves_explicit_reviewer_multi_agent_runtime_mirrors() 
     adversary = {
         "enabled": True,
         "max_concurrent": 5,
-        "default": {"model": "gpt-5.6-terra", "intelligence": "medium"},
-        "allowed": {"gpt-5.6-terra": ["medium", "high"]},
+        "default": {"model": "gpt-6.1-terra", "intelligence": "medium"},
+        "allowed": {"gpt-6.1-terra": ["medium", "high"]},
     }
 
     config = BelloConfig.model_validate(

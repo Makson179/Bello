@@ -46,7 +46,7 @@ SECRET = "SECRET-INSTRUCTIONS-0451"
 SUMMARY_KEYS = {"engine", "model", "effort", "role", "parent", "closed", "ephemeral", "last_turn_status"}
 JOURNAL_THREADS = {
     CODER: {
-        "engine": "codex", "qualifiedModel": "openai-codex/gpt-5.6-sol", "model": "gpt-5.6-sol", "effort": "high",
+        "engine": "codex", "qualifiedModel": "openai-codex/gpt-6.2-sol", "model": "gpt-6.2-sol", "effort": "high",
         "belloRole": "coder", "parentThreadId": None, "lastTurnStatus": "completed",
         "instructions": SECRET, "developerInstructions": SECRET, "baseInstructions": SECRET,
         "transcript": [{"role": "user", "content": SECRET}],
@@ -59,7 +59,7 @@ JOURNAL_THREADS = {
     },
 }
 JOURNAL_SUMMARIES = {
-    CODER: {"engine": "codex", "model": "openai-codex/gpt-5.6-sol", "effort": "high", "role": "coder", "parent": None,
+    CODER: {"engine": "codex", "model": "openai-codex/gpt-6.2-sol", "effort": "high", "role": "coder", "parent": None,
             "closed": False, "ephemeral": False, "last_turn_status": "completed"},
     activity_story.SUB1: {"engine": "claude-code", "model": "claude-code/claude-sonnet-5", "effort": "medium",
                         "role": "subagent", "parent": CODER, "closed": True, "ephemeral": True, "last_turn_status": None},
@@ -202,7 +202,7 @@ def _attach(project: Path, store: StateStore, *, at: float, **meta: Any) -> acti
 
 def _coder_starts(writer: activity_story.Writer, thread: str = CODER, *, at: float = 1, turn: str = TURN) -> None:
     writer.at(at)
-    writer.thread(thread, model="openai-codex/gpt-5.6-sol", effort="high", role="coder")
+    writer.thread(thread, model="openai-codex/gpt-6.2-sol", effort="high", role="coder")
     writer.activity.bind("coder", thread, generation=0)
     writer.note("turn/started", {"threadId": thread, "turnId": turn, "turn": {"id": turn, "status": "inProgress"}},
                 thread=thread, turn=turn)
@@ -988,7 +988,7 @@ def test_journal_secrets_never_reach_the_map(tmp_path: Path) -> None:
 
 def test_journal_in_a_project_whose_path_contains_a_percent_escape(tmp_path: Path) -> None:
     project = tmp_path / "proj%41x"  # a URI decoder turns %41 into "A"
-    _journal(project / ".supervisor", {"thread-real": {"engine": "codex", "qualifiedModel": "openai-codex/gpt-5.6-sol"}})
+    _journal(project / ".supervisor", {"thread-real": {"engine": "codex", "qualifiedModel": "openai-codex/gpt-6.2-sol"}})
     _journal(tmp_path / "projAx" / ".supervisor", {"thread-decoy": {"engine": "pi", "qualifiedModel": "openrouter/decoy"}})
     reader = JournalReader(RunFiles.for_project(project))
     loaded = reader.poll()

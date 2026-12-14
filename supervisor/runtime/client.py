@@ -584,7 +584,7 @@ class RuntimeClient(AppServerClient):
         return response
 
     async def _start_thread(self, params: dict[str, Any], timeout: float) -> dict[str, Any]:
-        selection = parse_model_selection(params.get("model", "gpt-5.6-sol"))
+        selection = parse_model_selection(params.get("model", "gpt-6.2-sol"))
         root = Path(params.get("cwd", self.cwd)).resolve(strict=True)
         mode = params.get("sandbox", "read-only")
         if mode not in {"read-only", "workspace-write", "danger-full-access"}:

@@ -28,7 +28,7 @@ test("the real pinned SDK worker initializes and reads its offline model/account
     JSON.stringify({ id: 4, method: "model/list", params: { includeUnconfigured: true } }),
     JSON.stringify({ id: 5, method: "model/validate", params: {
       provider: "openai-codex",
-      model: "gpt-5.6-sol",
+      model: "gpt-6-astra",
       effort: "ultra",
     } }),
     "",
@@ -49,14 +49,14 @@ test("the real pinned SDK worker initializes and reads its offline model/account
   assert.equal(account.configured, false);
   assert.deepEqual(account.configuredProviders, []);
   const catalog = frames.find((frame) => frame.id === 4).result.catalog;
-  const sol = catalog.find((model) => model.qualifiedId === "openai-codex/gpt-5.6-sol");
-  assert.equal(sol.configured, false);
-  assert.equal(sol.supportedEfforts.includes("ultra"), true);
-  assert.equal(sol.supportedEfforts.includes("minimal"), false);
-  assert.equal(sol.defaultEffort, "medium");
-  assert.equal(sol.effortRoutes.ultra.providerReasoningEffort, "ultra");
-  assert.equal(sol.effortRoutes.ultra.mappingStatus, "exact");
-  assert.deepEqual(sol.inputModalities, ["text", "image"]);
+  const astra = catalog.find((model) => model.qualifiedId === "openai-codex/gpt-6-astra");
+  assert.equal(astra.configured, false);
+  assert.equal(astra.supportedEfforts.includes("ultra"), true);
+  assert.equal(astra.supportedEfforts.includes("minimal"), false);
+  assert.equal(astra.defaultEffort, "medium");
+  assert.equal(astra.effortRoutes.ultra.providerReasoningEffort, "ultra");
+  assert.equal(astra.effortRoutes.ultra.mappingStatus, "exact");
+  assert.deepEqual(astra.inputModalities, ["text", "image"]);
   const validation = frames.find((frame) => frame.id === 5);
   assert.equal(validation.error.code, "provider_not_configured");
   assert.equal(Object.hasOwn(validation, "result"), false);

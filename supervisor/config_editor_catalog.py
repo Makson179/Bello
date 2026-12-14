@@ -138,6 +138,8 @@ def _normalize_model_choices(models: Any) -> tuple[str, ...]:
             # models carry an explicit provider so choosing one cannot change
             # the user's billing route accidentally.
             continue
+        if _editor.removed_model_message(candidate):
+            continue  # Codex still lists it until retirement; Bello no longer offers it.
         try:
             parse_model_selection(candidate)
         except ModelSelectionError:

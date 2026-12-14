@@ -337,7 +337,7 @@ async def test_configured_task_scope_survives_coder_repair_resume_and_child(tmp_
     await client.start()
     try:
         request = {"cwd": str(workspace), "runtimeWorkspaceRoots": [str(workspace)],
-                   "runtimeTaskPath": str(task), "model": "gpt-5.6-sol",
+                   "runtimeTaskPath": str(task), "model": "gpt-6.2-sol",
                    "sandbox": "workspace-write", "belloRole": "coder"}
         parent = (await client.thread_start({**request, "config": {"agents": {
             "enabled": True, "max_concurrent_threads_per_session": 1,

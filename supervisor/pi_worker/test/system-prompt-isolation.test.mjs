@@ -18,7 +18,7 @@ async function createOfflineSession(t, layout, systemPrompt) {
     agentDir: layout.agentDir,
     allowModelNetwork: false,
   });
-  const model = modelRuntime.getModel("openai-codex", "gpt-5.6-sol");
+  const model = modelRuntime.getModel("openai-codex", "gpt-6.1-sol");
   assert.ok(model, "the pinned offline catalog must contain the selected model");
   const session = await realPiSdk.createSession({
     cwd: layout.workspace,

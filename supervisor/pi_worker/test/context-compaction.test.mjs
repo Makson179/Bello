@@ -29,7 +29,7 @@ function stream(message) {
 async function setup(t, overrides = {}) {
   const layout = temporaryLayout(t);
   const modelRuntime = await realPiSdk.createModelRuntime({ agentDir: layout.agentDir, allowModelNetwork: false });
-  const catalogModel = modelRuntime.getModel("openai-codex", "gpt-5.6-sol");
+  const catalogModel = modelRuntime.getModel("openai-codex", "gpt-6.1-sol");
   const model = overrides.model ? { ...catalogModel, ...overrides.model } : catalogModel;
   modelRuntime.hasConfiguredAuth = () => true;
   const summaries = [];

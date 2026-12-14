@@ -15,7 +15,7 @@ function model(id, overrides = {}) {
 }
 
 test("Bello 0.5.2 Codex ultra routes stay provider-qualified and literal", () => {
-  for (const id of ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-astra", "gpt-5.6-sol", "gpt-5.6-terra"]) {
+  for (const id of ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-astra"]) {
     const selected = model(id);
     assert.equal(realPiSdk.supportedEfforts(selected).includes("ultra"), true);
     assert.equal(realPiSdk.nativeEffort(selected, "ultra"), "ultra");
@@ -24,14 +24,17 @@ test("Bello 0.5.2 Codex ultra routes stay provider-qualified and literal", () =>
   }
   assert.equal(realPiSdk.supportedEfforts(model("gpt-5.6-luna")).includes("ultra"), false);
   assert.equal(realPiSdk.supportedEfforts(model("gpt-6-luna")).includes("ultra"), false);
+  for (const removed of ["gpt-5.6-sol", "gpt-5.6-terra"]) {
+    assert.equal(realPiSdk.supportedEfforts(model(removed)).includes("ultra"), false);
+  }
   assert.equal(realPiSdk.supportedEfforts(model("gpt-6.3-astra", { provider: "openai" })).includes("ultra"), false);
-  assert.equal(realPiSdk.supportedEfforts(model("gpt-5.6-sol", { provider: "openai" })).includes("ultra"), false);
-  assert.equal(realPiSdk.supportsServiceTier(model("gpt-5.6-sol")), true);
-  assert.equal(realPiSdk.supportsServiceTier(model("gpt-5.6-sol", { provider: "github-copilot", api: "openai-responses" })), false);
+  assert.equal(realPiSdk.supportedEfforts(model("gpt-6.2-sol", { provider: "openai" })).includes("ultra"), false);
+  assert.equal(realPiSdk.supportsServiceTier(model("gpt-6.2-sol")), true);
+  assert.equal(realPiSdk.supportsServiceTier(model("gpt-6.2-sol", { provider: "github-copilot", api: "openai-responses" })), false);
 });
 
 test("OpenAI reasoning aliases are not advertised as exact efforts", () => {
-  const selected = model("gpt-5.6-sol");
+  const selected = model("gpt-6.2-sol");
   assert.equal(realPiSdk.catalogEfforts(selected).includes("minimal"), true);
   assert.equal(realPiSdk.supportedEfforts(selected).includes("minimal"), false);
   assert.deepEqual(realPiSdk.effortRoute(selected, "minimal"), {
@@ -65,13 +68,13 @@ test("non-OpenAI provider controls stay explicitly adapter-defined", () => {
 });
 
 test("OpenAI off routes report whether the provider receives none or no control", () => {
-  assert.deepEqual(realPiSdk.effortRoute(model("gpt-5.6-sol"), "off"), {
+  assert.deepEqual(realPiSdk.effortRoute(model("gpt-6.2-sol"), "off"), {
     piThinkingLevel: "off",
     providerControl: "reasoning_omitted",
     providerReasoningEffort: null,
     mappingStatus: "exact",
   });
-  assert.deepEqual(realPiSdk.effortRoute(model("gpt-5.6-sol", {
+  assert.deepEqual(realPiSdk.effortRoute(model("gpt-6.2-sol", {
     provider: "openai",
     api: "openai-responses",
     thinkingLevelMap: { off: "none" },

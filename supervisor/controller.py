@@ -56,7 +56,7 @@ from supervisor.health import (
 from supervisor.immutable_reads import _literal_parts
 from supervisor.filesystem_safety import is_link_or_reparse, is_windows_platform
 from supervisor.executables import ExecutableResolutionError, require_trusted_executable
-from supervisor.project_config import DEFAULT_MODEL, DescriberConfig, LogDistillerConfig, MultiAgentConfig, NoNeedForContextConfig, ProjectConfig
+from supervisor.project_config import DEFAULT_MODEL, DescriberConfig, LogDistillerConfig, MultiAgentConfig, NoNeedForContextConfig, ProjectConfig, removed_model_message
 from supervisor.prompts.supervisor import with_goal_guidance
 from supervisor.policy import (
     _executable_basename,

@@ -45,7 +45,7 @@ def test_env_override_selects_exact_model_and_effort(monkeypatch, model):
 
 @pytest.mark.parametrize("effort", [None, "", "  "])
 def test_other_model_without_effort_preserves_backend_default(monkeypatch, effort):
-    monkeypatch.setenv("BELLO_RUNTIME_TRIAGE_MODEL", "gpt-6-luna")
+    monkeypatch.setenv("BELLO_RUNTIME_TRIAGE_MODEL", "gpt-6.1-terra")
     if effort is not None:
         monkeypatch.setenv("BELLO_RUNTIME_TRIAGE_EFFORT", effort)
     assert runtime_triage_config_from_env().effort is None

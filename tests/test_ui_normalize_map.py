@@ -298,7 +298,7 @@ class ActivityScript:
         return self.seq
 
     def thread(self, thread: str, *, role: str = "coder", parent: str | None = None,
-               model: str = "openai-codex/gpt-5.6-sol", engine: str = "codex") -> None:
+               model: str = "openai-codex/gpt-6.2-sol", engine: str = "codex") -> None:
         self.note("thread/started", {"threadId": thread, "thread": {"id": thread, "model": model, "parentThreadId": parent}},
                   thread=thread, identity={"engine": engine, "model": model, "role": role, "parent": parent})
 
@@ -458,7 +458,7 @@ def old_config(**overrides: Any) -> dict[str, Any]:
     config: dict[str, Any] = {
         "status": "running", "task": "TASK.md", "task_path": "TASK.md", "project_root": "/projects/login",
         "generation": 0, "restart_count": 0, "coder_thread_id": OLD_CODER,
-        "coder_model": "openai-codex/gpt-5.6-sol", "coder_intelligence": "high",
+        "coder_model": "openai-codex/gpt-6.2-sol", "coder_intelligence": "high",
         "runtime_model": "openai-codex/gpt-5.6-luna", "runtime_intelligence": "high", "runtime_enabled": True,
         "cheap_runtime": True, "completion_review_enabled": True, "completion_model": "claude-code/claude-sonnet-5",
         "adversary": False, "max_adversary_runs": 0,

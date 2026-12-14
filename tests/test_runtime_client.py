@@ -38,7 +38,7 @@ async def make_client(tmp_path, *, approval_handler=None):
     return client, workspace, codex, claude
 
 
-async def start(client, workspace, model="gpt-5.6-sol", **extra):
+async def start(client, workspace, model="gpt-6.2-sol", **extra):
     # Native consent belongs to configure_run, not shared host-tool dependencies.
     # A drive root here would invalidate the separate Pi/Claude sandbox policy.
     response = await client.thread_start({"cwd": str(workspace), "runtimeWorkspaceRoots": [str(workspace)],
@@ -53,12 +53,12 @@ async def test_routes_models_without_changing_billing(tmp_path):
         await start(client, workspace)
         await start(client, workspace, "claude-code/claude-sonnet-4-6")
         assert codex.calls[0][1]["provider"] == "openai-codex"
-        assert codex.calls[0][1]["model"] == "gpt-5.6-sol"
+        assert codex.calls[0][1]["model"] == "gpt-6.2-sol"
         assert claude.calls[0][1]["provider"] == "claude-code"
         assert not any(t["name"] == "spawn_agent" for t in codex.calls[0][1]["tools"])
         pi = FakeBackend()
         client._engines["pi"] = pi
-        await start(client, workspace, "openai/gpt-5.6-sol")
+        await start(client, workspace, "openai/gpt-6.2-sol")
         await start(client, workspace, "anthropic/claude-sonnet-4-6")
         assert [params["provider"] for method, params in pi.calls] == ["openai", "anthropic"]
         assert len(codex.calls) == 1 and len(claude.calls) == 1
@@ -234,7 +234,7 @@ async def test_optional_catalog_failure_does_not_hide_other_engine(tmp_path):
     client, _, codex, claude = await make_client(tmp_path)
 
     async def list_pi(method, params, timeout=30):
-        return {"data": [{"id": "gpt-5.6-sol", "qualifiedId": "openai-codex/gpt-5.6-sol"}]}
+        return {"data": [{"id": "gpt-6.2-sol", "qualifiedId": "openai-codex/gpt-6.2-sol"}]}
 
     async def missing_claude(method, params, timeout=30):
         raise AppServerError("Claude Code is not signed in")
@@ -242,7 +242,7 @@ async def test_optional_catalog_failure_does_not_hide_other_engine(tmp_path):
     codex.request, claude.request = list_pi, missing_claude
     try:
         result = await client.request("model/list", {"engines": ["codex", "claude-code"], "optionalEngines": True})
-        assert result["data"][-1]["id"] == "openai-codex/gpt-5.6-sol"
+        assert result["data"][-1]["id"] == "openai-codex/gpt-6.2-sol"
         assert "claude-code" in result["unavailableEngines"]
         with pytest.raises(AppServerError, match="not signed in"):
             await client.request("model/list", {"engines": ["claude-code"]})

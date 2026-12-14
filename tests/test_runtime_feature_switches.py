@@ -76,7 +76,7 @@ async def test_run_switches_control_roles_not_review_dependencies(tmp_path, sele
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("model", [
-    "gpt-5.6-sol", "gpt-6-astra", "claude-code/claude-sonnet-4-6",
+    "gpt-6.2-sol", "gpt-6-astra", "claude-code/claude-sonnet-4-6",
     "openai/gpt-6-astra", "anthropic/claude-sonnet-4-6",
 ])
 async def test_coder_resume_repair_turn_and_new_revision_keep_distillation(tmp_path, selector, model):

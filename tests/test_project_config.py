@@ -17,9 +17,11 @@ from supervisor.project_config import (
     LogDistillerConfig,
     MODEL_GPT_5_5,
     MODEL_GPT_5_6_LUNA,
-    MODEL_GPT_5_6_SOL,
-    MODEL_GPT_5_6_TERRA,
+    MODEL_GPT_6_2_SOL,
+    MODEL_GPT_6_1_TERRA,
+    MODEL_GPT_6_3_ASTRA,
     MODEL_GPT_6_ASTRA,
+    MODEL_GPT_6_LUNA,
     MultiAgentConfig,
     ProjectConfig,
     ProjectConfigError,
@@ -68,10 +70,10 @@ def test_first_load_creates_default_project_config(tmp_path: Path) -> None:
     assert config.multi_agent == MultiAgentConfig()
     assert config.multi_agent.enabled is False
     assert config.multi_agent.max_concurrent == 4
-    assert config.multi_agent.default == SubagentDefaultConfig(model=MODEL_GPT_5_6_LUNA, intelligence="high")
+    assert config.multi_agent.default == SubagentDefaultConfig(model=MODEL_GPT_6_LUNA, intelligence="high")
     assert config.multi_agent.allowed == {
-        MODEL_GPT_5_6_LUNA: ("medium", "high", "xhigh"),
-        MODEL_GPT_5_6_TERRA: ("medium", "high"),
+        MODEL_GPT_6_LUNA: ("medium", "high", "xhigh"),
+        MODEL_GPT_6_1_TERRA: ("medium", "high"),
     }
     assert config.completion_multi_agent == MultiAgentConfig()
     assert config.completion_multi_agent.enabled is False
@@ -87,10 +89,10 @@ def test_first_load_creates_default_project_config(tmp_path: Path) -> None:
 
 
 def test_astra_is_new_default_and_legacy_reasoning_choices_are_model_specific() -> None:
-    assert DEFAULT_MODEL == MODEL_GPT_6_ASTRA
+    assert DEFAULT_MODEL == MODEL_GPT_6_3_ASTRA
     assert INTELLIGENCE_CHOICES == ("low", "medium", "high", "xhigh", "max", "ultra")
-    assert intelligence_choices_for_model(MODEL_GPT_5_6_SOL) == INTELLIGENCE_CHOICES
-    assert intelligence_choices_for_model(MODEL_GPT_5_6_TERRA) == INTELLIGENCE_CHOICES
+    assert intelligence_choices_for_model(MODEL_GPT_6_2_SOL) == INTELLIGENCE_CHOICES
+    assert intelligence_choices_for_model(MODEL_GPT_6_1_TERRA) == INTELLIGENCE_CHOICES
     assert intelligence_choices_for_model(MODEL_GPT_5_6_LUNA) == ("low", "medium", "high", "xhigh", "max")
     assert intelligence_choices_for_model(MODEL_GPT_5_5) == ("low", "medium", "high", "xhigh")
 
@@ -132,10 +134,10 @@ def test_project_config_loads_multi_agent_structure(tmp_path: Path) -> None:
                 "multi_agent": {
                     "enabled": True,
                     "max_concurrent": 7,
-                    "default": {"model": MODEL_GPT_5_6_TERRA, "intelligence": "medium"},
+                    "default": {"model": MODEL_GPT_6_1_TERRA, "intelligence": "medium"},
                     "allowed": {
                         MODEL_GPT_5_6_LUNA: ["low", "high"],
-                        MODEL_GPT_5_6_TERRA: ["medium", "high"],
+                        MODEL_GPT_6_1_TERRA: ["medium", "high"],
                     },
                 }
             }
@@ -147,18 +149,18 @@ def test_project_config_loads_multi_agent_structure(tmp_path: Path) -> None:
 
     assert config.multi_agent.enabled is True
     assert config.multi_agent.max_concurrent == 7
-    assert config.multi_agent.default == SubagentDefaultConfig(MODEL_GPT_5_6_TERRA, "medium")
+    assert config.multi_agent.default == SubagentDefaultConfig(MODEL_GPT_6_1_TERRA, "medium")
     assert config.multi_agent.allowed == {
         MODEL_GPT_5_6_LUNA: ("low", "high"),
-        MODEL_GPT_5_6_TERRA: ("medium", "high"),
+        MODEL_GPT_6_1_TERRA: ("medium", "high"),
     }
     assert config.to_json_data()["multi_agent"] == {
         "enabled": True,
         "max_concurrent": 7,
-        "default": {"model": MODEL_GPT_5_6_TERRA, "intelligence": "medium"},
+        "default": {"model": MODEL_GPT_6_1_TERRA, "intelligence": "medium"},
         "allowed": {
             MODEL_GPT_5_6_LUNA: ["low", "high"],
-            MODEL_GPT_5_6_TERRA: ["medium", "high"],
+            MODEL_GPT_6_1_TERRA: ["medium", "high"],
         },
     }
 
@@ -186,12 +188,12 @@ def test_project_config_loads_independent_reviewer_multi_agent_structures(
                     "enabled": True,
                     "max_concurrent": 6,
                     "default": {
-                        "model": MODEL_GPT_5_6_TERRA,
+                        "model": MODEL_GPT_6_1_TERRA,
                         "intelligence": "medium",
                     },
                     "allowed": {
                         MODEL_GPT_5_6_LUNA: ["medium", "high"],
-                        MODEL_GPT_5_6_TERRA: ["medium", "high"],
+                        MODEL_GPT_6_1_TERRA: ["medium", "high"],
                     },
                 },
             }
@@ -211,10 +213,10 @@ def test_project_config_loads_independent_reviewer_multi_agent_structures(
     assert config.adversary_multi_agent == MultiAgentConfig(
         enabled=True,
         max_concurrent=6,
-        default=SubagentDefaultConfig(MODEL_GPT_5_6_TERRA, "medium"),
+        default=SubagentDefaultConfig(MODEL_GPT_6_1_TERRA, "medium"),
         allowed={
             MODEL_GPT_5_6_LUNA: ("medium", "high"),
-            MODEL_GPT_5_6_TERRA: ("medium", "high"),
+            MODEL_GPT_6_1_TERRA: ("medium", "high"),
         },
     )
 
@@ -227,7 +229,7 @@ def test_project_config_loads_independent_reviewer_multi_agent_structures(
         (
             {
                 "default": {"model": MODEL_GPT_5_6_LUNA, "intelligence": "high"},
-                "allowed": {MODEL_GPT_5_6_TERRA: ["high"]},
+                "allowed": {MODEL_GPT_6_1_TERRA: ["high"]},
             },
             "multi_agent.default must be included",
         ),
@@ -262,7 +264,7 @@ def test_project_config_rejects_invalid_multi_agent_settings(
                     "model": MODEL_GPT_5_6_LUNA,
                     "intelligence": "high",
                 },
-                "allowed": {MODEL_GPT_5_6_TERRA: ["high"]},
+                "allowed": {MODEL_GPT_6_1_TERRA: ["high"]},
             },
             "default must be included",
         ),
@@ -397,10 +399,10 @@ def test_project_config_loads_independent_role_models_and_efforts(tmp_path: Path
         tmp_path,
         json.dumps(
             {
-                "coder_mod": MODEL_GPT_5_6_SOL,
+                "coder_mod": MODEL_GPT_6_2_SOL,
                 "runtime_mod": MODEL_GPT_5_5,
-                "completion_mod": MODEL_GPT_5_6_TERRA,
-                "adversary_mod": MODEL_GPT_5_6_SOL,
+                "completion_mod": MODEL_GPT_6_1_TERRA,
+                "adversary_mod": MODEL_GPT_6_2_SOL,
                 "coder_intelligence": "ultra",
                 "runtime_intelligence": "xhigh",
                 "completion_intelligence": "ultra",
@@ -411,10 +413,10 @@ def test_project_config_loads_independent_role_models_and_efforts(tmp_path: Path
 
     config = load_project_config(tmp_path, create=False)
 
-    assert config.coder_mod == MODEL_GPT_5_6_SOL
+    assert config.coder_mod == MODEL_GPT_6_2_SOL
     assert config.runtime_mod == MODEL_GPT_5_5
-    assert config.completion_mod == MODEL_GPT_5_6_TERRA
-    assert config.adversary_mod == MODEL_GPT_5_6_SOL
+    assert config.completion_mod == MODEL_GPT_6_1_TERRA
+    assert config.adversary_mod == MODEL_GPT_6_2_SOL
     assert config.coder_intelligence == "ultra"
     assert config.runtime_intelligence == "xhigh"
     assert config.completion_intelligence == "ultra"
@@ -426,7 +428,7 @@ def test_project_config_loads_and_round_trips_revision_coder_profile(tmp_path: P
         tmp_path,
         json.dumps(
             {
-                "coder_mod": MODEL_GPT_5_6_SOL,
+                "coder_mod": MODEL_GPT_6_2_SOL,
                 "coder_intelligence": "ultra",
                 "revision_coder_enabled": True,
                 "revision_coder_mod": MODEL_GPT_5_6_LUNA,
@@ -586,8 +588,8 @@ def test_reviewer_multi_agent_syncs_to_runtime_mirrors(tmp_path: Path) -> None:
     adversary = MultiAgentConfig(
         enabled=True,
         max_concurrent=5,
-        default=SubagentDefaultConfig(MODEL_GPT_5_6_TERRA, "high"),
-        allowed={MODEL_GPT_5_6_TERRA: ("high",)},
+        default=SubagentDefaultConfig(MODEL_GPT_6_1_TERRA, "high"),
+        allowed={MODEL_GPT_6_1_TERRA: ("high",)},
     )
     config = ProjectConfig(
         completion_multi_agent=completion,
@@ -778,7 +780,7 @@ def test_config_editor_multi_agent_max_concurrent_requires_positive_integer() ->
 def test_config_editor_toggles_allowed_efforts_but_protects_default() -> None:
     config = ProjectConfig(multi_agent=MultiAgentConfig(enabled=True))
     parameters = parameter_defs(config)
-    allowed_key = f"multi_agent_allowed:{MODEL_GPT_5_6_LUNA}"
+    allowed_key = f"multi_agent_allowed:{MODEL_GPT_6_LUNA}"
     allowed_index = [parameter.key for parameter in parameters].index(allowed_key)
     allowed_parameter = parameters[allowed_index]
     low_index = [option.label for option in allowed_parameter.options].index("low")
@@ -788,7 +790,7 @@ def test_config_editor_toggles_allowed_efforts_but_protects_default() -> None:
         EditorState(parameter_index=allowed_index, expanded_index=allowed_index, option_index=low_index),
     )
 
-    assert config.multi_agent.allowed[MODEL_GPT_5_6_LUNA] == ("low", "medium", "high", "xhigh")
+    assert config.multi_agent.allowed[MODEL_GPT_6_LUNA] == ("low", "medium", "high", "xhigh")
     assert parameter_defs(config)[state.parameter_index].key == allowed_key
     assert state.expanded_index == state.parameter_index
 
@@ -978,70 +980,55 @@ def test_config_editor_inline_number_rejects_invalid_input() -> None:
     assert state.edit_error == "enter 0 or a positive integer, or Unlimited"
 
 
-def test_config_editor_groups_gpt_56_variants_and_filters_older_models() -> None:
+def test_config_editor_lists_flat_models_and_filters_older_and_removed_models() -> None:
     config = ProjectConfig(
         completion_review=True, adversary=True,
-        coder_mod=MODEL_GPT_5_6_SOL, runtime_mod=MODEL_GPT_5_6_SOL,
-        completion_mod=MODEL_GPT_5_6_SOL, adversary_mod=MODEL_GPT_5_6_SOL,
+        coder_mod=MODEL_GPT_6_2_SOL, runtime_mod=MODEL_GPT_6_2_SOL,
+        completion_mod=MODEL_GPT_6_2_SOL, adversary_mod=MODEL_GPT_6_2_SOL,
     )
     params = parameter_defs(
         config,
         model_choices=(
-            MODEL_GPT_5_6_SOL,
-            MODEL_GPT_5_6_TERRA,
+            MODEL_GPT_6_2_SOL,
+            MODEL_GPT_6_1_TERRA,
             MODEL_GPT_5_6_LUNA,
             MODEL_GPT_5_5,
+            "gpt-5.6-sol",
+            "gpt-5.6-terra",
             "gpt-5.4",
             "gpt-5.3-codex-spark",
         ),
     )
     for role in ("coder", "runtime", "completion", "adversary"):
         model_param = next(param for param in params if param.key == f"{role}_mod")
-        variant_param = next(param for param in params if param.key == f"{role}_mod_variant")
-        assert [option.label for option in model_param.options] == ["GPT-5.6", "GPT-5.5"]
-        assert [option.label for option in variant_param.options] == ["Sol", "Terra", "Luna"]
+        assert [option.label for option in model_param.options] == ["GPT-6.2 Sol", "GPT-6.1 Terra", "GPT-5.6 Luna", "GPT-5.5"]
         assert all(option.action is None for option in model_param.options)
+        assert f"{role}_mod_variant" not in {param.key for param in params}
 
 
-def test_config_editor_switching_variants_clamps_incompatible_reasoning() -> None:
-    config = ProjectConfig(coder_mod=MODEL_GPT_5_6_SOL, coder_intelligence="ultra")
+@pytest.mark.parametrize("field", ["coder", "revision_coder"])
+def test_config_editor_switching_model_clamps_incompatible_reasoning(field: str) -> None:
+    config = ProjectConfig(
+        revision_coder_enabled=True,
+        **{f"{field}_mod": MODEL_GPT_6_2_SOL, f"{field}_intelligence": "ultra"},
+    )
     params = parameter_defs(config)
-    variant_index = [param.key for param in params].index("coder_mod_variant")
-    luna_index = [option.label for option in params[variant_index].options].index("Luna")
+    model_index = [param.key for param in params].index(f"{field}_mod")
+    luna_index = [option.label for option in params[model_index].options].index("GPT-5.6 Luna")
 
     config, state, _action = select_current(
         config,
-        EditorState(parameter_index=variant_index, expanded_index=variant_index, option_index=luna_index),
+        EditorState(parameter_index=model_index, expanded_index=model_index, option_index=luna_index),
     )
 
-    assert config.coder_mod == MODEL_GPT_5_6_LUNA
-    assert config.coder_intelligence == "max"
-    assert state.parameter_index == variant_index + 1
-    coder_effort = next(param for param in parameter_defs(config) if param.key == "coder_intelligence")
-    assert [option.label for option in coder_effort.options] == ["low", "medium", "high", "xhigh", "max"]
+    assert getattr(config, f"{field}_mod") == MODEL_GPT_5_6_LUNA
+    assert getattr(config, f"{field}_intelligence") == "max"
+    effort = next(param for param in parameter_defs(config) if param.key == f"{field}_intelligence")
+    assert [option.label for option in effort.options] == ["low", "medium", "high", "xhigh", "max"]
 
 
-def test_config_editor_switching_revision_variant_clamps_incompatible_reasoning() -> None:
-    config = ProjectConfig(
-        revision_coder_enabled=True,
-        revision_coder_mod=MODEL_GPT_5_6_SOL,
-        revision_coder_intelligence="ultra",
-    )
-    params = parameter_defs(config)
-    variant_index = [param.key for param in params].index("revision_coder_mod_variant")
-    luna_index = [option.label for option in params[variant_index].options].index("Luna")
-
-    config, _state, _action = select_current(
-        config,
-        EditorState(parameter_index=variant_index, expanded_index=variant_index, option_index=luna_index),
-    )
-
-    assert config.revision_coder_mod == MODEL_GPT_5_6_LUNA
-    assert config.revision_coder_intelligence == "max"
-
-
-def test_config_editor_switching_to_gpt_55_hides_variant_and_clamps_reasoning() -> None:
-    config = ProjectConfig(coder_mod=MODEL_GPT_5_6_SOL, coder_intelligence="ultra")
+def test_config_editor_switching_to_gpt_55_clamps_reasoning() -> None:
+    config = ProjectConfig(coder_mod=MODEL_GPT_6_2_SOL, coder_intelligence="ultra")
     params = parameter_defs(config)
     family_index = [param.key for param in params].index("coder_mod")
     gpt_55_index = [option.label for option in params[family_index].options].index("GPT-5.5")
@@ -1053,7 +1040,6 @@ def test_config_editor_switching_to_gpt_55_hides_variant_and_clamps_reasoning() 
 
     assert config.coder_mod == MODEL_GPT_5_5
     assert config.coder_intelligence == "xhigh"
-    assert "coder_mod_variant" not in {parameter.key for parameter in parameter_defs(config)}
 
 
 def test_available_model_choices_ignores_codex_cache_without_live_models(
@@ -1069,8 +1055,8 @@ def test_available_model_choices_ignores_codex_cache_without_live_models(
                 "models": [
                     {"slug": "gpt-5.4", "visibility": "list"},
                     {"slug": MODEL_GPT_5_5, "visibility": "list"},
-                    {"slug": MODEL_GPT_5_6_SOL, "visibility": "list"},
-                    {"slug": MODEL_GPT_5_6_TERRA, "visibility": "list"},
+                    {"slug": MODEL_GPT_6_2_SOL, "visibility": "list"},
+                    {"slug": MODEL_GPT_6_1_TERRA, "visibility": "list"},
                     {"slug": MODEL_GPT_5_6_LUNA, "visibility": "list"},
                     {"slug": "hidden-model", "visibility": "hidden"},
                     {"slug": "gpt-5.3-codex-spark", "visibility": "list"},

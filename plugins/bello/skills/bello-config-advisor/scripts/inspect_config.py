@@ -25,18 +25,20 @@ ACTIVE_STATUSES = {"starting", "running", "paused", "restarting"}
 TERMINAL_STATUSES = {"complete", "escalated", "stuck", "provider_failure", "exited"}
 LEGACY_MODELS = {
     "gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna",
-    "gpt-6-astra", "gpt-5.6-luna", "gpt-5.6-terra", "gpt-5.6-sol", "gpt-5.5",
+    "gpt-6-astra", "gpt-5.6-luna", "gpt-5.5",
 }
+# Retired from Codex on 2026-12-23 and removed from Bello: id -> OpenAI's replacement.
+REMOVED_MODELS = {"gpt-5.6-sol": "GPT-6.2 Sol (gpt-6.2-sol)", "gpt-5.6-terra": "GPT-6.1 Terra (gpt-6.1-terra)"}
 # `default` sends no effort (qualified models that advertise none, e.g. Claude Haiku).
 ALL_EFFORTS = {"off", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "default"}
 
 DEFAULT_MULTI_AGENT = {
     "enabled": False,
     "max_concurrent": 4,
-    "default": {"model": "gpt-5.6-luna", "intelligence": "high"},
+    "default": {"model": "gpt-6-luna", "intelligence": "high"},
     "allowed": {
-        "gpt-5.6-luna": ["medium", "high", "xhigh"],
-        "gpt-5.6-terra": ["medium", "high"],
+        "gpt-6-luna": ["medium", "high", "xhigh"],
+        "gpt-6.1-terra": ["medium", "high"],
     },
 }
 
@@ -108,7 +110,7 @@ def _normalize_multi_agent(value: Any) -> dict[str, Any]:
         "enabled": value.get("enabled", False),
         "max_concurrent": value.get("max_concurrent", 4),
         "default": {
-            "model": _stripped(raw_default.get("model", "gpt-5.6-luna")),
+            "model": _stripped(raw_default.get("model", "gpt-6-luna")),
             "intelligence": _normalized_choice(raw_default.get("intelligence", "high")),
         },
         "allowed": allowed,
@@ -116,7 +118,7 @@ def _normalize_multi_agent(value: Any) -> dict[str, Any]:
 
 
 def _normalize(payload: dict[str, Any], *, config_exists: bool) -> dict[str, Any]:
-    default_model = "gpt-5.6-sol" if config_exists else "gpt-6-astra"
+    default_model = "gpt-6.2-sol" if config_exists else "gpt-6.3-astra"
     legacy_super_model = _first(payload, ("super_mod", "supervisor_model", "model"), default_model, skip_none=True)
     legacy_super_effort = _first(
         payload,
@@ -255,6 +257,14 @@ def _valid_review_limit(value: Any) -> bool:
     return _is_int(value) or value == "unlimited"
 
 
+def _removed_model_error(field: str, model: Any) -> str | None:
+    name = model.strip().removeprefix("openai-codex/") if isinstance(model, str) else None
+    if name not in REMOVED_MODELS:
+        return None
+    return (f"{field} names {model.strip()}, which Codex retires on December 23, 2026 and Bello removed; "
+            f"choose {REMOVED_MODELS[name]} or another listed model")
+
+
 def _valid_effort(model: Any, effort: Any, *, subagent: bool = False) -> bool:
     if not isinstance(effort, str) or effort not in ALL_EFFORTS:
         return False
@@ -290,6 +300,9 @@ def _validate_multi_agent(value: Any, *, field_name: str = "multi_agent") -> lis
     normalized: dict[str, set[str]] = {}
     for raw_model, efforts in allowed.items():
         model = _stripped(raw_model)
+        if removed := _removed_model_error(f"{field_name}.allowed", model):
+            errors.append(removed)
+            continue
         if not isinstance(efforts, list) or not efforts:
             errors.append(f"{field_name}.allowed.{model} must be a non-empty list")
             continue
@@ -323,6 +336,8 @@ def _source_config_errors(payload: dict[str, Any], current: dict[str, Any], *, c
         effort = current[f"{role}_intelligence"]
         if not isinstance(model, str) or not model.strip():
             errors.append(f"{role}_mod must be a non-empty string")
+        elif removed := _removed_model_error(f"{role}_mod", model):
+            errors.append(removed)
         elif not _valid_effort(model, effort):
             errors.append(f"{role}_intelligence is invalid for {model}")
     if not isinstance(current["speed"], str) or current["speed"] not in {"usual", "fast"}:

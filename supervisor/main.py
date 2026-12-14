@@ -22,6 +22,7 @@ from supervisor.project_config import (
     intelligence_choices_for_model,
     load_project_config,
     project_config_path,
+    removed_model_message,
 )
 from supervisor.runtime.models import NO_EFFORT
 from supervisor.schemas import BelloStatus
@@ -1227,6 +1228,8 @@ def _resolve_run_settings(
 
 
 def _validate_model_intelligence(role: str, model: str, intelligence: str) -> None:
+    if removed := removed_model_message(model):
+        raise RuntimeError(f"{role} model {removed}")
     supported = intelligence_choices_for_model(model)
     if intelligence in supported:
         return

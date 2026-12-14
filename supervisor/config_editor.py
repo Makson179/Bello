@@ -43,12 +43,9 @@ from supervisor.config_validation import (
 )
 from supervisor.runtime.models import NO_EFFORT, ModelSelectionError, parse_model_selection
 from supervisor.project_config import (
-    GPT_5_6_MODELS,
     LATEST_FAMILY_MODELS,
     MODEL_GPT_5_5,
     MODEL_GPT_5_6_LUNA,
-    MODEL_GPT_5_6_SOL,
-    MODEL_GPT_5_6_TERRA,
     MODEL_GPT_6_ASTRA,
     MODEL_GPT_6_1_TERRA,
     MODEL_GPT_6_2_SOL,
@@ -62,6 +59,7 @@ from supervisor.project_config import (
     intelligence_choices_for_model as _fallback_intelligence_choices,
     load_project_config,
     project_config_path,
+    removed_model_message,
     sync_runtime_config_fields,
 )
 from supervisor.review_limits import UNLIMITED_REVIEW_LIMIT, format_review_limit
@@ -95,11 +93,7 @@ from supervisor.config_editor_catalog import (
 )
 
 from supervisor.config_editor_parameters import (
-    MODEL_FAMILY_ASTRA_LABEL,
-    LATEST_FAMILY_LABELS,
-    MODEL_FAMILY_5_6_LABEL,
-    MODEL_FAMILY_5_5_LABEL,
-    MODEL_VARIANT_LABELS,
+    MODEL_LABELS,
     ROLE_PURPOSES,
     MULTI_AGENT_CONFIG_FIELDS,
     _multi_agent_editor_field_parts,

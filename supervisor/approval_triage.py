@@ -10,7 +10,7 @@ from typing import Any
 from pydantic import ValidationError
 
 from supervisor.appserver import AppServerClient, AppServerError, last_agent_message_text, text_input
-from supervisor.project_config import MODEL_GPT_5_6_LUNA
+from supervisor.project_config import MODEL_GPT_6_LUNA
 from supervisor.prompts import build_cheap_runtime_prompt
 from supervisor.schemas import (
     CheapRuntimeDecision,
@@ -23,9 +23,9 @@ from supervisor.schemas.models import openai_strict_json_schema_for_cheap_runtim
 from supervisor.supervisor_agent import _agent_message_text_from_turns, _parse_json_object
 
 
-# Default cheap-triage model: the efficient GPT-5.6 variant for frequent,
-# narrow runtime routing decisions.
-DEFAULT_TRIAGE_MODEL = MODEL_GPT_5_6_LUNA
+# Default cheap-triage model: the newest efficient Luna for frequent, narrow
+# runtime routing decisions.
+DEFAULT_TRIAGE_MODEL = MODEL_GPT_6_LUNA
 # Use this model's advertised default, not an unrelated native user profile
 # (which may request an unsupported effort such as ultra).
 DEFAULT_TRIAGE_EFFORT = "medium"

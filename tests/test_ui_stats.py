@@ -692,7 +692,7 @@ def test_the_efficient_budget_is_known_by_its_models_and_efforts() -> None:
         return run.view(60)["mix"]["budget"]
 
     assert budget() is True
-    assert budget(effort="high") is False and budget(model="codex/gpt-5.6-sol") is False
+    assert budget(effort="high") is False and budget(model="codex/gpt-6.2-sol") is False
 
 
 def test_the_scripted_story_through_the_engine(tmp_path: Path) -> None:

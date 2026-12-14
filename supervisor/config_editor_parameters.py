@@ -12,41 +12,31 @@ from __future__ import annotations
 from supervisor.config_editor_types import EditorOption, EditorParameter
 from supervisor.config_validation import ConfigReport, ModelCatalog
 from supervisor.project_config import (
+    MODEL_GPT_5_5,
     MODEL_GPT_5_6_LUNA,
     MODEL_GPT_6_1_TERRA,
     MODEL_GPT_6_2_SOL,
     MODEL_GPT_6_3_ASTRA,
+    MODEL_GPT_6_ASTRA,
     MODEL_GPT_6_LUNA,
-    MODEL_GPT_5_6_SOL,
-    MODEL_GPT_5_6_TERRA,
     ProjectConfig,
 )
 
 GOAL_UNLIMITED_VALUE = "Unlimited (goal)"
 GOAL_FORCED_VALUE = "true (goal)"
 GOAL_RUNTIME_OFF_VALUE = "false (goal-runtime)"
-MODEL_FAMILY_ASTRA_LABEL = "GPT-6 Astra"
 
 
-# OpenAI's names for the newest model of each family; each is its own choice.
-LATEST_FAMILY_LABELS = {
+# OpenAI's names for Bello's Codex models; each is its own choice, in
+# SUPPORTED_MODEL_CHOICES order.
+MODEL_LABELS = {
     MODEL_GPT_6_3_ASTRA: "GPT-6.3 Astra",
     MODEL_GPT_6_2_SOL: "GPT-6.2 Sol",
     MODEL_GPT_6_1_TERRA: "GPT-6.1 Terra",
     MODEL_GPT_6_LUNA: "GPT-6 Luna",
-}
-
-
-MODEL_FAMILY_5_6_LABEL = "GPT-5.6"
-
-
-MODEL_FAMILY_5_5_LABEL = "GPT-5.5"
-
-
-MODEL_VARIANT_LABELS = {
-    MODEL_GPT_5_6_SOL: "Sol",
-    MODEL_GPT_5_6_TERRA: "Terra",
-    MODEL_GPT_5_6_LUNA: "Luna",
+    MODEL_GPT_6_ASTRA: "GPT-6 Astra",
+    MODEL_GPT_5_6_LUNA: "GPT-5.6 Luna",
+    MODEL_GPT_5_5: "GPT-5.5",
 }
 
 
@@ -476,7 +466,7 @@ def _parameter_defs(
                 _editor.EditorOption("false", "cheap_runtime", False),
             ),
             help_text=(
-                "true lets cheap triage (gpt-5.6-luna through your Codex login by default; "
+                "true lets cheap triage (gpt-6-luna through your Codex login by default; "
                 "BELLO_RUNTIME_TRIAGE_MODEL overrides it) dismiss routine runtime checks. Human messages, "
                 "approvals, and mandatory checks bypass it. If that route is unavailable, the run uses the full "
                 "runtime supervisor for every check. false always uses the full runtime supervisor."
@@ -634,7 +624,7 @@ def _multi_agent_parameters(
     allowed_parameters = tuple(
         _editor.EditorParameter(
             f"{allowed_field_prefix}{model}",
-            f"{label_prefix}subagent-allowed-{_editor.MODEL_VARIANT_LABELS.get(model, model)}",
+            f"{label_prefix}subagent-allowed-{model}",
             ", ".join(settings.allowed.get(model, ())) or "none",
             tuple(
                 _editor.EditorOption(
@@ -715,19 +705,11 @@ def _model_parameters(
     from supervisor import config_editor as _editor
 
     available = set(available_models)
-    available_56 = [model for model in _editor.GPT_5_6_MODELS if model in available]
     family_options: list[_editor.EditorOption] = [
-        _editor.EditorOption(_editor.LATEST_FAMILY_LABELS[model], field, model)
-        for model in _editor.LATEST_FAMILY_MODELS
+        _editor.EditorOption(_editor.MODEL_LABELS[model], field, model)
+        for model in _editor.SUPPORTED_MODEL_CHOICES
         if model in available
     ]
-    if _editor.MODEL_GPT_6_ASTRA in available:
-        family_options.append(_editor.EditorOption(_editor.MODEL_FAMILY_ASTRA_LABEL, field, _editor.MODEL_GPT_6_ASTRA))
-    if available_56:
-        selected_56 = selected_model if selected_model in available_56 else available_56[0]
-        family_options.append(_editor.EditorOption(_editor.MODEL_FAMILY_5_6_LABEL, field, selected_56))
-    if _editor.MODEL_GPT_5_5 in available:
-        family_options.append(_editor.EditorOption(_editor.MODEL_FAMILY_5_5_LABEL, field, _editor.MODEL_GPT_5_5))
     for model in sorted(available - set(_editor.SUPPORTED_MODEL_CHOICES)):
         family_options.append(_editor.EditorOption(_editor.model_label(model, catalog), field, model))
 
@@ -756,35 +738,13 @@ def _model_parameters(
             help_text=help_text,
         )
     ]
-    if selected_model in _editor.GPT_5_6_MODELS and available_56:
-        parameters.append(
-            _editor.EditorParameter(
-                f"{field}_variant",
-                f"{role}-5.6-variant",
-                _editor.MODEL_VARIANT_LABELS[selected_model],
-                tuple(
-                    _editor.EditorOption(_editor.MODEL_VARIANT_LABELS[model], field, model)
-                    for model in _editor.GPT_5_6_MODELS
-                    if model in available
-                ),
-                help_text=f"GPT-5.6 variant for the {_editor.ROLE_PURPOSES[role]}: Sol, Terra, or Luna.",
-            )
-        )
     return tuple(parameters)
 
 
 def _model_family_label(model: str) -> str:
     from supervisor import config_editor as _editor
 
-    if model in _editor.LATEST_FAMILY_LABELS:
-        return _editor.LATEST_FAMILY_LABELS[model]
-    if model == _editor.MODEL_GPT_6_ASTRA:
-        return _editor.MODEL_FAMILY_ASTRA_LABEL
-    if model in _editor.GPT_5_6_MODELS:
-        return _editor.MODEL_FAMILY_5_6_LABEL
-    if model == _editor.MODEL_GPT_5_5:
-        return _editor.MODEL_FAMILY_5_5_LABEL
-    return model
+    return _editor.MODEL_LABELS.get(model, model)
 
 
 def _describer_parameters(

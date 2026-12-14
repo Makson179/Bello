@@ -108,7 +108,7 @@ async def test_coder_pins_task_authority_across_turns_and_journal_resume(task_sn
     backend = _Backend()
     client = RuntimeClient(cwd=project, state_dir=state_dir, backends={"codex": backend})
     coder = CoderSession(client, store, snapshot.snapshot_root, snapshot.task_path,
-                         model="gpt-5.6-sol", intelligence="high")
+                         model="gpt-6.2-sol", intelligence="high")
     roots = [str(snapshot.snapshot_root), str(task)]
     try:
         thread = await coder.start_thread()
@@ -170,7 +170,7 @@ async def test_transport_fallback_keeps_previous_task_authority(task_snapshot, t
     controller.workspace_root = snapshot.snapshot_root
     controller.workspace_task_path = snapshot.task_path
     previous = CoderSession(client, controller.store, snapshot.snapshot_root, snapshot.task_path,
-                            model="gpt-5.6-sol", intelligence="high")
+                            model="gpt-6.2-sol", intelligence="high")
     try:
         await previous.start_thread()
         snapshot.task_path.unlink()

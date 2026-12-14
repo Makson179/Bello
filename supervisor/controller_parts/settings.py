@@ -608,6 +608,9 @@ class Settings:
             runtime=(self.ports._runtime_model(), self.ports._runtime_intelligence()) if self.ports._runtime_enabled() else None,
             policies=policies,
         )
+        for use in uses:
+            if removed := compat.removed_model_message(use.model):
+                raise RuntimeError(f"{use.model_setting}: {removed}")
         profiles = [(use.model, use.effort) for use in uses]
         async_profiles = {(use.model, use.effort) for use in uses if use.role != "runtime"}
         distilled_models = set()

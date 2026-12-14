@@ -17,6 +17,11 @@ from inspect_models import qualified_model, summarize_catalog
 # `default` sends no effort override; the execution engine owns its default.
 NO_EFFORT = "default"
 CONFIG_EFFORTS = {"off", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", NO_EFFORT}
+# Retired from Codex on 2026-12-23 and removed from Bello: Codex route -> OpenAI's replacement.
+REMOVED_MODELS = {
+    "openai-codex/gpt-5.6-sol": "GPT-6.2 Sol (openai-codex/gpt-6.2-sol)",
+    "openai-codex/gpt-5.6-terra": "GPT-6.1 Terra (openai-codex/gpt-6.1-terra)",
+}
 
 REQUIRED_KEYS = {
     "review_limit_format",
@@ -82,6 +87,10 @@ def _validate_profile(
         identity = qualified_model(model)
     except ValueError as exc:
         errors.append(f"{field}: {exc}")
+        return
+    if identity in REMOVED_MODELS:
+        errors.append(f"{field}: {identity} is retired from Codex on December 23, 2026 and removed from Bello; "
+                      f"choose {REMOVED_MODELS[identity]} or another listed model")
         return
     if not isinstance(effort, str) or effort not in CONFIG_EFFORTS:
         errors.append(f"{field}: invalid project effort {effort!r}")
@@ -242,7 +251,7 @@ def validate(
     allow_unlimited: bool,
     expected_task: str | None = None,
     catalog: Any = None,
-    triage_model: str = "openai-codex/gpt-5.6-luna",
+    triage_model: str = "openai-codex/gpt-6-luna",
     project_root: Path | None = None,
 ) -> list[str]:
     if not isinstance(config, dict):
@@ -429,7 +438,7 @@ def _parse_args() -> argparse.Namespace:
     source.add_argument("--stdin", action="store_true", help="Read JSON from standard input")
     source.add_argument("--file", type=Path, help="Read JSON from a file")
     parser.add_argument("--catalog", type=Path, required=True, help="Current catalog emitted by inspect_models.py")
-    parser.add_argument("--triage-model", default="openai-codex/gpt-5.6-luna",
+    parser.add_argument("--triage-model", default="openai-codex/gpt-6-luna",
                         help="Only set when an existing BELLO_RUNTIME_TRIAGE_MODEL override was explicitly verified")
     parser.add_argument("--allow-clean", action="store_true", help="Allow an explicitly authorized clean=true")
     parser.add_argument("--allow-unlimited", action="store_true", help="Allow unlimited review budgets")

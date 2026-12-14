@@ -724,7 +724,7 @@ def test_windows_metadata_proof_requires_haiku55_and_sonnet55(tmp_path, monkeypa
 
 async def test_run_preparation_only_prepares_selected_claude_engine(windows, tmp_path):
     client = RuntimeClient(cwd=tmp_path)
-    await client.prepare_engines(("openai-codex/gpt-5.6-sol", "anthropic/claude-sonnet-5-5"))
+    await client.prepare_engines(("openai-codex/gpt-6.2-sol", "anthropic/claude-sonnet-5-5"))
     assert windows.downloads == []  # Pi API route and Codex never need the Claude CLI
     await client.prepare_engines(("claude-code/claude-sonnet-5-5",))
     assert len(windows.downloads) == 1

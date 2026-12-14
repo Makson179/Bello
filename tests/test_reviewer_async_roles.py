@@ -40,7 +40,7 @@ class DecisionBackend(FakeBackend):
         return response
 
 
-@pytest.mark.parametrize("model", ["gpt-5.6-sol", "claude-code/claude-sonnet-4-6", "openai/gpt-5.6-sol"])
+@pytest.mark.parametrize("model", ["gpt-6.2-sol", "claude-code/claude-sonnet-4-6", "openai/gpt-6.2-sol"])
 @pytest.mark.parametrize("role", ["runtime", "cheap_runtime", "completion_review", "adv_report_controller"])
 @pytest.mark.parametrize("enabled", [False, True])
 async def test_actual_reviewer_threads_receive_their_async_policy(tmp_path, model, role, enabled):

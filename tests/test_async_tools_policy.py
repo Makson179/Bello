@@ -21,7 +21,7 @@ from tests.test_runtime_client import FakeBackend, start
 from tests.test_runtime_command_sessions import QueueRunner, THREAD, TURN, CALL
 
 
-MODELS = ("gpt-5.6-sol", "claude-code/claude-sonnet-4-6", "openai/gpt-5.6-sol")
+MODELS = ("gpt-6.2-sol", "claude-code/claude-sonnet-4-6", "openai/gpt-6.2-sol")
 
 
 @pytest.fixture(autouse=True, params=[False, True], ids=["unix-gate", "windows-gate"])
@@ -68,7 +68,7 @@ async def test_model_validation_excludes_runtime_only_async_capability(tmp_path)
     client.configure_run(async_tools=True, windows_native_root_read=True)
     try:
         for role in ("runtime", "coder", "completion_review", "adversary"):
-            await client.request("model/validate", {"model": "gpt-5.6-sol", "belloRole": role})
+            await client.request("model/validate", {"model": "gpt-6.2-sol", "belloRole": role})
             assert backend.calls[-1][1]["asyncTools"] is (role != "runtime")
     finally:
         await client.stop()
@@ -77,7 +77,7 @@ async def test_model_validation_excludes_runtime_only_async_capability(tmp_path)
 @pytest.mark.asyncio
 @pytest.mark.parametrize("enabled", [False, True])
 @pytest.mark.parametrize("runtime", [False, True])
-@pytest.mark.parametrize("model", ["gpt-5.6-sol", "claude-code/claude-sonnet-4-6", "openai/gpt-5.6-sol"])
+@pytest.mark.parametrize("model", ["gpt-6.2-sol", "claude-code/claude-sonnet-4-6", "openai/gpt-6.2-sol"])
 async def test_async_policy_reaches_all_roles_and_survives_resume(tmp_path, enabled, runtime, model):
     root, workspace = tmp_path / "project", tmp_path / "workspace"
     root.mkdir()
@@ -399,10 +399,10 @@ async def test_child_wait_timeout_is_internal_and_delivery_is_once(tmp_path, mon
     try:
         parent = await start(client, workspace, belloRole="coder", config={"agents": {
             "enabled": True, "role": "coder", "max_concurrent_threads_per_session": 2,
-            "allowed_profiles": {"gpt-5.6-sol": ["high"]},
+            "allowed_profiles": {"gpt-6.2-sol": ["high"]},
         }})
         turn = (await client.turn_start({"threadId": parent}))["turn"]["id"]
-        reply = await client._delegate("spawn_agent", {"model": "gpt-5.6-sol", "effort": "high", "message": "inspect"}, parent, turn)
+        reply = await client._delegate("spawn_agent", {"model": "gpt-6.2-sol", "effort": "high", "message": "inspect"}, parent, turn)
         child = json.loads(reply["content"][0]["text"])["agent_id"]
         child_turn = client._threads[child]["activeTurnId"]
         waits = []

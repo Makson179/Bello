@@ -28,36 +28,51 @@ LATEST_FAMILY_MODELS = (
     MODEL_GPT_6_LUNA,
 )
 MODEL_GPT_6_ASTRA = "gpt-6-astra"
-MODEL_GPT_5_6_SOL = "gpt-5.6-sol"
-MODEL_GPT_5_6_TERRA = "gpt-5.6-terra"
 MODEL_GPT_5_6_LUNA = "gpt-5.6-luna"
 MODEL_GPT_5_5 = "gpt-5.5"
-GPT_5_6_MODELS = (
-    MODEL_GPT_5_6_SOL,
-    MODEL_GPT_5_6_TERRA,
-    MODEL_GPT_5_6_LUNA,
-)
-SUPPORTED_MODEL_CHOICES = (*LATEST_FAMILY_MODELS, MODEL_GPT_6_ASTRA, *GPT_5_6_MODELS, MODEL_GPT_5_5)
-# New configurations use the GPT-6 model advertised by the pinned native Codex
-# catalog (verified 2026-10-06). The newer family models above are listed for
-# selection only; the editor and preflight still offer each one only when the
-# signed-in Codex catalog advertises it.
-DEFAULT_MODEL = MODEL_GPT_6_ASTRA
-LEGACY_DEFAULT_MODEL = MODEL_GPT_5_6_SOL
+SUPPORTED_MODEL_CHOICES = (*LATEST_FAMILY_MODELS, MODEL_GPT_6_ASTRA, MODEL_GPT_5_6_LUNA, MODEL_GPT_5_5)
+# Codex retires GPT-5.6 Sol and Terra on 2026-12-23
+# (developers.openai.com/codex/models#gpt-56-sol-and-terra-retirement). Bello no
+# longer offers them; a saved choice fails validation and is never switched.
+# Removed id -> (OpenAI's name for the replacement, its Codex id).
+REMOVED_CODEX_MODELS = {
+    "gpt-5.6-sol": ("GPT-6.2 Sol", MODEL_GPT_6_2_SOL),
+    "gpt-5.6-terra": ("GPT-6.1 Terra", MODEL_GPT_6_1_TERRA),
+}
+# New configurations use the newest Astra. A partial configuration that names
+# no model for a role uses the newest Sol. The editor and preflight offer each
+# model only when the signed-in catalog advertises it.
+DEFAULT_MODEL = MODEL_GPT_6_3_ASTRA
+LEGACY_DEFAULT_MODEL = MODEL_GPT_6_2_SOL
 DEFAULT_INTELLIGENCE = "xhigh"
 BASE_INTELLIGENCE_CHOICES = ("low", "medium", "high", "xhigh")
 INTELLIGENCE_CHOICES = (*BASE_INTELLIGENCE_CHOICES, "max", "ultra")
 SPEED_CHOICES = ("usual", "fast")
-DEFAULT_SUBAGENT_MODEL = MODEL_GPT_5_6_LUNA
+DEFAULT_SUBAGENT_MODEL = MODEL_GPT_6_LUNA
 DEFAULT_SUBAGENT_INTELLIGENCE = "high"
 DEFAULT_SUBAGENT_MAX_CONCURRENT = 4
 
 
 def _default_subagent_allowed() -> dict[str, tuple[str, ...]]:
     return {
-        MODEL_GPT_5_6_LUNA: ("medium", "high", "xhigh"),
-        MODEL_GPT_5_6_TERRA: ("medium", "high"),
+        MODEL_GPT_6_LUNA: ("medium", "high", "xhigh"),
+        MODEL_GPT_6_1_TERRA: ("medium", "high"),
     }
+
+
+def removed_model_message(model: str) -> str | None:
+    """Why a removed Codex model cannot run, naming OpenAI's replacement; None otherwise."""
+    if not isinstance(model, str):
+        return None
+    name = model.removeprefix("openai-codex/")
+    if name not in REMOVED_CODEX_MODELS:
+        return None
+    replacement, replacement_id = REMOVED_CODEX_MODELS[name]
+    return (
+        f"{model} is no longer offered: Codex retires it on December 23, 2026 and Bello removed it. "
+        f"Choose {replacement} ({replacement_id}), OpenAI's replacement, or another listed model. "
+        "Bello does not switch the saved model for you."
+    )
 
 
 @dataclass(frozen=True)
@@ -435,8 +450,6 @@ def intelligence_choices_for_model(model: str) -> tuple[str, ...]:
     if model == MODEL_GPT_6_ASTRA:
         # Preserve existing unqualified Codex profile validation.
         return INTELLIGENCE_CHOICES
-    if model in {MODEL_GPT_5_6_SOL, MODEL_GPT_5_6_TERRA}:
-        return INTELLIGENCE_CHOICES
     if model == MODEL_GPT_5_6_LUNA:
         return (*BASE_INTELLIGENCE_CHOICES, "max")
     if model == MODEL_GPT_5_5:
@@ -778,7 +791,8 @@ def _non_negative_int(value: Any, field: str, *, path: Path) -> int:
 
 def _configured_model(value: Any, field: str, *, path: Path) -> str:
     value = _required_string(value, field, path=path)
-    if value in SUPPORTED_MODEL_CHOICES:
+    if value in SUPPORTED_MODEL_CHOICES or value in REMOVED_CODEX_MODELS:
+        # A removed model still loads so `bello config` can show its validation error.
         return value
     if "/" in value:
         from supervisor.runtime.models import ModelSelectionError, parse_model_selection

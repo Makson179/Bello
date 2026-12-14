@@ -124,7 +124,7 @@ class PolicyDecision(BaseModel):
 
 
 class SubagentDefaultSettings(BaseModel):
-    model: str = "gpt-5.6-luna"
+    model: str = "gpt-6-luna"
     intelligence: str = "high"
 
 
@@ -134,8 +134,8 @@ class MultiAgentSettings(BaseModel):
     default: SubagentDefaultSettings = Field(default_factory=SubagentDefaultSettings)
     allowed: dict[str, list[str]] = Field(
         default_factory=lambda: {
-            "gpt-5.6-luna": ["medium", "high", "xhigh"],
-            "gpt-5.6-terra": ["medium", "high"],
+            "gpt-6-luna": ["medium", "high", "xhigh"],
+            "gpt-6.1-terra": ["medium", "high"],
         }
     )
 

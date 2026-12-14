@@ -23,7 +23,7 @@ import os
 import re
 from typing import Any, Iterable, Literal, Mapping
 
-from supervisor.project_config import MultiAgentConfig, ProjectConfig
+from supervisor.project_config import MultiAgentConfig, ProjectConfig, removed_model_message
 from supervisor.runtime.engine_status import ENGINE_LABELS, EngineFailure, classify_engine_failure
 from supervisor.runtime.models import NO_EFFORT, ModelSelectionError, parse_model_selection
 
@@ -41,18 +41,12 @@ FAST_HELP = (
     "role and allowed subagent profile; Claude Code subscription models do not offer it. usual leaves the tier unset."
 )
 
-# Official Codex notices checked 2026-12-14 (developers.openai.com/codex/models).
+# Official Codex notice checked 2026-12-14 (developers.openai.com/codex/models).
 # This is guidance, not an API deprecation or permission to replace the user's
-# saved subscription profile.
+# saved subscription profile. Models Bello removed fail validation instead
+# (project_config.removed_model_message).
 GPT_55_CODEX_RETIREMENT_DATE = "2026-10-14"
 GPT_55_CODEX_RETIREMENT_URL = "https://developers.openai.com/codex/models#gpt-55-retirement"
-GPT_56_CODEX_RETIREMENT_DATE = "2026-12-23"
-GPT_56_CODEX_RETIREMENT_URL = "https://developers.openai.com/codex/models#gpt-56-sol-and-terra-retirement"
-# GPT-5.6 model -> (OpenAI's name, the replacement OpenAI names, its Codex id).
-GPT_56_CODEX_REPLACEMENTS = {
-    "gpt-5.6-sol": ("GPT-5.6 Sol", "GPT-6.2 Sol", "gpt-6.2-sol"),
-    "gpt-5.6-terra": ("GPT-5.6 Terra", "GPT-6.1 Terra", "gpt-6.1-terra"),
-}
 
 
 def model_retirement_notice(model: str) -> str | None:
@@ -69,14 +63,6 @@ def model_retirement_notice(model: str) -> str | None:
             "Pro, Business, Enterprise and Edu, and GPT-6 Luna (gpt-6-luna) on Free and Go; choose one advertised "
             "for your account and client. The saved model and subscription billing route are kept. "
             + GPT_55_CODEX_RETIREMENT_URL
-        )
-    if selection.model in GPT_56_CODEX_REPLACEMENTS:
-        name, replacement, replacement_id = GPT_56_CODEX_REPLACEMENTS[selection.model]
-        return (
-            f"Codex removed {name} from its model picker for most users on December 2, 2026; OpenAI targets "
-            f"December 23, 2026 to retire it from Codex. OpenAI names {replacement} ({replacement_id}) as the replacement; "
-            "choose a model advertised for your account and client. The saved model and subscription billing "
-            "route are kept. " + GPT_56_CODEX_RETIREMENT_URL
         )
     return None
 
@@ -438,6 +424,9 @@ def validate_project_config(
             selection = parse_model_selection(model)
         except ModelSelectionError as exc:
             issues.append(ConfigIssue("error", "availability", "Invalid model id", f"{model}: {exc}", settings))
+            continue
+        if removed := removed_model_message(model):
+            issues.append(ConfigIssue("error", "retirement", "Model removed from Bello", removed, settings))
             continue
         if notice := model_retirement_notice(model):
             issues.append(ConfigIssue("warning", "retirement", "Codex model retirement", notice, settings))

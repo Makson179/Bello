@@ -67,7 +67,7 @@ class _ReviewerClient:
 def _notifications() -> list[dict]:
     coder = "thread"
     return [
-        {"method": "thread/started", "params": {"threadId": coder, "thread": {"id": coder, "model": "openai-codex/gpt-5.6-sol",
+        {"method": "thread/started", "params": {"threadId": coder, "thread": {"id": coder, "model": "openai-codex/gpt-6.2-sol",
                                                                             "reasoningEffort": "high", "parentThreadId": None}}},
         {"method": "turn/started", "params": {"threadId": coder, "turnId": "turn-a", "turn": {"id": "turn-a", "status": "inProgress"}}},
         {"method": "item/completed", "params": {"threadId": coder, "turnId": "turn-a", "item": {

@@ -74,7 +74,7 @@ def test_live_refresh_owns_replaced_maps_and_preserves_prior_catalog(tmp_path: P
             if fail:
                 raise RuntimeError("sensitive provider payload must not reach the UI")
             return {"data": [{
-                "id": "gpt-5.6-sol", "qualifiedId": "openai/gpt-5.6-sol", "provider": "openai",
+                "id": "gpt-6.2-sol", "qualifiedId": "openai/gpt-6.2-sol", "provider": "openai",
                 "supportedEfforts": [],
             }]}
 
@@ -87,8 +87,8 @@ def test_live_refresh_owns_replaced_maps_and_preserves_prior_catalog(tmp_path: P
     monkeypatch.setattr(editor, "RuntimeClient", Client)
     monkeypatch.setattr(editor, "_available_models_from_cache", no_cache)
     choices = available_model_choices(tmp_path)
-    assert choices == ("openai/gpt-5.6-sol",)
-    assert efforts == {"openai/gpt-5.6-sol": ()}
+    assert choices == ("openai/gpt-6.2-sol",)
+    assert efforts == {"openai/gpt-6.2-sol": ()}
     assert editor.intelligence_choices_for_model(choices[0]) == (NO_EFFORT,)
     assert scratch == {}
     assert choices.catalog is not None
@@ -127,7 +127,7 @@ def test_rows_and_renderer_observe_late_validation_override(monkeypatch) -> None
     ),), verified=True)
     catalog = ModelCatalog(discovered=True)
     choices = ModelChoices((), catalog)
-    config = ProjectConfig(coder_mod="gpt-5.6-sol")
+    config = ProjectConfig(coder_mod="gpt-6.2-sol")
     calls = []
 
     def validate(current, current_catalog):
@@ -147,8 +147,8 @@ def test_rows_and_renderer_observe_late_validation_override(monkeypatch) -> None
 
 
 def test_model_update_observes_effort_hooks_and_keeps_provider_route(monkeypatch) -> None:
-    config = ProjectConfig(coder_mod="gpt-5.6-sol", coder_intelligence="ultra")
-    model = "openai/gpt-5.6-sol"
+    config = ProjectConfig(coder_mod="gpt-6.2-sol", coder_intelligence="ultra")
+    model = "openai/gpt-6.2-sol"
     catalog = ModelCatalog(models={model: CatalogModel(model, "pi", ("low", "high"), default_effort="low")})
     monkeypatch.setattr(editor, "intelligence_choices_for_model", lambda selected: ("low", "high"))
     calls = []
@@ -162,7 +162,7 @@ def test_model_update_observes_effort_hooks_and_keeps_provider_route(monkeypatch
     assert updated.coder_mod == model
     assert updated.coder_intelligence == "high"
     assert updated.runtime_mod == config.runtime_mod
-    assert config.coder_mod == "gpt-5.6-sol" and config.coder_intelligence == "ultra"
+    assert config.coder_mod == "gpt-6.2-sol" and config.coder_intelligence == "ultra"
     assert calls == [("ultra", ("low", "high"), "low")]
 
 
@@ -188,7 +188,7 @@ def test_input_transition_observes_late_printable_hook(monkeypatch) -> None:
 
 
 def test_save_boundary_preserves_untouched_runtime_fields(tmp_path: Path, monkeypatch) -> None:
-    original = ProjectConfig(task="old.md", coder_mod="gpt-5.6-sol", coder_intelligence="high")
+    original = ProjectConfig(task="old.md", coder_mod="gpt-6.2-sol", coder_intelligence="high")
     save_project_config(tmp_path, original)
     path = project_config_path(tmp_path)
     before = json.loads(path.read_text())
@@ -208,7 +208,7 @@ def test_save_boundary_preserves_untouched_runtime_fields(tmp_path: Path, monkey
     after = json.loads(path.read_text())
     assert {key for key in before.keys() | after.keys() if before.get(key) != after.get(key)} == {"task", "task_path"}
     assert load_project_config(tmp_path).task == "new.md"
-    assert load_project_config(tmp_path).coder_mod == "gpt-5.6-sol"
+    assert load_project_config(tmp_path).coder_mod == "gpt-6.2-sol"
 
 
 @pytest.mark.parametrize("commit", [False, True], ids=["cancel", "commit"])

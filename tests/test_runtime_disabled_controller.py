@@ -63,7 +63,7 @@ async def test_startup_constructs_only_enabled_reviewers_and_configures_engine_f
     controller = BelloController(
         tmp_path, task_path=task, client=client, tui=_FakeTUI(), project_config=config,
         runtime_enabled=runtime, completion_review=completion, adversary_enabled=adversary,
-        completion_model="gpt-5.6-terra", adversary_model="gpt-5.6-luna",
+        completion_model="gpt-6.1-terra", adversary_model="gpt-5.6-luna",
     )
     monkeypatch.setattr(controller, "preflight", AsyncMock())
     monkeypatch.setattr(controller, "_prepare_coder_workspace", lambda: None)
@@ -77,7 +77,7 @@ async def test_startup_constructs_only_enabled_reviewers_and_configures_engine_f
     assert (controller.completion_supervisor is not None) is completion
     assert (controller.adv_report_controller is not None) is adversary
     if adversary:
-        assert controller.adv_report_controller.model == ("gpt-5.6-terra" if completion else "gpt-5.6-luna")
+        assert controller.adv_report_controller.model == ("gpt-6.1-terra" if completion else "gpt-5.6-luna")
     assert controller.store.get_bello_config().runtime_enabled is runtime
     assert client.thread_start.await_count == 1
     assert client.turn_start.await_count == 1

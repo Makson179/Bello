@@ -348,7 +348,7 @@ def test_context_is_off_by_default_everywhere():
 
 
 @pytest.mark.parametrize("coder", [
-    "gpt-6-astra", "openai-codex/gpt-5.6-sol", "claude-code/claude-sonnet-4-6",
+    "gpt-6-astra", "openai-codex/gpt-6.2-sol", "claude-code/claude-sonnet-4-6",
     "openrouter/author/model", "anthropic/claude-sonnet-4-6",
 ])
 def test_context_run_setting_has_no_engine_restriction(coder):

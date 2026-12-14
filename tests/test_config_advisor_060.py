@@ -38,7 +38,7 @@ def entry(identity, efforts, *, fast=False, **extra):
                 supportedServiceTiers=["priority"] if fast else [], configured=True, **extra)
 
 
-SOL = "openai-codex/gpt-5.6-sol"
+SOL = "openai-codex/gpt-6.2-sol"
 CLAUDE = "claude-code/sonnet"
 QWEN = "openrouter/qwen/Qwen3-Coder"
 CATALOG = {"models": [entry(SOL, ["high", "xhigh"], fast=True),
@@ -138,6 +138,21 @@ class CatalogTests(unittest.TestCase):
 
 
 class AdvisorValidationTests(unittest.TestCase):
+    def test_removed_gpt_56_sol_and_terra_fail_with_their_replacement(self):
+        for model, replacement in (("gpt-5.6-sol", "GPT-6.2 Sol"), ("gpt-5.6-terra", "GPT-6.1 Terra")):
+            with self.subTest(model=model):
+                self.assertNotIn(model, INSPECTOR.LEGACY_MODELS)
+                candidate = config()
+                candidate["coder_mod"] = f"openai-codex/{model}"
+                self.assertTrue(any("coder_mod" in error and replacement in error for error in validate(candidate)))
+                payload = config()
+                payload["coder_mod"] = model
+                payload["multi_agent"]["allowed"] = {model: ["high"]}
+                current = INSPECTOR._normalize(payload, config_exists=True)
+                errors = INSPECTOR._source_config_errors(payload, current, config_exists=True)
+                self.assertTrue(any(error.startswith("coder_mod names") and replacement in error for error in errors))
+                self.assertTrue(any(error.startswith("multi_agent.allowed names") for error in errors))
+
     def test_newest_unqualified_codex_models_match_project_config_efforts(self):
         from supervisor.project_config import LATEST_FAMILY_MODELS, intelligence_choices_for_model
         for model in LATEST_FAMILY_MODELS:
@@ -516,7 +531,7 @@ class AdvisorValidationTests(unittest.TestCase):
         self.assertTrue(validate(config(), catalog=None))
 
     def test_provider_identity_never_switched(self):
-        for identity in ("gpt-5.6-sol", "openai/gpt-5.6-sol", "openrouter/unknown/model"):
+        for identity in ("gpt-6.2-sol", "openai/gpt-6.2-sol", "openrouter/unknown/model"):
             candidate = config()
             candidate["coder_mod"] = identity
             self.assertTrue(validate(candidate))

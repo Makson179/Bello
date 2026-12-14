@@ -133,7 +133,7 @@ def test_fast_with_claude_roles_is_never_ready_and_explains_at_speed(discover):
 @pytest.mark.parametrize("where", ["subagent", "adversary"])
 def test_fast_checks_every_active_profile_including_children(discover, where):
     choices = discover(AUTHENTICATED)
-    codex = "openai-codex/gpt-5.6-sol"
+    codex = "openai-codex/gpt-6.2-sol"
     catalog = ModelCatalog(models={**choices.catalog.models, codex: catalog_entry({
         "qualifiedId": codex, "provider": "openai-codex", "supportedEfforts": ["high"]})}, discovered=True)
     base = dict(coder_mod=codex, coder_intelligence="high", runtime_enabled=False, speed="fast")
@@ -155,7 +155,7 @@ def test_fast_checks_every_active_profile_including_children(discover, where):
     ({"supportsServiceTier": False, "supportedServiceTiers": []}, False),
 ])
 def test_fast_respects_the_advertised_service_tier(tiers, supported):
-    model = "openai/gpt-5.6-sol"
+    model = "openai/gpt-6.2-sol"
     catalog = ModelCatalog(models={model: catalog_entry({
         "qualifiedId": model, "provider": "openai", "supportedEfforts": ["high"], **tiers})}, discovered=True)
     config = ProjectConfig(coder_mod=model, coder_intelligence="high", runtime_enabled=False, speed="fast")
@@ -291,7 +291,7 @@ def test_cheap_runtime_route_is_a_visible_warning_not_an_error(discover):
     assert report.errors == ()
     assert [issue.title for issue in report.warnings] == ["Cheap triage route not connected"]
     assert params(config, choices)["cheap_runtime"].issue_level == "warning"
-    assert "gpt-5.6-luna" in params(config, choices)["cheap_runtime"].issue
+    assert "gpt-6-luna" in params(config, choices)["cheap_runtime"].issue
 
 
 # --- Discovery failures are shown, sanitized -----------------------------------------------
