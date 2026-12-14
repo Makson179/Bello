@@ -44,11 +44,16 @@ from supervisor.config_validation import (
 from supervisor.runtime.models import NO_EFFORT, ModelSelectionError, parse_model_selection
 from supervisor.project_config import (
     GPT_5_6_MODELS,
+    LATEST_FAMILY_MODELS,
     MODEL_GPT_5_5,
     MODEL_GPT_5_6_LUNA,
     MODEL_GPT_5_6_SOL,
     MODEL_GPT_5_6_TERRA,
     MODEL_GPT_6_ASTRA,
+    MODEL_GPT_6_1_TERRA,
+    MODEL_GPT_6_2_SOL,
+    MODEL_GPT_6_3_ASTRA,
+    MODEL_GPT_6_LUNA,
     SPEED_CHOICES,
     SUPPORTED_MODEL_CHOICES,
     ProjectConfig,
@@ -91,6 +96,7 @@ from supervisor.config_editor_catalog import (
 
 from supervisor.config_editor_parameters import (
     MODEL_FAMILY_ASTRA_LABEL,
+    LATEST_FAMILY_LABELS,
     MODEL_FAMILY_5_6_LABEL,
     MODEL_FAMILY_5_5_LABEL,
     MODEL_VARIANT_LABELS,

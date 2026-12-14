@@ -18,7 +18,11 @@ from supervisor.project_config import (
     MODEL_GPT_5_6_LUNA,
     MODEL_GPT_5_6_SOL,
     MODEL_GPT_5_6_TERRA,
+    MODEL_GPT_6_1_TERRA,
+    MODEL_GPT_6_2_SOL,
+    MODEL_GPT_6_3_ASTRA,
     MODEL_GPT_6_ASTRA,
+    MODEL_GPT_6_LUNA,
     SUPPORTED_MODEL_CHOICES,
     ProjectConfig,
     intelligence_choices_for_model,
@@ -36,6 +40,10 @@ ASTRA_EFFORTS = ("low", "medium", "high", "xhigh", "max", "ultra")
 
 def test_astra_catalog_preserves_existing_models_and_effort_limits() -> None:
     assert SUPPORTED_MODEL_CHOICES == (
+        MODEL_GPT_6_3_ASTRA,
+        MODEL_GPT_6_2_SOL,
+        MODEL_GPT_6_1_TERRA,
+        MODEL_GPT_6_LUNA,
         MODEL_GPT_6_ASTRA,
         MODEL_GPT_5_6_SOL,
         MODEL_GPT_5_6_TERRA,
@@ -48,6 +56,16 @@ def test_astra_catalog_preserves_existing_models_and_effort_limits() -> None:
     assert intelligence_choices_for_model(MODEL_GPT_5_6_TERRA) == ASTRA_EFFORTS
     assert intelligence_choices_for_model(MODEL_GPT_5_6_LUNA) == ASTRA_EFFORTS[:-1]
     assert intelligence_choices_for_model(MODEL_GPT_5_5) == ASTRA_EFFORTS[:-2]
+
+
+def test_newest_family_models_use_openai_ids_and_codex_efforts() -> None:
+    # developers.openai.com/codex/models and openai/codex models.json, checked 2026-12-14.
+    assert (MODEL_GPT_6_3_ASTRA, MODEL_GPT_6_2_SOL, MODEL_GPT_6_1_TERRA, MODEL_GPT_6_LUNA) == (
+        "gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna",
+    )
+    for model in (MODEL_GPT_6_3_ASTRA, MODEL_GPT_6_2_SOL, MODEL_GPT_6_1_TERRA):
+        assert intelligence_choices_for_model(model) == ASTRA_EFFORTS
+    assert intelligence_choices_for_model(MODEL_GPT_6_LUNA) == ASTRA_EFFORTS[:-1]
 
 
 @pytest.mark.parametrize("effort", ASTRA_EFFORTS)
@@ -154,6 +172,40 @@ def test_editor_switches_astra_per_role_and_restores_model_specific_efforts(
     assert f"{role}_mod_variant" not in parameters
     assert tuple(option.label for option in parameters[f"{role}_intelligence"].options) == ASTRA_EFFORTS
     assert replace(config, **{f"{role}_mod": DEFAULT_MODEL, f"{role}_intelligence": "xhigh"}) == original
+
+
+def test_editor_lists_newest_family_models_first_with_openai_labels() -> None:
+    config = ProjectConfig(completion_review=True, adversary=True)
+    coder = next(parameter for parameter in parameter_defs(config, model_choices=SUPPORTED_MODEL_CHOICES)
+                 if parameter.key == "coder_mod")
+    assert [option.label for option in coder.options] == [
+        "GPT-6.3 Astra", "GPT-6.2 Sol", "GPT-6.1 Terra", "GPT-6 Luna", "GPT-6 Astra", "GPT-5.6", "GPT-5.5",
+    ]
+    assert [option.value for option in coder.options][:4] == [
+        MODEL_GPT_6_3_ASTRA, MODEL_GPT_6_2_SOL, MODEL_GPT_6_1_TERRA, MODEL_GPT_6_LUNA,
+    ]
+
+
+@pytest.mark.parametrize(
+    ("label", "model", "expected_effort"),
+    [
+        ("GPT-6.3 Astra", MODEL_GPT_6_3_ASTRA, "ultra"),
+        ("GPT-6.2 Sol", MODEL_GPT_6_2_SOL, "ultra"),
+        ("GPT-6.1 Terra", MODEL_GPT_6_1_TERRA, "ultra"),
+        ("GPT-6 Luna", MODEL_GPT_6_LUNA, "max"),
+    ],
+)
+def test_editor_selects_newest_family_model_without_variant_row(label: str, model: str, expected_effort: str) -> None:
+    config = ProjectConfig(coder_mod=MODEL_GPT_6_ASTRA, coder_intelligence="ultra")
+    config = _select_option(config, "coder_mod", label)
+    assert config.coder_mod == model
+    assert config.coder_intelligence == expected_effort
+    parameters = {parameter.key: parameter for parameter in parameter_defs(config, model_choices=SUPPORTED_MODEL_CHOICES)}
+    assert parameters["coder_mod"].value == label
+    assert "coder_mod_variant" not in parameters
+    assert tuple(option.label for option in parameters["coder_intelligence"].options) == intelligence_choices_for_model(model)
+    unavailable = {parameter.key: parameter for parameter in parameter_defs(config, model_choices=(MODEL_GPT_6_ASTRA,))}
+    assert unavailable["coder_mod"].value == f"{label} (unavailable)"
 
 
 @pytest.mark.parametrize(

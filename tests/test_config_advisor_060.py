@@ -138,6 +138,15 @@ class CatalogTests(unittest.TestCase):
 
 
 class AdvisorValidationTests(unittest.TestCase):
+    def test_newest_unqualified_codex_models_match_project_config_efforts(self):
+        from supervisor.project_config import LATEST_FAMILY_MODELS, intelligence_choices_for_model
+        for model in LATEST_FAMILY_MODELS:
+            with self.subTest(model=model):
+                self.assertIn(model, INSPECTOR.LEGACY_MODELS)
+                accepted = tuple(effort for effort in ("low", "medium", "high", "xhigh", "max", "ultra")
+                                 if INSPECTOR._valid_effort(model, effort))
+                self.assertEqual(accepted, intelligence_choices_for_model(model))
+
     def test_absolute_context_retention_roundtrip_and_invalid_modes(self):
         from supervisor.project_config import _config_from_payload
         candidate = config()

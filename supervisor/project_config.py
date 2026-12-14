@@ -15,6 +15,18 @@ from supervisor.review_limits import (
 )
 
 
+# Newest Codex model of each family, from developers.openai.com/codex/models and
+# the openai/codex bundled catalog (checked 2026-12-14).
+MODEL_GPT_6_3_ASTRA = "gpt-6.3-astra"
+MODEL_GPT_6_2_SOL = "gpt-6.2-sol"
+MODEL_GPT_6_1_TERRA = "gpt-6.1-terra"
+MODEL_GPT_6_LUNA = "gpt-6-luna"
+LATEST_FAMILY_MODELS = (
+    MODEL_GPT_6_3_ASTRA,
+    MODEL_GPT_6_2_SOL,
+    MODEL_GPT_6_1_TERRA,
+    MODEL_GPT_6_LUNA,
+)
 MODEL_GPT_6_ASTRA = "gpt-6-astra"
 MODEL_GPT_5_6_SOL = "gpt-5.6-sol"
 MODEL_GPT_5_6_TERRA = "gpt-5.6-terra"
@@ -25,11 +37,11 @@ GPT_5_6_MODELS = (
     MODEL_GPT_5_6_TERRA,
     MODEL_GPT_5_6_LUNA,
 )
-SUPPORTED_MODEL_CHOICES = (MODEL_GPT_6_ASTRA, *GPT_5_6_MODELS, MODEL_GPT_5_5)
-# New configurations use the current GPT-6 model advertised by the pinned
-# native Codex catalog (verified 2026-10-06). Newer Sol/Luna identifiers remain
-# dynamically discovered profiles; their public announcement is not evidence
-# that this subscription client can execute them.
+SUPPORTED_MODEL_CHOICES = (*LATEST_FAMILY_MODELS, MODEL_GPT_6_ASTRA, *GPT_5_6_MODELS, MODEL_GPT_5_5)
+# New configurations use the GPT-6 model advertised by the pinned native Codex
+# catalog (verified 2026-10-06). The newer family models above are listed for
+# selection only; the editor and preflight still offer each one only when the
+# signed-in Codex catalog advertises it.
 DEFAULT_MODEL = MODEL_GPT_6_ASTRA
 LEGACY_DEFAULT_MODEL = MODEL_GPT_5_6_SOL
 DEFAULT_INTELLIGENCE = "xhigh"
@@ -416,6 +428,10 @@ def intelligence_choices_for_model(model: str) -> tuple[str, ...]:
         # `default` (send no effort) keeps models that advertise no effort, such
         # as Claude Haiku 4.5, loadable. The editor must not silently clamp the saved effort.
         return ("off", "minimal", *INTELLIGENCE_CHOICES, NO_EFFORT)
+    if model in {MODEL_GPT_6_3_ASTRA, MODEL_GPT_6_2_SOL, MODEL_GPT_6_1_TERRA}:
+        return INTELLIGENCE_CHOICES
+    if model == MODEL_GPT_6_LUNA:
+        return (*BASE_INTELLIGENCE_CHOICES, "max")
     if model == MODEL_GPT_6_ASTRA:
         # Preserve existing unqualified Codex profile validation.
         return INTELLIGENCE_CHOICES

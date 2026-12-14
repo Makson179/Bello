@@ -23,7 +23,10 @@ from inspect_models import qualified_model
 TARGET_VERSION = "0.8.1"
 ACTIVE_STATUSES = {"starting", "running", "paused", "restarting"}
 TERMINAL_STATUSES = {"complete", "escalated", "stuck", "provider_failure", "exited"}
-LEGACY_MODELS = {"gpt-6-astra", "gpt-5.6-luna", "gpt-5.6-terra", "gpt-5.6-sol", "gpt-5.5"}
+LEGACY_MODELS = {
+    "gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna",
+    "gpt-6-astra", "gpt-5.6-luna", "gpt-5.6-terra", "gpt-5.6-sol", "gpt-5.5",
+}
 # `default` sends no effort (qualified models that advertise none, e.g. Claude Haiku).
 ALL_EFFORTS = {"off", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "default"}
 
@@ -265,7 +268,7 @@ def _valid_effort(model: Any, effort: Any, *, subagent: bool = False) -> bool:
         return False
     if model == "gpt-5.5" and effort in {"max", "ultra"}:
         return False
-    return model != "gpt-5.6-luna" or effort != "ultra"
+    return model not in {"gpt-6-luna", "gpt-5.6-luna"} or effort != "ultra"
 
 
 def _validate_multi_agent(value: Any, *, field_name: str = "multi_agent") -> list[str]:

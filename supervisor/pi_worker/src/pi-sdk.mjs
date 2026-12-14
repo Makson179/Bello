@@ -32,10 +32,15 @@ const OPENAI_SERVICE_TIERS = ["auto", "default", "flex", "scale", "priority"];
 // explicitly requested `off`.
 const PI_DEFAULT_EFFORT_ORDER = ["medium", "high", "xhigh", "max", "low", "minimal", "off"];
 // Older Pi catalogs predate `ultra` in their ModelThinkingLevel metadata. These are
-// the exact Codex routes for which Bello 0.5.2 already allowed ultra.  Keep the
-// compatibility supplement deliberately provider-qualified: similarly named
-// API-key, gateway, Bedrock, or Copilot routes must use their own catalog.
+// the exact Codex routes for which Bello 0.5.2 already allowed ultra, plus the
+// newest Astra, Sol and Terra, which OpenAI's Codex catalog lists with ultra
+// (GPT-6 Luna stops at max).  Keep the compatibility supplement deliberately
+// provider-qualified: similarly named API-key, gateway, Bedrock, or Copilot
+// routes must use their own catalog.
 const BELLO_CODEX_ULTRA_MODELS = new Set([
+  "openai-codex/gpt-6.3-astra",
+  "openai-codex/gpt-6.2-sol",
+  "openai-codex/gpt-6.1-terra",
   "openai-codex/gpt-6-astra",
   "openai-codex/gpt-5.6-sol",
   "openai-codex/gpt-5.6-terra",

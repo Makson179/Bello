@@ -41,10 +41,18 @@ FAST_HELP = (
     "role and allowed subagent profile; Claude Code subscription models do not offer it. usual leaves the tier unset."
 )
 
-# Official Codex notice checked 2026-10-06. This is guidance, not an API
-# deprecation or permission to replace the user's saved subscription profile.
+# Official Codex notices checked 2026-12-14 (developers.openai.com/codex/models).
+# This is guidance, not an API deprecation or permission to replace the user's
+# saved subscription profile.
 GPT_55_CODEX_RETIREMENT_DATE = "2026-10-14"
 GPT_55_CODEX_RETIREMENT_URL = "https://developers.openai.com/codex/models#gpt-55-retirement"
+GPT_56_CODEX_RETIREMENT_DATE = "2026-12-23"
+GPT_56_CODEX_RETIREMENT_URL = "https://developers.openai.com/codex/models#gpt-56-sol-and-terra-retirement"
+# GPT-5.6 model -> (OpenAI's name, the replacement OpenAI names, its Codex id).
+GPT_56_CODEX_REPLACEMENTS = {
+    "gpt-5.6-sol": ("GPT-5.6 Sol", "GPT-6.2 Sol", "gpt-6.2-sol"),
+    "gpt-5.6-terra": ("GPT-5.6 Terra", "GPT-6.1 Terra", "gpt-6.1-terra"),
+}
 
 
 def model_retirement_notice(model: str) -> str | None:
@@ -52,14 +60,25 @@ def model_retirement_notice(model: str) -> str | None:
         selection = parse_model_selection(model)
     except ModelSelectionError:
         return None
-    if selection.provider != "openai-codex" or selection.model != "gpt-5.5":
+    if selection.provider != "openai-codex":
         return None
-    return (
-        "GPT-5.5 retires from Codex with ChatGPT sign-in on October 14, 2026. "
-        "The OpenAI API is unaffected. Choose a replacement advertised for your account "
-        "and client; the saved model and subscription billing route are kept. "
-        + GPT_55_CODEX_RETIREMENT_URL
-    )
+    if selection.model == "gpt-5.5":
+        return (
+            "GPT-5.5 retired from Codex with ChatGPT sign-in on October 14, 2026. "
+            "The OpenAI API is unaffected. OpenAI names GPT-6.2 Sol (gpt-6.2-sol) as the replacement on Plus, "
+            "Pro, Business, Enterprise and Edu, and GPT-6 Luna (gpt-6-luna) on Free and Go; choose one advertised "
+            "for your account and client. The saved model and subscription billing route are kept. "
+            + GPT_55_CODEX_RETIREMENT_URL
+        )
+    if selection.model in GPT_56_CODEX_REPLACEMENTS:
+        name, replacement, replacement_id = GPT_56_CODEX_REPLACEMENTS[selection.model]
+        return (
+            f"Codex removed {name} from its model picker for most users on December 2, 2026; OpenAI targets "
+            f"December 23, 2026 to retire it from Codex. OpenAI names {replacement} ({replacement_id}) as the replacement; "
+            "choose a model advertised for your account and client. The saved model and subscription billing "
+            "route are kept. " + GPT_56_CODEX_RETIREMENT_URL
+        )
+    return None
 
 
 # --- Active profiles ---------------------------------------------------------------------

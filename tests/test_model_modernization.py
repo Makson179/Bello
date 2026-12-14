@@ -82,7 +82,34 @@ def test_retirement_notice_is_scoped_and_does_not_rewrite_subscription_choice(mo
     assert parse_model_selection(config.coder_mod).billing_route == 'subscription'
 
 
-@pytest.mark.parametrize('model', ['openai/gpt-5.5', 'openrouter/openai/gpt-5.5', 'gpt-5.6-sol', 'gpt-6-astra'])
+@pytest.mark.parametrize('model', ['gpt-5.5', 'openai-codex/gpt-5.5'])
+def test_gpt_55_notice_names_openai_replacements(model: str) -> None:
+    notice = model_retirement_notice(model)
+    assert 'retired from Codex' in notice
+    assert 'gpt-6.2-sol' in notice and 'gpt-6-luna' in notice
+
+
+@pytest.mark.parametrize(('model', 'replacement'), [
+    ('gpt-5.6-sol', 'GPT-6.2 Sol (gpt-6.2-sol)'),
+    ('openai-codex/gpt-5.6-sol', 'GPT-6.2 Sol (gpt-6.2-sol)'),
+    ('gpt-5.6-terra', 'GPT-6.1 Terra (gpt-6.1-terra)'),
+])
+def test_gpt_56_sol_and_terra_notice_is_scoped_and_keeps_the_choice(model: str, replacement: str) -> None:
+    notice = model_retirement_notice(model)
+    assert notice is not None
+    assert 'December 2, 2026' in notice and 'December 23, 2026' in notice
+    assert replacement in notice
+    assert notice.endswith('#gpt-56-sol-and-terra-retirement')
+    config = ProjectConfig(coder_mod=model, runtime_enabled=False)
+    retirement = [issue for issue in validate_project_config(config, None).issues if issue.category == 'retirement']
+    assert [issue.level for issue in retirement] == ['warning']
+    assert config.coder_mod == model
+
+
+@pytest.mark.parametrize('model', [
+    'openai/gpt-5.5', 'openrouter/openai/gpt-5.5', 'openai/gpt-5.6-sol', 'gpt-5.6-luna', 'gpt-6-astra',
+    'gpt-6.3-astra', 'gpt-6.2-sol', 'gpt-6.1-terra', 'gpt-6-luna',
+])
 def test_retirement_does_not_conflate_api_or_other_models(model: str) -> None:
     assert model_retirement_notice(model) is None
 

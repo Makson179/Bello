@@ -15,7 +15,7 @@ function model(id, overrides = {}) {
 }
 
 test("Bello 0.5.2 Codex ultra routes stay provider-qualified and literal", () => {
-  for (const id of ["gpt-6-astra", "gpt-5.6-sol", "gpt-5.6-terra"]) {
+  for (const id of ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-astra", "gpt-5.6-sol", "gpt-5.6-terra"]) {
     const selected = model(id);
     assert.equal(realPiSdk.supportedEfforts(selected).includes("ultra"), true);
     assert.equal(realPiSdk.nativeEffort(selected, "ultra"), "ultra");
@@ -23,6 +23,8 @@ test("Bello 0.5.2 Codex ultra routes stay provider-qualified and literal", () =>
     assert.equal(realPiSdk.effortCapabilitySource(selected, "ultra"), "bello-0.5.2-codex-compatibility");
   }
   assert.equal(realPiSdk.supportedEfforts(model("gpt-5.6-luna")).includes("ultra"), false);
+  assert.equal(realPiSdk.supportedEfforts(model("gpt-6-luna")).includes("ultra"), false);
+  assert.equal(realPiSdk.supportedEfforts(model("gpt-6.3-astra", { provider: "openai" })).includes("ultra"), false);
   assert.equal(realPiSdk.supportedEfforts(model("gpt-5.6-sol", { provider: "openai" })).includes("ultra"), false);
   assert.equal(realPiSdk.supportsServiceTier(model("gpt-5.6-sol")), true);
   assert.equal(realPiSdk.supportsServiceTier(model("gpt-5.6-sol", { provider: "github-copilot", api: "openai-responses" })), false);

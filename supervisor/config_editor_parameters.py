@@ -13,6 +13,10 @@ from supervisor.config_editor_types import EditorOption, EditorParameter
 from supervisor.config_validation import ConfigReport, ModelCatalog
 from supervisor.project_config import (
     MODEL_GPT_5_6_LUNA,
+    MODEL_GPT_6_1_TERRA,
+    MODEL_GPT_6_2_SOL,
+    MODEL_GPT_6_3_ASTRA,
+    MODEL_GPT_6_LUNA,
     MODEL_GPT_5_6_SOL,
     MODEL_GPT_5_6_TERRA,
     ProjectConfig,
@@ -22,6 +26,15 @@ GOAL_UNLIMITED_VALUE = "Unlimited (goal)"
 GOAL_FORCED_VALUE = "true (goal)"
 GOAL_RUNTIME_OFF_VALUE = "false (goal-runtime)"
 MODEL_FAMILY_ASTRA_LABEL = "GPT-6 Astra"
+
+
+# OpenAI's names for the newest model of each family; each is its own choice.
+LATEST_FAMILY_LABELS = {
+    MODEL_GPT_6_3_ASTRA: "GPT-6.3 Astra",
+    MODEL_GPT_6_2_SOL: "GPT-6.2 Sol",
+    MODEL_GPT_6_1_TERRA: "GPT-6.1 Terra",
+    MODEL_GPT_6_LUNA: "GPT-6 Luna",
+}
 
 
 MODEL_FAMILY_5_6_LABEL = "GPT-5.6"
@@ -703,7 +716,11 @@ def _model_parameters(
 
     available = set(available_models)
     available_56 = [model for model in _editor.GPT_5_6_MODELS if model in available]
-    family_options: list[_editor.EditorOption] = []
+    family_options: list[_editor.EditorOption] = [
+        _editor.EditorOption(_editor.LATEST_FAMILY_LABELS[model], field, model)
+        for model in _editor.LATEST_FAMILY_MODELS
+        if model in available
+    ]
     if _editor.MODEL_GPT_6_ASTRA in available:
         family_options.append(_editor.EditorOption(_editor.MODEL_FAMILY_ASTRA_LABEL, field, _editor.MODEL_GPT_6_ASTRA))
     if available_56:
@@ -759,6 +776,8 @@ def _model_parameters(
 def _model_family_label(model: str) -> str:
     from supervisor import config_editor as _editor
 
+    if model in _editor.LATEST_FAMILY_LABELS:
+        return _editor.LATEST_FAMILY_LABELS[model]
     if model == _editor.MODEL_GPT_6_ASTRA:
         return _editor.MODEL_FAMILY_ASTRA_LABEL
     if model in _editor.GPT_5_6_MODELS:
