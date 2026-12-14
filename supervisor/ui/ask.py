@@ -165,14 +165,15 @@ def digest_ids(data: dict[str, Any]) -> set[str]:
 
 
 # ---- where the question is about (no model: the mascot walks there at once) --------------------------------------
-# Words at their start only ("now" is not "know", "end" is not "spend"); Russian by stems.
+# Words at their start only ("now" is not "know", "end" is not "spend"). A question in another language finds none of
+# them: the mascot goes to the last key step, and the answer's own step comes with the answer.
 _WHERE = (
-    (re.compile(r"\b(?:stuck|doing|now\b|think|wait|hang|idle|silen|застр|дела|сейчас|дума|жд[её]т|завис|молч|тиш)", re.I), "working"),
-    (re.compile(r"\b(?:review|accept|sent back|reject|ревью|ревьюер|прин[яи]|отклон|вернул|провер)", re.I), "review"),
-    (re.compile(r"\b(?:adversar|finding|checker|defect|attack|адверсар|находк|дефект|чекер|атак)", re.I), "check"),
-    (re.compile(r"\b(?:tests?\b|testing|тест)", re.I), "test"),
-    (re.compile(r"\b(?:helper|subagent|sub-agent|parallel|помощ|хелпер|субагент|параллел)", re.I), "spawn"),
-    (re.compile(r"\b(?:end\b|ended|finish|result|done\b|итог|конец|законч|результат|кончил)", re.I), "end"),
+    (re.compile(r"\b(?:stuck|doing|now\b|think|wait|hang|idle|silen)", re.I), "working"),
+    (re.compile(r"\b(?:review|accept|sent back|reject)", re.I), "review"),
+    (re.compile(r"\b(?:adversar|finding|checker|defect|attack)", re.I), "check"),
+    (re.compile(r"\b(?:tests?\b|testing)", re.I), "test"),
+    (re.compile(r"\b(?:helper|subagent|sub-agent|parallel)", re.I), "spawn"),
+    (re.compile(r"\b(?:end\b|ended|finish|result|done\b)", re.I), "end"),
 )
 
 
@@ -424,7 +425,9 @@ class Asker:
         ids = digest_ids(job)
         if reply.get("ok") and isinstance(reply.get("answer"), str) and reply["answer"].strip():
             refs = [r for r in reply.get("refs") or [] if r in ids][:5]
-            update = {"state": "answered", "answer": reply["answer"][:3000], "refs": refs,
+            # the question's language as the model read it: kept with the answer, not shown
+            update = {"state": "answered", "language": str(reply.get("language") or "")[:60], "answer": reply["answer"][:3000],
+                      "refs": refs,
                       "facts": [str(f)[:60] for f in reply.get("facts") or []][:3],
                       "where": reply.get("where") if reply.get("where") in ids else entry["where"],
                       "usage": reply.get("usage") or {}, "ms": reply.get("ms"), "model": reply.get("model"),
