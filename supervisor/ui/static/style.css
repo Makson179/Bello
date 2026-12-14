@@ -386,6 +386,11 @@ fieldset.setRow:hover { background: transparent; }
 fieldset.setRow legend { float: left; padding: 0; grid-column: 1; }
 fieldset.setRow .setHint { grid-column: 1; }
 fieldset.setRow .setSeg { grid-column: 2; grid-row: 1 / span 2; }
+/* a choice of more than two (the New Year mood's looks): its buttons under its name, the words about it under them */
+fieldset.setRow.wide { grid-template-columns: minmax(0, 1fr); row-gap: 6px; }
+fieldset.setRow.wide legend { grid-row: 1; }
+fieldset.setRow.wide .setSeg { grid-column: 1; grid-row: 2; justify-self: start; }
+fieldset.setRow.wide .setHint { grid-row: 3; }
 .setText { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
 .setName { font-size: 12.5px; color: var(--text); }
 .setHint { font-size: 11px; line-height: 1.4; color: var(--muted); }

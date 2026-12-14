@@ -7,8 +7,6 @@
 // The page's Content Security Policy allows no inline styles: everything is drawn with attributes, classes of
 // festive.css and the style object.
 
-import { VARIANT } from './fmt.js';
-
 const SVGNS = 'http://www.w3.org/2000/svg';
 
 function S(tag, attrs, parent) {
@@ -23,7 +21,7 @@ const n1 = (v) => (Math.round(v * 10) / 10).toString();
 // ---- the snow: six-armed flakes with side branches, soft lights out of focus, small dots --------------------------
 const rand = (a, b) => a + Math.random() * (b - a);
 
-export function makeFlakes(width, height, look = LOOK) {
+export function makeFlakes(width, height, look = LOOKS.full) {
   const count = Math.round(((width * height) / 16000) * look.many);
   return Array.from({ length: count }, () => {
     const r = Math.random(), kind = look.snow === 'dots' ? 'dot' : r < 0.42 ? 'flake' : r < 0.58 ? 'light' : 'dot';
@@ -102,23 +100,22 @@ export const FEW = [   // [share of the free width, what, pixel size, a present 
 ];
 const GIFT_PX = 1.5;   // the presents' pixel size
 
-// What the dress wears (?deco=a…c, fmt.js VARIANT: snows for M to compare); without a flag, all of it. `snow`: all of
-// the falling snow, its small dots only, or none (''), with how many (`many`), how big, how fast and how bright against
-// today's; `forest`: what stands on the terminal's snow (null: nothing); `caps`: the snow caps on the panels and the
-// terminal and the candy-cane border (festive.css .festiveAll). The garland, the stars and the mascot's hat are always
-// there.
-const DECO = {
-  '': { snow: 'all', many: 1, size: 1, speed: 1, alpha: 1, forest: FEW, caps: true },
-  // today's, quieter: 70% of the snow, about half its size, slower and fainter; fewer trees and presents
-  a: { snow: 'all', many: 0.7, size: 0.5, speed: 0.55, alpha: 0.6, caps: true,
+// The looks of the dress, one of which each viewer picks in the settings (settings.js, M's choice 2026-12-15). `cls`: the
+// classes on #app (festive.css: .festiveAll the snow caps on the panels and the terminal and the candy-cane border,
+// .festiveQuiet the terminal's snow half as tall); `snow`: all of the falling snow, its small dots only, or none (''),
+// with how many (`many`), how big, how fast and how bright against the full look's; `forest`: what stands on the
+// terminal's snow (null: nothing). The garland, the stars and the mascot's hat are in every look.
+export const LOOKS = {
+  full: { cls: ['festive', 'festiveAll'], snow: 'all', many: 1, size: 1, speed: 1, alpha: 1, forest: FEW },
+  // quieter: 70% of the snow, about half its size, slower and fainter; fewer trees and presents
+  quiet: { cls: ['festive', 'festiveAll', 'festiveQuiet'], snow: 'all', many: 0.7, size: 0.5, speed: 0.55, alpha: 0.6,
     forest: [[0.15, 'tree', 1.5, 14], [0.5, 'snowman', 1.25, 0], [0.85, 'tree', 1.25, 0]] },
-  // the garland and a sparse snow of small dots
-  b: { snow: 'dots', many: 0.9, size: 0.75, speed: 0.7, alpha: 0.75, forest: null, caps: false },
-  c: { snow: '', forest: null, caps: false },   // no snow at all
+  // a sparse snow of small dots
+  dots: { cls: ['festive'], snow: 'dots', many: 0.9, size: 0.75, speed: 0.7, alpha: 0.75, forest: null },
+  none: { cls: ['festive'], snow: '', forest: null },
 };
-export const LOOK = DECO[VARIANT.deco] || DECO[''];
 
-export function forest(width, height, from, avoid, few = LOOK.forest || FEW) {
+export function forest(width, height, from, avoid, few = FEW) {
   const svg = pixelSvg(width, height), base = height - 3;
   let spans = [[from + 20, width - 20]];
   for (const [a, b] of avoid) spans = spans.flatMap(([x0, x1]) => (b <= x0 || a >= x1 ? [[x0, x1]] : [[x0, a], [b, x1]].filter(([p, q]) => q - p > 40)));

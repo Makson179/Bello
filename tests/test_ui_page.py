@@ -199,11 +199,13 @@ def _leave(browser: Browser) -> None:
 
 @contextlib.contextmanager
 def opened(browser: Browser, url: str, *, width: int = 1440, height: int = 900, keep_cookies: bool = False,
-           keep_storage: bool = False, holiday: bool = False) -> Iterator[Browser]:
-    # The New Year mood is on in its season: the tests start without it unless they ask for it.
-    if "holiday=" not in url:
+           keep_storage: bool = False, holiday: bool | str | None = False) -> Iterator[Browser]:
+    # The New Year mood is on in its season: the tests start without it unless they ask for it (True: its full look, or
+    # the look named; None: what this viewer keeps, as without a link).
+    if "holiday=" not in url and holiday is not None:
         base, _, frag = url.partition("#")
-        url = base + ("&" if "?" in base else "?") + ("holiday=on" if holiday else "holiday=off") + ("#" + frag if frag else "")
+        look = holiday if isinstance(holiday, str) else "full" if holiday else "off"
+        url = base + ("&" if "?" in base else "?") + "holiday=" + look + ("#" + frag if frag else "")
     browser.size(width, height)
     if not keep_cookies:
         # The settings cookie is shared by every port on 127.0.0.1: each test starts from the defaults.
@@ -223,10 +225,10 @@ def opened(browser: Browser, url: str, *, width: int = 1440, height: int = 900, 
 
 
 def _reload(page: Browser) -> None:
-    # (the page drops the link's ?holiday= from its address once it has opened: the New Year mood is kept for this address
-    # as it is, so the page comes back with it or without it as before)
-    page.eval("try { localStorage.setItem('bello.runMap.holiday.v2', window.__belloMap.settings.get('holiday') ? 'on' : 'off'); } catch (e) {} "
-              "window.__belloStale = true; location.reload(); 0")
+    # (the page drops the link's ?holiday= from its address once it has opened: it comes back with the New Year mood's look
+    # it has, or without the mood, as before)
+    page.eval("(() => { const look = window.__belloMap.settings.get('holiday'); window.__belloStale = true; "
+              "location.replace(location.pathname + '?holiday=' + encodeURIComponent(look)); })(); 0")
     page.wait_for(READY, timeout=20, message="the reloaded page")
 
 
@@ -4099,7 +4101,7 @@ def test_the_new_year_mood_is_on_in_its_season_quiet_and_never_over_words(browse
             return {on: h.on, bulbs: bulbs.length, paces: new Set(h.bulbs.map((b) => Math.round(b.period))).size,
               bottom: Math.max(...bulbs.map((b) => b.getBoundingClientRect().bottom)), words: Math.min(...words.map((r) => r.top)),
               snow: !!document.querySelector('#graphArea > canvas.holidaySnow'), flakes: h.flakes.length, setting: window.__belloMap.settings.get('holiday')}; })()""")
-        assert got["on"] and got["setting"] is True and got["bulbs"] >= 20 and got["paces"] >= 10, got
+        assert got["on"] and got["setting"] == "full" and got["bulbs"] >= 20 and got["paces"] >= 10, got
         assert got["bottom"] <= got["words"] + 1, "the bulbs hang above the header's words"
         assert got["snow"] and got["flakes"] >= 40, got
         # the snow lies under the graph (the scroller paints over it), never over the agents' names or the steps' words
@@ -4117,8 +4119,8 @@ def test_the_new_year_mood_is_on_in_its_season_quiet_and_never_over_words(browse
         page.wait_for(PAUSE.replace("MS", "1200"))
         assert page.eval(drawn) == hidden, "nothing runs while the page is hidden"
         page.eval("delete document.hidden; document.dispatchEvent(new Event('visibilitychange')); 0")
-        # the switch turns it all off
-        page.eval("window.__belloMap.settings.set('holiday', false); 0")
+        # a link's ?holiday=off takes all of it away
+        page.eval("window.__belloMap.settings.set('holiday', 'off'); 0")
         page.wait_for(f"{decorations} === 0", message="all of it gone")
     # a finished run: nothing stands by its end (M, 2026-12-02: no tree and no present there); the snow falls and the
     # lights twinkle there too, and no flake ever shows inside any words of the map
@@ -4267,12 +4269,12 @@ def test_the_new_year_mood_puts_no_snow_cap_on_any_step_big_small_or_a_group(bro
         # each step holds just what it holds without the mood; the switch changes nothing on the steps, and with the mood
         # on again the words stand where they stood with it (the graph is laid out for the room it has each time)
         placed = page.eval(WORDS_AT)
-        page.eval("window.__belloMap.settings.set('holiday', false); 0")
+        page.eval("window.__belloMap.settings.set('holiday', 'off'); 0")
         page.wait_for(f"{TOP_HEIGHT} === 58 && !document.querySelector('#app.festive')", message="the mood off")
         page.wait_for(AT_REST, message="at rest without the mood")
         plain = page.eval(STEPS_DRESSED)
         assert {i: s["marks"] for i, s in plain["steps"].items()} == {i: s["marks"] for i, s in got["steps"].items()}
-        page.eval("window.__belloMap.settings.set('holiday', true); 0")
+        page.eval("window.__belloMap.settings.set('holiday', 'full'); 0")
         page.wait_for(f"{TOP_HEIGHT} === {58 + MOOD_HEADER}", message="the mood on again")
         page.wait_equal(WORDS_AT, placed, message="the words where they stood with the mood")
         page.wait_for(AT_REST, message="the mood on again, at rest")
@@ -4380,50 +4382,59 @@ def _none_on_another(things: list, where: str) -> None:
             assert not (a["x0"] < b["x1"] - 1 and b["x0"] < a["x1"] - 1), f"{where}: the {a['kind']} at {a['x']:.0f} stands on the {b['kind']} at {b['x']:.0f}"
 
 
-def _flagged(url: str, flags: str) -> str:
-    """The page's address with these design flags (?deco=b&card=a ...) before its fragment."""
-
-    base, _, frag = url.partition("#")
-    return base + ("&" if "?" in base else "?") + flags + ("#" + frag if frag else "")
-
-
-# The New Year dress's snows for M to compare (2026-12-14), behind ?deco=a…c; none has icicles. a: today's set, quieter
-# (70% of the snow, about half its size, slower and fainter; the terminal's snow half as tall, fewer things on it); b: the
-# garland and a sparse snow of small dots (1.5 times as many as before), nothing on the terminal's snow; c: no falling
-# snow at all. Without the flag the dress is as it is.
-DECO_LOOK = """(() => { const h = window.__belloMap.mascot().holiday, cap = (q) => getComputedStyle(document.querySelector(q), '::before').content !== 'none';
-    return {html: document.documentElement.className, bulbs: document.querySelectorAll('.holidayBulb').length, snow: !!document.querySelector('canvas.holidaySnow'),
+# The New Year mood's looks (M, 2026-12-15): each viewer picks one in the settings, and it applies at once. Full: today's
+# dress; Quieter: 70% of the snow, about half its size, slower and fainter, the terminal's snow half as tall and fewer
+# things on it; Dots: a sparse snow of small dots, nothing on the terminal's snow; No snow: no falling snow. The garland
+# and the star in every one, and no icicles. Kept for this viewer; the dots unless they picked another, and no snow for
+# one who had turned the mood off.
+LOOK_NOW = """(() => { const h = window.__belloMap.mascot().holiday, cap = (q) => getComputedStyle(document.querySelector(q), '::before').content !== 'none';
+    const a = document.getElementById('graphArea');
+    return {setting: window.__belloMap.settings.get('holiday'), kept: localStorage.getItem('bello.runMap.holiday.v2'), same: window.__belloSame === 1,
+      bulbs: document.querySelectorAll('.holidayBulb').length, snow: !!document.querySelector('canvas.holidaySnow'),
       kinds: [...new Set(h.flakes.map((f) => f.kind))].sort(), flakes: h.flakes.length, size: Math.max(0, ...h.flakes.map((f) => f.size)),
       things: document.querySelectorAll('.holidayForest svg > g').length, caps: ['.term', '#gCaps', '#gControls'].map(cap),
-      termCap: getComputedStyle(document.querySelector('.term'), '::before').height, star: !!h.star, area: (() => { const a = document.getElementById('graphArea'); return a.clientWidth * a.clientHeight; })(),
+      termCap: getComputedStyle(document.querySelector('.term'), '::before').height, star: !!h.star, area: a.clientWidth * a.clientHeight,
       icicles: getComputedStyle(document.getElementById('top'), '::after').content}; })()"""
+PLANTED = "(() => { const h = window.__belloMap.mascot().holiday; return !h.forestTimer && h.forestKey === h.forestSig(); })()"
 
 
-@pytest.mark.parametrize("deco", ["", "a", "b", "c"])
-def test_the_new_year_dress_has_design_variants_behind_a_flag(browser: Browser, tmp_path: Path, deco: str) -> None:
+def test_each_viewer_picks_the_new_year_look_in_the_settings_and_it_applies_at_once(browser: Browser, tmp_path: Path) -> None:
     project, sample = _project("activity-story", tmp_path)
-    with _dated(browser, 12, 20), serving(project, sample=sample, until=1462, speed=0.02) as url, \
-            opened(browser, _flagged(url, f"deco={deco}") if deco else url, holiday=True) as page:
+    look_input = "#settingsPop [data-key='holiday'] input"
+    with _dated(browser, 12, 20), serving(project, sample=sample, until=1462, speed=0.02) as url, opened(browser, url, holiday=None) as page:
+        # what this viewer keeps: no snow where they had turned the mood off, the dots where they never chose
+        for kept, look in (("off", "none"), (None, "dots"), ("quiet", "quiet")):
+            store = "localStorage.removeItem(K)" if kept is None else f"localStorage.setItem(K, {_js(kept)})"
+            page.eval(f"(() => {{ const K = 'bello.runMap.holiday.v2'; {store}; window.__belloStale = true; location.replace(location.pathname); }})(); 0")
+            page.wait_for(READY, timeout=20, message=f"the page with {kept} kept")
+            assert page.eval("window.__belloMap.settings.get('holiday')") == look, kept
         _paused(page)
-        if deco in ("", "a"):
-            page.wait_for("(() => { const h = window.__belloMap.mascot().holiday; return !h.forestTimer && h.forestKey === h.forestSig(); })()",
-                          message="the trees planted")
-        got = page.eval(DECO_LOOK)
-        assert got["icicles"] == "none" and got["html"] == (f"deco-{deco}" if deco else "") and got["star"], got
-        if deco == "":
-            assert got["bulbs"] >= 20 and got["snow"] and got["kinds"] == ["dot", "flake", "light"] and got["things"] == 8, got
-            assert got["caps"] == [True, True, True] and got["termCap"] == "12px", got
-        elif deco == "a":
-            assert got["bulbs"] >= 20 and got["snow"] and got["kinds"] == ["dot", "flake", "light"] and got["size"] <= 9.5, got
-            assert got["flakes"] == round(got["area"] / 16000 * 0.7), got
-            assert 3 <= got["things"] <= 5 and got["caps"] == [True, True, True] and got["termCap"] == "6px", got
-        elif deco == "b":
-            assert got["bulbs"] >= 20 and got["snow"] and got["kinds"] == ["dot"] and got["size"] <= 2.5, got
-            assert got["flakes"] == round(got["area"] / 16000 * 0.9), got
-            assert got["things"] == 0 and got["caps"] == [False, False, False], got
-        else:
-            assert got["bulbs"] >= 20 and not got["snow"] and got["flakes"] == 0, got
-            assert got["things"] == 0 and got["caps"] == [False, False, False], got
+        page.click("#railSettings")
+        page.wait_for("!document.getElementById('settingsPop').hidden", message="the settings")
+        assert page.eval(f"[...document.querySelectorAll(\"{look_input} + span\")].map((e) => e.textContent)") == ["Full", "Quieter", "Dots", "No snow"]
+        assert page.eval(f"document.querySelector(\"{look_input}:checked\").value") == "quiet"
+        page.eval("window.__belloSame = 1; 0")
+        for look in ("full", "quiet", "dots", "none"):
+            page.click(f"{look_input}[value='{look}']")
+            page.wait_for(f"window.__belloMap.settings.get('holiday') === {_js(look)} && window.__belloMap.mascot().holiday.on", message=f"the look {look}")
+            if look in ("full", "quiet"):
+                page.wait_for(PLANTED, message="the trees planted")
+            got = page.eval(LOOK_NOW)
+            # at once, on the same page, and kept for this viewer
+            assert got["same"] and got["kept"] == look and got["icicles"] == "none" and got["star"] and got["bulbs"] >= 20, got
+            if look == "full":
+                assert got["snow"] and got["kinds"] == ["dot", "flake", "light"] and got["things"] == 8, got
+                assert got["caps"] == [True, True, True] and got["termCap"] == "12px", got
+            elif look == "quiet":
+                assert got["snow"] and got["kinds"] == ["dot", "flake", "light"] and got["size"] <= 9.5, got
+                assert got["flakes"] == round(got["area"] / 16000 * 0.7), got
+                assert 3 <= got["things"] <= 5 and got["caps"] == [True, True, True] and got["termCap"] == "6px", got
+            elif look == "dots":
+                assert got["snow"] and got["kinds"] == ["dot"] and got["size"] <= 2.5, got
+                assert got["flakes"] == round(got["area"] / 16000 * 0.9), got
+                assert got["things"] == 0 and got["caps"] == [False, False, False], got
+            else:
+                assert not got["snow"] and got["flakes"] == 0 and got["things"] == 0 and got["caps"] == [False, False, False], got
 
 
 def test_the_new_year_dress_has_a_few_small_trees_a_snowman_and_presents_on_the_snow_and_a_star_on_the_now_line(
@@ -4469,8 +4480,8 @@ def test_the_new_year_dress_has_a_few_small_trees_a_snowman_and_presents_on_the_
         assert narrow and 3 <= len(narrow["things"]) < len(things) and narrow["onPanels"] == 0, narrow
         _none_on_another(narrow["things"], "900 px")
         page.size(1440, 900)
-        # the switch takes all of it away, and the header is as it is without the mood
-        page.eval("window.__belloMap.settings.set('holiday', false); 0")
+        # without the mood (a link's ?holiday=off) all of it is gone, and the header is as it is without the mood
+        page.eval("window.__belloMap.settings.set('holiday', 'off'); 0")
         page.wait_for(f"{extras} === 0 && {TOP_HEIGHT} === 58", message="the dress off")
         page.wait_for(AT_REST, message="at rest without the mood")
         plain = page.eval(DRESS)
@@ -4518,7 +4529,7 @@ def test_a_test_step_looks_and_reads_in_the_new_year_mood_as_without_it(browser:
         texts = panels(page, dressed)
         assert all(texts.values()), texts
         # the same steps without the mood: the same dots in the same colours, the same words on the step and in its panel
-        page.eval("window.__belloMap.settings.set('holiday', false); 0")
+        page.eval("window.__belloMap.settings.set('holiday', 'off'); 0")
         page.wait_for(f"!document.querySelector('#app.festive') && {AT_REST}", message="the mood off")
         assert page.eval(TEST_STEPS) == dressed
         assert panels(page, dressed) == texts
