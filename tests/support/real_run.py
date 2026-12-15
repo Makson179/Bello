@@ -515,6 +515,8 @@ class RealRun:
 
 
 def _engine(model: str) -> str:
+    if model.startswith("acp-"):
+        return "acp"
     return "claude-code" if model.startswith("claude-code/") else "codex"
 
 

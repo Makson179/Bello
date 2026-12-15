@@ -382,6 +382,8 @@ def turn_record(method: str, params: dict[str, Any]) -> dict[str, Any]:
         "status": label(turn.get("status")),
         "usage": _usage_numbers(turn.get("usage")),
         "usage_incomplete": flag(turn.get("usageIncomplete")),
+        # The engine reported no token usage for this turn (an ACP harness); never a zero.
+        "usage_unknown": flag(turn.get("usageUnavailable")),
         "error": text(error.get("message") if isinstance(error, dict) else error, SHORT_TEXT),
     })
 
@@ -408,7 +410,8 @@ def compaction_record(method: str, params: dict[str, Any]) -> dict[str, Any]:
     failed = method == "thread/contextCompactionFailed"
     attempts = params.get("attempts")
     return _compact({
-        "engine": "claude-code",
+        # The same receipt shape comes from the Claude Code and ACP engines.
+        "engine": "acp" if params.get("engine") == "acp" else "claude-code",
         "status": "failed" if failed else "completed",
         "before": integer(params.get("previousTokens"), low=0),
         "after": integer(params.get("freshTokens"), low=0),

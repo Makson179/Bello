@@ -189,6 +189,8 @@ class StatsLedger:
         self.requests: list[dict[str, Any]] = []
         self.by_turn: dict[tuple[str, str], list[dict[str, Any]]] = {}
         self.turns_done: set[tuple[str, str]] = set()
+        # Turns whose engine reported no token usage (ACP harnesses): counted beside the totals, never as zeros.
+        self.unknown_turns: dict[tuple[str, str], float] = {}
         self.usage_threads: set[str] = set()   # threads whose requests come from token-usage updates (Codex)
         self.context_threads: set[str] = set()
         self.item_start: dict[str, float] = {}
@@ -314,6 +316,9 @@ class StatsLedger:
         data, thread = event.get("data") or {}, self._thread(event)
         usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
         key = (thread, str(data.get("turn") or ""))
+        if data.get("usage_unknown") and not usage:
+            self.unknown_turns.setdefault(key, float(event["ts"]))
+            return
         if key in self.turns_done or not usage:
             return
         self.turns_done.add(key)
@@ -813,8 +818,10 @@ class StatsLedger:
         blocked = sorted(({"t": rel(item["t"]), "title": item["title"] or "a command", "by": item["by"]} for item in self.blocked.values()
                           if item["t"] <= now), key=lambda item: item["t"])
         early["blocked"] = len(blocked)
+        unknown = sum(1 for ts in self.unknown_turns.values() if ts <= now)
         result = {
             "recorded": bool(reqs), "now": rel(now), "bucket": bucket, "P": {**P, "w": w}, "ended": ended,
+            "unknownUsage": {"turns": unknown},
             "spent": spent, "byGroup": by_group, "byRole": sorted(by_role.values(), key=lambda row: -row["weighted"]),
             # (the coder first, then its subagents, then the checks from the dearest)
             "bands": sorted(bands.values(), key=lambda band: (GROUPS.index(band["group"]), -band["weighted"])),

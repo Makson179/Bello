@@ -394,7 +394,10 @@ export class Stats {
     const top = this.pageEl.scrollTop;
     untip();
     if (!this.recorded()) {
-      this.pageBody.replaceChildren(div('card', el('p', { class: 'note' }, d
+      const unknown = d && d.unknownUsage ? d.unknownUsage.turns : 0;
+      this.pageBody.replaceChildren(div('card', el('p', { class: 'note' }, unknown
+        ? `The engine of this run reported no token usage for ${plural(unknown, 'turn')}, so savings and checks cannot be counted for them.`
+        : d
         ? 'This run was recorded by an older Bello: it kept no per-request usage, so savings and checks cannot be counted for it.'
         : 'Waiting for the first numbers of the run…')));
     } else if (this.tab === 'overview') this.renderOverview();
@@ -449,6 +452,9 @@ export class Stats {
       this.glowing('roles', 'plain', 'The checks took', fmtPct(d.spent.weighted ? d.checks.weighted / d.spent.weighted : 0),
         `of the ${$(d.spent.weighted)} this run spent` + (e.caught ? ` · the price of the ${plural(e.caught, 'bug')} caught before handoff` : ''),
         roles, div('legendGrid', ...bands.map((x) => this.roleItem(x))))];
+    const unknown = d.unknownUsage ? d.unknownUsage.turns : 0;
+    if (unknown) body.splice(1, 0, div('card', el('p', { class: 'note' },
+      `These numbers leave out ${plural(unknown, 'turn')} whose engine reported no token usage; nothing is estimated for them.`)));
     const was = this.pageBody.querySelector('.bug-track'), left = was ? was.scrollLeft : 0;
     this.pageBody.replaceChildren(...body);
     const row = this.pageBody.querySelector('.bug-track');

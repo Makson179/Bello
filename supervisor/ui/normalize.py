@@ -335,7 +335,8 @@ class Normalizer:
             return [self.event(raw, "turn.started" if record.get("phase") == "started" else "turn.finished",
                                thread=thread, seq=seq, summary=f"turn {record.get('phase')}",
                                data={"turn": record.get("turn"), "status": record.get("status"), "usage": record.get("usage"),
-                                     "error": record.get("error")})]
+                                     "error": record.get("error"),
+                                     **({"usage_unknown": True} if record.get("usage_unknown") else {})})]
         if kind == "thread.end":
             return [self.event(raw, "thread.closed", thread=thread, seq=seq, summary="thread closed", data={"how": record.get("how")})]
         if kind == "thread.status":
