@@ -10,6 +10,10 @@ class ModelSelectionError(ValueError):
     pass
 
 
+# Providers named acp-<harness> run on an ACP harness (supervisor/runtime/acp_harness.py).
+ACP_PROVIDER_PREFIX = "acp-"
+
+
 @dataclass(frozen=True)
 class ModelSelection:
     provider: str
@@ -19,6 +23,10 @@ class ModelSelection:
     def engine(self) -> str:
         if self.provider == "openai-codex":
             return "codex"
+        if self.provider.startswith(ACP_PROVIDER_PREFIX):
+            # Reserved for ACP harness subscriptions: never a Pi API provider, even when
+            # the harness is unknown (the ACP engine then refuses the selection).
+            return "acp"
         return "claude-code" if self.provider == "claude-code" else "pi"
 
     @property
@@ -27,7 +35,7 @@ class ModelSelection:
 
     @property
     def billing_route(self) -> str:
-        if self.provider in {"openai-codex", "claude-code"}:
+        if self.provider in {"openai-codex", "claude-code"} or self.provider.startswith(ACP_PROVIDER_PREFIX):
             return "subscription"
         return "provider-api"
 

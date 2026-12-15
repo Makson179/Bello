@@ -16,7 +16,7 @@ from typing import Literal
 
 FailureKind = Literal["login", "dependency", "unsupported-setting", "unavailable"]
 
-ENGINE_LABELS = {"claude-code": "Claude Code", "codex": "Codex", "pi": "Pi"}
+ENGINE_LABELS = {"claude-code": "Claude Code", "codex": "Codex", "pi": "Pi", "acp": "ACP harnesses"}
 # Names only; values are never read here. Mirrors the Claude backend's refusal list.
 _CLAUDE_ENVIRONMENT_NAMES = frozenset({
     "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_OAUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN",
@@ -86,6 +86,12 @@ _RULES: tuple[tuple[str, re.Pattern[str], FailureKind, str, str | None], ...] = 
      "Node.js 22.19 or newer is required for Pi providers", "install Node.js, then bello runtime install pi"),
     ("pi", _rule(r"Pi dependencies are not installed|Pi installation|Pi runtime"), "dependency",
      "the pinned Pi runtime is not installed", "bello runtime install pi"),
+    ("acp", _rule(r"is not installed"), "dependency", "an ACP harness is not installed",
+     "install it, then bello runtime models --engine acp"),
+    ("acp", _rule(r"not signed in|no subscription sign-in"), "login",
+     "an ACP harness is not signed in to its subscription", "bello runtime login acp-<harness>"),
+    ("acp", _rule(r"did not offer a model|protocol version"), "unavailable",
+     "an ACP harness did not answer as expected", "bello doctor"),
     ("*", _rule(r"not signed in|not authenticated|not configured"), "login", "not signed in", None),
 )
 _ENVIRONMENT_REFUSAL = _rule(r"refuses environment-based API/provider auth")

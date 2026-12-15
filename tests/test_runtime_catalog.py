@@ -75,7 +75,7 @@ def test_editor_uses_both_engines_and_exact_advertised_efforts(monkeypatch, tmp_
     assert config_editor.intelligence_choices_for_model("claude-code/sonnet") == ("low", "medium", "high", "max")
     assert config_editor.intelligence_choices_for_model("openai/gpt-6.2-sol") == ("low", "high")
     assert "ultra" in config_editor.intelligence_choices_for_model("gpt-6.2-sol")
-    assert calls == [("model/list", {"engines": ["codex", "pi", "claude-code"], "optionalEngines": True}), "stop"]
+    assert calls == [("model/list", {"engines": ["codex", "pi", "claude-code", "acp"], "optionalEngines": True}), "stop"]
 
 
 def test_api_catalog_never_creates_subscription_alias():
@@ -117,7 +117,7 @@ def test_empty_or_failed_live_catalog_does_not_offer_cached_or_default_models(
 
     assert config_editor.available_model_choices(tmp_path) == ()
     assert cache_reads == []
-    assert calls == [("model/list", {"engines": ["codex", "pi", "claude-code"], "optionalEngines": True}), "stop"]
+    assert calls == [("model/list", {"engines": ["codex", "pi", "claude-code", "acp"], "optionalEngines": True}), "stop"]
 
 
 @pytest.mark.parametrize("unavailable", [

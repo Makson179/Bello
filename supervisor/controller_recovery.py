@@ -265,6 +265,10 @@ def _verify_planned_engine_selection(controller: Any, config: BelloConfig,
                 from supervisor.runtime.claude import ClaudeBackend
                 command = [str(ClaudeBackend._official_cli(prepare=False).path)]
                 backend_type = "supervisor.runtime.claude.ClaudeBackend"
+            elif name == "acp":
+                from supervisor.runtime.acp import recovery_command
+                command = recovery_command()
+                backend_type = "supervisor.runtime.acp.AcpBackend"
             elif name == "pi":
                 from supervisor.runtime.install import worker_directory
                 node = require_trusted_executable(os.environ.get("BELLO_NODE", "node"), cwd=Path.cwd())

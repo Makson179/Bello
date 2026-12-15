@@ -101,7 +101,7 @@ def test_live_refresh_owns_replaced_maps_and_preserves_prior_catalog(tmp_path: P
     assert efforts == scratch == {}
     assert choices.catalog.get(choices[0]).efforts == ()
     lifecycle = ["start", "initialize", ("model/list", {
-        "engines": ["codex", "pi", "claude-code"], "optionalEngines": True,
+        "engines": ["codex", "pi", "claude-code", "acp"], "optionalEngines": True,
     }), "stop"]
     assert calls == lifecycle * 2
 

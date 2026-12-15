@@ -68,6 +68,8 @@ def _engine_of(model: str | None) -> str | None:
         return "codex"
     if provider.startswith("claude-code"):
         return "claude-code"
+    if provider.startswith("acp-"):
+        return "acp"
     return "pi"
 
 

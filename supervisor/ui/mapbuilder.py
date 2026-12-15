@@ -4131,11 +4131,16 @@ class MapBuilder:
                 "taskLabel": label, "blocks": blocks}
 
 
-_ENGINE_NAMES = {"codex": "Codex", "claude-code": "Claude Code", "pi": "Pi"}
+_ENGINE_NAMES = {"codex": "Codex", "claude-code": "Claude Code", "pi": "Pi", "acp": "ACP"}
+# The ACP engine runs several harnesses; the model id's provider names the one used.
+_ACP_HARNESS_NAMES = {"acp-claude": "Claude Agent (ACP)", "acp-opencode": "OpenCode (ACP)",
+                      "acp-antigravity": "Antigravity (ACP)"}
 
 
 def engine_name(engine: Any, model: Any = None) -> str | None:
     """Display name of an engine id ("claude-code" -> "Claude Code")."""
+    if engine == "acp":
+        return L_engine(model) or "ACP"
     if isinstance(engine, str) and engine:
         return _ENGINE_NAMES.get(engine, engine)
     return L_engine(model)
@@ -4151,6 +4156,8 @@ def L_engine(model: Any) -> str | None:
         return "Codex"
     if provider.startswith("claude-code"):
         return "Claude Code"
+    if provider.startswith("acp-"):
+        return _ACP_HARNESS_NAMES.get(provider, "ACP")
     return "Pi"
 
 

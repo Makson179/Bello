@@ -758,7 +758,8 @@ def runtime_windows_sandbox_remove(yes: bool, drive: str | None, null_device: bo
 
 
 @runtime_group.command("models")
-@click.option("--engine", type=click.Choice(["all", "codex", "pi", "claude-code"]), default="all", show_default=True)
+@click.option("--engine", type=click.Choice(["all", "codex", "pi", "claude-code", "acp"]), default="all",
+              show_default=True)
 @click.option("--refresh", is_flag=True, help="Reload local Pi catalog/auth metadata (requires --engine pi; no network or login).")
 def runtime_models_command(engine: str, refresh: bool = False) -> None:
     """List the configured provider/model catalog without making a model request."""
@@ -771,7 +772,7 @@ def runtime_models_command(engine: str, refresh: bool = False) -> None:
         try:
             await client.start()
             return await client.request("model/list", {
-                "engines": ["codex", "pi", "claude-code"] if engine == "all" else [engine],
+                "engines": ["codex", "pi", "claude-code", "acp"] if engine == "all" else [engine],
                 "optionalEngines": engine == "all",
                 **({"refresh": True} if refresh else {}),
             })
@@ -800,6 +801,17 @@ def runtime_login_command(provider: str) -> None:
             if managed_release() is not None:
                 click.echo(_prepare_claude_cli_message())
             command = [str(_prepare_claude_cli().path), "auth", "login"]
+        elif provider.startswith("acp-"):
+            # The harness's own sign-in flow; Bello never reads or stores its credentials.
+            from supervisor.runtime.acp_harness import harness_for_provider
+            try:
+                spec = harness_for_provider(provider)
+            except KeyError as exc:
+                raise RuntimeError(str(exc.args[0])) from exc
+            command = spec.login_command()
+            if command is None:
+                raise RuntimeError(f"{spec.label} is not installed ({spec.executable} not found). "
+                                   f"Install it: {spec.install_hint}")
         else:
             command = worker_command()
             auth = Path(command[1]).with_name("auth.mjs")

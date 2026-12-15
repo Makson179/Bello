@@ -181,7 +181,7 @@ def _available_models_from_app_server(project_root: Path) -> tuple[str, ...]:
         try:
             await client.initialize()
             response = await client.request("model/list", {
-                "engines": ["codex", "pi", "claude-code"], "optionalEngines": True,
+                "engines": ["codex", "pi", "claude-code", "acp"], "optionalEngines": True,
             })
             _editor._discovery["response"] = response if isinstance(response, dict) else {}
             for descriptor in response.get("data", []):
