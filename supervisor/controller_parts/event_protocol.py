@@ -188,9 +188,21 @@ def _bounded_billing_event_payload(params: dict[str, compat.Any]) -> dict[str, c
     return {key: value for key, value in payload.items() if value is not None}
 
 
+def _bounded_harness_warning_payload(params: dict[str, compat.Any]) -> dict[str, compat.Any]:
+    payload = {
+        "kind": params.get("kind") if params.get("kind") in {"tool_outside_bello", "settings_not_accepted"} else None,
+        "harness": compat._optional_bounded_text(params.get("harness"), 32),
+        "tool": compat._optional_bounded_text(params.get("tool"), 120),
+        "status": params.get("status") if params.get("status") in {"in_progress", "completed"} else None,
+    }
+    return {key: value for key, value in payload.items() if value is not None}
+
+
 def _bounded_subagent_event_payload(method: str, params: dict[str, compat.Any]) -> dict[str, compat.Any]:
     if method == "thread/billingRouteChanged":
         return _bounded_billing_event_payload(params)
+    if method == "thread/harnessWarning":
+        return _bounded_harness_warning_payload(params)
     if method in _CONTEXT_EVENTS:
         return _bounded_context_event_payload(params)
     if method == _PI_CONTEXT_EVENT:

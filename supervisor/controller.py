@@ -1157,6 +1157,32 @@ class BelloController:
         self._activity_event("bind", role=role, thread=thread_id)
 
 
+    def _record_harness_warning(self, params: dict[str, Any], *, thread_id: Any, turn_id: Any) -> None:
+        """Never silent: a tool the ACP harness ran itself bypassed Bello's tool host."""
+        payload = _bounded_subagent_event_payload("thread/harnessWarning", params)
+        identity = self._activity_thread_identity(thread_id) or {}
+        role = identity.get("role") or "agent"
+        label = params.get("harnessLabel") if isinstance(params.get("harnessLabel"), str) else payload.get("harness")
+        if payload.get("kind") == "settings_not_accepted":
+            line = (f"warning: {role}: {label} did not accept Bello's per-process permission settings; Bello's "
+                    "workspace hook still denies every tool but Bello's")
+        else:
+            line = (f"warning: {role}: {label} ran its own tool {payload.get('tool') or '(unnamed)'} outside Bello "
+                    "(no Bello sandbox, approval, log distiller, Smart Execution or evidence for it)")
+        try:
+            self.tui.render("SYSTEM", line)
+        except Exception:
+            pass
+        try:
+            self.store.append_text_locked(PROGRESS, f"- {line}\n")
+            self.store.append_raw_log({
+                "timestamp": datetime.now(timezone.utc).isoformat(), "type": "harness_warning",
+                "thread_id": thread_id if isinstance(thread_id, str) else None,
+                "turn_id": turn_id if isinstance(turn_id, str) else None, "role": role, **payload,
+            })
+        except Exception:
+            pass
+
     def _api_fallbacks(self) -> dict[tuple[str, str], str]:
         """(belloRole, qualified model) -> the role's explicit API fallback, for this run's role models."""
         config = getattr(self, "project_config", None)
@@ -1950,6 +1976,8 @@ class BelloController:
                 pass
         if method == "thread/billingRouteChanged":
             self._record_billing_switch(params, thread_id=thread_id, turn_id=turn_id)
+        if method == "thread/harnessWarning":
+            self._record_harness_warning(params, thread_id=thread_id, turn_id=turn_id)
         if method == "item/completed" and thread_id == cfg.coder_thread_id and isinstance(turn_id, str):
             item = params.get("item")
             if isinstance(item, dict) and isinstance(item.get("id"), str):

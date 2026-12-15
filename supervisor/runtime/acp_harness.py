@@ -83,6 +83,13 @@ class HarnessSpec:
     prompt_usage: str = "unknown"
     # How the harness names Bello's MCP tools in tool_call updates.
     mcp_tool_names: tuple[str, ...] = ()
+    # Whether a session's MCP servers belong to that session alone. Where they do not (OpenCode registers
+    # them per directory instance), a call that uses tools gets its own process, so no thread can reach
+    # another thread's tools; only tool-less short calls share the warm process.
+    mcp_per_session: bool = True
+    # Whether sessions run in a Bello-private workspace directory that carries Bello's documented
+    # workspace configuration (Antigravity: a PreToolUse hook), instead of the role's own workspace.
+    private_workspace: bool = False
     # What Bello does to switch built-in tools off, and what can still bypass Bello.
     builtin_tools: str = ""
     bypasses: tuple[str, ...] = ()
@@ -134,6 +141,7 @@ HARNESSES: dict[str, HarnessSpec] = {
         compaction_off_env={"OPENCODE_DISABLE_AUTOCOMPACT": "1", "OPENCODE_DISABLE_PRUNE": "1"},
         prompt_usage="unknown",
         mcp_tool_names=("bello_",),
+        mcp_per_session=False,
         builtin_tools=("a Bello primary agent with permission {'*': 'deny', 'bello_*': 'allow'} "
                        "(denied tools are removed from the model's tool list)"),
         bypasses=("OpenCode's system prompt still carries its environment block",),
@@ -152,10 +160,14 @@ HARNESSES: dict[str, HarnessSpec] = {
         compaction_off_env={"AGY_CLI_AUTO_COMPACT_OVERRIDE": "100%"},
         prompt_usage="unknown",
         mcp_tool_names=("mcp_bello_",),
-        builtin_tools=("permission requests for non-Bello tools are rejected; Antigravity's own prompt and "
-                       "harness are never modified"),
-        bypasses=("Antigravity's built-in tools stay declared to the model; tools its permission rules allow "
-                  "without asking run outside Bello's tool host",),
+        mcp_per_session=False,
+        private_workspace=True,
+        builtin_tools=("agy acp --settings with Bello's permission rules (every built-in action denied, deny wins "
+                       "over the user's allow rules; only mcp(bello/*) allowed) and a PreToolUse hook in Bello's "
+                       "private session workspace that denies every tool but Bello's; permission requests for "
+                       "anything else are rejected. Antigravity and its system prompt are not modified"),
+        bypasses=("Antigravity's built-in tools stay declared to the model (it offers no documented way to hide "
+                  "them); each call is denied, and one that still runs is written to the run log",),
         compaction="AGY_CLI_AUTO_COMPACT_OVERRIDE=100% moves compaction to the context window's edge "
                    "(Antigravity documents no off switch)",
     ),
@@ -285,6 +297,60 @@ def opencode_config(model: str | None, *, providers: list[str] | tuple[str, ...]
             "explore": {"disable": True}, "title": {"disable": True},
         },
     }
+
+
+# --- Antigravity: Bello's documented permission configuration (never the user's own settings) ---
+
+# Every built-in action of Antigravity's permission rules (action(target); "*" matches every target).
+ANTIGRAVITY_DENY = ("read_file(*)", "write_file(*)", "read_url(*)", "execute_url(*)", "command(*)", "unsandboxed(*)")
+AGY_HOOK_SCRIPT = Path(__file__).with_name("acp_agy_hook.py")
+
+
+def antigravity_settings() -> dict[str, Any]:
+    """Per-process settings for `agy acp --settings`: deny every built-in action, allow only Bello's MCP tools.
+
+    Deny takes precedence over allow, and these keys override the user's settings for this process only
+    (never saved), so the user's own allow rules cannot let a built-in tool through. Prompting stays on, so
+    anything not covered asks, and Bello refuses it.
+    """
+    return {
+        "toolPermission": "request-review",
+        "agentMode": "",
+        "permissions": {"allow": ["mcp(bello/*)"], "ask": [], "deny": list(ANTIGRAVITY_DENY)},
+    }
+
+
+def antigravity_hooks(python: str) -> dict[str, Any]:
+    """Workspace `.agents/hooks.json`: a PreToolUse hook that denies every tool except Bello's MCP tools.
+
+    It also covers the built-ins that no permission action governs (search_web, generate_image,
+    invoke_subagent, ...).
+    """
+    import shlex
+    command = f"{shlex.quote(python)} -I {shlex.quote(str(AGY_HOOK_SCRIPT))}"
+    return {"bello-tools-only": {"enabled": True, "PreToolUse": [
+        {"matcher": "*", "hooks": [{"type": "command", "command": command, "timeout": 10}]}]}}
+
+
+def prepare_antigravity(home: Path, python: str) -> tuple[Path, list[str]]:
+    """Write Bello's private agy workspace and settings; return (session workspace, extra `agy acp` arguments)."""
+    workspace = home / "workspace"
+    (workspace / ".agents").mkdir(parents=True, exist_ok=True, mode=0o700)
+    _write_private(workspace / ".agents" / "hooks.json", antigravity_hooks(python))
+    settings = home / "bello-settings.json"
+    _write_private(settings, antigravity_settings())
+    return workspace, ["--settings", str(settings)]
+
+
+def _write_private(path: Path, data: dict[str, Any]) -> None:
+    text = json.dumps(data, indent=2, sort_keys=True) + "\n"
+    if path.exists() and path.read_text(encoding="utf-8") == text:
+        return
+    temporary = path.with_name(path.name + ".tmp")
+    temporary.write_text(text, encoding="utf-8")
+    if os.name != "nt":
+        os.chmod(temporary, 0o600)
+    os.replace(temporary, path)
 
 
 def known_bypasses() -> dict[str, tuple[str, ...]]:

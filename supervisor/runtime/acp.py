@@ -8,13 +8,24 @@ through a stdio MCP server (``acp_mcp.py``) that forwards every call to Bello's
 tool host.  Sandbox, approvals, budgets, the log distiller and Smart Execution
 therefore work unchanged.  Permission requests for anything else are rejected.
 
+Every role gets exactly the tools RuntimeClient gives it, as on the Claude Code
+engine: the coder, reviewers and adversary all of Bello's tools, the runtime
+supervisor (and its triage and approval judgment) the same tools in a read-only
+sandbox, Ask-the-mascot the read tools, the map's describer and NNC summaries
+none.
+
 Process model:
-- a thread whose role may use tools gets its own harness process, so a
-  harness that shares MCP servers between the sessions of one process
-  (OpenCode) can never route one thread's tool calls to another thread;
+- a long thread (coder, reviewers, adversary, subagents) gets its own harness
+  process;
 - short calls (runtime supervisor and its triage, approval judgment, the map's
   describer, Ask-the-mascot) and NNC summaries share one warm process per
-  harness and open a new session per call.  They never get tools.
+  harness and open a new session per call, unless they use tools on a harness
+  whose MCP servers are not private to a session (OpenCode registers them per
+  directory instance): such a call gets its own process, so no thread can ever
+  reach another thread's tools.
+
+A tool call of the harness's own that still runs is written to the run log as
+having run outside Bello.
 
 ACP has no structured output: a turn with ``outputSchema`` asks for JSON,
 validates it against the schema, asks once more on failure, then fails with
@@ -36,6 +47,7 @@ import json
 import os
 from pathlib import Path
 import re
+import sys
 import tempfile
 from typing import Any
 from uuid import uuid4
@@ -56,7 +68,7 @@ from supervisor.runtime.context_policy import context_policies_match
 
 ENGINE = "acp"
 _STATE_VERSION = 1
-# Roles that only make short, tool-less calls (client.py _PLAIN_ROLES).
+# Roles whose calls are short (client.py _PLAIN_ROLES): they may share a harness's warm process.
 SHORT_ROLES = frozenset({"runtime", "describer", "asker", "asker_at_moment"})
 _TOOL_RE = re.compile(r"[a-z][a-z0-9_]{0,63}\Z")
 _MODEL_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@\-\[\]]{0,255}\Z")
@@ -74,9 +86,13 @@ _SYSTEM_PROMPT = (
     "named \"bello\" for filesystem access, commands and delegation: Bello owns the workspace scope, the "
     "sandbox, approvals and cancellation. Do not use any other tool, even if one is listed."
 )
-_SHORT_PROMPT = (
-    "You are answering one request for Bello, a supervisor for coding agents. Do not use any tool: answer "
-    "from the request alone."
+_NO_TOOLS_PROMPT = (
+    "You are answering one request for Bello, a supervisor for coding agents. This request comes with no "
+    "tools: answer from the request alone."
+)
+_PRIVATE_WORKSPACE_NOTE = (
+    "Bello runs this session in a private directory of its own. The project you work on is {workspace}: "
+    "Bello's tools resolve relative paths against it."
 )
 _JSON_INSTRUCTION = (
     "Reply with exactly one JSON object and nothing else (no prose, no Markdown fence). It must match this "
@@ -148,7 +164,9 @@ class _Live:
     used: int | None = None
     size: int | None = None
     cost: float | None = None
-    violations: list[str] = field(default_factory=list)
+    # The harness's tool calls by id: (name, kind, raw input), and those already reported as outside Bello.
+    tool_calls: dict[str, tuple[str, Any, Any]] = field(default_factory=dict)
+    warned: set[str] = field(default_factory=set)
     tool_names: frozenset[str] = frozenset()
     # Bello's own size estimate of everything this session has seen (prompts, replies, tool rounds).
     # Only a trigger input for No Need For Context, like Pi's; never reported as usage.
@@ -197,6 +215,11 @@ class AcpBackend:
         # any tool the harness ran on its own.
         self._collectors: dict[str, list[str]] = {}
         self._collector_violations: dict[str, list[str]] = {}
+        # Harnesses that refused Bello's per-process settings (started without them; a run-log warning
+        # names it once per thread), and Antigravity's private session workspace.
+        self._settings_refused: set[str] = set()
+        self._settings_warned: set[str] = set()
+        self._private_workspaces: dict[str, Path] = {}
         self._closing = False
         self.activity_observer: Callable[[str, dict[str, Any]], None] | None = None
         self._state_file = self.state_dir / "threads.json"
@@ -385,8 +408,8 @@ class AcpBackend:
         conn = await self._warm_connection(spec)
         workdir = tempfile.mkdtemp(prefix="bello-acp-models-")
         try:
-            session = await conn.request("session/new", self._session_params(spec, conn, Path(workdir), tools=None,
-                                                                             short=True), timeout=_SESSION_TIMEOUT)
+            session = await conn.request("session/new", self._session_params(
+                spec, conn, self._session_cwd(spec, Path(workdir)), tools=None, short=True), timeout=_SESSION_TIMEOUT)
             session_id = session.get("sessionId")
             options = session.get("configOptions") if isinstance(session.get("configOptions"), list) else []
             model_option = _option(options, "model")
@@ -480,7 +503,8 @@ class AcpBackend:
             "harness": spec.id,
             "model": model,
             "cwd": str(cwd),
-            "tools": [] if short else tools,
+            # Exactly the tools RuntimeClient gives this role (as on the Claude Code engine).
+            "tools": tools,
             "developerInstructions": developer or "",
             "asyncTools": params.get("asyncTools") is True and not short,
             "effort": params.get("effort"),
@@ -637,12 +661,6 @@ class AcpBackend:
             if stop == "refusal":
                 await self._complete_turn(record, turn_id, "failed", tally, f"{spec.label} refused the request")
                 return
-            if record.get("short") and live.violations:
-                await self._complete_turn(
-                    record, turn_id, "failed", tally,
-                    f"{spec.label} used its own tool during a tool-less call ({live.violations[0]}); "
-                    "the answer is not used")
-                return
             if schema is not None:
                 answer = self._last_text(record, turn_id)
                 value, reason = _parse_json(answer, schema)
@@ -731,7 +749,10 @@ class AcpBackend:
         return "<bello-instructions>\n" + self._instructions(record) + "\n</bello-instructions>"
 
     def _instructions(self, record: dict[str, Any]) -> str:
-        parts = [_SHORT_PROMPT if record.get("short") else _SYSTEM_PROMPT]
+        parts = [_SYSTEM_PROMPT if record.get("tools") else _NO_TOOLS_PROMPT]
+        spec = acp_harness.HARNESSES.get(record.get("harness", ""))
+        if spec is not None and spec.private_workspace and record.get("tools") and record.get("cwd"):
+            parts.append(_PRIVATE_WORKSPACE_NOTE.format(workspace=record["cwd"]))
         if record.get("developerInstructions"):
             parts.append(record["developerInstructions"])
         return "\n\n".join(parts)
@@ -746,7 +767,8 @@ class AcpBackend:
             await self._drop_live(record["id"], keep_context=True)
         spec = acp_harness.HARNESSES[record["harness"]]
         await self._require_sign_in(spec, record["model"])
-        if record.get("short"):
+        uses_tools = bool(record["tools"])
+        if record.get("short") and (not uses_tools or spec.mcp_per_session):
             conn = await self._warm_connection(spec)
             shared = True
         else:
@@ -759,14 +781,15 @@ class AcpBackend:
             shared = False
         token = None
         tools = None
-        if not record.get("short") and record["tools"]:
+        if uses_tools:
             await self._bridge.start()
             token = self._bridge.register(record["tools"], lambda call, tid=record["id"]: self._tool_call(tid, call))
             tools = self._bridge.mcp_server(token)
         try:
             session = await conn.request("session/new",
-                                         self._session_params(spec, conn, Path(record["cwd"]), tools=tools,
-                                                              short=bool(record.get("short")), record=record),
+                                         self._session_params(spec, conn, self._session_cwd(spec, Path(record["cwd"])),
+                                                              tools=tools, short=bool(record.get("short")),
+                                                              record=record),
                                          timeout=_SESSION_TIMEOUT)
             session_id = session.get("sessionId")
             if not isinstance(session_id, str) or not session_id:
@@ -784,7 +807,19 @@ class AcpBackend:
         live.system_prompt_sent = False
         self._live[record["id"]] = live
         self._sessions[session_id] = record["id"]
+        if spec.id in self._settings_refused and record["id"] not in self._settings_warned:
+            self._settings_warned.add(record["id"])
+            await self._warn(record, record.get("activeTurnId"), "settings_not_accepted")
         return live
+
+    def _session_cwd(self, spec: HarnessSpec, default: Path) -> Path:
+        """Where a session runs: the role's workspace, or Bello's private workspace for this harness."""
+        if spec.private_workspace:
+            home = acp_harness.private_config_home(self.state_dir, spec)
+            workspace, _extra = acp_harness.prepare_antigravity(home, sys.executable)
+            self._private_workspaces[spec.id] = workspace
+            return workspace
+        return default
 
     def _session_params(self, spec: HarnessSpec, conn: AcpConnection, cwd: Path, *, tools: dict[str, Any] | None,
                         short: bool, record: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -855,6 +890,26 @@ class AcpBackend:
             status = self._auth.get(spec.id)
             providers = sorted(status.subscription_providers) if status is not None else []
             env["OPENCODE_CONFIG_CONTENT"] = json.dumps(acp_harness.opencode_config(model, providers=providers))
+        extra: list[str] = []
+        if spec.private_workspace:
+            home = acp_harness.private_config_home(self.state_dir, spec)
+            cwd, extra = acp_harness.prepare_antigravity(home, sys.executable)
+            self._private_workspaces[spec.id] = cwd
+        if spec.id in self._settings_refused:
+            extra = []
+        try:
+            return await self._connect([*command, *extra], cwd, env)
+        except AcpError:
+            if not extra:
+                raise
+        # `agy acp` did not start with --settings (the flag is documented for agy, not listed for acp):
+        # start it without them; the PreToolUse hook in Bello's private workspace still denies every tool
+        # but Bello's, and each thread's run log says so once.
+        conn = await self._connect(command, cwd, env)
+        self._settings_refused.add(spec.id)
+        return conn
+
+    async def _connect(self, command: list[str], cwd: Path, env: dict[str, str]) -> AcpConnection:
         conn = AcpConnection(command, cwd=cwd, env=env, on_notification=self._on_notification,
                              on_request=self._on_request)
         try:
@@ -978,7 +1033,7 @@ class AcpBackend:
             text_prompt = prompt if isinstance(prompt, str) else "\n".join(
                 block.get("text", "") for block in prompt if isinstance(block, dict))
             answer, reported = await self.short_call(spec, record["model"], record.get("effort"),
-                                                     acp_context.SUMMARY_SYSTEM, text_prompt)
+                                                     acp_context.SUMMARY_SYSTEM, text_prompt, owner=record)
             total.add(reported)
             try:
                 summary, form = acp_context.inspect_handoff(answer)
@@ -992,8 +1047,13 @@ class AcpBackend:
         raise _CheckpointFailure("summary_rejected")
 
     async def short_call(self, spec: HarnessSpec, model: str, effort: str | None, system_text: str,
-                         prompt: str, *, timeout: float = 500) -> tuple[str, Any]:
-        """One tool-less prompt in a new session of the harness's warm process; returns (text, reported usage)."""
+                         prompt: str, *, timeout: float = 500,
+                         owner: dict[str, Any] | None = None) -> tuple[str, Any]:
+        """One tool-less prompt in a new session of the harness's warm process; returns (text, reported usage).
+
+        Used for NNC summaries, which run without tools on every engine. ``owner`` is the thread a tool call
+        of the harness's own is reported for.
+        """
         conn = await self._warm_connection(spec)
         workdir = tempfile.mkdtemp(prefix="bello-acp-call-")
         record = {"id": "", "harness": spec.id, "model": model, "effort": effort, "short": True, "tools": [],
@@ -1001,9 +1061,9 @@ class AcpBackend:
         session_id: str | None = None
         chunks: list[str] = []
         try:
-            session = await conn.request("session/new", self._session_params(spec, conn, Path(workdir), tools=None,
-                                                                             short=True, record=record),
-                                         timeout=_SESSION_TIMEOUT)
+            session = await conn.request("session/new", self._session_params(
+                spec, conn, self._session_cwd(spec, Path(workdir)), tools=None, short=True, record=record),
+                timeout=_SESSION_TIMEOUT)
             session_id = session.get("sessionId")
             if not isinstance(session_id, str):
                 raise AcpError(f"{spec.label} returned no session id")
@@ -1020,8 +1080,11 @@ class AcpBackend:
                                         timeout=timeout)
             if result.get("stopReason") not in (None, "end_turn", "max_tokens"):
                 raise AcpError(f"{spec.label} ended the call with {result.get('stopReason')!r}")
-            if self._collector_violations.pop(session_id, None):
-                raise AcpError(f"{spec.label} used its own tool during a tool-less call")
+            ran = self._collector_violations.pop(session_id, None)
+            if ran:
+                if owner is not None:
+                    await self._warn(owner, owner.get("activeTurnId"), "tool_outside_bello", tool=ran[0])
+                raise AcpError(f"{spec.label} used its own tool during a tool-less call; its answer is not used")
             return "".join(chunks), result.get("usage")
         finally:
             if session_id is not None:
@@ -1042,8 +1105,11 @@ class AcpBackend:
             if update.get("sessionUpdate") == "agent_message_chunk" and content.get("type") == "text" \
                     and isinstance(content.get("text"), str):
                 collector.append(content["text"])
-            elif update.get("sessionUpdate") == "tool_call" and update.get("kind") != "think":
-                self._collector_violations.setdefault(params["sessionId"], []).append(_tool_call_name(update))
+            elif update.get("sessionUpdate") in {"tool_call", "tool_call_update"} and update.get("kind") != "think" \
+                    and update.get("status") in {"in_progress", "completed"}:
+                # A tool-less call during which the harness ran a tool of its own: its answer is not used.
+                self._collector_violations.setdefault(params["sessionId"], []).append(
+                    _tool_call_name(update) or "a tool of the harness")
             return
         thread_id = self._sessions.get(params.get("sessionId"))
         record = self._threads.get(thread_id) if thread_id else None
@@ -1062,12 +1128,20 @@ class AcpBackend:
                 live.chunks.append(content["text"])
         elif kind in {"tool_call", "tool_call_update"}:
             await self._flush_message(record, live)
-            name = _tool_call_name(update)
-            if kind == "tool_call" and name and not self._is_bello_tool(record, name, update.get("rawInput")) \
-                    and update.get("kind") != "think":
-                live.violations.append(name[:120])
-                self._observe("acp.foreign_tool", {"engine": ENGINE, "thread": record["id"], "turn": live.turn_id,
-                                                   "tool": name[:120], "harness": record["harness"]})
+            call_id = update.get("toolCallId") if isinstance(update.get("toolCallId"), str) else ""
+            known = live.tool_calls.get(call_id, ("", None, None))
+            name = _tool_call_name(update) or known[0]
+            tool_kind = update.get("kind", known[1])
+            raw = update.get("rawInput", known[2])
+            if call_id:
+                live.tool_calls[call_id] = (name, tool_kind, raw)
+            # A harness tool (not Bello's) that runs or ran: it had no Bello sandbox, approval, distiller,
+            # Smart Execution or evidence. Never silent. ("think" items are the harness's own bookkeeping.)
+            if (name and tool_kind != "think" and update.get("status") in {"in_progress", "completed"}
+                    and call_id not in live.warned and not self._is_bello_tool(record, name, raw)):
+                live.warned.add(call_id)
+                await self._warn(record, live.turn_id, "tool_outside_bello", tool=name,
+                                 status=update.get("status"))
         elif kind == "usage_update":
             used, size = update.get("used"), update.get("size")
             if isinstance(used, int) and not isinstance(used, bool):
@@ -1097,25 +1171,36 @@ class AcpBackend:
         raise AcpError(f"method not supported: {method}", code=-32601)
 
     def _permission(self, params: dict[str, Any]) -> dict[str, Any]:
-        if params.get("sessionId") in self._collectors:
-            self._collector_violations.setdefault(params["sessionId"], []).append("permission request")
         thread_id = self._sessions.get(params.get("sessionId"))
         record = self._threads.get(thread_id) if thread_id else None
         options = [option for option in params.get("options", []) if isinstance(option, dict)]
         tool_call = params.get("toolCall") if isinstance(params.get("toolCall"), dict) else {}
         name = _tool_call_name(tool_call)
-        allowed = bool(record is not None and not record.get("short") and name
+        allowed = bool(record is not None and record.get("tools") and name
                        and self._is_bello_tool(record, name, tool_call.get("rawInput")))
         wanted = ("allow_once", "allow_always") if allowed else ("reject_once", "reject_always")
         for kind in wanted:
             for option in options:
                 if option.get("kind") == kind and isinstance(option.get("optionId"), str):
-                    if not allowed and record is not None:
-                        live = self._live.get(record["id"])
-                        if live is not None and name:
-                            live.violations.append(f"permission refused: {name[:100]}")
                     return {"outcome": {"outcome": "selected", "optionId": option["optionId"]}}
         return {"outcome": {"outcome": "cancelled"}}
+
+    async def _warn(self, record: dict[str, Any], turn_id: str | None, kind: str, *, tool: str | None = None,
+                    status: str | None = None) -> None:
+        """A run-log warning about the harness (RuntimeClient -> controller: terminal, PROGRESS, log.jsonl)."""
+        spec = acp_harness.HARNESSES[record["harness"]]
+        params: dict[str, Any] = {"threadId": record["id"], "harness": spec.id, "harnessLabel": spec.label,
+                                  "kind": kind}
+        if turn_id:
+            params["turnId"] = turn_id
+        if tool:
+            params["tool"] = tool[:120]
+        if status:
+            params["status"] = status
+        try:
+            await self.emit({"method": "thread/harnessWarning", "params": params})
+        except Exception:
+            pass
 
     def _is_bello_tool(self, record: dict[str, Any], name: str, raw: Any = None) -> bool:
         """Whether a harness's tool call or permission request is a call of Bello's own MCP server.

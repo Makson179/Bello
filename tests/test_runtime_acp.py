@@ -38,7 +38,8 @@ class Harness:
         self.backend: AcpBackend | None = None
         self.env_overrides: dict[str, str] = {}
 
-    async def start(self, script: list | None = None, *, signed_in: bool = True, nnc=None, **env: str) -> RuntimeClient:
+    async def start(self, script: list | None = None, *, signed_in: bool = True, nnc=None,
+                    harnesses: tuple[str, ...] = ("claude",), **env: str) -> RuntimeClient:
         if script is not None:
             self.script.write_text(json.dumps(script))
         self.env_overrides.update(env)
@@ -55,9 +56,10 @@ class Harness:
         backend = AcpBackend(
             client.state_dir / "acp", emit=lambda raw: client._emit(raw, engine="acp"),
             tool_handler=client._call_tool, environment=environment,
-            commands={"claude": [sys.executable, "-I", str(FAKE_AGENT)]},
+            commands={harness: [sys.executable, "-I", str(FAKE_AGENT)] for harness in harnesses},
             sign_in=lambda spec, env: AuthStatus(signed_in, "max" if signed_in else None,
-                                                 detail="" if signed_in else "not signed in"),
+                                                 detail="" if signed_in else "not signed in",
+                                                 subscription_providers=frozenset({"openai"})),
         )
         backend.activity_observer = client._observe
         client._engines["acp"] = backend
@@ -174,27 +176,76 @@ async def test_permission_requests_allow_only_bellos_tools(acp):
     assert '"optionId": "reject-once"' in texts[1]
 
 
-async def test_short_calls_share_a_warm_process_and_get_no_tools(acp):
-    await acp.start([[{"say": "first"}], [{"say": "second"}]])
-    first = await acp.thread(role="runtime")
-    turn = await acp.turn(first, "Short question one.")
-    assert agent_texts(turn) == ["first"]
-    second = await acp.thread(role="describer")
-    turn = await acp.turn(second, "Short question two.")
-    assert agent_texts(turn) == ["second"]
-    initialize = acp.traffic("initialize")
+async def test_the_runtime_supervisor_reads_the_project_through_bello_in_the_warm_process(acp):
+    (acp.workspace / "limits.txt").write_text("MAX_BATCH = 37\n")
+    await acp.start([[{"tool": "read_file", "arguments": {"path": "limits.txt"}}, {"say": "{\"max_batch\": 37}"}],
+                     [{"say": "a plain title"}]])
+    runtime = await acp.thread(role="runtime", sandbox="read-only")
+    turn = await acp.turn(runtime, "Check the limit.")
+    assert turn["status"] == "completed"
+    assert any("MAX_BATCH = 37" in text for text in agent_texts(turn))
+    # The read went through Bello's tool host, exactly as on the Claude Code engine.
+    reads = [n["params"]["item"] for n in acp.notifications
+             if n["method"] == "item/started" and n["params"]["threadId"] == runtime]
+    assert [item["type"] for item in reads] == ["fileRead"]
+    describer = await acp.thread(role="describer")
+    turn = await acp.turn(describer, "Name this step.")
+    assert agent_texts(turn) == ["a plain title"]
     news = acp.traffic("session/new")
-    assert len(initialize) == 1, "one warm process serves both short calls"
-    assert len(news) == 2 and all(row["params"]["mcpServers"] == [] for row in news)
-    assert "Do not use any tool" in news[0]["params"]["systemPrompt"]["content"][0]["text"]
+    assert len(acp.traffic("initialize")) == 1, "the Claude adapter keeps MCP servers per session: one warm process"
+    assert news[0]["params"]["mcpServers"][0]["name"] == "bello"
+    assert news[1]["params"]["mcpServers"] == []  # the describer has no tools on any engine
+    runtime_tools = next(row for row in acp.traffic() if "mcp_tools" in row)["mcp_tools"]
+    assert {"exec_command", "read_file", "search"} <= set(runtime_tools)
+    assert not {"spawn_agent", "send_message"} & set(runtime_tools)
+    assert "Use only the tools of the MCP server" in news[0]["params"]["systemPrompt"]["content"][0]["text"]
+    assert "comes with no tools" in news[1]["params"]["systemPrompt"]["content"][0]["text"]
 
 
-async def test_a_short_call_that_runs_its_own_tool_fails(acp):
-    await acp.start([[{"foreign_tool": "Bash"}, {"say": "{}"}]])
-    thread_id = await acp.thread(role="runtime")
-    turn = await acp.turn(thread_id, "Decide.")
-    assert turn["status"] == "failed"
-    assert "used its own tool during a tool-less call (Bash)" in turn["error"]["message"]
+async def test_ask_the_mascot_reads_the_project_through_bello_with_the_read_tools_only(acp):
+    (acp.workspace / "notes.txt").write_text("The made-up release is named Juniper.\n")
+    await acp.start([[{"tool": "read_file", "arguments": {"path": "notes.txt"}}, {"say": "Juniper"}]])
+    asker = await acp.thread(role="asker", sandbox="read-only")
+    turn = await acp.turn(asker, "What is the release named?")
+    assert turn["status"] == "completed"
+    assert any("Juniper" in text and "read_file" in text for text in agent_texts(turn))
+    tools = next(row for row in acp.traffic() if "mcp_tools" in row)["mcp_tools"]
+    assert sorted(tools) == ["list_directory", "read_file", "search"]
+    reads = [n for n in acp.notifications if n["method"] == "item/started" and n["params"]["threadId"] == asker]
+    assert [n["params"]["item"]["type"] for n in reads] == ["fileRead"]
+
+
+async def test_a_tool_bearing_short_call_gets_its_own_process_where_mcp_is_per_directory(acp):
+    (acp.workspace / "limits.txt").write_text("MAX_BATCH = 37\n")
+    await acp.start([[{"tool": "read_file", "arguments": {"path": "limits.txt"}}, {"say": "read"}],
+                     [{"say": "title"}]],
+                    harnesses=("opencode",), FAKE_ACP_MODELS='["openai/fake-small"]')
+    runtime = await acp.thread(role="runtime", model="acp-opencode/openai/fake-small", sandbox="read-only")
+    turn = await acp.turn(runtime, "Check.")
+    assert turn["status"] == "completed"
+    describer = await acp.thread(role="describer", model="acp-opencode/openai/fake-small")
+    await acp.turn(describer, "Title.")
+    # OpenCode shares MCP servers per directory: the runtime call had a process of its own.
+    assert len(acp.traffic("initialize")) == 2
+    assert acp.backend._live[runtime].shared is False and acp.backend._live[describer].shared is True
+
+
+async def test_a_harness_tool_that_ran_outside_bello_is_written_to_the_run_log(acp):
+    await acp.start([[{"foreign_tool": "Bash"}, {"say": "done"}]])
+    thread_id = await acp.thread()
+    turn = await acp.turn(thread_id, "Go.")
+    assert turn["status"] == "completed"
+    [warning] = [n["params"] for n in acp.notifications if n["method"] == "thread/harnessWarning"]
+    assert warning["kind"] == "tool_outside_bello" and warning["tool"] == "Bash"
+    assert warning["harness"] == "claude" and warning["turnId"] == turn["id"]
+
+
+async def test_a_refused_builtin_tool_is_denied_and_not_reported_as_run(acp):
+    await acp.start([[{"refused_tool": "run_command"}, {"say": "done"}]])
+    thread_id = await acp.thread(role="runtime", sandbox="read-only")
+    turn = await acp.turn(thread_id, "Go.")
+    assert "own tool run_command was refused" in agent_texts(turn)
+    assert not [n for n in acp.notifications if n["method"] == "thread/harnessWarning"]
 
 
 async def test_structured_output_is_validated_and_repaired_once(acp):
@@ -530,3 +581,96 @@ async def test_a_run_checks_only_the_harnesses_its_models_use(acp):
     acp.client.required_models = ("acp-opencode/openai/gpt-5.5",)
     with pytest.raises(AppServerError, match="OpenCode .ACP. is not signed in"):
         await acp.client.request("model/list", {})
+
+
+async def test_antigravity_starts_with_bellos_permission_settings_and_workspace_hook(acp):
+    from supervisor.runtime.acp_harness import AGY_HOOK_SCRIPT, antigravity_settings
+    (acp.workspace / "limits.txt").write_text("MAX_BATCH = 37\n")
+    await acp.start([[{"tool": "read_file", "arguments": {"path": "limits.txt"}}, {"say": "read"}]],
+                    harnesses=("antigravity",))
+    thread_id = await acp.thread(model="acp-antigravity/fake-small")
+    turn = await acp.turn(thread_id, "Read the limit.")
+    assert any("MAX_BATCH = 37" in text for text in agent_texts(turn)), "Bello's tools still work"
+    [start] = [row for row in acp.traffic() if "argv" in row]
+    # The exact launch: `agy acp --settings <Bello's file>` (the fake stands in for agy and its acp subcommand).
+    assert start["argv"][:2] == ["--settings", start["argv"][1]] and len(start["argv"]) == 2
+    settings = json.loads(Path(start["argv"][1]).read_text())
+    assert settings == antigravity_settings() == {
+        "toolPermission": "request-review", "agentMode": "",
+        "permissions": {"allow": ["mcp(bello/*)"], "ask": [],
+                        "deny": ["read_file(*)", "write_file(*)", "read_url(*)", "execute_url(*)", "command(*)",
+                                 "unsandboxed(*)"]}}
+    # Sessions run in Bello's private workspace, whose documented .agents/hooks.json denies every other tool.
+    workspace = Path(start["cwd"]).resolve()
+    assert workspace.name == "workspace" and workspace.resolve() != acp.workspace.resolve()
+    assert not (acp.workspace / ".agents").exists(), "the role's own workspace is never changed"
+    hooks = json.loads((workspace / ".agents" / "hooks.json").read_text())
+    [entry] = hooks["bello-tools-only"]["PreToolUse"]
+    assert entry["matcher"] == "*" and entry["hooks"][0]["type"] == "command"
+    assert entry["hooks"][0]["command"].endswith(f"-I {AGY_HOOK_SCRIPT}")
+    new = acp.traffic("session/new")[0]["params"]
+    assert Path(new["cwd"]).resolve() == workspace
+    assert new["_meta"] == {"antigravity": {"eagerMcpServers": ["bello"]}}
+    instructions = new["systemPrompt"]["content"][0]["text"]
+    assert new["systemPrompt"]["mode"] == "append" and str(acp.workspace) in instructions
+
+
+async def test_antigravity_without_per_process_settings_keeps_the_hook_and_says_so(acp):
+    await acp.start([[{"say": "ok"}]], harnesses=("antigravity",), FAKE_ACP_REJECT_ARG="--settings")
+    thread_id = await acp.thread(model="acp-antigravity/fake-small")
+    turn = await acp.turn(thread_id, "Go.")
+    assert turn["status"] == "completed"
+    starts = [row["argv"] for row in acp.traffic() if "argv" in row]
+    assert starts == [["--settings", starts[0][1]], []], "refused once, then started without the flag"
+    assert (Path(acp.backend._private_workspaces["antigravity"]) / ".agents" / "hooks.json").is_file()
+    [warning] = [n["params"] for n in acp.notifications if n["method"] == "thread/harnessWarning"]
+    assert warning["kind"] == "settings_not_accepted" and warning["harness"] == "antigravity"
+
+
+def test_antigravity_hook_denies_every_tool_but_bellos():
+    import subprocess
+    from supervisor.runtime.acp_agy_hook import decision
+    from supervisor.runtime.acp_harness import AGY_HOOK_SCRIPT
+    for name, args in (("run_command", {"CommandLine": "ls"}), ("read_file", {}), ("search_web", {}),
+                       ("generate_image", {}), ("invoke_subagent", {}), ("mcp_other_query", {}),
+                       ("call_mcp_tool", {"ServerName": "other", "ToolName": "x"}), (None, {})):
+        assert decision({"toolCall": {"name": name, "args": args}})["decision"] == "deny", name
+    assert decision({"toolCall": {"name": "mcp_bello_read_file", "args": {}}}) == {}
+    assert decision({"toolCall": {"name": "call_mcp_tool", "args": {"ServerName": "bello", "ToolName": "search"}}}) == {}
+    assert decision("not json")["decision"] == "deny"
+    payload = json.dumps({"toolCall": {"id": "t1", "name": "run_command", "args": {"CommandLine": "ls"}},
+                          "hookEventName": "PreToolUse"})
+    done = subprocess.run([sys.executable, "-I", str(AGY_HOOK_SCRIPT)], input=payload, capture_output=True,
+                          text=True, check=True)
+    assert json.loads(done.stdout)["decision"] == "deny"
+
+
+def test_a_harness_warning_goes_to_the_terminal_progress_and_log():
+    from types import SimpleNamespace
+    from supervisor.controller import BelloController
+    lines, progress, logs = [], [], []
+    fake = SimpleNamespace(tui=SimpleNamespace(render=lambda lane, text: lines.append((lane, text))),
+                           store=SimpleNamespace(append_text_locked=lambda path, text: progress.append(text),
+                                                 append_raw_log=logs.append),
+                           _activity_thread_identity=lambda thread: {"role": "runtime"})
+    BelloController._record_harness_warning(fake, {"threadId": "t1", "harness": "antigravity",
+                                                   "harnessLabel": "Antigravity (ACP)", "kind": "tool_outside_bello",
+                                                   "tool": "search_web", "status": "completed"},
+                                            thread_id="t1", turn_id="u1")
+    assert lines == [("SYSTEM", "warning: runtime: Antigravity (ACP) ran its own tool search_web outside Bello "
+                                "(no Bello sandbox, approval, log distiller, Smart Execution or evidence for it)")]
+    assert progress and logs[0]["type"] == "harness_warning" and logs[0]["tool"] == "search_web"
+
+
+def test_the_production_antigravity_command_is_agy_acp_with_bellos_settings_file(tmp_path):
+    from supervisor.runtime.acp_harness import HARNESSES, prepare_antigravity
+    binary = tmp_path / "bin" / "agy"
+    binary.parent.mkdir()
+    binary.write_text("#!/bin/sh\nexit 0\n")
+    binary.chmod(0o755)
+    spec = HARNESSES["antigravity"]
+    base = spec.command({"PATH": str(binary.parent)})
+    workspace, extra = prepare_antigravity(tmp_path / "home", "/made/up/python")
+    assert [*base, *extra] == [str(binary), "acp", "--settings", str(tmp_path / "home" / "bello-settings.json")]
+    assert workspace == tmp_path / "home" / "workspace"
+    assert (spec.mcp_per_session, spec.private_workspace) == (False, True)

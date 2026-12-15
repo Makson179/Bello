@@ -11,7 +11,8 @@ entry per ``session/prompt``; each entry is a list of steps:
   {"tool": NAME, "arguments": {...}}    MCP tools/call through the session's server; result text is said back
   {"usage": {"used": N, "size": M}}     usage_update
   {"permission": {"title": T}}          session/request_permission, the outcome is said back
-  {"foreign_tool": T}                   a tool_call update for a tool that is not Bello's
+  {"foreign_tool": T}                   a tool of the agent's own (not Bello's) that ran: tool_call, completed
+  {"refused_tool": T}                   the agent asks permission for its own tool T; refused, it reports it failed
   {"error": {"code": C, "message": M}}  answer the prompt with a JSON-RPC error
   {"stop": REASON}                      answer with this stop reason (default end_turn)
   {"wait_cancel": true}                 block until session/cancel, then answer "cancelled"
@@ -20,6 +21,8 @@ entry per ``session/prompt``; each entry is a list of steps:
   {"exit": CODE}                        exit the process immediately
 
 Entries may be {"when": SUBSTRING, "steps": [...]} to match a prompt by its text.
+At start it logs its arguments and working directory ({"argv": [...], "cwd": ...}); with
+FAKE_ACP_REJECT_ARG set it exits at once when that argument is present (an unsupported flag).
 Made-up data only.
 """
 
@@ -212,6 +215,19 @@ def run_prompt(request_id, params: dict) -> None:
         elif "foreign_tool" in step:
             update(session_id, {"sessionUpdate": "tool_call", "toolCallId": "x_" + uuid.uuid4().hex[:6],
                                 "title": step["foreign_tool"], "kind": "execute", "status": "completed"})
+        elif "refused_tool" in step:
+            call_id = "r_" + uuid.uuid4().hex[:6]
+            update(session_id, {"sessionUpdate": "tool_call", "toolCallId": call_id,
+                                "title": step["refused_tool"], "kind": "execute", "status": "pending"})
+            answer = client_request("session/request_permission", {
+                "sessionId": session_id, "toolCall": {"toolCallId": call_id, "title": step["refused_tool"]},
+                "options": [{"optionId": "allow-once", "name": "Allow", "kind": "allow_once"},
+                            {"optionId": "reject-once", "name": "Reject", "kind": "reject_once"}]})
+            outcome = (answer.get("result") or {}).get("outcome") or {}
+            allowed = outcome.get("optionId") == "allow-once"
+            update(session_id, {"sessionUpdate": "tool_call_update", "toolCallId": call_id,
+                                "status": "completed" if allowed else "failed"})
+            say(session_id, f"own tool {step['refused_tool']} {'ran' if allowed else 'was refused'}")
         elif "error" in step:
             send({"jsonrpc": "2.0", "id": request_id, "error": step["error"]})
             return
@@ -284,6 +300,11 @@ def handle(message: dict) -> None:
 
 
 def main() -> None:
+    log({"argv": sys.argv[1:], "cwd": os.getcwd()})
+    rejected = os.environ.get("FAKE_ACP_REJECT_ARG")
+    if rejected and rejected in sys.argv[1:]:
+        sys.stderr.write(f"unknown flag: {rejected}\n")
+        raise SystemExit(2)
     for line in sys.stdin:
         line = line.strip()
         if not line:
