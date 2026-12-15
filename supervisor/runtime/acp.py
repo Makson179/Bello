@@ -329,9 +329,11 @@ class AcpBackend:
         entries: list[dict[str, Any]] = []
         failures: list[str] = []
         required = {model.split("/", 1)[0] for model in params.get("requiredModels") or [] if isinstance(model, str)}
-        for spec in acp_harness.HARNESSES.values():
+        # A run checks only the harnesses its models use; discovery lists every installed one.
+        specs = [spec for spec in acp_harness.HARNESSES.values() if not required or spec.provider in required]
+        for spec in specs:
             if self._harness_command(spec) is None:
-                if spec.provider in required:
+                if required:
                     # A selected model needs it: say so plainly (discovery alone lists only installed harnesses).
                     raise AppServerError(f"{spec.label} is not installed ({spec.executable} not found). "
                                          f"Install it: {spec.install_hint}")
@@ -339,8 +341,10 @@ class AcpBackend:
             try:
                 entries.extend(await self._catalog_for(spec))
             except AppServerError as exc:
+                if required:
+                    raise
                 failures.append(f"{spec.label}: {exc}")
-        if failures and (not entries or required):
+        if failures and not entries:
             raise AppServerError("; ".join(failures))
         # No harness installed: an empty catalog, like an engine with nothing configured.
         return entries

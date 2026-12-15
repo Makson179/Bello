@@ -514,3 +514,17 @@ async def test_a_missing_harness_is_named_only_when_a_selected_model_needs_it(ac
     acp.client.required_models = ("acp-opencode/openai/gpt-5.5",)
     with pytest.raises(AppServerError, match=r"OpenCode \(ACP\) is not installed \(opencode not found\)"):
         await acp.client.request("model/list", {})
+
+
+async def test_a_run_checks_only_the_harnesses_its_models_use(acp):
+    # The fake "opencode" is installed but not signed in; a run on acp-claude must not depend on it.
+    await acp.start()
+    acp.backend._commands["opencode"] = acp.backend._commands["claude"]
+    acp.backend._sign_in = lambda spec, env: AuthStatus(spec.id == "claude", "max" if spec.id == "claude" else None,
+                                                        detail="" if spec.id == "claude" else "not signed in")
+    acp.client.required_models = ("acp-claude/fake-small",)
+    listing = await acp.client.request("model/list", {})
+    assert {item["harness"] for item in listing["data"]} == {"claude"}
+    acp.client.required_models = ("acp-opencode/openai/gpt-5.5",)
+    with pytest.raises(AppServerError, match="OpenCode .ACP. is not signed in"):
+        await acp.client.request("model/list", {})
