@@ -3052,10 +3052,10 @@ index cb66dd82d8..0e803c17c5 100644
              // Goal edits are published outside the running task. Keep edits accepted after
              // the compaction input snapshot, in their original order, after its replacement.
 diff --git a/codex-rs/core/src/session/tests.rs b/codex-rs/core/src/session/tests.rs
-index f461330e5c..468d7d37a2 100644
+index f461330e5c..38bd914799 100644
 --- a/codex-rs/core/src/session/tests.rs
 +++ b/codex-rs/core/src/session/tests.rs
-@@ -6074,6 +6074,160 @@ async fn settings_checkpoint_waits_for_accepted_settings_persistence() {
+@@ -6074,6 +6074,163 @@ async fn settings_checkpoint_waits_for_accepted_settings_persistence() {
      );
  }
  
@@ -3093,10 +3093,13 @@ index f461330e5c..468d7d37a2 100644
 +        .unwrap();
 +    let current = session.clone_history().await;
 +    assert_eq!(current.annotated_items().len(), 2);
-+    assert_eq!(
-+        current.annotated_items()[1].item,
-+        user_message("late result")
-+    );
++    // Installing a checkpoint assigns IDs to items that lack one, as upstream does.
++    let mut late = current.annotated_items()[1].item.clone();
++    let ResponseItem::Message { id, .. } = &mut late else {
++        panic!("late result must stay a message");
++    };
++    assert!(id.take().is_some());
++    assert_eq!(late, user_message("late result"));
 +    let (window_number, window_ids) = session.preview_auto_compact_window().await;
 +    let failed = session
 +        .replace_compacted_history_from_snapshot(
@@ -3216,7 +3219,7 @@ index f461330e5c..468d7d37a2 100644
  #[test_case(None; "idle")]
  #[test_case(Some(ActiveTurn::default()); "reserved turn")]
  #[test_case(Some(ActiveTurn {
-@@ -13175,6 +13329,7 @@ async fn tool_calls_reopen_mailbox_delivery_for_current_turn() {
+@@ -13175,6 +13332,7 @@ async fn tool_calls_reopen_mailbox_delivery_for_current_turn() {
          internal_chat_message_metadata_passthrough: None,
      };
      let mut ctx = HandleOutputCtx {
