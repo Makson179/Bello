@@ -140,3 +140,4 @@ export function el(tag, attrs, ...children) {
 }
 
 export function clear(node) { while (node.firstChild) node.removeChild(node.firstChild); return node; }
+

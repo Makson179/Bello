@@ -16,7 +16,7 @@
 // setting, it does nothing at all.
 
 import { el, timeText } from './fmt.js';
-import { drawFlake, flakeReach, forest, graphDefs, makeFlakes, nowStar } from './festive.js';
+import { LOOKS, drawFlake, flakeReach, forest, graphDefs, makeFlakes, nowStar } from './festive.js';
 import { motion, reduced, run, still, stop } from './motion.js';
 
 const SVGNS = 'http://www.w3.org/2000/svg';
@@ -1268,7 +1268,7 @@ class Mascot {
 // The whole window dressed for the New Year (festive.js draws the pictures, festive.css the rest). A string of warm
 // pixel lights along the top edge of the header, each bulb twinkling at its own slow pace; snow falling slowly behind
 // the graph (six-armed flakes, soft lights, small dots: never inside any words, hidden under the agents' names); snow
-// caps on the two floating panels and the terminal's top edge, icicles under the header, a gold star for the stage
+// caps on the two floating panels and the terminal's top edge, a gold star for the stage
 // "Done" and a candy-cane border around "Running"; a few small pixel trees, presents and a snowman standing on the
 // terminal's snow; on the graph, a gold star on top of the now line, and nothing on the steps themselves or by a
 // finished run's end (no snow caps, no tree; a test step keeps its own green or red dot). What moves runs whenever the
@@ -1299,7 +1299,7 @@ const lerp = (a, b) => a + Math.random() * (b - a);
 
 class Holiday {
   constructor(graph) {
-    this.graph = graph; this.on = false; this.layer = null; this.lightsBox = null; this.canvas = null; this.bulbs = [];
+    this.graph = graph; this.on = false; this.look = null; this.layer = null; this.lightsBox = null; this.canvas = null; this.bulbs = [];
     this.timer = 0; this.snowTimer = 0; this.flakes = []; this.drawn = 0; this.snowFrames = 0; this.moving = false;
     this.star = null; this.forestBox = null; this.forestKey = ''; this.forestTimer = 0;
     document.addEventListener('visibilitychange', () => this.motion());
@@ -1307,14 +1307,15 @@ class Holiday {
     window.addEventListener('resize', () => { if (this.on) { this.clear(true); this.draw(); } });
   }
 
-  // On in the season unless switched off.
-  set(on) {
-    const want = !!on && hatSeason(new Date());
-    if (want === this.on) return;
+  // One of the looks (festive.js LOOKS) in the season, drawn again at once when the viewer picks another; anything else
+  // (a link's ?holiday=off) is none of it.
+  set(name) {
+    const look = hatSeason(new Date()) && LOOKS[name] || null;
+    if (look === this.look) return;
     this.clear();
-    this.on = want;
-    if (want) this.draw();
-    // the header is taller in the mood, and the now line starts under its star: the graph is laid out and drawn again
+    this.look = look; this.on = !!look;
+    if (look) this.draw();
+    // the now line starts under its star: the graph is laid out and drawn again
     if (this.graph.geo) this.graph.schedule(true);
   }
 
@@ -1334,14 +1335,15 @@ class Holiday {
     this.lightsBox = null; this.canvas = null; this.layer = null; this.flakes = []; this.bulbs = [];
     this.star = null;
     const app = document.getElementById('app');
-    if (app) app.classList.remove('festive');
+    if (app) app.classList.remove(...new Set(Object.values(LOOKS).flatMap((look) => look.cls)));
   }
 
-  // (the page's dress first: the header is taller in it, so the snow is given the graph's area as it then is)
+  // (the page's dress first, so the snow is given the graph's area as it then is)
   draw() {
     const app = document.getElementById('app');
-    if (app) app.classList.add('festive');
-    this.lights(); this.snow();
+    if (app) app.classList.add(...this.look.cls);
+    this.lights();
+    if (this.look.snow) this.snow();
     this.star = nowStar(); this.graph.nowDeco = this.star;
     this.sync();
   }
@@ -1430,7 +1432,7 @@ class Holiday {
     this.dpr = Math.min(2, window.devicePixelRatio || 1);
     const W = area.clientWidth, H = area.clientHeight;
     c.width = Math.round(W * this.dpr); c.height = Math.round(H * this.dpr);
-    this.flakes = makeFlakes(W, H);
+    this.flakes = makeFlakes(W, H, this.look);
     this.last = 0;
     this.paintSnow(performance.now());
   }
@@ -1540,6 +1542,7 @@ class Holiday {
   }
 
   forestSync() {
+    if (!this.look || !this.look.forest) return;
     const key = this.forestSig();
     if (key === this.forestKey) { this.treesClear(); return; }
     if (!this.forestBox && !this.forestTimer) { this.plant(key); return; }   // the first time: at once
@@ -1559,7 +1562,7 @@ class Holiday {
     const box = document.createElement('div');
     box.className = 'holidayForest';
     box.setAttribute('aria-hidden', 'true');
-    box.appendChild(forest(area.clientWidth, FOREST_H, this.graph.was ? this.graph.was.headW : 0, shown.map(zone)));
+    box.appendChild(forest(area.clientWidth, FOREST_H, this.graph.was ? this.graph.was.headW : 0, shown.map(zone), this.look.forest));
     // over the snow, under the graph
     if (this.canvas && this.canvas.parentNode === area) this.canvas.after(box); else area.insertBefore(box, area.firstChild);
     this.forestBox = box;

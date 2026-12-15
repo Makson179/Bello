@@ -21,15 +21,15 @@ const n1 = (v) => (Math.round(v * 10) / 10).toString();
 // ---- the snow: six-armed flakes with side branches, soft lights out of focus, small dots --------------------------
 const rand = (a, b) => a + Math.random() * (b - a);
 
-export function makeFlakes(width, height) {
-  const count = Math.round((width * height) / 16000);
+export function makeFlakes(width, height, look = LOOKS.full) {
+  const count = Math.round(((width * height) / 16000) * look.many);
   return Array.from({ length: count }, () => {
-    const r = Math.random(), kind = r < 0.42 ? 'flake' : r < 0.58 ? 'light' : 'dot';
+    const r = Math.random(), kind = look.snow === 'dots' ? 'dot' : r < 0.42 ? 'flake' : r < 0.58 ? 'light' : 'dot';
     return {
       kind, x: Math.random(), y: Math.random(), ph: Math.random() * 6.2832,
-      size: kind === 'flake' ? rand(10, 19) : kind === 'light' ? rand(5, 12) : rand(1.6, 3.2),
-      a: kind === 'flake' ? rand(0.55, 0.95) : kind === 'light' ? rand(0.08, 0.18) : rand(0.5, 0.8),
-      v: rand(5, 17), rot: Math.random() * 6.2832, spin: rand(-0.3, 0.3),
+      size: (kind === 'flake' ? rand(10, 19) : kind === 'light' ? rand(5, 12) : rand(1.6, 3.2)) * look.size,
+      a: (kind === 'flake' ? rand(0.55, 0.95) : kind === 'light' ? rand(0.08, 0.18) : rand(0.5, 0.8)) * look.alpha,
+      v: rand(5, 17) * look.speed, rot: Math.random() * 6.2832, spin: rand(-0.3, 0.3),
     };
   });
 }
@@ -99,7 +99,23 @@ export const FEW = [   // [share of the free width, what, pixel size, a present 
   [0.08, 'tree', 1.5, 15], [0.36, 'tree', 1.75, 0], [0.5, 'snowman', 1.5, 0], [0.64, 'tree', 1.25, -13], [0.92, 'tree', 1.5, 14],
 ];
 const GIFT_PX = 1.5;   // the presents' pixel size
-export function forest(width, height, from, avoid) {
+
+// The looks of the dress, one of which each viewer picks in the settings (settings.js, M's choice 2026-12-15). `cls`: the
+// classes on #app (festive.css: .festiveAll the snow caps on the panels and the terminal and the candy-cane border,
+// .festiveQuiet the terminal's snow half as tall); `snow`: all of the falling snow, its small dots only, or none (''),
+// with how many (`many`), how big, how fast and how bright against the full look's; `forest`: what stands on the
+// terminal's snow (null: nothing). The garland, the stars and the mascot's hat are in every look.
+export const LOOKS = {
+  full: { cls: ['festive', 'festiveAll'], snow: 'all', many: 1, size: 1, speed: 1, alpha: 1, forest: FEW },
+  // quieter: 70% of the snow, about half its size, slower and fainter; fewer trees and presents
+  quiet: { cls: ['festive', 'festiveAll', 'festiveQuiet'], snow: 'all', many: 0.7, size: 0.5, speed: 0.55, alpha: 0.6,
+    forest: [[0.15, 'tree', 1.5, 14], [0.5, 'snowman', 1.25, 0], [0.85, 'tree', 1.25, 0]] },
+  // a sparse snow of small dots
+  dots: { cls: ['festive'], snow: 'dots', many: 0.9, size: 0.75, speed: 0.7, alpha: 0.75, forest: null },
+  none: { cls: ['festive'], snow: '', forest: null },
+};
+
+export function forest(width, height, from, avoid, few = FEW) {
   const svg = pixelSvg(width, height), base = height - 3;
   let spans = [[from + 20, width - 20]];
   for (const [a, b] of avoid) spans = spans.flatMap(([x0, x1]) => (b <= x0 || a >= x1 ? [[x0, x1]] : [[x0, a], [b, x1]].filter(([p, q]) => q - p > 40)));
@@ -113,7 +129,7 @@ export function forest(width, height, from, avoid) {
     sprite(g, rows, px, x - w, base - tall, kind === 'gift' ? GIFT_COLORS[gifts++ % GIFT_COLORS.length] : null);
   };
   const units = [];   // each thing with the present beside it: [kind, x, pixel size] lists
-  for (const [f, kind, px, beside] of FEW) {
+  for (const [f, kind, px, beside] of few) {
     let at = f * total;
     for (const [x0, x1] of spans) {
       if (at > x1 - x0) { at -= x1 - x0; continue; }

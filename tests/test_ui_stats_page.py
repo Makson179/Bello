@@ -1,5 +1,5 @@
 """Savings and checks on the run map's page (``supervisor/ui/static/stats.js``) in a real headless browser:
-the badge in the header, the card it opens and the stats page with its Advanced tabs.
+the badge in the header, the card it opens and the stats page.
 
 The numbers themselves are checked in ``test_ui_stats.py``; here the page must show the server's numbers, open
 and close as the handoff says, and report no error (the page's Content Security Policy forbids inline styles,
@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+
+import pytest
 
 from tests.support.browser import Browser
 from tests.test_ui_page import PAUSE, _dated, _project, browser, opened, serving  # noqa: F401 - browser is a fixture
@@ -33,11 +35,11 @@ def _draw(page: Browser, **fields: object) -> None:
 
 
 CARD = """(() => { const c = document.querySelector('#savedCard .nv-card'), t = (s, e = c) => [...e.querySelectorAll(s)].map((x) => x.textContent);
-    const tile = (e) => ({name: t('.q-l', e)[0], score: (t('.q-n', e)[0] || t('.q-big', e)[0] || null), word: t('.q-word', e)[0] || null, note: t('.q-c', e)[0],
-      lit: e.querySelectorAll('.q-dial path.on').length, weak: !!e.querySelector('.q-dial.weak')});
-    const all = c.querySelector('.q-all');
-    return {saved: t('.q-pct')[0] || null, sum: t('.q-sum')[0] || null, against: t('.q-tag')[0] || null, all: all ? tile(all) : null, open: t('.q-open > div'),
-      roles: [...c.querySelectorAll('.q-roles .q-t')].map(tile), scene: t('.q-scene-t, .q-scene-s'), sprite: !!c.querySelector('.q-scene svg'), alarm: c.classList.contains('alarm')}; })()"""
+    const all = c.querySelector('.q-score');
+    return {saved: t('.q-pct')[0] || null, sum: t('.q-sum')[0] || null, against: t('.q-tag')[0] || null,
+      all: all ? {name: t('.q-dialcol .q-l')[0], score: t('.q-dialcol .q-n, .q-dialcol .q-word')[0], lit: all.querySelectorAll('.q-dial path.on').length, weak: !!all.querySelector('.q-dial.weak')} : null,
+      roles: [...c.querySelectorAll('.q-rl')].map((e) => [e.children[0].textContent, e.children[1].textContent, e.classList.contains('weak')]),
+      scene: t('.q-scene-t, .q-scene-s'), sprite: !!c.querySelector('.q-scene svg'), alarm: c.classList.contains('alarm')}; })()"""
 
 
 def test_the_badge_says_what_the_run_saved_and_how_many_bugs_were_caught(browser: Browser, tmp_path: Path) -> None:
@@ -83,7 +85,7 @@ def test_the_header_ends_at_the_window_s_edge_at_every_width(browser: Browser, t
             assert got == {"shown": width > 780, "past": 0, "cut": 0}, (width, got)
 
 
-def test_the_card_covers_the_graph_s_right_side_with_what_was_saved_and_every_role_s_score(browser: Browser, tmp_path: Path) -> None:
+def test_the_card_under_the_badge_says_what_was_saved_and_every_role_s_score(browser: Browser, tmp_path: Path) -> None:
     project, sample = _project("activity-story", tmp_path)
     with serving(project, sample=sample) as url, opened(browser, url) as page:
         data = _finished(page)
@@ -95,26 +97,22 @@ def test_the_card_covers_the_graph_s_right_side_with_what_was_saved_and_every_ro
         place = page.eval("""(() => { const r = document.querySelector('#savedCard .nv-card').getBoundingClientRect(), g = document.getElementById('graphArea').getBoundingClientRect(),
               c = document.querySelector('#savedCard .nv-card'), hits = (x, y) => !!document.elementFromPoint(x, y).closest('#savedCard');
             const dark = (e) => getComputedStyle(e).backgroundColor.match(/\\d+/g).slice(0, 3).reduce((a, x) => a + +x, 0);
-            return {width: r.width, right: innerWidth - r.right, top: Math.abs(r.top - g.top), bottom: r.bottom - g.bottom, scrolls: c.scrollHeight - c.clientHeight, inWindow: innerHeight - r.bottom,
+            return {width: r.width, right: innerWidth - r.right, top: Math.abs(r.top - g.top), height: r.height, badge: getComputedStyle(document.getElementById('savedBtn')).backgroundColor, scrolls: c.scrollHeight - c.clientHeight, inWindow: innerHeight - r.bottom,
               over: [hits(r.left + 5, r.top + 20), hits(r.right - 5, r.bottom - 20)], darker: dark(c) < dark(document.body),
               title: c.querySelector('.nv-title').textContent, asof: c.querySelector('.nv-asof').textContent, link: c.querySelector('.nv-open').textContent,
               expanded: document.getElementById('savedBtn').getAttribute('aria-expanded'), font: getComputedStyle(c.querySelector('.q-n')).fontFamily === getComputedStyle(document.body).fontFamily}; })()""")
-        assert place["width"] == 560 and place["right"] == 0 and place["top"] <= 1.5 and place["over"] == [True, True] and place["darker"], place
-        # it ends where the graph does, or goes on over the terminal where it says more than fits there; all of it is in the window
-        assert place["bottom"] >= -1 and place["inWindow"] >= 0 and place["scrolls"] <= 1, place
+        assert place["width"] == 420 and place["right"] == 0 and place["top"] <= 1.5 and place["over"] == [True, True] and place["darker"], place
+        # it is as tall as what it says, all of it in the window; open, the badge is as dark as the card (M, 2026-12-14)
+        assert place["height"] < 420 and place["inWindow"] >= 0 and place["scrolls"] <= 1 and place["badge"] == "rgb(7, 9, 9)", place
         assert place["title"] == "Savings and checks" and place["asof"] == "as of 35:02 · replay" and place["link"] == "Open stats →" and place["font"], place
         assert place["expanded"] == "true"
         got = page.eval(CARD)
         assert (got["saved"], got["sum"], got["against"]) == ("−43.1%", "80.9Ktokens", "against the run without Bello"), got
-        # every score is the server's: the run's on the big dial, then the roles that took part, two in a row
-        assert got["all"]["name"] == "Overall performance" and got["all"]["score"] == str(data["perf"]["score"]) and got["all"]["note"] == "3 bugs caught and fixed before handoff", got
-        assert [(x["name"], x["score"], x["note"]) for x in got["roles"]] == [
-            ("Coder", "56", "3 missed, caught later"), ("Runtime supervisor", "89", "stepped in once"), ("Completion review", "67", "2 bugs slipped past it"),
-            ("Adversary", "83", "2 of 2 claims confirmed")] and [x["score"] for x in data["perf"]["roles"]] == [56, 89, 67, 83], (got, data["perf"])
-        assert [x["weak"] for x in got["roles"]] == [True, False, True, False], "a score under 70 is yellow"
-        rows = page.eval("[...document.querySelectorAll('#savedCard .q-roles .q-t')].map((e) => Math.round(e.getBoundingClientRect().top))")
-        assert rows[0] == rows[1] < rows[2] == rows[3]
-        assert not got["alarm"] and got["open"] == []
+        # every score is the server's: the run's on a small dial, and beside it the roles that took part (a score under
+        # 70 is yellow)
+        assert got["all"]["name"] == "Overall" and got["all"]["score"] == str(data["perf"]["score"]), got
+        assert got["roles"] == [["Coder", "56", True], ["Supervisor", "89", False], ["Review", "67", True], ["Adversary", "83", False]], got
+        assert [x["score"] for x in data["perf"]["roles"]] == [56, 89, 67, 83] and not got["alarm"], data["perf"]
         # the chart ends at the badge's numbers, and names the run's stretches
         chart = page.eval("[...document.querySelectorAll('#savedCard .q-chart text')].map((e) => e.textContent)")
         assert chart[-4:] == ["187K", "without savings", "107K", "used"] and chart[0] == "Coding", chart
@@ -151,23 +149,20 @@ def test_the_card_says_what_the_run_is_at_and_gives_no_score_nobody_checked(brow
         # the review accepted, the adversary is at work
         _draw(page, ended=False, perf=perf)
         got = page.eval(CARD)
-        assert got["all"]["name"] == "Overall so far" and got["all"]["score"] == "91" and got["all"]["note"] == "passed the review, the adversary is testing it", got
-        assert [(x["score"], x["word"], x["note"]) for x in got["roles"]] == [
-            ("91", None, "nothing missed so far"), (None, "Accepted", "scored after the adversary"), (None, "Looking for bugs", "since 01:24")], got
-        # bugs are open: their names, and the light turns red
+        assert got["all"]["name"] == "Overall so far" and got["all"]["score"] == "91", got
+        assert got["roles"] == [["Coder", "91", False], ["Review", "–", False], ["Adversary", "–", False]], got
+        # bugs are open: the light turns red
         titles = ["Empty input crashes.", "A newline is accepted.", "Wide rows are cut.", "No header, no row."]
         _draw(page, ended=False, perf={**perf, "doing": "coder", "open": titles, "score": 80, "roles": [{**coder, "bugs": 4, "score": 79}]})
         got = page.eval(CARD)
-        assert got["alarm"] and got["all"]["note"] == "4 bugs open, the coder is fixing them" and got["open"] == [
-            "Empty input crashes", "A newline is accepted", "Wide rows are cut", "and 1 more"], got
+        assert got["alarm"] and got["all"]["score"] == "80" and got["roles"] == [["Coder", "79", False]], got
         _draw(page, ended=True, perf={**perf, "doing": "coder", "open": titles[:1], "score": 80, "roles": [{**coder, "bugs": 1, "score": 79}]})
-        assert page.eval(CARD)["all"]["note"] == "1 bug open, never fixed"
+        assert page.eval(CARD)["alarm"] is True
         # the supervisor caught something before any review: there is something to say, and no score yet
         _draw(page, ended=False, perf={**perf, "checked": False, "doing": "coder", "open": titles[:1], "score": None, "roles": [
             {**coder, "bugs": 1, "score": None}, {"id": "supervisor", "label": "Runtime supervisor", "stopped": 1, "passed": 3, "slipped": 0, "score": None}]})
         got = page.eval(CARD)
-        assert (got["all"]["score"], got["all"]["word"]) == (None, "No score yet") and [(x["word"], x["note"]) for x in got["roles"]] == [
-            ("Coding", "scored after the review"), ("Stepped in", "scored after the review")], got
+        assert got["all"]["score"] == "–" and got["roles"] == [["Coder", "–", False], ["Supervisor", "–", False]], got
         # over, and nobody checked the work: what was saved, and the mascot with its paddle
         _draw(page, ended=True, perf={**perf, "checked": False, "awake": False, "score": None, "roles": [{**coder, "score": None}]})
         got = page.eval(CARD)
@@ -182,22 +177,21 @@ def test_a_dial_lights_as_many_pieces_as_the_score(browser: Browser, tmp_path: P
     project, sample = _project("activity-story", tmp_path)
     with serving(project, sample=sample) as url, opened(browser, url) as page:
         _finished(page)
-        dial = f"""((score, big) => {{ const d = {STATS}.dial(score, 'Coder', big), p = [...d.querySelectorAll('path:not(.q-needle)')], n = d.querySelector('path.q-needle');
+        dial = f"""((score) => {{ const d = {STATS}.dial(score, 'Coder'), p = [...d.querySelectorAll('path')];
             return {{lit: p.filter((x) => x.classList.contains('on')).length, all: p.length, weak: d.classList.contains('weak'), name: d.getAttribute('aria-label'),
-              tip: n ? n.getAttribute('d').split('L')[1].trim().split(' ').map(Number) : null}}; }})"""
-        assert page.eval(f"{dial}(50, false)") == {"lit": 9, "all": 18, "weak": True, "name": "Coder: 50 of 100", "tip": None}
-        assert page.eval(f"{dial}(70, false).weak") is False and page.eval(f"{dial}(69, false).weak") is True
-        # the needle's hub is at 80, 75: 0 points left, 50 straight up, 100 right
-        assert [page.eval(f"{dial}({score}, true)")["tip"] for score in (0, 50, 100)] == [[28, 75], [80, 23], [132, 75]]
-        assert [page.eval(f"{dial}({score}, true)")["lit"] for score in (0, 50, 100)] == [0, 12, 24]
+              n: d.querySelector('text').textContent}}; }})"""
+        assert page.eval(f"{dial}(50)") == {"lit": 9, "all": 18, "weak": True, "name": "Coder: 50 of 100", "n": "50"}
+        assert page.eval(f"{dial}(70).weak") is False and page.eval(f"{dial}(69).weak") is True
+        assert [page.eval(f"{dial}({score})")["lit"] for score in (0, 50, 100)] == [0, 9, 18]
 
 
 def test_the_graph_s_end_stays_left_of_the_open_card(browser: Browser, tmp_path: Path) -> None:
     project, sample = _project("activity-story", tmp_path)
-    with serving(project, sample=sample) as url, opened(browser, url) as page:
+    # (a window narrow enough that the run's end is where the card opens)
+    with serving(project, sample=sample) as url, opened(browser, url, width=1200) as page:
         _finished(page)
         end = """(() => { const g = window.__belloMap.graph, b = g.scroll.getBoundingClientRect();
-            return {end: b.left + g.headWidth() + g.geo.contentRight - g.scroll.scrollLeft, left: g.scroll.scrollLeft, card: innerWidth - 560}; })()"""
+            return {end: b.left + g.headWidth() + g.geo.contentRight - g.scroll.scrollLeft, left: g.scroll.scrollLeft, card: innerWidth - 420}; })()"""
         before = page.eval(end)
         assert before["end"] > before["card"], "this run's end is where the card opens"
         page.eval(f"{STATS}.openCard(); 0")
@@ -220,17 +214,18 @@ def test_a_click_opens_the_stats_page_and_escape_returns_to_the_run(browser: Bro
     with serving(project, sample=sample) as url, opened(browser, url) as page:
         data = _finished(page)
         page.click("#savedBtn")
-        page.wait_for(f"{PAGE_OPEN} && document.querySelectorAll('#statsPage .chart svg').length === 2 && !!{STATS}.data.ledger"
+        page.wait_for(f"{PAGE_OPEN} && document.querySelectorAll('#statsPage .chart svg').length === 2"
                       " && document.getElementById('statsPage').getAnimations().length === 0", message="the stats page, come in")
         got = page.eval("""(() => { const p = document.getElementById('statsPage'), t = (s) => [...p.querySelectorAll(s)].map((e) => e.textContent);
-            return {title: t('.sp-title h2')[0], asof: t('.sp-asof')[0], tabs: t('.sp-tabs button'), on: t('.sp-tabs button.on'),
+            return {title: t('.sp-title h2')[0], asof: t('.sp-asof')[0], tabs: p.querySelectorAll('[role=tab], .sp-tabs, .adv-nav').length,
               heroes: t('.hero .lit-lead'), big: t('.hero .lit-num'), under: t('.hero .lit-sub'),
               sections: t('.sec-head h3, .gl-lead, .card > h3 > span:first-child'), numbers: t('.gl-num'), findings: p.querySelectorAll('.bug').length,
               switches: t('[data-sec=savers] .saver-name'), roles: t('[data-sec=roles] .saver-name'),
               inert: document.getElementById('app').inert, focus: document.activeElement.className,
               cover: (() => { const r = p.getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; })()}; })()""")
         assert got["title"] == "Savings and checks" and got["asof"] == "Build a Markdown table formatter · as of 35:02 · replay", got
-        assert got["tabs"] == ["Overview", "Advanced stats"] and got["on"] == ["Overview"], got
+        # one page, no tabs: the Advanced stats are gone
+        assert got["tabs"] == 0, got
         assert got["heroes"] == ["This run saved", "It spent", "The checks caught", "Smart Execution saved"], got
         assert got["big"][0] == "80.9K" and got["under"][0] == "−43.1% of what it would have used" and (got["big"][2], got["under"][2]) == ("3", "bugs before handoff"), got
         assert got["sections"] == ["Caught early", "You can save up to", "The checks took"], got
@@ -250,28 +245,6 @@ def test_a_click_opens_the_stats_page_and_escape_returns_to_the_run(browser: Bro
         assert charts[0]["title"] == "Tokens saved so far, by saver" and charts[0]["end"] == "80.9K saved" and charts[0]["shapes"] > 8, charts
         assert charts[0]["marks"] == ["Supervisor steps in · 17:41", "Coder says ready · 24:26", "Adversary finds 2 bugs · 27:51", "Ready again · 34:45"], charts
         assert charts[1]["label"] == "Spend over the run, stacked by role: Coder 107K." and charts[1]["end"] == "107K spent" and charts[1]["marks"] == charts[0]["marks"], charts
-        # Advanced: four tabs
-        page.click("#statsPage .sp-tabs button[data-tab='advanced']")
-        assert page.eval("[...document.querySelectorAll('#statsPage .adv-nav button')].map((b) => b.textContent)") == [
-            "Savers", "Rework math", "Request ledger", "Method and data"]
-        seen = {}
-        for key in ("mech", "rework", "ledger", "method"):
-            page.click(f"#statsPage .adv-nav button[data-adv='{key}']")
-            seen[key] = page.eval("[...document.querySelectorAll('#statsPage .card > h3 > span:first-child')].map((e) => e.textContent)")
-        assert seen["mech"] == ["Smart Execution · long waits held", "Cheap triage", "Log distiller · on", "No Need For Context · on", "Cheaper models"], seen
-        assert seen["rework"] == ["Rework avoided, finding by finding"] and seen["ledger"] == ["Request ledger · last 5"], seen
-        assert seen["method"] == ["How each number is counted", "Where the data comes from", "Left out on purpose"], seen
-        # The ledger's output: this story's coder is Codex, which names the output of each request. Where the engine
-        # reports output once per turn (Claude Code), a request shows a dash, never a zero nobody recorded, and the
-        # turn's last request the whole turn's output, marked; a note under the table says so.
-        page.click("#statsPage .adv-nav button[data-adv='ledger']")
-        cells = "[...document.querySelectorAll('#statsPage table.t tr')].slice(1).map((r) => r.cells[6].textContent)"
-        assert page.eval(cells) == ["600"] * 5 and page.eval("document.querySelectorAll('#statsPage .card > .note').length") == 0
-        page.eval(f"""(() => {{ const s = {STATS};
-            s.data = {{...s.data, ledger: s.data.ledger.map((r, i) => i === 0 ? {{...r, out: 1800, outOf: 'turn'}} : i < 3 ? {{...r, out: null}} : r)}};
-            s.renderPage(true); }})()""")
-        assert page.eval(cells) == ["turn 1.8K", "—", "—", "600", "600"]
-        assert "once per turn" in page.eval("document.querySelector('#statsPage .card > .note').textContent")
         # Esc returns to the run, and the badge has the focus again
         page.key("Escape")
         assert page.eval(PAGE_OPEN) is False and page.eval("document.getElementById('app').inert") is False
@@ -282,12 +255,6 @@ def test_a_click_opens_the_stats_page_and_escape_returns_to_the_run(browser: Bro
         page.wait_for(PAGE_OPEN, message="the page from the card")
         page.click("#statsPage .back")
         assert page.eval(PAGE_OPEN) is False
-        # the page opened while numbers asked for the badge are on their way gets its ledger as soon as they come,
-        # not at the page's next refresh
-        page.eval(f"(() => {{ const s = {STATS}; s.data = {{...s.data, ledger: undefined}}; s.load(); s.openPage(); }})()")
-        page.wait_for(f"!!{STATS}.data.ledger && document.querySelectorAll('#statsPage table.t tr').length === 6", timeout=3,
-                      message="the ledger of a page opened during the badge's request")
-
 
 def test_a_bug_is_a_card_and_the_row_of_cards_scrolls_once_they_are_many(browser: Browser, tmp_path: Path) -> None:
     project, sample = _project("activity-story", tmp_path)
@@ -310,7 +277,7 @@ def test_a_bug_is_a_card_and_the_row_of_cards_scrolls_once_they_are_many(browser
     with serving(project, sample=sample) as url, opened(browser, url) as page:
         _finished(page)
         page.eval(f"{STATS}.openPage(); 0")
-        page.wait_for(f"{PAGE_OPEN} && document.querySelectorAll('#statsPage .bug').length === 3 && !!{STATS}.data.ledger && !{STATS}.loading", message="the cards")
+        page.wait_for(f"{PAGE_OPEN} && document.querySelectorAll('#statsPage .bug').length === 3 && !{STATS}.loading", message="the cards")
         got = page.eval(look)
         # the story's three bugs share one row: nothing to scroll, so no arrows
         assert (got["n"], got["rows"], got["whole"], got["arrows"], got["two"], got["drag"], got["fits"]) == (3, 1, 3, 0, False, False, True), got
@@ -346,7 +313,6 @@ def test_a_bug_is_a_card_and_the_row_of_cards_scrolls_once_they_are_many(browser
 def test_dollars_and_the_cheaper_models_are_the_same_on_the_card_and_the_page(browser: Browser, tmp_path: Path) -> None:
     project, sample = _project("activity-story", tmp_path)
     row = "([...document.querySelectorAll('#statsPage .saver')].find((r) => /Cheaper models|Efficient Budget/.test(r.textContent)) || {}).textContent || ''"
-    advanced = "[...document.querySelectorAll('#statsPage .card')].find((c) => c.querySelector('h3').textContent.startsWith('Cheaper models')).textContent"
     with serving(project, sample=sample) as url, opened(browser, url) as page:
         data = _finished(page)
         assert data["mix"]["shown"] is False and data["mix"]["unpriced"] == ["gpt-5.6"], data["mix"]
@@ -362,7 +328,7 @@ def test_dollars_and_the_cheaper_models_are_the_same_on_the_card_and_the_page(br
         assert (got["saved"], got["sum"], got["against"]) == ("−32.8%", "$0.172API", "against all on Sonnet 5.5"), got
         assert page.eval("[...document.querySelectorAll('#savedCard .q-chart text')].slice(-4).map((e) => e.textContent)") == ["$0.525", "without savings", "$0.353", "paid"]
         page.eval(f"{STATS}.openPage(); 0")
-        page.wait_for(f"{PAGE_OPEN} && !!{STATS}.data.ledger && !{STATS}.loading", message="the stats page with its ledger")
+        page.wait_for(f"{PAGE_OPEN} && !{STATS}.loading", message="the stats page")
         assert page.eval(row) == "", "this story's own model has no price"
         _draw(page, **fields)
         page.eval(f"{STATS}.renderPage(true); 0")
@@ -371,7 +337,7 @@ def test_dollars_and_the_cheaper_models_are_the_same_on_the_card_and_the_page(br
         assert "with every role on Sonnet 5.5" in page.eval("document.querySelector('#statsPage .hero .lit').title")
         # the two wide charts count in dollars too, and the cheaper models are a band of the savers' one
         assert page.eval("[...document.querySelectorAll('#statsPage .gl-sub')].map((e) => e.textContent)") == [
-            "with every saver switched on · $0.172 of the $0.525 this run would have cost", "of the $0.353 this run spent · the price of the 3 bugs caught before handoff"]
+            "$0.172 of the $0.525 this run would have cost", "of the $0.353 this run spent · the price of the 3 bugs caught before handoff"]
         assert page.eval("document.querySelector('#statsPage [data-sec=savers] svg.stack').getAttribute('aria-label')") == \
             "Saved over the run, by saver: Cheaper models $0.017, Cheap triage $0.155. $0.172 in all."
         assert page.eval(row).startswith("Cheaper models") and "$0.017" in page.eval(row), page.eval(row)
@@ -380,13 +346,6 @@ def test_dollars_and_the_cheaper_models_are_the_same_on_the_card_and_the_page(br
         page.eval(f"{STATS}.renderPage(true); 0")
         assert "66.3% in tests" in page.eval(row) and "not on this run" in page.eval(row)
         assert page.eval("document.querySelector('#statsPage .saver a').href").endswith("#efficient-budget-less-usage-at-the-same-quality")
-        _draw(page, mix=mix)
-        page.click("#statsPage .sp-tabs button[data-tab='advanced']")
-        text = page.eval(advanced)
-        assert "Cheap triageHaiku 5.53$0.053$0.148" in text and "Total$0.353$0.448" in text and "21.2% cheaper" in text, text
-        _draw(page, mix={**mix, "shown": False, "rows": [], "unpriced": ["gpt-5.6"]})
-        page.eval(f"{STATS}.renderPage(true); 0")
-        assert "no list price for gpt-5.6" in page.eval(advanced)
 
 
 def test_the_numbers_follow_a_replay_and_the_open_card_with_them(browser: Browser, tmp_path: Path) -> None:
@@ -397,7 +356,7 @@ def test_the_numbers_follow_a_replay_and_the_open_card_with_them(browser: Browse
         assert 590 <= early <= 700, early
         page.eval(f"{STATS}.openCard(); 0")
         assert page.eval("document.querySelector('#savedCard .nv-asof').textContent").endswith(" · replay")
-        # in the New Year mood the header keeps a strip for its icicles: the card begins under it, and stays in the window
+        # in the New Year mood the card begins under the header, and stays in the window
         page.wait_for("document.getElementById('savedCard').getAnimations().length === 0", message="the card, come in")
         place = page.eval("(() => { const r = document.querySelector('#savedCard .nv-card').getBoundingClientRect(); return [r.top - document.getElementById('top').getBoundingClientRect().bottom, innerHeight - r.bottom, document.getElementById('savedBtn').getBoundingClientRect().bottom - r.top]; })()")
         assert -1.5 <= place[0] <= 1.5 and place[1] >= 0 and place[2] >= 0, (place, "the badge reaches down to its card")
@@ -405,3 +364,4 @@ def test_the_numbers_follow_a_replay_and_the_open_card_with_them(browser: Browse
         page.eval("fetch('/api/replay', {method: 'POST', headers: {'Content-Type': 'application/json', 'X-Bello-CSRF': '1'}, body: JSON.stringify({action: 'play'})}); 0")
         page.wait_for(f"{STATS}.data.now >= 2000 && {STATS}.data.early.fixed === 3", timeout=30, message="the numbers at the end of the replay")
         assert page.eval("document.querySelector('#savedCard .q-sum').textContent") == "80.9Ktokens", "the open card follows the run"
+

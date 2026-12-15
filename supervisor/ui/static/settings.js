@@ -5,10 +5,11 @@
 // the page closes. Every read and write is wrapped, and stored values are checked against a
 // fixed list. They are display settings only: nothing in them is private.
 //
-// The graph's captions ("story" or "hover") and the mascot switch are each viewer's own choice:
-// they are kept in localStorage only, never in the shared cookie.
+// The graph's captions ("story" or "hover"), the mascot switch and the New Year look are each viewer's own
+// choice: they are kept in localStorage only, never in the shared cookie.
 
 import { el } from './fmt.js';
+import { LOOKS } from './festive.js';
 import { hatSeason } from './mascot.js';
 
 const COOKIE = 'bello_map_settings';
@@ -43,19 +44,22 @@ function writeCaptions(value) {
   } catch (err) { return false; }
 }
 
-// The New Year mood (mascot.js Holiday): on in its season unless this viewer turned it off; a link may ask
-// (?holiday=off or ?holiday=on).
+// The New Year mood (mascot.js Holiday) in its season: the look this viewer picked (festive.js LOOKS), the dots unless
+// they picked another, and no snow where they had turned the mood off (M, 2026-12-15). A link may ask for a look, or for
+// none of it (?holiday=off), for this page only.
 const HOLIDAY_KEY = 'bello.runMap.holiday.v2';
+const HOLIDAY_DEFAULT = 'dots';
+const isLook = (value) => Object.prototype.hasOwnProperty.call(LOOKS, value);
 function readHoliday() {
   try {
     const asked = new URLSearchParams(window.location.search).get('holiday');
-    if (asked === 'off' || asked === 'on') return asked === 'on';
-    const store = window.localStorage;
-    return !(store && store.getItem(HOLIDAY_KEY) === 'off');
-  } catch (err) { return true; }
+    if (asked === 'off' || isLook(asked)) return asked;
+    const store = window.localStorage, kept = store ? store.getItem(HOLIDAY_KEY) : null;
+    return kept === 'off' ? 'none' : isLook(kept) ? kept : HOLIDAY_DEFAULT;
+  } catch (err) { return HOLIDAY_DEFAULT; }
 }
-function writeHoliday(on) {
-  try { const store = window.localStorage; if (store) store.setItem(HOLIDAY_KEY, on ? 'on' : 'off'); } catch (err) { /* kept until the page closes */ }
+function writeHoliday(look) {
+  try { const store = window.localStorage; if (store) store.setItem(HOLIDAY_KEY, look); } catch (err) { /* kept until the page closes */ }
 }
 
 // The mascot switch: shown unless this viewer turned it off.
@@ -149,9 +153,9 @@ export class Settings {
 
   set(key, value) {
     if (key === 'holiday') {
-      if (!!value === this.holiday) return;
-      this.holiday = !!value;
-      writeHoliday(this.holiday);
+      if (!(value === 'off' || isLook(value)) || value === this.holiday) return;
+      this.holiday = value;
+      if (value !== 'off') writeHoliday(value);
       for (const fn of this.listeners) fn(key, value);
       return;
     }
@@ -196,9 +200,11 @@ const GRAPH_OPTIONS = [
   { key: 'mascot', name: 'Show the mascot',
     hint: 'A tiny Bello that roams the graph and goes to each step Bello itself takes. Kept for you in this browser.' },
   // only from November 15 to January 15 (the mascot's hat season)
-  ...(hatSeason() ? [{ key: 'holiday', name: 'New Year mood',
-    hint: 'Warm lights along the top and slow snow behind the graph, '
-      + 'from November 15 to January 15. Nothing moves while the page is hidden or less motion is asked for. Kept for you in this browser.' }] : []),
+  ...(hatSeason() ? [{ key: 'holiday', name: 'New Year mood', wide: true,
+    choices: [['full', 'Full'], ['quiet', 'Quieter'], ['dots', 'Dots'], ['none', 'No snow']],
+    hint: 'From November 15 to January 15: warm lights along the top, and the snow you pick. Full: flakes, small trees and '
+      + 'snow on the panels. Quieter: fewer, smaller flakes. Dots: a few small dots. No snow: the lights only. Nothing moves '
+      + 'while the page is hidden or less motion is asked for. Kept for you in this browser.' }] : []),
 ];
 const PAGE_OPTIONS = [
   { key: 'narration', name: 'Model descriptions',
@@ -225,7 +231,7 @@ export function renderSettings(root, settings, { onClose, describer }) {
   };
   const choiceRow = (option) => {
     const hintId = 'set-' + option.key + '-hint';
-    const group = el('fieldset', { class: 'setRow choice', 'data-key': option.key, 'aria-describedby': hintId },
+    const group = el('fieldset', { class: 'setRow choice' + (option.wide ? ' wide' : ''), 'data-key': option.key, 'aria-describedby': hintId },
       el('legend', { class: 'setName', text: option.name }), el('span', { class: 'setHint', id: hintId, text: option.hint }));
     const seg = el('div', { class: 'setSeg' });
     for (const [value, label] of option.choices) {

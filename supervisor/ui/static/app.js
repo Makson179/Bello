@@ -974,7 +974,6 @@ async function boot() {
     mode: () => (model.run.replay ? 'replay' : (model.run.live === false || TERMINAL.has(model.run.status) ? 'recorded run' : 'live')),
     title: () => model.taskTitle() || '',
     behind: () => [$('app')],
-    area: $('graphArea'),
     cover: (left) => coverGraph(left),
   });
   $('taskTitle').addEventListener('click', () => { const root = model.rootId(); if (root) select('node', root, { from: 'header' }); });
