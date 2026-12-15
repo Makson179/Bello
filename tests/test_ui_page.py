@@ -4394,7 +4394,8 @@ LOOK_NOW = """(() => { const h = window.__belloMap.mascot().holiday, cap = (q) =
       kinds: [...new Set(h.flakes.map((f) => f.kind))].sort(), flakes: h.flakes.length, size: Math.max(0, ...h.flakes.map((f) => f.size)),
       things: document.querySelectorAll('.holidayForest svg > g').length, caps: ['.term', '#gCaps', '#gControls'].map(cap),
       termCap: getComputedStyle(document.querySelector('.term'), '::before').height, star: !!h.star, area: a.clientWidth * a.clientHeight,
-      icicles: getComputedStyle(document.getElementById('top'), '::after').content}; })()"""
+      icicles: getComputedStyle(document.getElementById('top'), '::after').content,
+      switch: (() => { const s = getComputedStyle(document.getElementById('gCaps')); return [s.overflowX, s.overflowY, s.clipPath]; })()}; })()"""
 PLANTED = "(() => { const h = window.__belloMap.mascot().holiday; return !h.forestTimer && h.forestKey === h.forestSig(); })()"
 
 
@@ -4422,6 +4423,12 @@ def test_each_viewer_picks_the_new_year_look_in_the_settings_and_it_applies_at_o
             got = page.eval(LOOK_NOW)
             # at once, on the same page, and kept for this viewer
             assert got["same"] and got["kept"] == look and got["icicles"] == "none" and got["star"] and got["bulbs"] >= 20, got
+            # the captions switch still cuts what does not fit its width, but where it wears snow, by a clip that leaves the
+            # room above it to the snow: its own overflow stays visible, so no engine cuts the snow's top flat (M, 2026-12-15)
+            if look in ("full", "quiet"):
+                assert got["switch"] == ["visible", "visible", "inset(-8px 0px 0px round 0px 0px 11px 11px)"], got
+            else:
+                assert got["switch"] == ["hidden", "hidden", "none"], got
             if look == "full":
                 assert got["snow"] and got["kinds"] == ["dot", "flake", "light"] and got["things"] == 8, got
                 assert got["caps"] == [True, True, True] and got["termCap"] == "12px", got
