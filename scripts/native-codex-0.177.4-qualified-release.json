@@ -1,0 +1,73 @@
+{
+  "schema": "bello.qualified-helper-release.v1",
+  "status": "PLACEHOLDER: no 0.177.4 helper archive is built, qualified or published. Replace every PLACEHOLDER value from the green native-codex-candidate.yml and native-codex-macos-candidate.yml artifacts only after an approved GitHub-only release exists; the installer keeps the 0.161.0 pins until then.",
+  "helper_source_sha": "PLACEHOLDER-40-hex-commit-that-built-and-qualified-the-archives",
+  "targets": {
+    "linux-x64": {
+      "bundle": {
+        "url": "https://github.com/Makson179/Bello/releases/download/PLACEHOLDER-native-codex-0.177.4-release-tag/bello-native-codex-0.177.4-x86_64-unknown-linux-gnu.tar.gz",
+        "archive_sha256": "PLACEHOLDER-archive_sha256-from-checksums.json",
+        "manifest_sha256": "PLACEHOLDER-manifest_sha256-from-checksums.json"
+      },
+      "files": {
+        "BUILD-INFO": "PLACEHOLDER-sha256",
+        "LICENSE": "PLACEHOLDER-sha256",
+        "NOTICE": "PLACEHOLDER-sha256",
+        "THIRD-PARTY-NOTICES": "PLACEHOLDER-sha256",
+        "bin/codex": "PLACEHOLDER-sha256",
+        "bin/codex-code-mode-host": "PLACEHOLDER-sha256",
+        "bin/codex-resources/bwrap": "PLACEHOLDER-sha256",
+        "native-codex-selection.patch": "PLACEHOLDER-sha256"
+      },
+      "release_provenance": {
+        "build_receipt_sha256": "PLACEHOLDER-sha256",
+        "qualification_sha256": "PLACEHOLDER-sha256",
+        "worker_sha256": "PLACEHOLDER-sha256"
+      }
+    },
+    "darwin-arm64": {
+      "bundle": {
+        "url": "https://github.com/Makson179/Bello/releases/download/PLACEHOLDER-native-codex-0.177.4-release-tag/bello-native-codex-0.177.4-aarch64-apple-darwin.tar.gz",
+        "archive_sha256": "PLACEHOLDER-archive_sha256-from-checksums.json",
+        "manifest_sha256": "PLACEHOLDER-manifest_sha256-from-checksums.json"
+      },
+      "files": {
+        "BUILD-INFO": "PLACEHOLDER-sha256",
+        "LICENSE": "PLACEHOLDER-sha256",
+        "NOTICE": "PLACEHOLDER-sha256",
+        "THIRD-PARTY-NOTICES": "PLACEHOLDER-sha256",
+        "bin/codex": "PLACEHOLDER-sha256",
+        "bin/codex-code-mode-host": "PLACEHOLDER-sha256",
+        "native-codex-selection.patch": "PLACEHOLDER-sha256"
+      },
+      "release_provenance": {
+        "build_receipt_sha256": "PLACEHOLDER-sha256",
+        "qualification_sha256": "PLACEHOLDER-sha256",
+        "worker_sha256": "PLACEHOLDER-sha256"
+      }
+    },
+    "windows-x64": {
+      "bundle": {
+        "url": "https://github.com/Makson179/Bello/releases/download/PLACEHOLDER-native-codex-0.177.4-release-tag/bello-native-codex-0.177.4-x86_64-pc-windows-msvc.tar.gz",
+        "archive_sha256": "PLACEHOLDER-archive_sha256-from-checksums.json",
+        "manifest_sha256": "PLACEHOLDER-manifest_sha256-from-checksums.json"
+      },
+      "files": {
+        "BUILD-INFO": "PLACEHOLDER-sha256",
+        "LICENSE": "PLACEHOLDER-sha256",
+        "NOTICE": "PLACEHOLDER-sha256",
+        "THIRD-PARTY-NOTICES": "PLACEHOLDER-sha256",
+        "bin/codex-code-mode-host.exe": "PLACEHOLDER-sha256",
+        "bin/codex-command-runner.exe": "PLACEHOLDER-sha256",
+        "bin/codex-windows-sandbox-setup.exe": "PLACEHOLDER-sha256",
+        "bin/codex.exe": "PLACEHOLDER-sha256",
+        "native-codex-selection.patch": "PLACEHOLDER-sha256"
+      },
+      "release_provenance": {
+        "build_receipt_sha256": "PLACEHOLDER-sha256",
+        "qualification_sha256": "PLACEHOLDER-sha256",
+        "worker_sha256": "PLACEHOLDER-sha256"
+      }
+    }
+  }
+}
