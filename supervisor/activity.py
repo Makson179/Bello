@@ -592,6 +592,14 @@ class ActivityLog:
             if base["thread"] and record.get("after") is not None:
                 self._context[base["thread"]] = record["after"]
             self.write("compaction", {**base, **record})
+        elif method == "thread/billingRouteChanged":
+            # A role moved from its subscription route to its configured API fallback (labels only).
+            source = params.get("from") if isinstance(params.get("from"), dict) else {}
+            target = params.get("to") if isinstance(params.get("to"), dict) else {}
+            self.write("billing", {**base, "from_engine": label(source.get("engine")),
+                                   "from_model": label(source.get("model")), "from_route": label(source.get("route")),
+                                   "to_engine": label(target.get("engine")), "to_model": label(target.get("model")),
+                                   "to_route": label(target.get("route")), "switch_reason": label(params.get("reason"))})
         elif method == "error":
             error = params.get("error") if isinstance(params.get("error"), dict) else {}
             self.write("error", {**base, "message": text(error.get("message"), SHORT_TEXT),

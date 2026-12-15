@@ -58,6 +58,8 @@ const ICONS = {
   batch: [['path', { d: 'M12 3l9 5-9 5-9-5z' }], ['path', { d: 'M3 13l9 5 9-5' }]],
   skip: [['path', { d: 'M5 12h14' }], ['path', { d: 'M15 8l4 4-4 4' }]],
   bolt: [['path', { d: 'M13 2L4 14h7l-1 8 9-12h-7z' }]],
+  // A switch from a subscription to the API fallback: a card.
+  billing: [['rect', { x: 2, y: 5, width: 20, height: 14, rx: 2 }], ['line', { x1: 2, y1: 10, x2: 22, y2: 10 }], ['line', { x1: 6, y1: 15, x2: 10, y2: 15 }]],
   follow: [['path', { d: 'M12 3v3 M12 18v3 M3 12h3 M18 12h3' }], ['circle', { cx: 12, cy: 12, r: 4 }]],
   minus: [['path', { d: 'M5 12h14' }]],
   plus: [['path', { d: 'M12 5v14 M5 12h14' }]],

@@ -146,6 +146,7 @@ RUNTIME_SYNC_FIELDS = (
     "multi_agent",
     "completion_multi_agent",
     "adversary_multi_agent",
+    "api_fallback",
 )
 
 
@@ -365,6 +366,10 @@ class ProjectConfig:
     multi_agent: MultiAgentConfig = field(default_factory=MultiAgentConfig)
     completion_multi_agent: MultiAgentConfig = field(default_factory=MultiAgentConfig)
     adversary_multi_agent: MultiAgentConfig = field(default_factory=MultiAgentConfig)
+    # Optional explicit API fallback per role (an explicit Pi provider/model id, billed to the API provider).
+    # Used only when the role runs on an ACP harness subscription and that route reports a sign-in problem
+    # or a subscription limit; every switch is logged and shown on the run map. Empty: the role stops instead.
+    api_fallback: dict[str, str] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         value = self.goal_adversary_after_returns
@@ -426,6 +431,8 @@ class ProjectConfig:
             "multi_agent": self.multi_agent.to_json_data(),
             "completion_multi_agent": self.completion_multi_agent.to_json_data(),
             "adversary_multi_agent": self.adversary_multi_agent.to_json_data(),
+            # Written only when set: existing configurations keep their exact shape.
+            **({"api_fallback": dict(self.api_fallback)} if self.api_fallback else {}),
         }
 
 
@@ -714,7 +721,36 @@ def _config_from_payload(payload: dict[str, Any], *, path: Path) -> ProjectConfi
             path=path,
             field_name="adversary_multi_agent",
         ),
+        api_fallback=_api_fallback_config(payload.get("api_fallback", {}), path=path),
     )
+
+
+API_FALLBACK_ROLES = ("coder", "revision_coder", "runtime", "completion", "adversary", "describer")
+
+
+def _api_fallback_config(value: Any, *, path: Path) -> dict[str, str]:
+    """Role -> explicit Pi provider/model. Never a subscription route: a fallback is API billing by definition."""
+    if value is None:
+        return {}
+    if not isinstance(value, dict):
+        raise ProjectConfigError(f"{path}: api_fallback must map roles to provider/model ids")
+    from supervisor.runtime.models import ModelSelectionError, parse_model_selection
+    result: dict[str, str] = {}
+    for role, model in value.items():
+        if role not in API_FALLBACK_ROLES:
+            raise ProjectConfigError(f"{path}: api_fallback.{role} is not a role; use "
+                                     + ", ".join(API_FALLBACK_ROLES))
+        if model is None:
+            continue
+        try:
+            selection = parse_model_selection(model)
+        except ModelSelectionError as exc:
+            raise ProjectConfigError(f"{path}: api_fallback.{role}: {exc}") from exc
+        if selection.engine != "pi" or selection.billing_route != "provider-api":
+            raise ProjectConfigError(f"{path}: api_fallback.{role} must be an explicit API provider/model "
+                                     "(for example anthropic/claude-haiku-4-5), not a subscription route")
+        result[role] = model
+    return result
 
 
 def _first_present(payload: dict[str, Any], keys: tuple[str, ...], default: Any, *, skip_none: bool = False) -> Any:
@@ -996,6 +1032,8 @@ def _runtime_updates_for_fields(config: ProjectConfig, fields: Iterable[str]) ->
         updates["completion_multi_agent"] = config.completion_multi_agent.to_json_data()
     if "adversary_multi_agent" in selected:
         updates["adversary_multi_agent"] = config.adversary_multi_agent.to_json_data()
+    if "api_fallback" in selected:
+        updates["api_fallback"] = dict(config.api_fallback)
     if "completion_review" in selected:
         updates["completion_review_enabled"] = config.completion_review
     if selected.intersection({"adversary", "adversary_runs"}):

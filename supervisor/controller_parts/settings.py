@@ -581,7 +581,11 @@ class Settings:
             if any(model.startswith("claude-code/") for model in self.ports.client.required_models):
                 self.ports.tui.status("checking the official Claude Code CLI (one-time verified download if needed)")
             await prepare_engines(self.ports.client.required_models)
-        models = await self.ports.client.model_list()
+        on_fallback: dict[str, list[str]] = {}
+        try:
+            models = await self.ports.client.model_list()
+        except Exception as exc:
+            models, on_fallback = await self._acp_sign_in_fallback(exc)
         await self._verify_restored_engines()
         self.ports.store.update_bello_config(lambda cfg: cfg.model_copy(update={
             "runtime_name": "bello-codex/pi/claude-code", "runtime_protocol_version": 1,
@@ -621,6 +625,14 @@ class Settings:
             coder_agents = self.ports._multi_agent_config()
             if coder_agents.enabled:
                 distilled_models.update(compat.parse_model_selection(model).qualified for model in coder_agents.allowed)
+        fallback_profiles = []
+        for model, effort in dict.fromkeys(profiles):
+            if compat.parse_model_selection(model).qualified in on_fallback:
+                # Not signed in: the role starts on its explicit API fallback, which is what is checked.
+                fallback_profiles.extend((fallback, effort) for fallback in on_fallback[
+                    compat.parse_model_selection(model).qualified])
+        profiles = [profile for profile in profiles
+                    if compat.parse_model_selection(profile[0]).qualified not in on_fallback] + fallback_profiles
         for model, effort in dict.fromkeys(profiles):
             selection = compat.parse_model_selection(model)
             request = {
@@ -668,6 +680,46 @@ class Settings:
                 selected.discard(qualified)  # RuntimeClient lists each entry twice
                 render("SYSTEM", f"{qualified} is a floating Claude Code alias; this run uses "
                                  f"{resolved}, as the CLI resolves it now")
+
+    async def _acp_sign_in_fallback(self, error: Exception) -> tuple[dict[str, compat.Any], dict[str, list[str]]]:
+        """An ACP harness is not signed in, and every role on it has an explicit API fallback.
+
+        Then the run starts: those roles begin on their fallbacks (each start is a visible billing switch).
+        Otherwise the original error stands, as for every engine. Returns the model list and, per ACP model,
+        the fallbacks that replace it.
+        """
+        from supervisor.runtime.client import _route_failure_text
+        client = self.ports.client
+        fallbacks = dict(getattr(client, "api_fallbacks", {}) or {})
+        required = tuple(getattr(client, "required_models", ()) or ())
+        acp = [compat.parse_model_selection(model).qualified for model in required
+               if compat.parse_model_selection(model).engine == "acp"]
+        replacing: dict[str, list[str]] = {}
+        for (_role, model), fallback in fallbacks.items():
+            replacing.setdefault(model, [])
+            if fallback not in replacing[model]:
+                replacing[model].append(fallback)
+        if _route_failure_text(str(error)) != "sign_in" or not acp or any(model not in replacing for model in acp):
+            raise error
+        replacements = list(dict.fromkeys(fallback for model in acp for fallback in replacing[model]))
+        client.required_models = tuple(dict.fromkeys(
+            [model for model in required if compat.parse_model_selection(model).engine != "acp"] + replacements))
+        line = (f"ACP harness not signed in: {', '.join(acp)} will start on the configured API fallback "
+                f"{', '.join(replacements)}, billed to the API provider")
+        self.ports.tui.render("SYSTEM", line)
+        self.ports.store.append_text_locked(compat.PROGRESS, f"- {line}\n")
+        self.ports.store.append_raw_log({"timestamp": compat.datetime.now(compat.timezone.utc).isoformat(),
+                                         "type": "billing_route_preflight", "reason": "sign_in",
+                                         "acp_models": acp, "fallbacks": replacements})
+        models = dict(await client.model_list())
+        data = list(models.get("data") or [])
+        for model in acp:
+            # Listed so the role passes the availability check; its threads start on the fallback.
+            data.append({"id": model, "qualifiedId": model, "model": model.split("/", 1)[1],
+                         "provider": model.split("/", 1)[0], "available": True, "configured": True,
+                         "billingRoute": "subscription", "startsOnApiFallback": True})
+        models["data"] = data
+        return models, {model: replacing[model] for model in acp}
 
     async def _ensure_selected_models_available(self, models_response: dict[str, compat.Any]) -> None:
         result = compat._selected_model_availability(

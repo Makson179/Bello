@@ -1157,6 +1157,60 @@ class BelloController:
         self._activity_event("bind", role=role, thread=thread_id)
 
 
+    def _api_fallbacks(self) -> dict[tuple[str, str], str]:
+        """(belloRole, qualified model) -> the role's explicit API fallback, for this run's role models."""
+        config = getattr(self, "project_config", None)
+        saved = dict(getattr(config, "api_fallback", None) or {})
+        if not saved:
+            return {}
+        from supervisor.runtime.models import ModelSelectionError, parse_model_selection
+
+        def qualified(model: Any) -> str | None:
+            try:
+                return parse_model_selection(model).qualified if isinstance(model, str) else None
+            except ModelSelectionError:
+                return None
+
+        pairs: list[tuple[str, Any, str | None]] = [
+            # The revision coder first: on a shared model the coder's own fallback wins.
+            ("coder", self._revision_coder_model(), saved.get("revision_coder")),
+            ("coder", self._coder_model(), saved.get("coder")),
+            ("runtime", self._runtime_model(), saved.get("runtime")),
+            ("runtime", os.environ.get("BELLO_RUNTIME_TRIAGE_MODEL"), saved.get("runtime")),
+            ("completion_review", self._adversary_model(), saved.get("adversary")),
+            ("completion_review", self._completion_model(), saved.get("completion")),
+            ("adversary", self._adversary_model(), saved.get("adversary")),
+        ]
+        result: dict[tuple[str, str], str] = {}
+        for role, model, fallback in pairs:
+            key = qualified(model)
+            if key is not None and fallback:
+                result[(role, key)] = fallback
+        return result
+
+    def _record_billing_switch(self, params: dict[str, Any], *, thread_id: Any, turn_id: Any) -> None:
+        """Never silent: a switch from a subscription route to an API fallback is in every run log."""
+        payload = _bounded_subagent_event_payload("thread/billingRouteChanged", params)
+        identity = self._activity_thread_identity(thread_id) or {}
+        role = identity.get("role") or "agent"
+        reason = {"sign_in": "the subscription is not signed in",
+                  "subscription_limit": "the subscription reported a limit"}.get(payload.get("reason"), "the route failed")
+        line = (f"{role}: billing switch, {payload.get('from_model')} (subscription) -> API fallback "
+                f"{payload.get('to_model')} (billed to the API provider), because {reason}")
+        try:
+            self.tui.render("SYSTEM", line)
+        except Exception:
+            pass
+        try:
+            self.store.append_text_locked(PROGRESS, f"- {line}\n")
+            self.store.append_raw_log({
+                "timestamp": datetime.now(timezone.utc).isoformat(), "type": "billing_route_switch",
+                "thread_id": thread_id if isinstance(thread_id, str) else None,
+                "turn_id": turn_id if isinstance(turn_id, str) else None, "role": role, **payload,
+            })
+        except Exception:
+            pass
+
     def _activity_thread_identity(self, thread_id: Any) -> dict[str, Any] | None:
         identity = getattr(self.client, "thread_identity", None)
         if not callable(identity) or not isinstance(thread_id, str):
@@ -1218,6 +1272,7 @@ class BelloController:
                     no_need_for_context=self._no_need_for_context_config(),
                     windows_native_root_read=self._windows_native_root_read_enabled(),
                     log_distiller=self._log_distiller_config(),
+                    **({"api_fallbacks": fallbacks} if (fallbacks := self._api_fallbacks()) else {}),
                 )
             await self.client.start()
             await self.client.initialize()
@@ -1413,6 +1468,7 @@ class BelloController:
             multi_agent=project_config.multi_agent.to_json_data(),
             completion_multi_agent=project_config.completion_multi_agent.to_json_data(),
             adversary_multi_agent=project_config.adversary_multi_agent.to_json_data(),
+            api_fallback=dict(project_config.api_fallback),
         )
         mode = "fresh" if self.overwrite_state else "resume"
         owner = self._durable_run
@@ -1548,6 +1604,7 @@ class BelloController:
                     "multi_agent": project_config.multi_agent.to_json_data(),
                     "completion_multi_agent": project_config.completion_multi_agent.to_json_data(),
                     "adversary_multi_agent": project_config.adversary_multi_agent.to_json_data(),
+                    "api_fallback": dict(project_config.api_fallback),
                 }
             )
         )
@@ -1891,6 +1948,8 @@ class BelloController:
                 )
             except Exception:
                 pass
+        if method == "thread/billingRouteChanged":
+            self._record_billing_switch(params, thread_id=thread_id, turn_id=turn_id)
         if method == "item/completed" and thread_id == cfg.coder_thread_id and isinstance(turn_id, str):
             item = params.get("item")
             if isinstance(item, dict) and isinstance(item.get("id"), str):

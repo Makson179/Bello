@@ -814,6 +814,13 @@ def approval_title(command: str | None, *, kind: str = "command", denied: bool =
     return Label(f"Ask to {_lower_first(what)}", "template:approval-request")
 
 
+def billing_switch_title(model: str | None) -> Label:
+    """A role left its subscription route for its configured API fallback (never silent)."""
+    if model:
+        return Label(f"Switch to the API fallback {_clip(model, 60)}", "template:billing-switch")
+    return Label("Switch to the API fallback", "template:billing-switch")
+
+
 def compaction_title(before: int | None, after: int | None, *, failed: bool = False, own: bool = False,
                      engine: str | None = None) -> Label:
     if failed:

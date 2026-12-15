@@ -44,7 +44,7 @@ export const CHECK_KINDS = new Set(['review', 'attack', 'check', 'triage', 'aler
 // The steps that tell the story, the only ones with words on the graph (the describer's title, else Bello's):
 // the split into helpers, each time Bello steps in, the coder saying the work is ready, the review's verdict, the
 // adversary's result, a findings checker that kept something, and the end. Not the task: the header shows it.
-export const CAPTIONED = new Set(['split', 'intervene', 'restart', 'ready', 'verdict', 'end']);
+export const CAPTIONED = new Set(['split', 'intervene', 'restart', 'ready', 'verdict', 'end', 'billing']);
 
 export const EXPLAIN = {
   task: 'The task Bello was given. Everything on this graph happened to get it done.',
@@ -75,6 +75,9 @@ export const EXPLAIN = {
   problem: 'Something went wrong here; the details say what.',
   user: 'A message you sent to the run.',
   step: 'A step of this agent; the details say more.',
+  billing: 'This agent\'s subscription could not continue (a sign-in problem or a limit), so it moved to the API '
+    + 'model set as its fallback. From here its work is billed to that API provider; Bello never does this without a '
+    + 'configured fallback.',
 };
 
 // Activity marks: where an agent worked a long stretch between two of its steps, its actions in between
@@ -279,6 +282,11 @@ export function storyOf(model, nowAbs) {
       add({ ...base, kind: 'problem', icon: 'error', color: 'fail', caption: plain(belloPlain(r.t)), explain: EXPLAIN.problem });
     } else if (r.k === 'user') {
       add({ ...base, kind: 'user', icon: 'think', color: 'node', caption: plain(belloPlain(r.t)), explain: EXPLAIN.user });
+    } else if (r.k === 'billing') {
+      // A switch from the subscription to the role's API fallback is never quiet: a milestone with words.
+      // (Model ids read as commands to the caption check, so the words are plain; the title names the model.)
+      add({ ...base, kind: 'billing', milestone: true, icon: 'billing', color: 'warn',
+        caption: plain('Moves to its API fallback, billed to the API'), explain: EXPLAIN.billing });
     } else if (r.key && !r.bt && !['send', 'phase'].includes(r.k)) {
       add({ ...base, kind: 'step', icon: r.i || 'unknown', color: 'node', caption: null, explain: EXPLAIN.step });
     }

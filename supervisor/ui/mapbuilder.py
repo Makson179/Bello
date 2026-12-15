@@ -64,11 +64,11 @@ KIND_LABEL = {
     "approval": "approval",
     "deny": "denied", "error": "error", "restart": "restart", "goal": "goal", "report": "report",
     "revision": "revision coder", "partial": "not recorded", "unknown": "event", "phase": "phase", "gap": "time gap",
-    "batch": "smart execution", "wcheck": "wake check",
+    "batch": "smart execution", "wcheck": "wake check", "billing": "billing switch",
 }
 # Kinds that are always key steps on the map. Others depend on what the row holds (``MapBuilder._is_key``).
 KEY_KINDS = {"task", "spawn", "spawned", "ready", "done", "report", "triage", "review", "attack", "check", "deny", "error",
-             "restart", "revision", "patch", "finish", "end", "batch"}
+             "restart", "revision", "patch", "finish", "end", "batch", "billing"}
 # Rows a time graph draws at the end of their span: a check's verdict comes when it ends.
 CHECK_KINDS = {"triage", "alert", "review", "attack", "check"}
 # Stages of the run as the graph's stepper names them, from the builder's phase names.
@@ -1854,6 +1854,24 @@ class MapBuilder:
 
     def _on_context_compaction_failed(self, event: dict[str, Any]) -> None:
         self._compaction(event, failed=True)
+
+    def _on_engine_billing_switch(self, event: dict[str, Any]) -> None:
+        """A role moved from its subscription route to its configured API fallback: a key step on its lane."""
+        agent_id = self._agent_for_thread((event.get("actor") or {}).get("thread"), event)
+        if agent_id is None or agent_id not in self.agents:
+            return
+        data = event.get("data") or {}
+        to_model, from_model = data.get("to_model"), data.get("from_model")
+        reason = {"sign_in": "its subscription is not signed in",
+                  "subscription_limit": "its subscription reported a limit"}.get(data.get("switch_reason"),
+                                                                                  "its subscription route failed")
+        self._set_agent(agent_id, engine=data.get("to_engine"), model=to_model)
+        self._add_node(agent_id, "billing", L.billing_switch_title(to_model), event["ts"], status="info", icon="billing",
+                       pills=[["API fallback", "warn"], ["billed to the API", "muted"]],
+                       details={"from": from_model, "to": to_model, "reason": data.get("switch_reason"),
+                                "text": f"{from_model or 'The subscription route'} stopped because {reason}. This agent "
+                                        f"continues on its configured API fallback {to_model or ''}, billed to the API "
+                                        "provider. Bello never switches without a configured fallback."})
 
     def _compaction(self, event: dict[str, Any], *, failed: bool) -> None:
         agent_id = self._agent_for_thread((event.get("actor") or {}).get("thread"), event)
@@ -4276,6 +4294,11 @@ def describe(builder: MapBuilder, node: dict[str, Any], info: dict[str, Any]) ->
         blocks.append(_quote("Message" if kind != "user" else "What you typed", info["message"], info.get("message_chars")))
     if kind == "cleanup" and info.get("error"):
         blocks.append({"type": "quote", "label": "What Bello recorded", "text": info["error"]})
+    if kind == "billing":
+        reason = {"sign_in": "not signed in", "subscription_limit": "subscription limit"}.get(info.get("reason"), "route failed")
+        blocks.append({"type": "quote", "label": "Billing route",
+                       "text": f"From: {info.get('from') or 'unknown'} (subscription)\nTo: {info.get('to') or 'unknown'} "
+                               f"(API billing, the role's configured fallback)\nReason: {reason}"})
     if kind == "task" and info.get("task"):
         blocks.append({"type": "quote", "label": "Task", "text": info["task"][:3000]})
     if kind == "task":

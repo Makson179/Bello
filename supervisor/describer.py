@@ -95,6 +95,9 @@ class DescriberSettings:
     # The run's Smart Execution switch: with it on, a Codex model uses the same native
     # Codex build as the run (the describer's own thread never gets async tools).
     async_tools: bool = False
+    # The explicit API fallback saved for the describer (api_fallback.describer), used only if an
+    # ACP subscription route reports a sign-in problem or a limit; the switch is visible.
+    api_fallback: str | None = None
 
 
 def _saved_config(files: RunFiles) -> dict[str, Any]:
@@ -122,6 +125,7 @@ def resolve_settings(project: Path, *, enabled: bool | None = None, model: str |
     try:
         config = load_project_config(files.project_root, create=False)
         describer, runtime, saved_async = config.describer, config.runtime_mod, config.async_tools
+        fallback = config.api_fallback.get("describer")
     except Exception:  # noqa: BLE001 - a config the run cannot read either: the defaults, never an error here
         saved = _saved_config(files)
         describer = describer_from_data(saved.get("describer", {}))
@@ -129,12 +133,14 @@ def resolve_settings(project: Path, *, enabled: bool | None = None, model: str |
                                             saved.get("supervisor_model"), saved.get("model"))
                         if isinstance(value, str) and value.strip()), DEFAULT_MODEL)
         saved_async = saved.get("async_tools", True) is not False
+        fallback = None
     if not (describer.enabled if enabled is None else enabled):
         return None
     chosen = model or describer.effective_model(runtime_model or runtime)
     level = effort or describer.effort or DEFAULT_EFFORT
     return DescriberSettings(model=chosen.strip(), effort=level.strip().lower(),
-                             async_tools=saved_async if async_tools is None else bool(async_tools))
+                             async_tools=saved_async if async_tools is None else bool(async_tools),
+                             api_fallback=fallback)
 
 
 def task_hash(text: str | None) -> str:
@@ -801,6 +807,7 @@ class RuntimeModel:
                 "approvalPolicy": "never", "approvalsReviewer": "user", "sandbox": "read-only",
                 "ephemeral": False, "experimentalRawEvents": False, "persistExtendedHistory": False,
                 "model": self.settings.model, **effort, "config": {"agents": {"enabled": False}},
+                **({"apiFallback": self.settings.api_fallback} if self.settings.api_fallback else {}),
             }, timeout=limit), timeout=limit)
             thread = response.get("thread") if isinstance(response.get("thread"), dict) else {}
             thread_id = thread.get("id")

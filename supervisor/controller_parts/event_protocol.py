@@ -173,7 +173,24 @@ def _bounded_pi_context_event_payload(params: dict[str, compat.Any]) -> dict[str
     return payload
 
 
+def _bounded_billing_event_payload(params: dict[str, compat.Any]) -> dict[str, compat.Any]:
+    source = params.get("from") if isinstance(params.get("from"), dict) else {}
+    target = params.get("to") if isinstance(params.get("to"), dict) else {}
+    payload = {
+        "from_engine": compat._optional_bounded_text(source.get("engine"), 32),
+        "from_model": compat._optional_bounded_text(source.get("model"), 120),
+        "from_route": compat._optional_bounded_text(source.get("route"), 32),
+        "to_engine": compat._optional_bounded_text(target.get("engine"), 32),
+        "to_model": compat._optional_bounded_text(target.get("model"), 120),
+        "to_route": compat._optional_bounded_text(target.get("route"), 32),
+        "reason": params.get("reason") if params.get("reason") in {"sign_in", "subscription_limit"} else None,
+    }
+    return {key: value for key, value in payload.items() if value is not None}
+
+
 def _bounded_subagent_event_payload(method: str, params: dict[str, compat.Any]) -> dict[str, compat.Any]:
+    if method == "thread/billingRouteChanged":
+        return _bounded_billing_event_payload(params)
     if method in _CONTEXT_EVENTS:
         return _bounded_context_event_payload(params)
     if method == _PI_CONTEXT_EVENT:

@@ -59,7 +59,9 @@ REQUIRED_KEYS = {
 OPTIONAL_BOOLEAN_KEYS = {"async_tools", "windows_native_root_read", "goal", "goal_runtime"}
 OPTIONAL_BOOLEAN_DEFAULTS = {"async_tools": True, "windows_native_root_read": False, "goal": False,
                              "goal_runtime": True}
-OPTIONAL_OBJECT_KEYS = {"no_need_for_context", "describer"}
+OPTIONAL_OBJECT_KEYS = {"no_need_for_context", "describer", "api_fallback"}
+# Role -> explicit API provider/model, used only if the role's ACP subscription route fails.
+API_FALLBACK_ROLES = {"coder", "revision_coder", "runtime", "completion", "adversary", "describer"}
 # The run map's describer: on by default, the runtime model unless chosen. It never blocks a run.
 DESCRIBER_DEFAULT = {"enabled": True, "model": None, "effort": "low"}
 OPTIONAL_INTEGER_KEYS = {"goal_adversary_after_returns"}
@@ -106,8 +108,9 @@ def _validate_profile(
         # effort, including saved aliases whose resolved model later changes.
         # Pi must publish the effective default before an effort can be omitted.
         provider = identity.split("/", 1)[0]
+        # An ACP harness (acp-<harness>/...) keeps its own default when Bello sends no effort.
         if (entry["supportedEfforts"] and provider not in {"openai-codex", "claude-code"}
-                and entry.get("defaultEffort") is None):
+                and not provider.startswith("acp-") and entry.get("defaultEffort") is None):
             errors.append(f"{field}: {identity} has no default effort; "
                           f"choose one of: {', '.join(entry['supportedEfforts'])}")
     elif effort not in entry["supportedEfforts"]:
@@ -295,6 +298,17 @@ def validate(
             percent = context["retain_percent"]
             if type(percent) not in (int, float) or not 0 < percent <= 50 or not math.isfinite(percent):
                 errors.append("no_need_for_context.retain_percent: expected a finite number greater than 0 and at most 50")
+
+    fallback = config.get("api_fallback", {})
+    if not isinstance(fallback, dict) or set(fallback) - API_FALLBACK_ROLES:
+        errors.append(f"api_fallback: expected an object with roles {sorted(API_FALLBACK_ROLES)}")
+    else:
+        for role, model in sorted(fallback.items()):
+            provider = model.split("/", 1)[0] if isinstance(model, str) and "/" in model else None
+            if model is not None and (provider is None or provider in {"openai-codex", "claude-code"}
+                                      or provider.startswith("acp-")):
+                errors.append(f"api_fallback.{role}: expected an explicit API provider/model (API billing), "
+                              "not a subscription route")
 
     describer = config.get("describer", DESCRIBER_DEFAULT)
     if not isinstance(describer, dict) or set(describer) - set(DESCRIBER_DEFAULT):

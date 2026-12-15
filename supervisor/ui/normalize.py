@@ -352,6 +352,17 @@ class Normalizer:
             return [self.event(raw, "item.plan", thread=thread, seq=seq, summary="plan updated",
                                data={"turn": record.get("turn"), "steps": record.get("steps") or [],
                                      "explanation": record.get("explanation"), "src": "activity"})]
+        if kind == "billing":
+            # The thread now runs on its API fallback: later records belong to that engine and model.
+            info = self.threads.setdefault(thread, {})
+            if record.get("to_model"):
+                info["model"] = record["to_model"]
+            if record.get("to_engine"):
+                info["engine"] = record["to_engine"]
+            return [self.event(raw, "engine.billing_switch", thread=thread, seq=seq, severity="warn",
+                               summary=f"billing switch to the API fallback {record.get('to_model') or ''}".strip(),
+                               data={key: record.get(key) for key in ("turn", "from_engine", "from_model", "from_route",
+                                                                      "to_engine", "to_model", "to_route", "switch_reason")})]
         if kind == "compaction":
             failed = record.get("status") not in {"completed", None}
             return [self.event(raw, "context.compaction_failed" if failed else "context.compacted", thread=thread, seq=seq,

@@ -421,6 +421,16 @@ async def test_a_missing_sign_in_starts_the_role_on_its_fallback(acp):
     assert acp.traffic() == []  # the harness was never started
 
 
+def test_api_fallback_config_accepts_only_api_routes(tmp_path):
+    from supervisor.project_config import ProjectConfigError, _api_fallback_config
+    assert _api_fallback_config({"coder": "anthropic/claude-haiku-4-5", "describer": None}, path=tmp_path) == {
+        "coder": "anthropic/claude-haiku-4-5"}
+    for bad in ({"coder": "acp-claude/haiku"}, {"coder": "claude-code/claude-haiku-4-5"}, {"coder": "gpt-6-luna"},
+                {"triage": "anthropic/claude-haiku-4-5"}, ["anthropic/x"]):
+        with pytest.raises(ProjectConfigError):
+            _api_fallback_config(bad, path=tmp_path)
+
+
 async def test_a_checkpoint_that_cannot_reduce_is_skipped_not_looped(acp):
     from supervisor.project_config import NoNeedForContextConfig
     await acp.start([[
@@ -451,6 +461,37 @@ def test_bello_tool_calls_are_recognized_in_every_harness_spelling(tmp_path):
     for name in ("run_command", "Bash", "read_file_outside", "mcp__other__exec_command", "write_file"):
         assert not backend._is_bello_tool(record, name), name
     assert not backend._is_bello_tool(record, "call_mcp_tool", {"server": "other", "tool": "read_file"})
+
+
+async def test_preflight_starts_roles_on_their_fallback_when_the_harness_is_not_signed_in():
+    from types import SimpleNamespace
+    from supervisor.controller_parts.settings import Settings
+
+    lines, progress, logs = [], [], []
+
+    class Client:
+        api_fallbacks = {("coder", "acp-claude/sonnet"): "anthropic/claude-sonnet-4-6"}
+        required_models = ("acp-claude/sonnet", "gpt-6.2-sol")
+
+        async def model_list(self):
+            return {"data": [{"id": "anthropic/claude-sonnet-4-6", "qualifiedId": "anthropic/claude-sonnet-4-6"}]}
+
+    ports = SimpleNamespace(client=Client(), tui=SimpleNamespace(render=lambda lane, text: lines.append(text)),
+                            store=SimpleNamespace(append_text_locked=lambda path, text: progress.append(text),
+                                                  append_raw_log=logs.append))
+    settings = Settings(ports)
+    error = AppServerError("Claude Agent (ACP): Claude Agent (ACP) is not signed in to a subscription (not signed in).")
+    models, on_fallback = await settings._acp_sign_in_fallback(error)
+    assert on_fallback == {"acp-claude/sonnet": ["anthropic/claude-sonnet-4-6"]}
+    assert ports.client.required_models == ("gpt-6.2-sol", "anthropic/claude-sonnet-4-6")
+    assert any(item["id"] == "acp-claude/sonnet" and item["startsOnApiFallback"] for item in models["data"])
+    assert "billed to the API provider" in lines[0] and progress and logs[0]["type"] == "billing_route_preflight"
+    # Another failure, or an ACP role without a fallback, keeps the original error.
+    with pytest.raises(AppServerError):
+        await settings._acp_sign_in_fallback(AppServerError("network down"))
+    ports.client.required_models = ("acp-claude/sonnet", "acp-claude/haiku")
+    with pytest.raises(AppServerError):
+        await settings._acp_sign_in_fallback(error)
 
 
 async def test_idle_thread_processes_are_capped(acp, monkeypatch):

@@ -246,6 +246,8 @@ class BelloConfig(BaseModel):
     adversary_multi_agent: dict[str, Any] = Field(
         default_factory=lambda: MultiAgentSettings().model_dump(mode="json")
     )
+    # Role -> explicit API provider/model used only if the role's ACP subscription route fails (see ProjectConfig).
+    api_fallback: dict[str, str] = Field(default_factory=dict)
     adversary_run_count: int = 0
     completion_return_count: int = 0
     completion_returns_since_adversary: int = 0

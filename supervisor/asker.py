@@ -316,8 +316,10 @@ class AskModel:
     """The describer's model, the same way (Bello's runtime, Claude Code through its CLI with the account in
     ``CLAUDE_CONFIG_DIR``), with the project as its read-only workspace and the answer's schema."""
 
-    def __init__(self, project: Path, model: str, effort: str, *, timeout: float = ASK_TIMEOUT):
+    def __init__(self, project: Path, model: str, effort: str, *, timeout: float = ASK_TIMEOUT,
+                 api_fallback: str | None = None):
         self.project, self.label, self.effort, self.timeout = Path(project), model, effort, timeout
+        self.api_fallback = api_fallback
 
     async def answer(self, prompt: str, *, files: bool = True) -> tuple[str | None, dict[str, int], int]:
         from supervisor.activity import _usage_numbers
@@ -350,6 +352,7 @@ class AskModel:
                 "approvalPolicy": "never", "approvalsReviewer": "user", "sandbox": "read-only",
                 "ephemeral": False, "experimentalRawEvents": False, "persistExtendedHistory": False,
                 "model": self.label, **effort, "config": {"agents": {"enabled": False}},
+                **({"apiFallback": self.api_fallback} if self.api_fallback else {}),
             }, timeout=left()), timeout=left())
             thread_id = (response.get("thread") or {}).get("id")
             if not isinstance(thread_id, str):
@@ -403,7 +406,7 @@ def model_for(project: Path, runtime_model: Any = None) -> AskModel:
     settings = resolve_settings(project, enabled=True, effort=ASK_EFFORT, runtime_model=ran_on)
     if settings is None:  # pragma: no cover - enabled=True always gives settings
         raise RuntimeError("no model for questions")
-    return AskModel(project, settings.model, ASK_EFFORT)
+    return AskModel(project, settings.model, ASK_EFFORT, api_fallback=settings.api_fallback)
 
 
 def _reason(exc: BaseException) -> str:

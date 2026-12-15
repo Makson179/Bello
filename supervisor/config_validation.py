@@ -278,6 +278,10 @@ def model_label(model: str, catalog: ModelCatalog | None) -> str:
         selection = parse_model_selection(model)
     except ModelSelectionError:
         return model
+    if selection.engine == "acp":
+        # The harness's own model name, as it reported it over ACP ("Haiku 5.5 (Claude Agent (ACP))").
+        entry = catalog.get(model) if catalog is not None else None
+        return f"{entry.display_name} - {model}" if entry is not None and entry.display_name else model
     if selection.engine != "claude-code":
         return model
     entry = catalog.get(model) if catalog is not None else None
@@ -297,6 +301,14 @@ def model_detail(model: str, catalog: ModelCatalog | None) -> str:
     except ModelSelectionError:
         return ""
     parts: list[str] = []
+    if selection.engine == "acp":
+        from supervisor.runtime.acp_harness import harness_for_provider
+        try:
+            label = harness_for_provider(selection.provider).label
+        except KeyError:
+            label = "an unknown ACP harness"
+        parts.append(f"{model} runs on {label} with your subscription in that harness; an acp-* id never reaches an "
+                     "API provider. An API fallback is used only if you set api_fallback for the role.")
     if selection.engine == "claude-code":
         parts.append(f"{model} uses your Claude subscription through the official Claude Code CLI "
                      "(anthropic/<model> would be API billing through Pi).")
@@ -346,7 +358,8 @@ def choose_effort(current: str, supported: tuple[str, ...], *, advertised_defaul
 
 
 IssueLevel = Literal["error", "warning"]
-IssueCategory = Literal["availability", "effort", "fast", "triage", "dependency", "retirement", "describer"]
+IssueCategory = Literal["availability", "effort", "fast", "triage", "dependency", "retirement", "describer",
+                        "fallback"]
 
 
 @dataclass(frozen=True)
@@ -497,10 +510,41 @@ def validate_project_config(
                 "cheap-runtime false to make that explicit, or connect the triage route.",
                 ("cheap_runtime",),
             ))
+    issues.extend(_fallback_issues(config, catalog))
     issues.extend(_describer_issues(config, catalog))
     failures = tuple(catalog.failures[name] for name in sorted(catalog.failures))
     return ConfigReport(issues=tuple(issues), verified=catalog.discovered, failures=failures,
                         discovery_error=catalog.discovery_error)
+
+
+_FALLBACK_ROLE_MODELS = {"coder": "coder_mod", "revision_coder": "revision_coder_mod", "runtime": "runtime_mod",
+                         "completion": "completion_mod", "adversary": "adversary_mod"}
+
+
+def _fallback_issues(config: ProjectConfig, catalog: ModelCatalog) -> list[ConfigIssue]:
+    """An API fallback never blocks a run: it is checked only when it would be used, and warned about here."""
+    issues: list[ConfigIssue] = []
+    for role, fallback in sorted(getattr(config, "api_fallback", {}).items()):
+        field = _FALLBACK_ROLE_MODELS.get(role)
+        model = (config.describer.model or config.runtime_mod) if role == "describer" else getattr(config, field)
+        try:
+            on_acp = parse_model_selection(model).engine == "acp"
+        except ModelSelectionError:
+            on_acp = False
+        if not on_acp:
+            issues.append(ConfigIssue(
+                "warning", "fallback", "API fallback not used",
+                f"api_fallback.{role} ({fallback}) is used only when this role runs on an ACP harness subscription; "
+                f"{model} is not one, so the fallback has no effect.", ("api_fallback",),
+            ))
+        elif catalog.discovered and not catalog.available(fallback):
+            issues.append(ConfigIssue(
+                "warning", "fallback", "API fallback route not connected",
+                f"api_fallback.{role} uses {fallback} ({_engine_label(fallback)}), which is not connected. If the "
+                "subscription route stops, the role stops with both reasons. Connect it or remove the fallback.",
+                ("api_fallback",),
+            ))
+    return issues
 
 
 def _describer_issues(config: ProjectConfig, catalog: ModelCatalog) -> list[ConfigIssue]:
