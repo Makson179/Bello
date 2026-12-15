@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Package qualified 0.161.0 candidates and prove fresh private-cache installs.
+"""Package qualified 0.177.4 candidates and prove fresh private-cache installs.
 
 This does not publish releases, change pins, or use provider credentials. Build
 and qualification receipts are locally supplied evidence, not signed authority;
@@ -27,7 +27,12 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-VERSION = "0.161.0"
+from scripts.prepare_native_codex_candidate import VERSION  # noqa: E402
+
+# The installer's current BUNDLES/ASYNC_BUNDLES name this published helper.
+# Pin promotion changes it together with those pins; until then the HTTPS
+# proof keeps qualifying the helper users actually download.
+PUBLISHED_VERSION = "0.161.0"
 SCHEMA = "bello.native-codex-release-package.v1"
 INSTALL_SCHEMA = "bello.native-codex-local-install.v1"
 TARGETS = {
@@ -512,11 +517,11 @@ def published_bundle(target: str) -> dict:
     bundle = installer.BUNDLES.get(key)
     if bundle is None or installer.ASYNC_BUNDLES.get(key) != bundle:
         raise ValueError("Selection and async must pin the same published release")
-    expected = f"bello-native-codex-{VERSION}-{profile(target)[2]}.tar.gz"
+    expected = f"bello-native-codex-{PUBLISHED_VERSION}-{profile(target)[2]}.tar.gz"
     if (not bundle.url.startswith("https://github.com/Makson179/Bello/releases/download/")
             or bundle.url.rsplit("/", 1)[-1] != expected
             or not all(re.fullmatch(r"[0-9a-f]{64}", value) for value in (bundle.archive_sha256, bundle.manifest_sha256))):
-        raise ValueError("Published proof requires real pinned 0.161.0 archive hashes")
+        raise ValueError(f"Published proof requires real pinned {PUBLISHED_VERSION} archive hashes")
     return {"archive_sha256": bundle.archive_sha256, "manifest_sha256": bundle.manifest_sha256, "url": bundle.url}
 
 
@@ -570,7 +575,8 @@ async def _install_worker(target: str, artifact: Path | None, runtime_root: Path
                 await validate_native_selection(command, manifest)
                 result.update(cold_cache=True, cache_hit=True, local_archive_transfers=1 if artifact else 0,
                     distribution_source="local-archive" if artifact else "production-https",
-                    binary_sha256=sha256(binary), native_version=common.native_version(binary), cache_files=before)
+                    binary_sha256=sha256(binary), cache_files=before,
+                    native_version=common.native_version(binary, VERSION if artifact else PUBLISHED_VERSION))
                 for name in sorted(proof_names(target)):
                     result["phase"] = name
                     unchanged()
@@ -657,7 +663,7 @@ def install_release(target: str, artifact: Path | None, runtime_root: Path, outp
             raise ValueError("Installed proof references an unexpected cache")
         binary = directory / ("bin/codex.exe" if target == "windows-x64" else "bin/codex")
         version = child.get("native_version", {})
-        if (not isinstance(version, dict) or version.get("version") != VERSION
+        if (not isinstance(version, dict) or version.get("version") != (VERSION if artifact else PUBLISHED_VERSION)
                 or not zero(version.get("exit_code")) or version.get("binary_sha256") != sha256(binary)):
             raise ValueError("Installed worker native version is not the exact release binary")
         from supervisor.runtime import native_codex_install as installer

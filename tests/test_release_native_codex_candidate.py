@@ -573,12 +573,14 @@ def test_installed_real_unpack_cache_and_proof_orchestration(fixture, monkeypatc
         return write_proof(name, binary, output)
     monkeypatch.setattr(codex_distiller, "validate_native_selection", capability)
     monkeypatch.setattr(common, "run_proof", run)
-    monkeypatch.setattr(common, "native_version", lambda binary: {"version": release.VERSION, "exit_code": 0, "binary_sha256": release.sha256(binary)})
+    monkeypatch.setattr(common, "native_version", lambda binary, expected=release.VERSION: {"version": expected, "exit_code": 0, "binary_sha256": release.sha256(binary)})
     monkeypatch.setenv("OPENAI_API_KEY", "unit-secret-must-not-leak")
     monkeypatch.setenv("HF_TOKEN", "unit-secret-must-not-leak")
     environment = dict(os.environ)
     downloads = []
     if published:
+        # Model the promoted state: the production pins name this packaged release.
+        monkeypatch.setattr(release, "PUBLISHED_VERSION", release.VERSION)
         checks = release.read_json(archive.parent / "checksums.json")
         spec = installer.NativeBundle("https://github.com/Makson179/Bello/releases/download/unit-only/" + archive.name,
                                      checks["archive_sha256"], checks["manifest_sha256"])
@@ -616,7 +618,7 @@ def test_installed_worker_success_never_hides_guardian_or_postexecution_failure(
     async def run(name, binary, output): return write_proof(name, binary, output)
     monkeypatch.setattr(codex_distiller, "validate_native_selection", capability)
     monkeypatch.setattr(common, "run_proof", run)
-    monkeypatch.setattr(common, "native_version", lambda binary: {"version": release.VERSION, "exit_code": 0, "binary_sha256": release.sha256(binary)})
+    monkeypatch.setattr(common, "native_version", lambda binary, expected=release.VERSION: {"version": expected, "exit_code": 0, "binary_sha256": release.sha256(binary)})
     def guarded(command, env, *, cwd):
         if failure == "error": raise RuntimeError("unit-secret-must-not-leak")
         args = {flag: Path(command[command.index(flag) + 1]) for flag in ("--artifact", "--runtime-root", "--output")}

@@ -178,7 +178,15 @@ class ContextProvider(ScriptedProvider):
         else:
             self.regular.append(request)
             self.regular_summary_counts.append(len(self.summaries))
-            self.regular_rounds.append(self.round)
+            # Since Codex 0.177 a steer preempts the in-flight response. A round
+            # emitted into that abandoned response never reached Codex, so emit
+            # it again rather than counting it as delivered or executed.
+            previous = self.round
+            if previous and not any(item.get("type") == "function_call"
+                                    and item.get("call_id") == self.emitted_calls[previous]["call_id"]
+                                    for item in request.get("input", [])):
+                self.round, previous = previous - 1, 0
+            self.regular_rounds.append(previous)
             if len(self.regular) == 2 and not self.failure:
                 self.second_requested.set()
                 if not self.allow_second.wait(15):

@@ -25,6 +25,7 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
+from scripts.prepare_native_codex_candidate import PATCH, VERSION  # noqa: E402
 
 SCHEMA = "bello.native-codex-candidate-qualification.v1"
 SELECTION_CASES = {"direct_off", "direct_on", "code_off", "code_on", "poll_off", "poll_on",
@@ -42,7 +43,7 @@ CONTEXT_CHECKS = {"outcome", "prefix_unchanged", "same_model_settings", "summary
 PROOF_INPUTS = (
     "scripts/verify_native_codex_candidate.py", "scripts/build_native_codex_candidate.py",
     "scripts/prepare_native_codex_candidate.py", "scripts/prepare_native_codex_windows.py",
-    "scripts/native-codex-0.161.0.patch", "scripts/verify_native_codex_selection.py",
+    PATCH, "scripts/verify_native_codex_selection.py",
     "scripts/verify_native_codex_async.py", "scripts/verify_native_codex_history.py",
     "scripts/verify_native_codex_context.py",
     "scripts/verify_windows_modernbert.py", "scripts/verify_windows_modernbert_live.py",
@@ -91,14 +92,14 @@ def case_results(output: Path) -> dict[str, str]:
             for path in sorted([*output.rglob("result.json"), *output.rglob("receipt.json")])}
 
 
-def native_version(binary: Path) -> dict:
+def native_version(binary: Path, expected: str = VERSION) -> dict:
     env = dict(os.environ)
     for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"):
         env[name] = "http://127.0.0.1:9"
     result = subprocess.run([str(binary), "--version"], env=env, capture_output=True, text=True, timeout=30)
-    if result.returncode != 0 or result.stdout.strip() != "codex-cli 0.161.0":
-        raise ValueError("Supplied executable is not exactly native Codex 0.161.0")
-    return {"version": "0.161.0", "stdout_sha256": hashlib.sha256(result.stdout.encode()).hexdigest(),
+    if result.returncode != 0 or result.stdout.strip() != f"codex-cli {expected}":
+        raise ValueError(f"Supplied executable is not exactly native Codex {expected}")
+    return {"version": expected, "stdout_sha256": hashlib.sha256(result.stdout.encode()).hexdigest(),
             "binary_sha256": sha256(binary), "exit_code": result.returncode}
 
 
@@ -443,7 +444,7 @@ def guarded_qualification(candidate: Path, target: str, output: Path, *, modernb
                 or child.get("build_receipt_sha256") != sha256(candidate / "native-build-receipt.json")):
             raise ValueError("Worker proof and guardian finalization must both pass unchanged")
         expected = {"selection", "async", "history", "context"} | ({"sandbox"} if target == "linux-x64" else set()) | ({"modernbert"} if modernbert else set())
-        if set(child.get("proofs", {})) != expected or child.get("native_version", {}).get("version") != "0.161.0":
+        if set(child.get("proofs", {})) != expected or child.get("native_version", {}).get("version") != VERSION:
             raise ValueError("Worker did not prove the full requested candidate suite")
         binary = candidate / "bin" / ("codex.exe" if target == "windows-x64" else "codex")
         for name in expected:

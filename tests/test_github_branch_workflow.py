@@ -176,7 +176,7 @@ def fixture(root, target, mutation):
            "GITHUB_REF": "refs/heads/" + BRANCH, "GITHUB_JOB": "fixture",
            "RUNNER_OS": "fixture", "BELLO_RELEASE_DIR": str(release),
            "BELLO_INSTALLED_DIR": str(installed), "BELLO_BINDING_FILE": str(root / "binding.json")}
-    env["BELLO_CANDIDATE_ARTIFACT"] = f"native-codex-candidate-0161-{target}-{env['GITHUB_SHA']}-12345-2"
+    env["BELLO_CANDIDATE_ARTIFACT"] = f"native-codex-candidate-0177-{target}-{env['GITHUB_SHA']}-12345-2"
     if mutation == "wrong-run": env["GITHUB_RUN_ID"] = "54321"
     if mutation == "wrong-attempt": env["GITHUB_RUN_ATTEMPT"] = "3"
     if mutation == "wrong-commit": env["GITHUB_SHA"] = "f" * 40

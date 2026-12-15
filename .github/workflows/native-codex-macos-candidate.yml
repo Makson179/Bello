@@ -1,4 +1,4 @@
-name: Native Codex 0.161 macOS arm64 candidate
+name: Native Codex 0.177 macOS arm64 candidate
 
 on:
   push:
@@ -9,7 +9,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: native-codex-macos-candidate-0161-${{ github.ref }}
+  group: native-codex-macos-candidate-0177-${{ github.ref }}
   cancel-in-progress: false
 
 # Separate recipe: the Linux/Windows cache identities are untouched.
@@ -50,59 +50,59 @@ jobs:
           key=$(python scripts/build_native_codex_macos_candidate.py build-key --target darwin-arm64)
           [[ "$key" =~ ^[0-9a-f]{64}$ ]]
           echo "key=$key" >> "$GITHUB_OUTPUT"
-          echo "artifact-name=native-codex-candidate-0161-darwin-arm64-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}" >> "$GITHUB_OUTPUT"
+          echo "artifact-name=native-codex-candidate-0177-darwin-arm64-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}" >> "$GITHUB_OUTPUT"
       - uses: actions/cache/restore@v6
         id: candidate
         with:
           path: native-candidate
-          key: native-codex-candidate-0161-darwin-arm64-ready-v1-${{ steps.identity.outputs.key }}
+          key: native-codex-candidate-0177-darwin-arm64-ready-v1-${{ steps.identity.outputs.key }}
       - name: Verify exact cached inventory hashes Mach-O and signatures before reuse
         if: steps.candidate.outputs.cache-hit == 'true'
         run: python scripts/build_native_codex_macos_candidate.py verify-build --target darwin-arm64 --candidate native-candidate --restore-executable-modes
       - name: Configure isolated build paths
         if: steps.candidate.outputs.cache-hit != 'true'
         run: |
-          echo "CARGO_TARGET_DIR=$RUNNER_TEMP/bello-macos-candidate-0161-target" >> "$GITHUB_ENV"
-          echo "CARGO_HOME=$RUNNER_TEMP/bello-macos-candidate-0161-cargo" >> "$GITHUB_ENV"
+          echo "CARGO_TARGET_DIR=$RUNNER_TEMP/bello-macos-candidate-0177-target" >> "$GITHUB_ENV"
+          echo "CARGO_HOME=$RUNNER_TEMP/bello-macos-candidate-0177-cargo" >> "$GITHUB_ENV"
       - uses: actions/checkout@v7
         if: steps.candidate.outputs.cache-hit != 'true'
         with:
           repository: openai/codex
-          ref: 979011409de0a60b52f179721948e65531d26144
+          ref: 50c90d2e9294930c2a5ee77eb106498f1e2a096e
           path: native-source
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@e081816240890017053eacbb1bdf337761dc5582 # 1.95.0
+      - uses: dtolnay/rust-toolchain@d7828c2ed39c218db364800868e9ed9d0a58324c # 1.99.1
         if: steps.candidate.outputs.cache-hit != 'true'
         with:
-          toolchain: '1.95.0'
+          toolchain: '1.99.1'
           targets: aarch64-apple-darwin
       - uses: actions/cache/restore@v6
         if: steps.candidate.outputs.cache-hit != 'true'
         id: cargo_cache
         with:
           path: |
-            ${{ runner.temp }}/bello-macos-candidate-0161-cargo/registry
-            ${{ runner.temp }}/bello-macos-candidate-0161-cargo/git
-            ${{ runner.temp }}/bello-macos-candidate-0161-target
-          key: native-codex-candidate-0161-darwin-arm64-cargo-v1-${{ steps.identity.outputs.key }}
+            ${{ runner.temp }}/bello-macos-candidate-0177-cargo/registry
+            ${{ runner.temp }}/bello-macos-candidate-0177-cargo/git
+            ${{ runner.temp }}/bello-macos-candidate-0177-target
+          key: native-codex-candidate-0177-darwin-arm64-cargo-v1-${{ steps.identity.outputs.key }}
           # Only Cargo may reuse recompilable state; never use a ready-binary fallback.
-          restore-keys: native-codex-candidate-0161-darwin-arm64-cargo-v1-
-      - name: Apply the exact current 0.161 candidate patch
+          restore-keys: native-codex-candidate-0177-darwin-arm64-cargo-v1-
+      - name: Apply the exact current 0.177 candidate patch
         if: steps.candidate.outputs.cache-hit != 'true'
         run: python scripts/prepare_native_codex_candidate.py prepare --source native-source
-      - name: Download and verify pinned arm64 V8 v150.4 artifacts
+      - name: Download and verify pinned arm64 V8 v152.2 artifacts
         if: steps.candidate.outputs.cache-hit != 'true'
         run: |
-          mkdir -p "$RUNNER_TEMP/bello-macos-candidate-0161-v8"
-          base=https://github.com/openai/codex/releases/download/rusty-v8-v150.4.0
+          mkdir -p "$RUNNER_TEMP/bello-macos-candidate-0177-v8"
+          base=https://github.com/openai/codex/releases/download/rusty-v8-v152.2.0
           archive=librusty_v8_ptrcomp_sandbox_release_aarch64-apple-darwin.a.gz
           binding=src_binding_ptrcomp_sandbox_release_aarch64-apple-darwin.rs
           for name in "$archive" "$binding"; do
-            curl --fail --location --retry 3 "$base/$name" -o "$RUNNER_TEMP/bello-macos-candidate-0161-v8/$name"
+            curl --fail --location --retry 3 "$base/$name" -o "$RUNNER_TEMP/bello-macos-candidate-0177-v8/$name"
           done
-          python scripts/build_native_codex_macos_candidate.py verify-v8 --directory "$RUNNER_TEMP/bello-macos-candidate-0161-v8"
-          echo "RUSTY_V8_ARCHIVE=$RUNNER_TEMP/bello-macos-candidate-0161-v8/$archive" >> "$GITHUB_ENV"
-          echo "RUSTY_V8_SRC_BINDING_PATH=$RUNNER_TEMP/bello-macos-candidate-0161-v8/$binding" >> "$GITHUB_ENV"
+          python scripts/build_native_codex_macos_candidate.py verify-v8 --directory "$RUNNER_TEMP/bello-macos-candidate-0177-v8"
+          echo "RUSTY_V8_ARCHIVE=$RUNNER_TEMP/bello-macos-candidate-0177-v8/$archive" >> "$GITHUB_ENV"
+          echo "RUSTY_V8_SRC_BINDING_PATH=$RUNNER_TEMP/bello-macos-candidate-0177-v8/$binding" >> "$GITHUB_ENV"
       - name: Compile native Codex and code-mode host without post-link mutation
         if: steps.candidate.outputs.cache-hit != 'true'
         working-directory: native-source/codex-rs
@@ -125,9 +125,9 @@ jobs:
         uses: actions/cache/save@v6
         with:
           path: |
-            ${{ runner.temp }}/bello-macos-candidate-0161-cargo/registry
-            ${{ runner.temp }}/bello-macos-candidate-0161-cargo/git
-            ${{ runner.temp }}/bello-macos-candidate-0161-target
+            ${{ runner.temp }}/bello-macos-candidate-0177-cargo/registry
+            ${{ runner.temp }}/bello-macos-candidate-0177-cargo/git
+            ${{ runner.temp }}/bello-macos-candidate-0177-target
           key: ${{ steps.cargo_cache.outputs.cache-primary-key }}
       - name: Capture signed Mach-O binaries licenses exact source and build receipt
         if: steps.candidate.outputs.cache-hit != 'true'
@@ -184,7 +184,7 @@ jobs:
       - name: Package only the qualified exact candidate with all installable hashes
         run: python scripts/release_native_codex_candidate.py package --target darwin-arm64 --candidate native-candidate --qualification candidate-proof --output "$RUNNER_TEMP/native-release"
       - name: Prove the real fresh-cache installer and installed native CPU pipeline
-        run: python scripts/release_native_codex_candidate.py install-local --target darwin-arm64 --artifact "$RUNNER_TEMP/native-release" --runtime-root "$RUNNER_TEMP/bello-0161-release-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" --output "$RUNNER_TEMP/release-receipts/installed" --modernbert
+        run: python scripts/release_native_codex_candidate.py install-local --target darwin-arm64 --artifact "$RUNNER_TEMP/native-release" --runtime-root "$RUNNER_TEMP/bello-0177-release-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" --output "$RUNNER_TEMP/release-receipts/installed" --modernbert
       - name: Bind commit, binary, qualification, archive and installed proof together
         shell: python
         env:
@@ -246,7 +246,7 @@ jobs:
           artifact = os.environ["BELLO_CANDIDATE_ARTIFACT"]
           attempt = os.environ["GITHUB_RUN_ATTEMPT"]
           require(re.fullmatch(r"[1-9][0-9]*", attempt) is not None, "the workflow attempt is not numeric")
-          require(artifact == f"native-codex-candidate-0161-{target}-{source}-{run_id}-{attempt}",
+          require(artifact == f"native-codex-candidate-0177-{target}-{source}-{run_id}-{attempt}",
                   "the candidate artifact was not produced for this commit and run")
 
           candidate, proof = Path("native-candidate"), Path("candidate-proof")
@@ -346,7 +346,7 @@ jobs:
       - name: Preserve qualified archive and its checksums without publishing
         uses: actions/upload-artifact@v7
         with:
-          name: native-codex-release-0161-darwin-arm64-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          name: native-codex-release-0177-darwin-arm64-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             ${{ runner.temp }}/native-release/*.tar.gz
             ${{ runner.temp }}/native-release/checksums.json
@@ -359,7 +359,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: native-codex-candidate-0161-darwin-arm64-proof-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          name: native-codex-candidate-0177-darwin-arm64-proof-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             native-candidate/native-build-receipt.json
             native-candidate/BUILD-INFO
@@ -375,7 +375,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: native-codex-installed-proof-0161-darwin-arm64-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          name: native-codex-installed-proof-0177-darwin-arm64-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             ${{ runner.temp }}/release-receipts/source-binding.json
             ${{ runner.temp }}/release-receipts/installed/installed-proof.json

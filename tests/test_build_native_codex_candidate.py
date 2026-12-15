@@ -151,11 +151,13 @@ def rehash(candidate, name):
 def test_identity_platform_recipe_and_legacy_pins_are_separate(recipe):
     linux, windows = (build.identity(target, recipe) for target in build.TARGETS)
     assert linux["build_key"] != windows["build_key"]
-    assert linux["version"] == windows["version"] == "0.161.0"
+    assert linux["version"] == windows["version"] == "0.177.4"
     assert linux["published"] is windows["published"] is False
-    assert linux["v8_artifact_sha256"] == build.linux_inputs.V8_HASHES
-    assert windows["v8_artifact_sha256"] == legacy.V8_HASHES
-    assert linux["rust_version"] == windows["rust_version"] == "1.95.0"
+    assert linux["v8_artifact_sha256"] == prepare.V8_ARTIFACT_SHA256["linux-x64"]
+    assert windows["v8_artifact_sha256"] == prepare.V8_ARTIFACT_SHA256["windows-x64"]
+    # The 0.155.1 recipe keeps its own V8 pins.
+    assert windows["v8_artifact_sha256"] != legacy.V8_HASHES
+    assert linux["rust_version"] == windows["rust_version"] == "1.99.1"
     assert linux["profile"]["locked"] is True
     assert windows["profile"]["libsqlite3_flags"] == "SQLITE_DISABLE_INTRINSIC"
     assert legacy.VERSION == "0.155.1"

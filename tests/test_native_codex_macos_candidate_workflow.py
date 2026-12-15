@@ -36,8 +36,8 @@ def test_native_arm64_platform_and_exact_pins():
     assert TEXT.count("runs-on: macos-15\n") == 2
     assert TEXT.count('test "$(uname -m)" = arm64') == 2
     assert "ref: " + build.source_candidate.UPSTREAM_REVISION in TEXT
-    assert "toolchain: '1.95.0'" in TEXT
-    assert "rusty-v8-v150.4.0" in TEXT
+    assert "toolchain: '1.99.1'" in TEXT
+    assert "rusty-v8-v152.2.0" in TEXT
     for name in build.V8_HASHES:
         assert name in TEXT
     assert "build_native_codex_macos_candidate.py verify-v8" in TEXT
@@ -52,9 +52,9 @@ def test_ready_cache_never_has_fallback_but_cargo_is_target_scoped():
     ready = next(block for block in restores if "id: candidate" in block)
     cargo = next(block for block in restores if "id: cargo_cache" in block)
     assert "ready-v1-${{ steps.identity.outputs.key }}" in ready and "restore-keys" not in ready
-    assert "restore-keys: native-codex-candidate-0161-darwin-arm64-cargo-v1-" in cargo
-    assert "native-codex-candidate-0161-linux" not in TEXT
-    assert "native-codex-candidate-0161-windows" not in TEXT
+    assert "restore-keys: native-codex-candidate-0177-darwin-arm64-cargo-v1-" in cargo
+    assert "native-codex-candidate-0177-linux" not in TEXT
+    assert "native-codex-candidate-0177-windows" not in TEXT
 
 
 @pytest.mark.parametrize("title,command", [
@@ -102,7 +102,7 @@ def test_qualification_package_install_upload_order_and_scope():
     assert "install-local --target darwin-arm64" in install and "--modernbert" in install
     assert '--output "$RUNNER_TEMP/release-receipts/installed"' in install
     assert '--artifact "$RUNNER_TEMP/native-release"' in install
-    assert '--runtime-root "$RUNNER_TEMP/bello-0161-release-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"' in install
+    assert '--runtime-root "$RUNNER_TEMP/bello-0177-release-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"' in install
     assert "continue-on-error" not in install and "continue-on-error" not in package
     bounded = step("Preserve bounded synthetic proof receipts even on failure")
     assert "if: always()" in bounded
@@ -118,7 +118,7 @@ def test_qualification_package_install_upload_order_and_scope():
     assert "guardian-control" not in installed and "empty-home" not in installed and "public-model-cache" not in installed
     archive = step("Preserve qualified archive and its checksums without publishing")
     assert "if: always()" not in archive and "if-no-files-found: error" in archive
-    assert "native-codex-release-0161-darwin-arm64-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}" in archive
+    assert "native-codex-release-0177-darwin-arm64-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}" in archive
 
 
 def test_only_optional_cache_storage_can_continue_after_failure():

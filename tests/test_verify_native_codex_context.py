@@ -316,3 +316,28 @@ async def test_helper_without_absolute_tail_capability_fails_before_any_thread(t
     assert report["passed"] is False and result["passed"] is False
     assert result["failure"] == {"stage": "startup", "type": "ValueError"}
     assert result["retention"] == "tokens" and methods == ["experimentalFeature/list"]
+
+
+def test_round_in_a_steer_abandoned_response_is_emitted_again(tmp_path):
+    # Codex 0.177 drops an in-flight response when a steer arrives; that call
+    # never ran, so the fixture must not count it as a delivered round.
+    provider = proof.ContextProvider(tmp_path, enabled=True)
+    provider.allow_second.set()
+
+    def emitted(items):
+        value = request(items)
+        provider.requests.append(value)
+        events = [json.loads(line[6:]) for line in provider.response(value).decode().splitlines()
+                  if line.startswith("data: ")]
+        return [event["item"] for event in events if event["type"] == "response.output_item.done"
+                and event["item"].get("type") == "function_call"]
+
+    [first] = emitted([message("start")])
+    assert first["call_id"] == "round-1"
+    output = {"type": "function_call_output", "call_id": "round-1", "output": "done"}
+    [second] = emitted([message("start"), first, output])
+    assert second["call_id"] == "round-2"
+    # The steer preempted the response carrying round 2: it is absent here.
+    [again] = emitted([message("start"), first, output, message(proof.CORRECTION)])
+    assert again == second
+    assert provider.regular_rounds == [0, 1, 0]

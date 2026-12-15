@@ -194,7 +194,7 @@ def guarded_qualification(candidate: Path, target: str, output: Path, *, modernb
                 or child.get("build_identity") != before["identity"] or child.get("candidate_files") != before["files"]
                 or child.get("proof_inputs") != proof_inputs()
                 or child.get("build_receipt_sha256") != common.sha256(candidate / build.RECEIPT)
-                or child.get("native_version", {}).get("version") != "0.161.0"
+                or child.get("native_version", {}).get("version") != common.VERSION
                 or child.get("native_version", {}).get("binary_sha256") != before["files"]["bin/codex"]
                 or not common._zero(child.get("native_version", {}).get("exit_code"))
                 or child.get("binary_sha256") != before["files"]["bin/codex"]):
