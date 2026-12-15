@@ -97,6 +97,35 @@ _SIGN_IN_TEXT = re.compile(r"not signed in|sign.?in required|authentication requ
                            r"login required|please log ?in|/login", re.IGNORECASE)
 
 
+class _Tally:
+    """A turn's token usage as the harness reported it, prompt by prompt; never estimated.
+
+    All reported: the sum. Some reported: the sum as a lower bound (``usageIncomplete``, as the Claude Code
+    engine marks it). None reported (or a harness whose prompt usage does not cover a whole prompt):
+    unknown (``usageUnavailable``).
+    """
+
+    def __init__(self, trusted: bool):
+        self.trusted = trusted
+        self.numbers: dict[str, Any] = {}
+        self.reported = 0
+        self.missing = 0
+
+    def add(self, reported: Any) -> None:
+        if self.trusted and _add_usage(self.numbers, reported):
+            self.reported += 1
+        else:
+            self.missing += 1
+
+    def merge(self, other: "_Tally | None") -> None:
+        if other is None:
+            return
+        for key, value in other.numbers.items():
+            self.numbers[key] = self.numbers.get(key, 0) + value
+        self.reported += other.reported
+        self.missing += other.missing
+
+
 class _CheckpointFailure(Exception):
     def __init__(self, category: str):
         super().__init__(category)
@@ -577,13 +606,12 @@ class AcpBackend:
             await asyncio.gather(task, return_exceptions=True)
             await self._drop_live(thread_id, kill=True)
             if turn_id is not None and record.get("activeTurnId") == turn_id:
-                await self._complete_turn(record, turn_id, "interrupted", {}, None, usage_unknown=True)
+                await self._complete_turn(record, turn_id, "interrupted", None, None)
 
     async def _drive_turn(self, record: dict[str, Any], turn_id: str, prompt: str,
                           schema: dict[str, Any] | None) -> None:
         spec = acp_harness.HARNESSES[record["harness"]]
-        usage: dict[str, Any] = {}
-        usage_known = spec.prompt_usage == "turn"
+        tally = _Tally(trusted=spec.prompt_usage == "turn")
         try:
             live = await self._ensure_live(record)
             live.turn_id = turn_id
@@ -593,28 +621,27 @@ class AcpBackend:
                 text = text + "\n\n" + _JSON_INSTRUCTION.format(schema=json.dumps(schema, ensure_ascii=False))
             while True:
                 stop, reported = await self._prompt(record, live, turn_id, text)
-                usage_known = _add_usage(usage, reported, usage_known)
+                tally.add(reported)
                 if stop == "cancelled" and live.checkpoint:
                     # Bello stopped the prompt at a tool boundary for No Need For Context.
-                    live, text, summary_usage = await self._checkpoint(record, live, turn_id)
-                    usage_known = _add_usage(usage, summary_usage, usage_known)
+                    live, text, summary_tally = await self._checkpoint(record, live, turn_id)
+                    tally.merge(summary_tally)
                     continue
                 if stop == "end_turn" and self._steer.get(record["id"]):
                     text = self._steer[record["id"]].pop(0)
                     continue
                 break
             if stop == "cancelled":
-                await self._complete_turn(record, turn_id, "interrupted", usage, None, usage_unknown=not usage_known)
+                await self._complete_turn(record, turn_id, "interrupted", tally, None)
                 return
             if stop == "refusal":
-                await self._complete_turn(record, turn_id, "failed", usage, f"{spec.label} refused the request",
-                                          usage_unknown=not usage_known)
+                await self._complete_turn(record, turn_id, "failed", tally, f"{spec.label} refused the request")
                 return
             if record.get("short") and live.violations:
                 await self._complete_turn(
-                    record, turn_id, "failed", usage,
+                    record, turn_id, "failed", tally,
                     f"{spec.label} used its own tool during a tool-less call ({live.violations[0]}); "
-                    "the answer is not used", usage_unknown=not usage_known)
+                    "the answer is not used")
                 return
             if schema is not None:
                 answer = self._last_text(record, turn_id)
@@ -622,36 +649,38 @@ class AcpBackend:
                 if reason is not None and stop == "end_turn":
                     repair = _JSON_REPAIR.format(reason=reason, schema=json.dumps(schema, ensure_ascii=False))
                     stop, reported = await self._prompt(record, live, turn_id, repair)
-                    usage_known = _add_usage(usage, reported, usage_known)
+                    tally.add(reported)
                     value, reason = _parse_json(self._last_text(record, turn_id), schema)
                 if reason is not None:
                     await self._complete_turn(
-                        record, turn_id, "failed", usage,
+                        record, turn_id, "failed", tally,
                         f"{spec.label} did not return valid JSON for the required schema: {reason}",
-                        output_schema_failure=True, usage_unknown=not usage_known)
+                        output_schema_failure=True)
                     return
                 await self._append_agent_item(record, turn_id, json.dumps(value, ensure_ascii=False,
                                                                           separators=(",", ":")))
-            await self._complete_turn(record, turn_id, "completed", usage, None, usage_unknown=not usage_known)
+            await self._complete_turn(record, turn_id, "completed", tally, None)
         except asyncio.CancelledError:
             if record.get("activeTurnId") == turn_id:
-                await self._complete_turn(record, turn_id, "interrupted", usage, None, usage_unknown=True)
+                tally.add(None)  # the prompt in flight reports nothing now
+                await self._complete_turn(record, turn_id, "interrupted", tally, None)
             raise
         except AcpError as exc:
+            tally.add(None)  # the failed prompt reported no usage
             kind = _route_failure(spec, exc)
             if not isinstance(exc.code, int):
                 # The connection itself failed; a harness that answered with an error keeps its session.
                 await self._drop_live(record["id"], kill=True)
-            await self._complete_turn(record, turn_id, "failed", usage, _acp_failure_text(spec, exc),
-                                      route_failure=kind, usage_unknown=not usage_known)
+            await self._complete_turn(record, turn_id, "failed", tally, _acp_failure_text(spec, exc),
+                                      route_failure=kind)
         except AppServerError as exc:
             kind = "sign_in" if "not signed in" in str(exc) or "no subscription sign-in" in str(exc) else None
-            await self._complete_turn(record, turn_id, "failed", usage, str(exc), route_failure=kind,
-                                      usage_unknown=not usage_known)
+            await self._complete_turn(record, turn_id, "failed", tally, str(exc), route_failure=kind)
         except Exception as exc:  # never leave a turn open
             await self._drop_live(record["id"], kill=True)
-            await self._complete_turn(record, turn_id, "failed", usage,
-                                      f"{spec.label} session failed ({type(exc).__name__})", usage_unknown=True)
+            tally.add(None)
+            await self._complete_turn(record, turn_id, "failed", tally,
+                                      f"{spec.label} session failed ({type(exc).__name__})")
         finally:
             live = self._live.get(record["id"])
             if live is not None:
@@ -884,7 +913,7 @@ class AcpBackend:
     # ----------------------------------------------- No Need For Context
 
     async def _checkpoint(self, record: dict[str, Any], live: _Live,
-                          turn_id: str) -> tuple[_Live, str, dict[str, Any] | None]:
+                          turn_id: str) -> tuple[_Live, str, "_Tally | None"]:
         """Summarize the older rounds and continue the turn in a new session; keep the old one on failure."""
         state, policy = record["contextState"], record["noNeedForContext"]
         threshold, previous = policy["thresholdTokens"], live.checkpoint_tokens
@@ -893,7 +922,7 @@ class AcpBackend:
         self._observe("compaction.start", {"engine": ENGINE, "thread": record["id"], "turn": turn_id,
                                            "tokens": previous, "own": False})
         attempts: list[dict[str, Any]] = []
-        usage: dict[str, Any] | None = None
+        usage: _Tally | None = None
         try:
             if not older:
                 raise _CheckpointFailure("nothing_to_summarize")
@@ -921,6 +950,10 @@ class AcpBackend:
             }})
             return new_live, text, usage
         except (AcpError, AppServerError, _CheckpointFailure) as error:
+            if attempts and usage is None:
+                # Summary attempts ran, but their usage is not known here: the turn's sum is a lower bound.
+                usage = _Tally(trusted=False)
+                usage.missing = len(attempts)
             category = error.category if isinstance(error, _CheckpointFailure) else "summary_failed"
             schedule = acp_context.note_checkpoint_failure(state, threshold, previous)
             self._persist()
@@ -935,11 +968,10 @@ class AcpBackend:
             return live, acp_context.CONTINUE_PROMPT, usage
 
     async def _summarize(self, record: dict[str, Any], state: dict[str, Any], older: list,
-                         attempts: list[dict[str, Any]]) -> tuple[str, str, dict[str, Any] | None]:
+                         attempts: list[dict[str, Any]]) -> tuple[str, str, "_Tally"]:
         """A tool-less short call on the thread's own harness, model and effort (the same subscription)."""
         spec = acp_harness.HARNESSES[record["harness"]]
-        total: dict[str, Any] = {}
-        known = spec.prompt_usage == "turn"
+        total = _Tally(trusted=spec.prompt_usage == "turn")
         note = None
         for attempt in range(1, acp_context.SUMMARY_ATTEMPTS + 1):
             prompt = acp_context.summary_prompt(state, older, note=note)
@@ -947,7 +979,7 @@ class AcpBackend:
                 block.get("text", "") for block in prompt if isinstance(block, dict))
             answer, reported = await self.short_call(spec, record["model"], record.get("effort"),
                                                      acp_context.SUMMARY_SYSTEM, text_prompt)
-            known = _add_usage(total, reported, known)
+            total.add(reported)
             try:
                 summary, form = acp_context.inspect_handoff(answer)
             except AppServerError as exc:
@@ -956,7 +988,7 @@ class AcpBackend:
                 note = acp_context.retry_note(category)
                 continue
             attempts.append({"attempt": attempt, "outcome": "accepted"})
-            return summary, form, total if known else None
+            return summary, form, total
         raise _CheckpointFailure("summary_rejected")
 
     async def short_call(self, spec: HarnessSpec, model: str, effort: str | None, system_text: str,
@@ -1210,17 +1242,22 @@ class AcpBackend:
                 return item["text"]
         return ""
 
-    async def _complete_turn(self, record: dict[str, Any], turn_id: str, status: str, usage: dict[str, Any],
+    async def _complete_turn(self, record: dict[str, Any], turn_id: str, status: str, tally: "_Tally | None",
                              error: str | None, *, output_schema_failure: bool = False,
-                             route_failure: str | None = None, usage_unknown: bool = False) -> None:
+                             route_failure: str | None = None) -> None:
         turn = self._turn(record, turn_id)
         if turn.get("status") != "inProgress":
             return
         turn["status"] = status
-        turn["usage"] = usage if not usage_unknown else {}
-        if usage_unknown:
-            # The harness reported no token usage for the whole turn; never estimated.
+        if tally is None or not tally.reported:
+            # The harness reported no token usage for this turn; never estimated.
+            turn["usage"] = {}
             turn["usageUnavailable"] = True
+        else:
+            turn["usage"] = dict(tally.numbers)
+            if tally.missing:
+                # Some of the turn's model work reported no usage: the sum is a lower bound.
+                turn["usageIncomplete"] = True
         live = self._live.get(record["id"])
         if live is not None and live.used is not None:
             turn["context"] = {"used": live.used, **({"size": live.size} if live.size else {})}
@@ -1467,10 +1504,8 @@ def _parse_json(text: str, schema: dict[str, Any]) -> tuple[Any, str | None]:
     return value, None
 
 
-def _add_usage(total: dict[str, Any], reported: Any, known: bool) -> bool:
-    """Sum reported per-prompt usage (Pi spelling); any prompt without usage makes the turn's usage unknown."""
-    if not known:
-        return False
+def _add_usage(total: dict[str, Any], reported: Any) -> bool:
+    """Add one prompt's reported usage (Pi spelling) to ``total``; False when it reported none."""
     if not isinstance(reported, dict):
         return False
     mapping = {"inputTokens": "input", "outputTokens": "output", "cachedReadTokens": "cacheRead",

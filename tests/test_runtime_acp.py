@@ -320,11 +320,13 @@ async def test_no_need_for_context_continues_in_a_new_session_with_summary_and_t
          {"tool": "write_file", "arguments": {"path": "b.txt", "content": "beta\n"}},
          {"sleep": 0.3},
          {"say": "this line is never said"}],
-        [{"echo_prompt": True}],
+        [{"echo_prompt": True}, {"prompt_usage": {"inputTokens": 30, "outputTokens": 10, "totalTokens": 40}}],
     ], nnc=NoNeedForContextConfig(enabled=True, threshold_tokens=2000, retain_tokens=400))
     thread_id = await acp.thread()
     turn = await acp.turn(thread_id, "Write a.txt and b.txt.")
     assert turn["status"] == "completed", turn
+    # The cancelled prompt and the summary reported nothing: the reported sum is kept as a lower bound.
+    assert turn["usage"] == {"input": 30, "output": 10, "totalTokens": 40} and turn["usageIncomplete"] is True
     assert (acp.workspace / "a.txt").read_text() == "alpha\n" and (acp.workspace / "b.txt").read_text() == "beta\n"
     receipts = [n["params"] for n in acp.notifications if n["method"] == "thread/contextCompacted"]
     assert len(receipts) == 1 and receipts[0]["engine"] == "acp"
