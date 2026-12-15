@@ -4394,6 +4394,7 @@ LOOK_NOW = """(() => { const h = window.__belloMap.mascot().holiday, cap = (q) =
       kinds: [...new Set(h.flakes.map((f) => f.kind))].sort(), flakes: h.flakes.length, size: Math.max(0, ...h.flakes.map((f) => f.size)),
       things: document.querySelectorAll('.holidayForest svg > g').length, caps: ['.term', '#gCaps', '#gControls'].map(cap),
       termCap: getComputedStyle(document.querySelector('.term'), '::before').height, star: !!h.star, area: a.clientWidth * a.clientHeight,
+      panelCaps: ['#gCaps', '#gControls'].map((q) => { const b = getComputedStyle(document.querySelector(q), '::before'); return [b.top, b.height]; }),
       icicles: getComputedStyle(document.getElementById('top'), '::after').content,
       switch: (() => { const s = getComputedStyle(document.getElementById('gCaps')); return [s.overflowX, s.overflowY, s.clipPath]; })()}; })()"""
 PLANTED = "(() => { const h = window.__belloMap.mascot().holiday; return !h.forestTimer && h.forestKey === h.forestSig(); })()"
@@ -4431,11 +4432,13 @@ def test_each_viewer_picks_the_new_year_look_in_the_settings_and_it_applies_at_o
                 assert got["switch"] == ["hidden", "hidden", "none"], got
             if look == "full":
                 assert got["snow"] and got["kinds"] == ["dot", "flake", "light"] and got["things"] == 8, got
-                assert got["caps"] == [True, True, True] and got["termCap"] == "12px", got
+                assert got["caps"] == [True, True, True] and got["termCap"] == "12px" and got["panelCaps"] == [["-7px", "12px"]] * 2, got
             elif look == "quiet":
                 assert got["snow"] and got["kinds"] == ["dot", "flake", "light"] and got["size"] <= 9.5, got
                 assert got["flakes"] == round(got["area"] / 16000 * 0.7), got
                 assert 3 <= got["things"] <= 5 and got["caps"] == [True, True, True] and got["termCap"] == "6px", got
+                # the snow on the two floating panels half as tall too (M, 2026-12-15), within the room above the switch
+                assert got["panelCaps"] == [["-4px", "6px"]] * 2, got
             elif look == "dots":
                 assert got["snow"] and got["kinds"] == ["dot"] and got["size"] <= 2.5, got
                 assert got["flakes"] == round(got["area"] / 16000 * 0.9), got
