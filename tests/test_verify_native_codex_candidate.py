@@ -97,7 +97,7 @@ def harness(tmp_path, monkeypatch):
     monkeypatch.setattr(proof, "require_platform", lambda _: None)
     monkeypatch.setattr(proof, "verify_build", verify)
     monkeypatch.setattr(proof, "proof_inputs", lambda: {"fixture-script": "a" * 64})
-    monkeypatch.setattr(proof, "native_version", lambda binary: {"version": "0.161.0", "binary_sha256": proof.sha256(binary), "exit_code": 0})
+    monkeypatch.setattr(proof, "native_version", lambda binary: {"version": proof.VERSION, "binary_sha256": proof.sha256(binary), "exit_code": 0})
     monkeypatch.setattr(proof, "run_proof", run)
     return SimpleNamespace(candidate=candidate, calls=calls, run=run, receipt=receipt)
 
@@ -141,7 +141,8 @@ async def test_any_incomplete_unsafe_or_changed_proof_fails_closed(harness, tmp_
     assert (tmp_path / "proof/qualification.json").is_file()
 
 
-@pytest.mark.parametrize("stdout,code", [("codex-cli 0.155.1\n", 0), ("codex-cli 0.161.0\n", 1), ("codex-cli 0.161.0 other\n", 0)])
+@pytest.mark.parametrize("stdout,code", [("codex-cli 0.155.1\n", 0), ("codex-cli 0.161.0\n", 0),
+                                         ("codex-cli 0.177.4\n", 1), ("codex-cli 0.177.4 other\n", 0)])
 def test_actual_version_not_declared_receipt_is_required(tmp_path, monkeypatch, stdout, code):
     monkeypatch.setattr(proof.subprocess, "run", lambda *a, **k: SimpleNamespace(stdout=stdout, returncode=code))
     with pytest.raises(ValueError, match="exactly native Codex"):
@@ -154,9 +155,16 @@ def test_real_version_probe_has_no_paid_request_or_inherited_proxy(tmp_path, mon
     def run(command, **kwargs):
         assert command == [str(binary), "--version"]
         assert kwargs["env"]["HTTP_PROXY"] == "http://127.0.0.1:9"
-        return SimpleNamespace(stdout="codex-cli 0.161.0\n", returncode=0)
+        return SimpleNamespace(stdout=f"codex-cli {version}\n", returncode=0)
     monkeypatch.setattr(proof.subprocess, "run", run)
-    assert proof.native_version(binary)["version"] == "0.161.0"
+    version = "0.177.4"
+    assert proof.VERSION == version
+    assert proof.native_version(binary)["version"] == version
+    # The published-helper proof names its own expected version explicitly.
+    version = "0.161.0"
+    assert proof.native_version(binary, "0.161.0")["version"] == version
+    with pytest.raises(ValueError, match="exactly native Codex 0.177.4"):
+        proof.native_version(binary)
 
 
 @pytest.mark.parametrize("failure", [None, "fenced", "scope", "exit", "stopped", "missing", "proof-tamper", "case-tamper", "exception"])

@@ -46,7 +46,7 @@ def harness(tmp_path, monkeypatch):
     monkeypatch.setattr(proof.build, "require_platform", lambda *args: None)
     monkeypatch.setattr(proof.build, "verify_build", verify)
     monkeypatch.setattr(proof, "proof_inputs", lambda: {"synthetic-input": "a" * 64})
-    monkeypatch.setattr(proof.common, "native_version", lambda binary: {"version": "0.161.0", "binary_sha256": proof.common.sha256(binary), "exit_code": 0})
+    monkeypatch.setattr(proof.common, "native_version", lambda binary: {"version": proof.common.VERSION, "binary_sha256": proof.common.sha256(binary), "exit_code": 0})
     monkeypatch.setattr(proof.common, "run_proof", run)
     return SimpleNamespace(candidate=candidate, calls=calls, run=run)
 

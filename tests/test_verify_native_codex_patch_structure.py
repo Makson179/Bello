@@ -19,7 +19,9 @@ from scripts import prepare_native_codex_candidate as candidate
 
 
 ROOT = Path(__file__).resolve().parents[1]
-PATCHES = ("scripts/native-codex-0.161.0.patch", "scripts/native-codex-selection.patch")
+# The current candidate first; the published 0.161.0 and historical 0.155.1 patches stay valid.
+PATCHES = ("scripts/native-codex-0.177.4.patch", "scripts/native-codex-0.161.0.patch",
+           "scripts/native-codex-selection.patch")
 
 MODIFIED = textwrap.dedent("""\
     diff --git a/src/lib.rs b/src/lib.rs
@@ -203,7 +205,7 @@ def test_native_history_estimates_are_not_fatal_capacity_admission_gates():
 
 def test_native_trigger_uses_measured_usage_and_resets_only_with_durable_checkpoint():
     window = added_source("codex-rs/core/src/session/context_window.rs")
-    session = added_source("codex-rs/core/src/session/mod.rs")
+    session = added_source("codex-rs/core/src/session/bello_checkpoint.rs")
     turn = added_source("codex-rs/core/src/session/turn.rs")
     compact = added_source("codex-rs/core/src/bello_compact.rs")
     assert "unwrap_or(244_800)" in window
@@ -226,16 +228,16 @@ def test_native_trigger_uses_measured_usage_and_resets_only_with_durable_checkpo
 
 
 def test_native_summary_usage_is_billed_without_changing_active_measurement_on_failure():
-    session = added_source("codex-rs/core/src/session/mod.rs")
+    session = added_source("codex-rs/core/src/session/bello_checkpoint.rs")
     compact = added_source("codex-rs/core/src/compact.rs")
     tests = added_source("codex-rs/core/src/session/bello_context_tests.rs")
     assert "update_bello_summary_token_usage_info" in compact
-    assert "preserve_context_measurement: bool" in session
-    assert "preserved_info.last_token_usage = previous;" in session
-    # The measured value is restored inside the synchronous state-lock block,
-    # while contributors and billing still receive the actual summary response.
-    assert "let observed_info = state.token_info();" in session
-    assert "state.set_token_info(Some(preserved_info));" in session
+    # Upstream's spending-only usage adds billing under the state lock and keeps
+    # the stored context measurement; contributors still see the response usage.
+    function = session[session.index("async fn update_bello_summary_token_usage_info("):]
+    function = function[:function.index("\n    }\n")]
+    assert "TokenUsageContext::SpendingOnly" in function
+    assert "TokenUsageContext::Sampling" not in session
     assert "bello_context_failed_summary_bills_usage_without_replacing_active_measurement" in tests
     assert "let mut pruned_legacy = vec![RolloutItem::Compacted(pruned_checkpoint)];" in tests
 
@@ -255,7 +257,7 @@ def test_native_absolute_retention_is_distinct_from_legacy_percentage():
 
 def test_native_summary_errors_and_snapshot_checkpoint_safety_are_preserved():
     source = added_source("codex-rs/core/src/bello_compact.rs")
-    session = added_source("codex-rs/core/src/session/mod.rs")
+    session = added_source("codex-rs/core/src/session/bello_checkpoint.rs")
     compact = added_source("codex-rs/core/src/compact.rs")
     assert "Ok(summary) if approx_token_count(&summary) as i64 >= previous_size" in source
     assert "response.output.iter().any(tool_use)" in source
@@ -267,7 +269,7 @@ def test_native_summary_errors_and_snapshot_checkpoint_safety_are_preserved():
     assert "end_turn == Some(false)" in compact
     assert "no-need-for-context: incomplete summary; original retained" in compact
     assert "if !current.annotated_items().starts_with(&original)" in source
-    assert "current.starts_with(expected)" in session
+    assert "current.starts_with(&expected)" in session
     assert "items.extend_from_slice(&current[expected.len()..])" in session
     # Persist and flush the complete checkpoint before publishing it. Unknown
     # durability must still block later inference; these are not token gates.
@@ -281,11 +283,42 @@ def test_native_summary_errors_and_snapshot_checkpoint_safety_are_preserved():
 
 def test_native_estimate_gate_removal_retains_permission_roundtrip_contract():
     for name, markers in candidate.ROOT_ROUNDTRIP_SOURCE_MARKERS.items():
-        source = added_source(name)
         # The strict conversion guard itself is unchanged upstream context and
         # need not occur in a diff hunk; preparation checks it in applied source.
         # The patch must keep its root normalizer and all permission regressions.
-        patch_markers = markers if name.endswith("path-uri/src/lib.rs") else (
+        patch_markers = markers if name.endswith("path-uri/src/lib.rs") else [
             marker for marker in markers if marker.startswith("fn bello_")
-        )
+        ]
+        if not patch_markers:
+            continue
+        source = added_source(name)
         assert all(marker in source for marker in patch_markers)
+
+
+def test_native_checkpoint_orders_after_inflight_history_writes():
+    session = added_source("codex-rs/core/src/session/mod.rs")
+    checkpoint = added_source("codex-rs/core/src/session/bello_checkpoint.rs")
+    # Both recorders hold the shared order from their in-memory append until
+    # their rollout write returns; the checkpoint takes it exclusively first.
+    assert session.count("let bello_history_order = self.bello_history_order_shared().await;") == 2
+    assert session.count("drop(bello_history_order);") == 2
+    install = checkpoint[checkpoint.index("async fn replace_compacted_history_from_snapshot("):]
+    assert (install.index("self.bello_history_order_exclusive().await")
+            < install.index("thread_settings::acquire_persistence_lock(self)")
+            < install.index("let mut state = self.state.lock().await;"))
+    assert "order.write_owned().await" in checkpoint and "order.read_owned().await" in checkpoint
+
+
+def test_native_context_keeps_incremental_tools_and_owns_compaction():
+    compact = added_source("codex-rs/core/src/bello_compact.rs")
+    # 0.177 declares later tools in history; a summary never retires them and
+    # the summarizer request itself declares none.
+    assert "|| matches!(&entry.item, ResponseItem::AdditionalTools { .. })" in compact
+    assert "input.retain(|item| !matches!(item, ResponseItem::AdditionalTools { .. }));" in compact
+    assert "fn bello_context_incremental_tool_declarations_are_never_retired()" in compact
+    background = added_source("codex-rs/core/src/session/async_compaction.rs")
+    assert "&& !features.enabled(Feature::BelloContextCompaction)" in background
+    session = added_source("codex-rs/core/src/session/mod.rs")
+    tests = added_source("codex-rs/core/src/session/bello_context_tests.rs")
+    assert "metadata.bello_checkpoint_companions = None;" in session
+    assert "bello_context_marker_does_not_follow_live_history_into_upstream_checkpoints" in tests

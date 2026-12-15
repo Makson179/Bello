@@ -676,7 +676,7 @@ _DIAGNOSTIC_ITEM_LIMIT = 8
 _DIAGNOSTIC_TEXT_LIMIT = 4
 _DIAGNOSTIC_SCAN_LIMIT = 8192
 _DIAGNOSTIC_TOOL_NAMES = {"exec_command", "write_stdin", "exec", "shell", "shell_command", "apply_patch"}
-# Pinned 0.161.0 windows-sandbox-rs/src/setup_error.rs, SetupErrorCode::as_str.
+# Pinned 0.177.4 windows-sandbox-rs/src/setup_error.rs, SetupErrorCode::as_str.
 # Never retain an arbitrary identifier or the potentially sensitive suffix.
 _DIAGNOSTIC_SETUP_CODES = {
     "setup_transaction_lock_failed", "orchestrator_sandbox_dir_create_failed",
@@ -684,6 +684,7 @@ _DIAGNOSTIC_SETUP_CODES = {
     "orchestrator_payload_serialize_failed", "orchestrator_helper_launch_failed",
     "orchestrator_helper_launch_canceled", "orchestrator_helper_exit_nonzero",
     "orchestrator_helper_report_read_failed", "orchestrator_helper_incomplete",
+    "registered_service_timed_out", "registered_service_pipe_closed",
     "helper_request_args_failed", "helper_sandbox_dir_create_failed", "helper_log_failed",
     "helper_user_provision_failed", "helper_users_group_create_failed",
     "helper_user_create_or_update_failed", "helper_dpapi_protect_failed",

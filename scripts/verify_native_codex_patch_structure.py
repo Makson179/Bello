@@ -17,7 +17,7 @@ import sys
 
 
 ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_PATCH = ROOT / "scripts" / "native-codex-0.161.0.patch"
+DEFAULT_PATCH = ROOT / "scripts" / "native-codex-0.177.4.patch"
 _DIFF = "diff --git "
 _HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(?: .*)?$")
 _FILE = re.compile(r"^diff --git a/(.+) b/(.+)$")
