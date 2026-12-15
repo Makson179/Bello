@@ -1153,8 +1153,7 @@ class AcpBackend:
             projected = max(live.used or 0, live.estimate)
             if state is not None and policy.get("enabled") and acp_context.checkpoint_due(
                     state, policy["thresholdTokens"], projected, required=False):
-                fresh = int(state.get("harnessOverhead") or 0) + acp_context.estimate_tokens(
-                    acp_context.bootstrap_preview(state))
+                fresh = int(state.get("harnessOverhead") or 0) + acp_context.fresh_estimate(state, policy)
                 if fresh >= 0.9 * policy["thresholdTokens"]:
                     # A new session would start at the threshold again (the harness's own prompt is large
                     # against it): no checkpoint, the schedule backs off like any failed one.

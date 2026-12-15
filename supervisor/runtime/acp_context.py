@@ -97,6 +97,19 @@ def mark_session_lost(state: dict[str, Any]) -> None:
         state["bootstrapPending"] = True
 
 
+# What a summary is expected to take in a new session (its target length is SUMMARY_TARGET_CHARS).
+SUMMARY_ALLOWANCE_TOKENS = 2_000
+
+
+def fresh_estimate(state: dict[str, Any], policy: dict[str, Any]) -> int:
+    """Bello's size estimate of a new session after a checkpoint: the retained rounds (by the policy), the task,
+    the pending input and a summary allowance. The harness's own prompt is added by the caller."""
+    _older, retained = partition_rounds(state, policy)
+    return (estimate_tokens({"rounds": retained, "pending": state.get("pending") or []})
+            + estimate_tokens([state.get("originalRequest") or "", state.get("activeRequest") or ""])
+            + min(SUMMARY_ALLOWANCE_TOKENS, int(policy.get("thresholdTokens") or 0) // 8))
+
+
 def bootstrap_preview(state: dict[str, Any]) -> str:
     """The text a new session would start from (for sizing)."""
     return claude_context.bootstrap_prompt(_bounded(state))
