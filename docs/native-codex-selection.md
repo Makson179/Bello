@@ -70,8 +70,8 @@ The current managed helper is the published
 `native-codex-0.161.0-nnc-tokens-20261105` release. Its exact download pins, payload
 hashes and qualification provenance are in the
 [qualified release ledger](../scripts/native-codex-0.161.0-qualified-release.json);
-see the [0.161.0 build and qualification guide](native-codex-candidate.md) for the
-current recipe and the separate postpublication delivery checks.
+see the [0.177.4 build and qualification guide](native-codex-candidate.md) for the
+current candidate recipe and the separate postpublication delivery checks.
 
 The following hashes and proof links describe historical 0.153.4 selection-only
 archives, not the current automatic-download pins. The historical Linux x86-64
@@ -146,7 +146,8 @@ Smart Execution scheduling (enabled per run by Bello), and related tests. Native
 policy hooks, model routing and existing output metadata are preserved; neither
 feature disables sandboxing. These source-build instructions preserve the historical
 0.155.1 candidate, not the current managed helper or the older selection-only downloads
-listed above. For the current recipe, use the [0.161.0 guide](native-codex-candidate.md).
+listed above. For the current candidate recipe (0.177.4) and the published 0.161.0
+helper, see the [native Codex guide](native-codex-candidate.md).
 
 Use a separate build directory, with no user account credentials mounted. Install
 the upstream Rust/Cargo build prerequisites first. The validated build used
@@ -198,8 +199,10 @@ Bello's pinned artifact, which is why the explicit manifest option exists.
 
 Only coder threads with distillation enabled receive the short focus instruction
 and native feature flag, including resumed/revision coder work. Other roles do
-not. The private channel returns only selected text; no recovery handle or extra
-metadata is appended to the coder's output. The 300-second selector deadline
+not. The private channel returns only the selected text: whole original lines,
+with one `[bello: log distiller cut N lines here]` line for each block left out;
+no recovery handle or other metadata is appended. A command that prints a file
+the run has already printed passes unchanged. The 300-second selector deadline
 fits inside the 315-second native transport deadline. Missing focus, worker
 failure, or a non-shorter result retains the normal native output.
 

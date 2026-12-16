@@ -29,6 +29,9 @@ Execution deadlines and cancellation still apply.
   Late results continue the same SDK session at its response boundary.
   This is not an API-provider replacement or a claim that the closed SDK has
   the same scheduling interface as Pi/native Codex.
+- ACP harnesses: Bello's tool host runs commands concurrently and holds them to
+  completion, exactly as for the other engines. Whether the model issues several
+  calls at once is the harness's choice.
 
 The first ready result opens a one-second collection window. Further completions
 from the same batch restart that window while it is still open and other siblings

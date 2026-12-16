@@ -40,7 +40,7 @@ Use numeric comparisons when the sources provide them. When exact effort-by-mode
 
 ## Preserve billing intent
 
-Subscriptions consume their own included usage; API connections consume their API balance. Do not treat a subscription as unlimited or free, convert API dollars into weekly-limit percentages, or promise a dollar cap that Bello does not enforce. Respect a request to use only subscriptions, only particular providers, or a specific API budget. Ask about connections only when the missing information materially changes the recommendation.
+Subscriptions consume their own included usage; API connections consume their API balance. Do not treat a subscription as unlimited or free, convert API dollars into weekly-limit percentages, or promise a dollar cap that Bello does not enforce. Respect a request to use only subscriptions, only particular providers, or a specific API budget. Ask about connections only when the missing information materially changes the recommendation. An `api_fallback` is billing intent stated by the user; never add one on the user's behalf.
 
 Fast processing is not the same as lower reasoning effort. Before selecting Bello's `fast` setting, verify the actual exposed service tier for every affected active role and its allowed children. Provider features with similar names need not be interchangeable. Normal speed remains a valid choice when a mixed-provider setup cannot use a common Fast setting.
 

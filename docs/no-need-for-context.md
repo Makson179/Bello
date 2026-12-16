@@ -41,6 +41,24 @@ threshold below 49,600 needs an explicit smaller `retain_tokens`
 before a run starts, and the config editor reports them inline. Saved 0.8.0 settings
 always contain `retain_percent` and are unaffected.
 
+A threshold must leave room for what a fresh session of each role already holds
+(the engine's own prompt, Bello's instructions and the role's first request).
+Bello refuses a threshold below the minimum of any role that uses No Need For
+Context (every role except the runtime supervisor, including subagent pools):
+Claude Code 40,000 tokens, native Codex 55,000, Pi 20,000, ACP harnesses 45,000.
+The check runs in `bello config` and again when a run starts (also for
+`--context-threshold-tokens`); the message names the role, its engine and the
+minimum.
+
+On Claude Code and ACP harnesses, where Bello decides when to compact, a thread
+whose compaction did not make the context meaningfully smaller (the new
+session's first request still held at least 85% of the size the compaction
+started from) and that is due again within three rounds stops threshold-driven
+compaction for ten minutes. A compaction that the next request needs still runs.
+The pause appears on the terminal, in `PROGRESS.md`, in `log.jsonl`
+(`context_compaction_paused`) and as a failed compaction with category
+`compaction_loop` on the run map.
+
 ## What it does
 
 When a role's input context reaches the threshold, Bello replaces the older
@@ -89,12 +107,32 @@ where the provider supports it, and later sections are rebuilt.
   checkpoints and thinking signatures are not carried over. A summary may use up
   to 64,000 output tokens, and the request is admitted only if it fits the
   reported context capacity with that allowance and a safety margin.
+- **ACP harnesses** continue in a new ACP session that holds the summary and the
+  retained rounds, on the same harness, model and subscription. Every tool call
+  passes through Bello, so Bello keeps its own record of the work. It checks the
+  context at each tool call, using the harness's reported context size or
+  Bello's own size estimate when the harness reports none. At that tool boundary
+  it asks the harness to stop (`session/cancel`). It then writes the summary
+  with a tool-less short call on the same model, and starts the new session with
+  the summary, the retained rounds, the task and any pending input.
+
+  The harness's own automatic compaction is turned off where possible:
+  - Claude Agent: `DISABLE_AUTO_COMPACT=1`, which also covers the adapter's idle
+    compaction.
+  - OpenCode: `OPENCODE_DISABLE_AUTOCOMPACT=1` and `OPENCODE_DISABLE_PRUNE=1`.
+  - Antigravity documents no off switch, so `AGY_CLI_AUTO_COMPACT_OVERRIDE=100%`
+    moves its compaction to the edge of the context window.
+
+  A checkpoint may fail to bring the context under the threshold, because the
+  harness's own prompt is large compared with a small threshold. Such a
+  checkpoint is skipped and backs off like any failed one.
 - **Native Codex** requires a helper that advertises the
   `bello_context_compaction` capability. The pinned
   `native-codex-0.161.0-nnc-tokens-20261105` helpers include it and have passed platform
   qualification and local-archive installed-cache proofs on Linux x64, Windows
   x64 and macOS arm64. A helper without the capability still stops before the first
-  model turn; Bello does not switch engines. The helper uses a
+  model turn; Bello does not switch engines. Incremental tool declarations and
+  pending tool calls are never summarized away. The helper uses a
   4,000-token output reserve and a 4,096-token margin (the default threshold needs
   at least 252,896 usable tokens). The absolute tail also requires the
   `bello_context_retain_tokens` capability, which the pinned helpers advertise. Their

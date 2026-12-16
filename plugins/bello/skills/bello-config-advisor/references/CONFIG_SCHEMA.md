@@ -101,12 +101,15 @@ Use exact qualified identifiers:
 | --- | --- | --- |
 | OpenAI subscription | `openai-codex/<model>` | Subscription usage |
 | Claude Code subscription | `claude-code/<model>` | Subscription usage |
+| ACP harness | `acp-<harness>/<model>` | The user's subscription in that harness |
 | OpenAI API | `openai/<model>` | API |
 | Anthropic API | `anthropic/<model>` | API |
 | OpenRouter | `openrouter/<author>/<model>` | OpenRouter API |
 | Other supported Pi provider | `<provider>/<model>` copied from the catalog | Provider API |
 
 The first slash separates the provider; the remaining model ID may contain more slashes. Preserve case and the exact catalog identifier. Legacy bare `gpt-...` IDs map to `openai-codex` for compatibility, but new advice uses qualified IDs. Do not infer a billing route from the model's author.
+
+The optional `api_fallback` key is an object for the roles `coder`, `revision_coder`, `runtime`, `completion`, `adversary` and `describer`. Its values are explicit API `provider/model` ids. A fallback is used only if the role's ACP route reports a sign-in problem or a limit, and every switch is visible.
 
 Models, supported efforts, and service tiers are dynamic. Never use a fixed three-family whitelist or assign every provider the same effort values. Validate active settings against the supplied catalog; `off`, `minimal`, or `ultra` are legitimate only when that exact profile exposes them. A model whose catalog entry advertises no efforts (an empty `supportedEfforts`, for example Claude Haiku 4.5 in Claude Code) uses the effort value `default`, which sends no effort override; do not assign it an invented level. Native Codex and Claude Code also accept `default` for effort-enabled models and choose their engine default. Pi requires an advertised `defaultEffort` when its model exposes efforts. Preserve a saved `default` when a floating alias changes its resolved model; do not silently replace it with a higher effort. A missing catalog entry is unknown, not "no effort". Claude Code floating aliases (`claude-code/sonnet`, `claude-code/default`, ...) report `alias: true` and their current `resolvedModel`; prefer the exact id when the user wants a pinned model. Catalogue compatibility does not establish relative capability or remaining quota.
 
@@ -228,7 +231,7 @@ The inspector may return `task: null` as a baseline when the saved configuration
 
 - `start_over`: emit `false` for advice. It controls Bello history/recovery state and may be changed only when the user explicitly requests it during apply.
 - `clean`: emit `false`; use `true` only after the user confirms that this run's workspace is disposable.
-- `protected_path`: derive only from an explicit task requirement or user preference; otherwise emit `[]`. Bello denies both reads and writes to these roots, so this is not a read-only-file mechanism. Do not add the task file, whose integrity Bello already checks, or a reference executable that the task requires the coder to use.
+- `protected_path`: derive only from an explicit task requirement or user preference; otherwise emit `[]`. Bello denies both reads and writes to these roots, so this is not a read-only-file mechanism. Do not add the task file, whose integrity Bello already checks, or a reference executable that the task requires the coder to use. Bello also removes these roots from every commit in the coder's copy of the Git history; that copy's commit ids then differ from the project's and each commit message ends with `Bello-original-commit: <original id>`.
 - `speed`: use `usual`; `fast` requests the `priority` service tier, not a universal speed boost. It affects coder, active revision coder, runtime, completion/report-controller, and applicable child turns. Use it only when all affected profiles expose that tier. In particular, do not assume the official Claude Code backend accepts Bello's Fast setting.
 
 `cheap_runtime` is a Boolean, canonicalized to false when runtime is off. The default triage route is `openai-codex/gpt-6-luna`; `BELLO_RUNTIME_TRIAGE_MODEL` is an advanced existing model override. There is no separate triage model/effort field in `ProjectConfig`. Bello explicitly sends `medium` for that default Luna model (qualified or bare ID); for a different model override it omits the effort and uses the engine default. Enable triage only when runtime is on and its effective route is available and allowed by the user's preferences. For a Claude-only setup without that route, choose `false`; do not invent an extra subscription or a saved field. Do not choose a separate triage effort or change environment overrides just to make a recommendation work.

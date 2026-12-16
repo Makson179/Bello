@@ -62,6 +62,9 @@ passed to the implementation modules. The module split follows responsibility:
 - `snapshot_transaction.py`: the sole patch-back transaction, including backups,
   checks, application, verification and rollback.
 - `snapshot_git.py`: controlled Git environment and index operations.
+- `snapshot_history.py`: removal of declared protected paths from the coder
+  clone's Git history (fast-export/fast-import into a fresh repository) and
+  purge of objects that no ref reaches.
 - `snapshot_runtime.py`, `snapshot_lifecycle.py`: runtime exposure, repair,
   integrity checks, recovery and cleanup.
 - `snapshot_filesystem.py`, `snapshot_windows.py`: safe filesystem primitives
