@@ -426,6 +426,32 @@ _TERMINAL = {BelloStatus.COMPLETE, BelloStatus.ESCALATED, BelloStatus.STUCK,
              BelloStatus.PROVIDER_FAILURE, BelloStatus.EXITED}
 
 
+def _saved_setting_keys() -> frozenset[str]:
+    """Run-config keys that saving settings (bello config, --apply, the editor) can write."""
+    from supervisor.project_config import RUNTIME_SYNC_FIELDS, ProjectConfig, _runtime_updates_for_fields
+    return frozenset(_runtime_updates_for_fields(ProjectConfig(), RUNTIME_SYNC_FIELDS))
+
+
+def _only_saved_settings_changed(c: Any, record: RunRecord) -> bool:
+    """Whether a complete run's sealed state differs from today's only in saved settings.
+
+    Any other difference (status, threads, counters, another state file, a
+    foreign project) keeps the refusal: a stale or foreign terminal record must
+    not authorize a new run over state it does not describe.
+    """
+    if record.config.get("status") != BelloStatus.COMPLETE.value or record.project_root != str(c.project_root):
+        return False
+    try:
+        if any(_digest(c.store.path(name)) != digest for name, digest in record.state_files.items() if name != CONFIG):
+            return False
+        current = c.store.get_bello_config().model_dump(mode="json")
+    except (RecoveryBlocked, OSError, ValueError):
+        return False
+    settings = _saved_setting_keys()
+    return all(current.get(key) == record.config.get(key)
+               for key in current.keys() | record.config.keys() if key not in settings)
+
+
 def _read_record(project_root: Path) -> RunRecord | None:
     path = recovery_root(project_root) / "run.json"
     if not path.exists():
@@ -612,6 +638,8 @@ class DurableRun:
         self.expected_engines: dict[str, dict[str, str]] | None = None
         self.prompt_identity = effective_prompt_identity()
         self.prompt_identity_changed = False
+        # The previous run is complete and only its saved settings changed since.
+        self.settings_changed_after_complete = False
 
     def reset_new_run(self) -> None:
         for name in ("run.json", "snapshot.json", "snapshot-apply.json"):
@@ -636,7 +664,11 @@ class DurableRun:
             # Completed state can start a new run, but a corrupted terminal
             # marker must never be used as authorization to erase old state.
             if _digest(c.store.path(CONFIG)) != record.state_files[CONFIG]:
-                raise RecoveryBlocked("terminal config no longer matches its recovery record; use explicit --start-over")
+                if not _only_saved_settings_changed(c, record):
+                    raise RecoveryBlocked("terminal config no longer matches its recovery record; use explicit --start-over")
+                # Nothing is left to resume: the new settings start a new run,
+                # which keeps the previous run's history, archive and saved work.
+                self.settings_changed_after_complete = True
             return False
         if not c.recovery_enabled:
             raise RecoveryBlocked("unfinished run requires recovery; use explicit --start-over for a new run")

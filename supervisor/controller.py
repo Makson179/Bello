@@ -149,6 +149,11 @@ POST_RESTART_CONTINUE_NUDGE = (
     "You are a fresh generation after a restart. Read HANDOFF.md and continue the task from there. "
     "Do not declare readiness until you have done new work and validated it."
 )
+# A plain run after a complete run whose saved settings changed starts anew by itself.
+SETTINGS_CHANGED_NEW_RUN_NOTICE = (
+    "The previous run is complete and the saved settings have changed: starting a new run with them "
+    "(the previous run's records are kept)."
+)
 # Sent once per idle episode when a coder turn ends without the marker.
 NO_MARKER_TURN_END_NUDGE = (
     "Your last turn ended without the readiness marker. If the work is done, reply with a short summary "
@@ -1548,6 +1553,13 @@ class BelloController:
             self.store.initialize_bello(config, mode=mode)
             if owner is not None:
                 owner.reset_new_run()
+                if owner.settings_changed_after_complete:
+                    self.tui.render("SYSTEM", SETTINGS_CHANGED_NEW_RUN_NOTICE)
+                    self.store.append_raw_log({
+                        "timestamp": datetime.now(timezone.utc).isoformat(),
+                        "type": "new_run_after_settings_change",
+                        "reason": SETTINGS_CHANGED_NEW_RUN_NOTICE,
+                    })
         self._sequence = self.store.max_event_sequence()
         _ensure_internal_runtime_git_excluded(self.project_root)
 
