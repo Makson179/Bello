@@ -461,7 +461,7 @@ def _saved_goal_run(project, *, goal_runtime):
 @pytest.mark.parametrize("restored_goal_runtime,error", [
     (True, "effective run configuration changed"),
     # Unchanged: the configuration binding passes and only the missing tree fence refuses.
-    (False, "fenc"),
+    (False, "without proof that every process of the crashed run stopped"),
 ])
 def test_recovery_is_bound_to_the_goal_runtime_choice(tmp_path, restored_goal_runtime, error):
     saved = _saved_goal_run(tmp_path, goal_runtime=False)

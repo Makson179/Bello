@@ -59,6 +59,16 @@ def live(pid):
     return bool(result.stdout.strip()) and not result.stdout.strip().startswith("Z")
 
 
+def save_coder_work(root):
+    """A recovery record naming the interrupted run's coder workspace."""
+    workspace = root / "saved-coder" / "workspace"
+    workspace.mkdir(parents=True)
+    controller = root / ".supervisor" / "controller"
+    controller.mkdir(parents=True, exist_ok=True)
+    (controller / "snapshot.json").write_text(json.dumps({"snapshot_root": str(workspace)}))
+    return workspace
+
+
 def await_file(path, timeout=10):
     deadline = time.monotonic() + timeout
     while not path.exists() and time.monotonic() < deadline:
@@ -236,7 +246,10 @@ def test_darwin_production_default_blocks_unproven_native_tree(tmp_path):
     assert watchdog.watch_command(command(tmp_path, "once"), project_root=tmp_path,
         disposition=classify, backoff=(), report=messages.append) == 1
     assert classify(tmp_path)["attempt"] == 1
-    assert "process-tree cleanup could not be proven" in messages[-1]
+    assert messages[-1] == (
+        "Bello cannot continue the interrupted run on this host: it cannot confirm that every process of the "
+        "crashed run stopped. No saved coder work was found. To start the task again, run Bello with --start-over."
+    )
 
 
 def test_real_controller_through_native_guardian_resumes_or_fails_closed(tmp_path):
@@ -256,7 +269,13 @@ def test_real_controller_through_native_guardian_resumes_or_fails_closed(tmp_pat
     if sys.platform == "darwin":
         assert result == 1
         assert not any(row["kind"] == "thread_resumed" for row in rows)
-        assert "process-tree cleanup could not be proven" in messages[-1]
+        saved = json.loads((recovery_root(project) / "snapshot.json").read_text())["snapshot_root"]
+        assert Path(saved).is_dir()
+        assert messages[-1] == (
+            "Bello cannot continue the interrupted run on this host: it cannot confirm that every process of the "
+            f"crashed run stopped. The coder's unfinished work is in {saved} (not applied to your project). "
+            "To start the task again, run Bello with --start-over."
+        )
         assert (project / "solution.py").read_text() == "VALUE = 0\n"
         # This fixture starts no external tools; remove only its verified,
         # trusted disposable snapshot after the refusal has been asserted.
@@ -378,3 +397,143 @@ def test_group_only_receipt_cannot_authorize_controller_recovery(monkeypatch, tm
         monkeypatch.setenv(watchdog.PERMIT_ENV, "a" * 64)
         with pytest.raises(RuntimeError, match="does not match"):
             watchdog.validate_recovery_permit(tmp_path, run_id="same-run", owner_pid=123, owner_epoch="e" * 64)
+
+
+@pytest.mark.parametrize("saved_work", [True, False])
+def test_unsafe_interrupted_run_names_saved_work_and_start_over(tmp_path, saved_work):
+    workspace = save_coder_work(tmp_path) if saved_work else None
+    messages = []
+    assert watchdog.watch_command(command(tmp_path, "blocked"), project_root=tmp_path,
+        disposition=classify, backoff=(), required_scope=fixture_scope(), report=messages.append) == 1
+    saved = (f"The coder's unfinished work is in {workspace} (not applied to your project)." if saved_work
+             else "No saved coder work was found.")
+    assert messages == [
+        f"Bello cannot continue the interrupted run automatically: fixture blocked. {saved} "
+        "To start the task again, run Bello with --start-over."
+    ]
+    # A finished run keeps its plain message: there is nothing to start over.
+    finished = tmp_path / "finished"
+    finished.mkdir()
+    save_coder_work(finished)
+    messages.clear()
+    assert watchdog.watch_command(command(finished, "terminal"), project_root=finished,
+        disposition=classify, backoff=(), required_scope=fixture_scope(), report=messages.append) == 1
+    assert messages == ["Bello recovery stopped: eligible local fixture."]
+
+
+@pytest.mark.parametrize("scope,refusal", [
+    ("groups", "Bello cannot continue the interrupted run on this host: it cannot confirm that every process of "
+               "the crashed run stopped."),
+    ("tree", "Bello could not continue the interrupted run: the new controller stopped before taking it over."),
+])
+def test_unproven_or_unclaimed_crash_names_saved_work_and_start_over(monkeypatch, tmp_path, scope, refusal):
+    workspace = save_coder_work(tmp_path)
+    monkeypatch.setattr(watchdog, "_run_guarded", lambda *args, **kwargs: {
+        "exit_code": 86, "fenced": True, "scope": scope, "owner_pid": 4321})
+    state = {"eligible": True, "terminal": False, "reason": "safe coder continuation boundary",
+             "run_id": "run", "owner_pid": 1234, "owner_epoch": "e" * 64}
+    messages = []
+    assert watchdog.watch_command(["unused"], project_root=tmp_path, disposition=lambda _root: state,
+        backoff=(), report=messages.append) == 1
+    assert messages == [
+        f"{refusal} The coder's unfinished work is in {workspace} (not applied to your project). "
+        "To start the task again, run Bello with --start-over."
+    ]
+    assert not (recovery_root(tmp_path) / "fence-receipt.json").exists()
+
+
+def test_exhausted_restart_budget_names_saved_work_and_start_over(monkeypatch, tmp_path):
+    workspace = save_coder_work(tmp_path)
+    state = {"eligible": True, "terminal": False, "reason": "safe coder continuation boundary",
+             "run_id": "run", "owner_pid": 4321}
+
+    def crashed(command, env, *, cwd):
+        state["owner_epoch"] = env[watchdog.EPOCH_ENV]
+        return {"exit_code": 86, "fenced": True, "scope": "tree", "owner_pid": 4321}
+
+    monkeypatch.setattr(watchdog, "_run_guarded", crashed)
+    messages = []
+    assert watchdog.watch_command(["unused"], project_root=tmp_path, disposition=lambda _root: dict(state),
+        backoff=(), maximum_restarts=1, report=messages.append) == 1
+    assert messages[-1] == (
+        f"Bello recovery stopped: the run has used its 1 automatic restarts. The coder's unfinished work is in "
+        f"{workspace} (not applied to your project). To start the task again, run Bello with --start-over."
+    )
+
+
+@pytest.mark.parametrize("saved_work", [True, False])
+@pytest.mark.parametrize("problem", ["not_eligible", "no_receipt", "group_receipt", "other_run"])
+def test_recover_refusals_name_saved_work_and_start_over(tmp_path, problem, saved_work):
+    workspace = save_coder_work(tmp_path) if saved_work else None
+    state = {"eligible": problem != "not_eligible", "terminal": False, "run_id": "run", "owner_pid": 123,
+             "owner_epoch": "e" * 64, "reason": "an approval request was pending; grants cannot be replayed"}
+    if problem in {"group_receipt", "other_run"}:
+        with RunOwner(tmp_path):
+            watchdog._atomic_json(recovery_root(tmp_path) / "fence-receipt.json", {
+                "version": 1, "run_id": "older-run" if problem == "other_run" else "run", "owner_pid": 123,
+                "owner_epoch": "e" * 64, "nonce": "a" * 64,
+                "scope": "groups" if problem == "group_receipt" else "tree",
+            })
+    with pytest.raises(RuntimeError) as caught:
+        watchdog.watch_command(["unused"], project_root=tmp_path, disposition=lambda _root: state,
+                               explicit_recovery=True, report=pytest.fail)
+    refusal = (
+        "--recover found no interrupted run that Bello can continue (an approval request was pending; grants "
+        "cannot be replayed)." if problem == "not_eligible" else
+        "--recover cannot continue the interrupted run: Bello has no proof that every process of the crashed run "
+        "stopped."
+    )
+    saved = (f"The coder's unfinished work is in {workspace} (not applied to your project)." if saved_work
+             else "No saved coder work was found.")
+    assert str(caught.value) == f"{refusal} {saved} To start the task again, run Bello with --start-over instead of --recover."
+
+
+@pytest.mark.parametrize("permit", [False, True])
+def test_worker_recover_refusal_names_saved_work_and_start_over(tmp_path, monkeypatch, permit):
+    from click.testing import CliRunner
+    from supervisor import main as main_module
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(main_module, "_startup_update_gate", lambda: None)
+    for name in (watchdog.WORKER_ENV, watchdog.PERMIT_ENV, "BELLO_UI"):
+        monkeypatch.delenv(name, raising=False)
+    if permit:
+        monkeypatch.setenv(watchdog.PERMIT_ENV, "a" * 64)
+    workspace = save_coder_work(tmp_path)
+    result = CliRunner().invoke(main_module.cli, ["--recover"])
+    assert result.exit_code == 1
+    refusal = (
+        "--recover found no interrupted run that Bello can continue (no durable controller run)." if permit else
+        "--recover cannot continue the interrupted run: Bello has no proof that every process of the crashed run "
+        "stopped."
+    )
+    assert result.output.splitlines()[-1] == (
+        f"Error: {refusal} The coder's unfinished work is in {workspace} (not applied to your project). "
+        "To start the task again, run Bello with --start-over instead of --recover."
+    )
+
+
+def test_saved_work_is_named_only_from_a_readable_record_of_an_existing_workspace(tmp_path):
+    from supervisor.controller_recovery import recovery_refusal, saved_coder_workspace
+
+    assert saved_coder_workspace(tmp_path) is None
+    workspace = save_coder_work(tmp_path)
+    record = recovery_root(tmp_path) / "snapshot.json"
+    assert saved_coder_workspace(tmp_path) == workspace
+    (recovery_root(tmp_path) / "snapshot-apply.json").write_text("{}")
+    assert recovery_refusal(tmp_path, "Refused.") == (
+        f"Refused. The coder's work is in {workspace}; Bello had started applying it to your project. "
+        "To start the task again, run Bello with --start-over."
+    )
+    for content in ("not json", "[]", "{}", json.dumps({"snapshot_root": 7}),
+                    json.dumps({"snapshot_root": "relative/workspace"}),
+                    json.dumps({"snapshot_root": str(tmp_path / "gone")})):
+        record.write_text(content)
+        assert saved_coder_workspace(tmp_path) is None, content
+    record.unlink()
+    record.symlink_to(tmp_path / "elsewhere.json")
+    (tmp_path / "elsewhere.json").write_text(json.dumps({"snapshot_root": str(workspace)}))
+    assert saved_coder_workspace(tmp_path) is None
+    assert recovery_refusal(tmp_path, "Refused.") == (
+        "Refused. No saved coder work was found. To start the task again, run Bello with --start-over."
+    )

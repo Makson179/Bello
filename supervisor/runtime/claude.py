@@ -39,11 +39,13 @@ from jsonschema.exceptions import SchemaError, ValidationError
 
 from supervisor.appserver import AppServerError, AppServerTimeoutError
 from supervisor.process_fence import create_subprocess_exec
+from supervisor.runtime.bello_plugin import is_bello_plugin_id, is_bello_skill
 from supervisor.runtime.context_policy import context_policies_match
 from supervisor.runtime.models import validate_effort
 from supervisor.runtime.claude_async import BATCH_GUIDANCE, BATCH_TOOL_NAME, ClaudeAsyncBatches
 from supervisor.runtime.claude_cli import OfficialCli, resolve_official_cli, sdk_bundled_cli
 from supervisor.runtime import claude_context
+from supervisor.schemas.models import fill_omitted_nullable, nullable_properties_optional
 
 
 SUPPORTED_EFFORTS = ("low", "medium", "high", "xhigh", "max")
@@ -480,6 +482,9 @@ class ClaudeBackend:
                 Draft202012Validator.check_schema(schema)
             except SchemaError as exc:
                 raise AppServerError("outputSchema is not a valid Draft 2020-12 JSON Schema") from exc
+            # The CLI checks the answer against this schema (--json-schema) and so does
+            # Bello: a field that would be null may be left out; it is filled in below.
+            schema = nullable_properties_optional(schema)
         turn = {"id": turn_id, "status": "inProgress", "items": []}
         record["turns"].append(turn)
         record["activeTurnId"] = turn_id
@@ -1590,6 +1595,8 @@ class ClaudeBackend:
         from claude_agent_sdk import AssistantMessage, ResultMessage, SystemMessage, TextBlock
 
         if isinstance(message, SystemMessage):
+            if message.subtype == "init":
+                self._validate_init_boundary(message.data)
             self._observe_system(record, turn_id, message)
             session_id = message.data.get("session_id")
             if isinstance(session_id, str) and self._valid_uuid(session_id):
@@ -1629,6 +1636,7 @@ class ClaudeBackend:
                 error = "Claude Code returned output that did not satisfy outputSchema"
                 output_schema_failure = True
             else:
+                structured = fill_omitted_nullable(structured, schema)
                 canonical = json.dumps(structured, ensure_ascii=False, separators=(",", ":"))
                 turn = self._turn(record, turn_id)
                 if not turn["items"] or turn["items"][-1].get("text") != canonical:
@@ -2305,6 +2313,25 @@ class ClaudeBackend:
             raise AppServerError(
                 "Claude Code managed policy exposed MCP servers outside Bello; refusing to weaken "
                 "the single ToolHost boundary (servers: " + ", ".join(foreign) + ")"
+            )
+
+    @staticmethod
+    def _validate_init_boundary(data: Any) -> None:
+        """Fail closed if the CLI loaded Bello's own plugin or skills after all.
+
+        Roles load no plugins or skills; one that could reach Bello's skills
+        could start Bello inside Bello.
+        """
+        data = data if isinstance(data, dict) else {}
+        plugins = [plugin.get("name") for plugin in data.get("plugins") or () if isinstance(plugin, dict)]
+        exposed = sorted({
+            *(name for name in plugins if isinstance(name, str) and is_bello_plugin_id(name)),
+            *(name for name in data.get("skills") or () if isinstance(name, str) and is_bello_skill(name)),
+        })
+        if exposed:
+            raise AppServerError(
+                "Claude Code loaded Bello's own plugin or skills; refusing to let a Bello role "
+                "start Bello (" + ", ".join(exposed) + ")"
             )
 
     def _validate_connected_account(self, info: Any) -> None:

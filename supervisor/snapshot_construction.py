@@ -115,8 +115,18 @@ def create_workspace_snapshot(
     windows_dependency_watchers: dict[str, _WindowsDirectoryChangeWatcher] = {}
     try:
         history_preserved = ops._clone_git_metadata(original_root, snapshot_root)
+        history_rewritten = False
+        history_skipped_tags: tuple[str, ...] = ()
         if history_preserved:
             ops._sync_snapshot_remotes(original_root, snapshot_root)
+            # Skipping a declared protected path in the copy below does not hide its
+            # earlier versions or the unreachable objects the local clone copied.
+            history_rewritten, history_skipped_tags = ops._strip_protected_history(
+                original_root,
+                snapshot_root,
+                resolved_declared_roots,
+                temp_root=temp_root,
+            )
             ops._clear_snapshot_worktree(snapshot_root)
         shutil.copytree(
             original_root,
@@ -299,6 +309,8 @@ def create_workspace_snapshot(
             declared_grading_roots=declared_roots,
             rewritten_symlinks=rewritten_symlinks,
             excluded_external_symlink_paths=excluded_external_symlinks,
+            history_rewritten=history_rewritten,
+            history_skipped_tags=history_skipped_tags,
             runtime_exposure_mode=exposure_mode,
             runtime_copy_manifests=runtime_copy_manifests,
             windows_runtime_file_guards=windows_runtime_file_guards,

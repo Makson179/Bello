@@ -55,8 +55,9 @@ def test_ignored_user_config_cannot_claim_root_access(windows_paths):
         permissions.validate_windows_native_scope(params)
 
 
-def test_explicit_full_access_not_changed(windows_paths):
-    permissions.validate_windows_native_scope({'sandbox': 'danger-full-access'})
+def test_full_access_is_refused(windows_paths):
+    with pytest.raises(AppServerError, match='unsupported native Codex filesystem scope'):
+        permissions.validate_windows_native_scope({'cwd': r'C:\work', 'sandbox': 'danger-full-access'})
 
 
 @pytest.mark.parametrize('mode', ['read-only', 'workspace-write'])

@@ -12,7 +12,7 @@ from supervisor.controller import BelloController
 from supervisor.schemas import AppEvent, AppEventSource, ChangedFile, InspectionRun, BelloStatus, ValidationRun
 from supervisor.state import DECISIONS, FINAL_REPORT, PROGRESS
 from supervisor.supervisor_agent import StatelessSupervisorAgent
-from supervisor.workspace_snapshot import WorkspaceSnapshotError, create_workspace_snapshot
+from supervisor.workspace_snapshot import create_workspace_snapshot
 
 from tests.support.controller import (
     _runtime_controller,
@@ -267,25 +267,6 @@ def test_controller_clean_preserves_explicit_plan(tmp_path: Path) -> None:
     assert task.read_text(encoding="utf-8") == "# Task\n"
     assert plan.read_text(encoding="utf-8") == "private plan\n"
     assert not disposable.exists()
-
-
-def test_controller_rejects_plan_without_disposable_coder_snapshot(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    task = tmp_path / "TASK.md"
-    task.write_text("# Task\n", encoding="utf-8")
-    plan = tmp_path / "PLAN.md"
-    plan.write_text("private plan\n", encoding="utf-8")
-    controller = BelloController(tmp_path, task_path=task, plan_path=plan)
-    monkeypatch.setattr(
-        controller_module,
-        "coder_sandbox_mode",
-        lambda: "danger-full-access",
-    )
-
-    with pytest.raises(WorkspaceSnapshotError, match="workspace-write coder snapshot"):
-        controller._prepare_coder_workspace()
 
 
 async def test_finalize_applies_accepted_snapshot_patch_to_real_workspace(tmp_path: Path) -> None:

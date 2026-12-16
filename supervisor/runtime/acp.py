@@ -64,6 +64,7 @@ from supervisor.runtime import acp_context
 from supervisor.runtime import acp_harness
 from supervisor.runtime.acp_harness import AuthStatus, HarnessSpec
 from supervisor.runtime.context_policy import context_policies_match
+from supervisor.schemas.models import fill_omitted_nullable, nullable_properties_optional
 
 
 ENGINE = "acp"
@@ -584,6 +585,9 @@ class AcpBackend:
                 Draft202012Validator.check_schema(schema)
             except SchemaError as exc:
                 raise AppServerError("outputSchema is not a valid Draft 2020-12 JSON Schema") from exc
+            # The prompt and the check below let a field that would be null be left out;
+            # it is filled in before the answer is recorded.
+            schema = nullable_properties_optional(schema)
         turn = {"id": turn_id, "status": "inProgress", "items": []}
         record["turns"].append(turn)
         record["activeTurnId"] = turn_id
@@ -691,6 +695,7 @@ class AcpBackend:
                         f"{spec.label} did not return valid JSON for the required schema: {reason}",
                         output_schema_failure=True)
                     return
+                value = fill_omitted_nullable(value, schema)
                 await self._append_agent_item(record, turn_id, json.dumps(value, ensure_ascii=False,
                                                                           separators=(",", ":")))
             await self._complete_turn(record, turn_id, "completed", tally, None)
@@ -867,7 +872,7 @@ class AcpBackend:
                                       "content": [{"type": "text", "text": self._instructions(record)}]}
         if spec.id == "claude":
             names = [] if tools is None else [f"mcp__bello__{tool['name']}" for tool in (record or {}).get("tools", [])]
-            options: dict[str, Any] = {"tools": [], "settingSources": [], "allowedTools": names,
+            options: dict[str, Any] = {"tools": [], "settingSources": [], "plugins": [], "allowedTools": names,
                                        "disallowedTools": ["Agent", "Task", "Bash", "Read", "Write", "Edit", "Glob",
                                                            "Grep", "WebFetch", "WebSearch", "NotebookEdit",
                                                            "TodoWrite", "Skill"]}

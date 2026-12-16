@@ -502,6 +502,47 @@ def recovery_disposition(project_root: Path) -> dict[str, Any]:
             ("eligible", "reason", "run_id", "owner_pid", "owner_epoch", "terminal", "task_path", "plan_path")}
 
 
+def saved_coder_workspace(project_root: Path) -> Path | None:
+    """The interrupted run's coder workspace if it still exists; for messages only.
+
+    Never raises and authorizes nothing: an absent or unreadable snapshot record
+    only means that no saved work can be named.
+    """
+    try:
+        path = recovery_root(project_root) / "snapshot.json"
+        info = path.lstat()
+        if is_link_or_reparse(path, stat_result=info) or not stat.S_ISREG(info.st_mode) or info.st_size > 64 * 1024 * 1024:
+            return None
+        workspace = Path(json.loads(path.read_bytes())["snapshot_root"])
+        return workspace if workspace.is_absolute() and workspace.is_dir() else None
+    except (OSError, ValueError, TypeError, KeyError, RuntimeError):
+        return None
+
+
+def recovery_refusal(project_root: Path, refusal: str, *, instead_of_recover: bool = False) -> str:
+    """Complete a refusal to continue an interrupted run with its saved work and the next step."""
+    workspace = saved_coder_workspace(project_root)
+    if workspace is None:
+        saved = "No saved coder work was found."
+    else:
+        try:
+            applying = (recovery_root(project_root) / "snapshot-apply.json").exists()
+        except (OSError, RuntimeError):
+            applying = True  # Never claim that nothing reached the project.
+        saved = (f"The coder's work is in {workspace}; Bello had started applying it to your project."
+                 if applying else f"The coder's unfinished work is in {workspace} (not applied to your project).")
+    step = "To start the task again, run Bello with --start-over" + (" instead of --recover." if instead_of_recover else ".")
+    return f"{refusal} {saved} {step}"
+
+
+def recover_option_refusal(project_root: Path, reason: str | None = None) -> str:
+    """--recover found no continuable run (``reason``) or no proof that its processes stopped."""
+    refusal = (f"--recover found no interrupted run that Bello can continue ({reason})." if reason is not None else
+               "--recover cannot continue the interrupted run: Bello has no proof that every process of the crashed "
+               "run stopped.")
+    return recovery_refusal(project_root, refusal, instead_of_recover=True)
+
+
 def _capture(controller: Any) -> ControllerState:
     plain = ("completion_attempt_count", "completion_restarts", "no_marker_idle_nudge_count",
              "provider_failure_recovery_counts", "validations", "inspections", "prior_interventions",
@@ -599,9 +640,6 @@ class DurableRun:
             return False
         if not c.recovery_enabled:
             raise RecoveryBlocked("unfinished run requires recovery; use explicit --start-over for a new run")
-        from supervisor.coder import coder_sandbox_mode
-        if coder_sandbox_mode() == "danger-full-access":
-            raise RecoveryBlocked("full-access coder can modify recovery authority; automatic recovery is not trusted")
         if record.implementation != implementation_fingerprint():
             raise RecoveryBlocked("Bello code or dependency environment changed; the old run requires manual recovery")
         if record.prompt_identity != self.prompt_identity:
@@ -614,10 +652,10 @@ class DurableRun:
             raise RecoveryBlocked("--clean cannot be combined with recovery of an unfinished run; use explicit --start-over for a new run")
         if (self.root / "snapshot-apply.json").exists():
             raise RecoveryBlocked("final workspace application has started; its result/report must be inspected before recovery")
-        from supervisor.coder import coder_sandbox_mode
+        from supervisor.coder import CODER_SANDBOX_WORKSPACE_WRITE
         checks = (
             record.project_root == str(c.project_root), record.task_path == str(c.task_path),
-            record.task_hash == c._canonical_task_hash, record.sandbox == coder_sandbox_mode(),
+            record.task_hash == c._canonical_task_hash, record.sandbox == CODER_SANDBOX_WORKSPACE_WRITE,
             record.plan_path == (str(c.plan_path) if c.plan_path else None),
             record.plan_hash == (_digest(c.plan_path) if c.plan_path else None),
             record.runtime_state_dir == (str(c.client.state_dir.resolve()) if hasattr(c.client, "state_dir") else None),
@@ -643,8 +681,14 @@ class DurableRun:
         # A successful backend stop is not proof that detached descendants are
         # dead. Both orderly and abrupt exits require the guardian's tree fence.
         from supervisor.watchdog import validate_recovery_permit
-        validate_recovery_permit(c.project_root, run_id=record.run_id,
-                                 owner_pid=record.owner_pid, owner_epoch=record.owner_epoch)
+        try:
+            validate_recovery_permit(c.project_root, run_id=record.run_id,
+                                     owner_pid=record.owner_pid, owner_epoch=record.owner_epoch)
+        except RuntimeError as exc:
+            raise RecoveryBlocked(recovery_refusal(
+                c.project_root,
+                "Bello cannot continue the interrupted run without proof that every process of the crashed run stopped.",
+            )) from exc
         _reject_uncertain_tools(record.runtime_state_dir, expected_digest=record.runtime_tools_digest)
         if record.snapshot_digest is None:
             raise RecoveryBlocked("run has no restorable trusted workspace snapshot")
@@ -673,9 +717,6 @@ class DurableRun:
 
     def _unsafe_reason(self, phase: str) -> str | None:
         c = self.controller
-        from supervisor.coder import coder_sandbox_mode
-        if coder_sandbox_mode() == "danger-full-access":
-            return "full-access coder can modify recovery authority"
         if not c.recovery_enabled:
             return "automatic controller recovery is disabled"
         if self.transition_depth:
@@ -708,7 +749,7 @@ class DurableRun:
 
     def checkpoint(self, phase: str, *, clean_shutdown: bool = False) -> None:
         c = self.controller
-        from supervisor.coder import coder_sandbox_mode
+        from supervisor.coder import CODER_SANDBOX_WORKSPACE_WRITE
         cfg = c.store.get_bello_config()
         terminal = cfg.status in _TERMINAL
         reason = "terminal run" if terminal else self._unsafe_reason(phase)
@@ -735,7 +776,7 @@ class DurableRun:
             engine_identity=engines,
             project_root=str(c.project_root), task_path=str(c.task_path), task_hash=c._canonical_task_hash,
             plan_path=str(c.plan_path) if c.plan_path else None,
-            plan_hash=_digest(c.plan_path) if c.plan_path else None, sandbox=coder_sandbox_mode(),
+            plan_hash=_digest(c.plan_path) if c.plan_path else None, sandbox=CODER_SANDBOX_WORKSPACE_WRITE,
             runtime_state_dir=str(c.client.state_dir.resolve()) if hasattr(c.client, "state_dir") else None,
             runtime_tools_digest=tools_digest,
             phase=phase, eligible=reason is None, reason=reason or "safe coder continuation boundary",

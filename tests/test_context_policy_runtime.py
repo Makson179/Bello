@@ -29,7 +29,7 @@ POLICY = NoNeedForContextConfig(enabled=True, threshold_tokens=120000, retain_pe
 OFF = NoNeedForContextConfig()
 LEGACY_OFF = {"enabled": False, "thresholdTokens": 200000, "retainPercent": 10}
 MODELS = ("gpt-6-astra", "claude-code/claude-sonnet-4-6", "openai/gpt-6-astra", "anthropic/claude-sonnet-4-6")
-SANDBOXES = ("read-only", "workspace-write", "danger-full-access")
+SANDBOXES = ("read-only", "workspace-write")
 # The only native thread-config entries NNC may add or change.
 COMPACTION_KEYS = {"features.bello_context_compaction", "model_auto_compact_token_limit",
                    "model_auto_compact_token_limit_scope", "model_post_turn_compact_threshold_percent",
@@ -399,7 +399,7 @@ async def test_nnc_keeps_runtime_off_network_and_never_approval_rules(tmp_path, 
                              response["sandbox"].get("networkAccess"), client._threads[response["thread"]["id"]]["sandbox"])
         finally:
             await client.stop()
-    assert seen[True] == seen[False] == (True, "never", "never", None if sandbox == "danger-full-access" else True, sandbox)
+    assert seen[True] == seen[False] == (True, "never", "never", True, sandbox)
 
 
 async def test_nnc_does_not_change_which_command_runs_get_escalation_prompts(tmp_path):
@@ -512,10 +512,6 @@ async def test_nnc_on_keeps_native_permission_profile_identical_to_off(tmp_path,
         assert {k: v for k, v in on_turn.items() if k != "threadId"} == {
             k: v for k, v in off_turn.items() if k != "threadId"}
         for params in (starts[1], resumes[1]):
-            if sandbox == "danger-full-access":
-                assert params["sandbox"] == sandbox and "permissions" not in params
-                assert "default_permissions" not in params["config"]
-                continue
             assert "sandbox" not in params and params["permissions"] == "bello-native"
             profile = params["config"]["permissions"]["bello-native"]
             assert profile["network"] == {"enabled": network}
@@ -546,25 +542,6 @@ async def test_nnc_on_adds_no_private_denial_or_scratch_to_a_non_windows_thread(
             assert "shell_environment_policy" not in params["config"]
         assert not backend._windows_scratch
         assert not any(path.name.startswith("bello-native-") for path in root.rglob("*"))
-    finally:
-        await backend.stop()
-
-
-@pytest.mark.parametrize("network", [False, True])
-async def test_nnc_on_accepts_full_access_native_threads(tmp_path, monkeypatch, network):
-    backend, root, _, clients, _ = make_native(tmp_path, monkeypatch)
-    legacy = {"sandbox_workspace_write.network_access": network}
-    try:
-        await backend.request("thread/start", thread_params(root, sandbox="danger-full-access", networkAccess=network,
-            noNeedForContext=POLICY.to_backend_data(), config=legacy))
-        await backend.request("thread/resume", {"threadId": "host-thread"})
-        await backend.request("turn/start", {"threadId": "host-thread", "turnId": "turn", "input": "fixture"})
-        for method, params in clients[0].calls:
-            if method in {"thread/start", "thread/resume"}:
-                assert params["sandbox"] == "danger-full-access" and "permissions" not in params
-                assert params["config"]["sandbox_workspace_write.network_access"] is network
-                assert params["config"]["features.bello_context_compaction"] is True
-        assert any(method == "turn/start" for method, _ in clients[0].calls)
     finally:
         await backend.stop()
 

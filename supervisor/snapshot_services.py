@@ -251,6 +251,15 @@ class SnapshotServices(Protocol):
         self, original_root: Path, snapshot_root: Path
     ) -> None: ...
 
+    def _strip_protected_history(
+        self,
+        original_root: Path,
+        snapshot_root: Path,
+        declared_roots: tuple[Path, ...],
+        *,
+        temp_root: Path,
+    ) -> tuple[bool, tuple[str, ...]]: ...
+
     def _optional_git_lines(self, cwd: Path, args: list[str]) -> list[str]: ...
 
     def _clear_snapshot_worktree(self, snapshot_root: Path) -> None: ...

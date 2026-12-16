@@ -256,7 +256,8 @@ def _config_animations_enabled() -> bool:
 
 def run_config_editor(project_root: Path) -> ProjectConfig:
     if not sys.stdin.isatty() or not sys.stdout.isatty():
-        raise RuntimeError("bello config requires an interactive terminal")
+        raise RuntimeError("bello config requires an interactive terminal; without one, save settings "
+                           "from JSON with bello config --apply FILE (- reads stdin)")
     try:
         from prompt_toolkit import Application
         from prompt_toolkit.application.current import get_app

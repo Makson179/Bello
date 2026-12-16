@@ -30,7 +30,7 @@ from supervisor.policy import is_secret_path, is_workspace_control_path
 from supervisor.runtime.journal import RuntimeJournal
 from supervisor.runtime.file_worker import parse_response
 from supervisor.runtime.command_sessions import CommandCompletion, CommandSessionManager
-from supervisor.runtime.distiller_policy import preserve_tool_output
+from supervisor.runtime.distiller_policy import preserve_tool_output, single_file_read
 from supervisor.runtime.output_budget import budget_output, budget_command_output
 from supervisor.runtime.sandbox import SandboxPolicy, SandboxRunner
 
@@ -260,7 +260,7 @@ class ToolHost:
         delegate: Callable[[str, dict[str, Any], str, str], Awaitable[dict[str, Any]]],
         *,
         runner_factory: Callable[[SandboxPolicy], SandboxRunner] = SandboxRunner,
-        distill: Callable[[str, str, str], Awaitable[str]] | None = None,
+        distill: Callable[..., Awaitable[str]] | None = None,
     ):
         self.journal, self.scope_for, self.approve, self.emit, self.delegate = journal, scope_for, approve, emit, delegate
         self.runner_factory = runner_factory
@@ -342,10 +342,18 @@ class ToolHost:
                 # A later poll has no cwd of its own. Keep the original read's
                 # context so custom task paths stay protected after yielding.
                 distiller_args = {**arguments, "cwd": original["cwd"]} if original else arguments
+                # The thread's files read before pass whole: the first read's cut markers
+                # promised that. A poll or stop continues its command's read, not a new one.
+                read = single_file_read(name, distiller_args, command=original.get("command"), workspace=scope.root)
+                origin = original.get("item", call_id)
+                earlier = self.journal.file_read_origin(thread_id, read) if read else None
                 result = await self._distill_result(result, name, distiller_args,
                                                    command=original.get("command"), scope=scope,
                                                    ids=(thread_id, turn_id, call_id),
-                                                   command_item=original.get("item") if name != "exec_command" else None)
+                                                   command_item=original.get("item") if name != "exec_command" else None,
+                                                   file_read=read is not None, reread=earlier not in (None, origin))
+                if read and not result.get("isError"):
+                    self.journal.remember_file_read(thread_id, read, origin)
             self.journal.complete_tool(thread_id, call_id, result)
             return result
         except asyncio.CancelledError:
@@ -407,7 +415,8 @@ class ToolHost:
             pass
 
     async def _distill_result(self, result: dict[str, Any], name: str, args: dict[str, Any], *, command: str | None = None, scope: ToolScope | None = None,
-                              ids: tuple[str, str, str] | None = None, command_item: str | None = None) -> dict[str, Any]:
+                              ids: tuple[str, str, str] | None = None, command_item: str | None = None,
+                              file_read: bool = False, reread: bool = False) -> dict[str, Any]:
         if preserve_tool_output(name, args, command=command,
                                 task_path=scope.task_path if scope else None,
                                 goal_map_path=scope.goal_map_path if scope else None,
@@ -427,9 +436,14 @@ class ToolHost:
             source = content[0].get("text") if len(content) == 1 and content[0].get("type") == "text" else None
         if not isinstance(source, str) or not source:
             return result
+        if reread:
+            _observe_distill(self, ids, "reread", source, source, command_item)
+            return result
         command = command or args.get("command") or f"{name} " + json.dumps({k: v for k, v in args.items() if k != "focus"}, ensure_ascii=False)
         try:
-            selected = await self.distill(source, focus, command)
+            # Only a file read changes the cut markers' wording (read it again in full).
+            selected = await (self.distill(source, focus, command, file_read=True) if file_read
+                              else self.distill(source, focus, command))
         except asyncio.CancelledError:
             raise
         except Exception:
@@ -466,7 +480,7 @@ class ToolHost:
         path = path.resolve()
         workspace = scope.root.resolve()
         roots = (workspace,) if writing else (workspace, *scope.readable_roots)
-        if scope.mode != "danger-full-access" and not any(path == root or path.is_relative_to(root) for root in roots):
+        if not any(path == root or path.is_relative_to(root) for root in roots):
             raise PermissionError(
                 "path is outside this agent's assigned workspace or permitted readable roots. "
                 f"Assigned workspace: {workspace}. Use a workspace-relative path for generated files "

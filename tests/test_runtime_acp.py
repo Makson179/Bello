@@ -164,6 +164,17 @@ async def test_coder_turn_uses_only_bellos_tools_through_mcp(acp):
     assert {n["params"]["item"]["type"] for n in started} >= {"fileChange", "fileRead"}
 
 
+async def test_claude_agent_session_loads_no_settings_plugins_or_skills(acp):
+    await acp.start([[{"say": "Hello."}]])
+    thread_id = await acp.thread()
+    turn = await acp.turn(thread_id, "Say hello.")
+    assert turn["status"] == "completed", turn
+    options = acp.traffic("session/new")[0]["params"]["_meta"]["claudeCode"]["options"]
+    # Bello's own plugin (installed for the user's Claude Code) must never reach a role.
+    assert options["settingSources"] == [] and options["plugins"] == []
+    assert "Skill" in options["disallowedTools"]
+
+
 async def test_permission_requests_allow_only_bellos_tools(acp):
     await acp.start([[
         {"permission": {"title": "mcp__bello__exec_command", "kind": "execute"}},
@@ -340,6 +351,32 @@ async def test_structured_output_fails_clearly_after_one_retry(acp):
     assert turn["status"] == "failed"
     assert turn["error"]["belloFailureKind"] == "output_schema_validation"
     assert len(acp.traffic("session/prompt")) == 2
+
+
+NULLABLE_VERDICT = {"type": "object", "additionalProperties": False, "required": ["verdict", "note"],
+                    "properties": {"verdict": {"type": "string"},
+                                   "note": {"anyOf": [{"type": "string"}, {"type": "null"}]}}}
+
+
+async def test_structured_output_may_omit_a_nullable_field(acp):
+    await acp.start([[{"say": '{"verdict": "yes"}'}]])
+    thread_id = await acp.thread(role="runtime")
+    turn = await acp.turn(thread_id, "Is it done?", outputSchema=NULLABLE_VERDICT)
+    assert turn["status"] == "completed"
+    assert agent_texts(turn)[-1] == '{"verdict":"yes","note":null}'
+    [prompt] = acp.traffic("session/prompt")
+    shown = json.loads(prompt["params"]["prompt"][-1]["text"].split("JSON Schema:\n", 1)[1])
+    assert shown["required"] == ["verdict"] and shown["additionalProperties"] is False
+
+
+async def test_structured_output_missing_a_non_nullable_field_is_repaired_then_fails(acp):
+    await acp.start([[{"say": '{"note": null}'}], [{"say": '{"note": "still no verdict"}'}]])
+    thread_id = await acp.thread(role="runtime")
+    turn = await acp.turn(thread_id, "Is it done?", outputSchema=NULLABLE_VERDICT)
+    assert turn["status"] == "failed"
+    assert turn["error"]["belloFailureKind"] == "output_schema_validation"
+    prompts = acp.traffic("session/prompt")
+    assert len(prompts) == 2 and "'verdict' is a required property" in prompts[1]["params"]["prompt"][-1]["text"]
 
 
 async def test_sign_in_and_limit_failures_are_classified(acp):

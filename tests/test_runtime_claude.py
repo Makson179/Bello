@@ -694,6 +694,61 @@ async def test_invalid_structured_result_fails_closed(tmp_path: Path) -> None:
     await instance.stop()
 
 
+NULLABLE_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "answer": {"type": "integer"},
+        "note": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+        "detail": {"anyOf": [{"$ref": "#/$defs/Detail"}, {"type": "null"}]},
+    },
+    "required": ["answer", "note", "detail"],
+    "additionalProperties": False,
+    "$defs": {"Detail": {"type": "object", "properties": {"text": {"type": "string"}, "line": {"type": ["integer", "null"]}},
+                         "required": ["text", "line"], "additionalProperties": False}},
+}
+
+
+@pytest.mark.parametrize("structured,expected", [
+    ({"answer": 1}, '{"answer":1,"note":null,"detail":null}'),
+    ({"answer": 1, "detail": {"text": "x"}}, '{"answer":1,"detail":{"text":"x","line":null},"note":null}'),
+    ({"answer": 1, "note": "kept", "detail": None}, '{"answer":1,"note":"kept","detail":null}'),
+])
+async def test_an_omitted_nullable_field_is_null_and_the_cli_may_omit_it(
+    tmp_path: Path, structured: dict, expected: str,
+) -> None:
+    events: list[dict] = []
+    factory = FakeFactory([result_message(result=json.dumps(structured), structured_output=structured)])
+    instance = backend(tmp_path, factory, events)
+    await start_thread(instance, tmp_path)
+    await instance.request("turn/start", {
+        "threadId": "thread-1", "turnId": "turn-nullable",
+        "input": [{"type": "text", "text": "answer"}], "outputSchema": NULLABLE_SCHEMA,
+    })
+    completed = await wait_completed(events)
+    assert completed["params"]["turn"]["status"] == "completed"
+    assert completed["params"]["turn"]["items"][-1]["text"] == expected
+    sent = factory.clients[-1].options.output_format["schema"]
+    assert sent["required"] == ["answer"] and sent["$defs"]["Detail"]["required"] == ["text"]
+    assert sent["additionalProperties"] is False and sent["properties"] == NULLABLE_SCHEMA["properties"]
+    await instance.stop()
+
+
+async def test_an_omitted_non_nullable_field_still_fails_the_schema(tmp_path: Path) -> None:
+    events: list[dict] = []
+    structured = {"note": None, "detail": None}
+    factory = FakeFactory([result_message(result=json.dumps(structured), structured_output=structured)])
+    instance = backend(tmp_path, factory, events)
+    await start_thread(instance, tmp_path)
+    await instance.request("turn/start", {
+        "threadId": "thread-1", "turnId": "turn-missing",
+        "input": [{"type": "text", "text": "answer"}], "outputSchema": NULLABLE_SCHEMA,
+    })
+    completed = await wait_completed(events)
+    assert completed["params"]["turn"]["status"] == "failed"
+    assert completed["params"]["turn"]["error"]["belloFailureKind"] == "output_schema_validation"
+    await instance.stop()
+
+
 async def test_steer_and_interrupt_are_owned_by_same_sdk_session_task(tmp_path: Path) -> None:
     events: list[dict] = []
     factory = FakeFactory(
@@ -906,6 +961,50 @@ async def test_foreign_managed_mcp_fails_before_query(tmp_path: Path) -> None:
     assert completed["params"]["turn"]["status"] == "failed"
     assert "single ToolHost boundary" in completed["params"]["turn"]["error"]["message"]
     assert factory.clients[-1].queries == []
+    await instance.stop()
+
+
+@pytest.mark.parametrize("listed", [
+    {"plugins": [{"name": "bello", "path": "/claude/plugins/cache/bello-marketplace/bello/0.8.1"}]},
+    {"plugins": [{"name": "bello@bello-marketplace", "path": "/plugins/bello"}]},
+    {"skills": ["bello:bello-delegate"]},
+    {"skills": ["bello-config-advisor"]},
+], ids=["plugin", "plugin-id", "plugin-skill", "copied-skill"])
+async def test_init_listing_bellos_own_plugin_fails_closed(tmp_path: Path, listed: dict) -> None:
+    from claude_agent_sdk import SystemMessage
+
+    events: list[dict] = []
+    init = {"type": "system", "subtype": "init", "plugins": [], "skills": [], **listed}
+    factory = FakeFactory([SystemMessage(subtype="init", data=init), result_message()])
+    instance = backend(tmp_path, factory, events)
+    await start_thread(instance, tmp_path)
+    await instance.request(
+        "turn/start",
+        {"threadId": "thread-1", "turnId": "turn-1", "input": [{"type": "text", "text": "work"}]},
+    )
+    completed = await wait_completed(events)
+    assert completed["params"]["turn"]["status"] == "failed"
+    message = completed["params"]["turn"]["error"]["message"]
+    exposed = listed["plugins"][0]["name"] if "plugins" in listed else listed["skills"][0]
+    assert "Bello's own plugin" in message and exposed in message
+    await instance.stop()
+
+
+async def test_init_listing_other_plugins_and_skills_proceeds(tmp_path: Path) -> None:
+    from claude_agent_sdk import SystemMessage
+
+    events: list[dict] = []
+    init = {"type": "system", "subtype": "init", "plugins": [{"name": "bellows", "path": "/p"}],
+            "skills": ["other:bello-delegate", "bellows"]}
+    factory = FakeFactory([SystemMessage(subtype="init", data=init), result_message()])
+    instance = backend(tmp_path, factory, events)
+    await start_thread(instance, tmp_path)
+    await instance.request(
+        "turn/start",
+        {"threadId": "thread-1", "turnId": "turn-1", "input": [{"type": "text", "text": "work"}]},
+    )
+    completed = await wait_completed(events)
+    assert completed["params"]["turn"]["status"] == "completed"
     await instance.stop()
 
 

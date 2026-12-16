@@ -551,7 +551,7 @@ class Settings:
         thread_id = thread.get("thread", {}).get("id") if isinstance(thread.get("thread"), dict) else None
         if approval_policy != "on-request":
             raise RuntimeError("app-server did not accept on-request coder approval policy")
-        expected_sandbox = compat.coder_sandbox_mode()
+        expected_sandbox = compat.CODER_SANDBOX_WORKSPACE_WRITE
         if not compat._sandbox_matches_mode(
             sandbox,
             expected_sandbox,
@@ -654,7 +654,7 @@ class Settings:
         self.ports.tui.status("checking the operating-system sandbox")
         root = self.ports._active_workspace_root()
         probe = await SandboxRunner(SandboxPolicy(
-            root=root, mode=compat.coder_sandbox_mode(), readable_roots=self.ports._active_dependency_roots(),
+            root=root, mode=compat.CODER_SANDBOX_WORKSPACE_WRITE, readable_roots=self.ports._active_dependency_roots(),
         )).run(
             "echo bello-sandbox-probe", root, 10
         )

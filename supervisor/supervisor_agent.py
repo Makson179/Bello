@@ -55,6 +55,7 @@ from supervisor.schemas import (
     ValidationRun,
 )
 from supervisor.schemas.models import (
+    fill_omitted_nullable,
     openai_strict_json_schema_for_adv_report_controller_decision,
     openai_strict_json_schema_for_completion_review_decision,
     openai_strict_json_schema_for_supervisor_decision,
@@ -534,7 +535,8 @@ class StatelessSupervisorAgent:
                     raise SupervisorAgentError(audit_error)
                 raw_text = text
                 try:
-                    decision = model_cls.model_validate(_parse_json_object(text))
+                    # An omitted field that admits null is null (as on Claude Code and ACP).
+                    decision = model_cls.model_validate(fill_omitted_nullable(_parse_json_object(text), schema))
                 except (ValidationError, json.JSONDecodeError) as exc:
                     audit_error = f"invalid supervisor decision: {exc}"
                     if attempt == 0:

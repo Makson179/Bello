@@ -19,7 +19,7 @@ from supervisor.schemas import (
     TriggeringAction,
     ValidationRun,
 )
-from supervisor.schemas.models import openai_strict_json_schema_for_cheap_runtime_decision
+from supervisor.schemas.models import fill_omitted_nullable, openai_strict_json_schema_for_cheap_runtime_decision
 from supervisor.supervisor_agent import _agent_message_text_from_turns, _parse_json_object
 
 
@@ -418,6 +418,7 @@ class CheapRuntimeReviewer:
     async def _decide(self, prompt: str) -> CheapRuntimeDecision:
         thread_id: str | None = None
         turn_id: str | None = None
+        schema = openai_strict_json_schema_for_cheap_runtime_decision()
         try:
             thread_response = await asyncio.wait_for(
                 self.client.thread_start(self._thread_params(), timeout=self.timeout_seconds),
@@ -439,7 +440,7 @@ class CheapRuntimeReviewer:
                         "input": [text_input(prompt)],
                         "approvalPolicy": "never",
                         "sandboxPolicy": {"type": "readOnly", "networkAccess": False},
-                        "outputSchema": openai_strict_json_schema_for_cheap_runtime_decision(),
+                        "outputSchema": schema,
                         "model": self.model,
                         **({"effort": self.effort} if self.effort is not None else {}),
                     },
@@ -478,7 +479,7 @@ class CheapRuntimeReviewer:
                 text = _agent_message_text_from_turns(turns.get("data", []), turn_id=turn_id)
             if text is None:
                 raise CheapRuntimeReviewerError("cheap runtime reviewer did not produce an agent message")
-            return CheapRuntimeDecision.model_validate(_parse_json_object(text))
+            return CheapRuntimeDecision.model_validate(fill_omitted_nullable(_parse_json_object(text), schema))
         except asyncio.TimeoutError as exc:
             raise CheapRuntimeReviewerError("cheap runtime reviewer timed out") from exc
         except (ValidationError, ValueError) as exc:

@@ -19,7 +19,11 @@ from collections.abc import Iterable, Mapping
 from typing import Any
 
 
-RUN_DIRECTORY = Path(".codex") / "bello-run"
+# Bello's controller-private area: every run start keeps it (fresh and resume), --clean keeps
+# .supervisor, a Windows state copy leaves controller/ out, and every sandbox denies .supervisor.
+RUN_DIRECTORY = Path(".supervisor") / "controller" / "launcher"
+# Launches by earlier helpers kept their state here. It is read, never moved or deleted.
+LEGACY_RUN_DIRECTORY = Path(".codex") / "bello-run"
 ACTIVE_STATES = frozenset({"launching", "running"})
 TERMINAL_STATES = frozenset({"exited", "launch_failed", "stale"})
 STATE_NAME = "state.json"
@@ -69,16 +73,68 @@ def _project_path(value: str | os.PathLike[str]) -> Path:
     return project
 
 
+def _private_directory(path: Path, label: str, *, create: bool) -> bool:
+    """Check one level, never following a link or reparse point; `create` makes it mode 0700."""
+    try:
+        metadata = path.lstat()
+    except FileNotFoundError:
+        if not create:
+            return False
+        try:
+            os.mkdir(path, 0o700)
+            if os.name != "nt":
+                os.chmod(path, 0o700)
+        except FileExistsError:
+            pass
+        metadata = path.lstat()
+    if _is_link_or_reparse(path, metadata):
+        raise LauncherError(f"{label} cannot be a symbolic link or reparse point: {path}")
+    if not stat.S_ISDIR(metadata.st_mode):
+        raise LauncherError(f"{label} must be a directory: {path}")
+    return True
+
+
 def _run_directory(project: Path, *, create: bool) -> Path:
-    codex_dir = project / ".codex"
-    run_dir = project / RUN_DIRECTORY
-    _ordinary_directory(codex_dir, "project .codex directory")
-    _ordinary_directory(run_dir, "Bello launcher directory")
-    if create:
-        run_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-        if os.name != "nt":
-            os.chmod(run_dir, 0o700)
-    return run_dir
+    current = project
+    labels = ("Bello supervisor state directory", "Bello controller directory", "Bello launcher directory")
+    for part, label in zip(RUN_DIRECTORY.parts, labels):
+        current = current / part
+        if not _private_directory(current, label, create=create):
+            break
+    return project / RUN_DIRECTORY
+
+
+def _legacy_run_directory(project: Path) -> Path | None:
+    """The earlier helpers' directory, if both levels are real directories (never followed otherwise)."""
+    current = project
+    for part in LEGACY_RUN_DIRECTORY.parts:
+        current = current / part
+        try:
+            metadata = current.lstat()
+        except OSError:
+            return None
+        if _is_link_or_reparse(current, metadata) or not stat.S_ISDIR(metadata.st_mode):
+            return None
+    return current
+
+
+def _exclude_supervisor_from_git(project: Path) -> None:
+    """Keep a .supervisor this helper created out of `git status`, as Bello does at run start."""
+    git_dir = project / ".git"
+    if not git_dir.is_dir():
+        return
+    info_dir = git_dir / "info"
+    exclude_path = info_dir / "exclude"
+    try:
+        info_dir.mkdir(parents=True, exist_ok=True)
+        current = exclude_path.read_text(encoding="utf-8") if exclude_path.exists() else ""
+        entries = {line.strip() for line in current.splitlines()}
+        additions = [entry for entry in (".supervisor/", ".supervisor") if entry not in entries]
+        if additions:
+            suffix = "" if current.endswith("\n") or not current else "\n"
+            exclude_path.write_text(current + suffix + "\n".join(additions) + "\n", encoding="utf-8")
+    except OSError:
+        return
 
 
 def _safe_regular_file(path: Path, label: str) -> None:
@@ -360,9 +416,7 @@ def _create_lock(path: Path, token: str) -> None:
     try:
         fd = os.open(path, flags, 0o600)
     except FileExistsError as exc:
-        raise LauncherError(
-            "another Bello launch owns .codex/bello-run/active.lock; inspect status before recovery"
-        ) from exc
+        raise LauncherError(f"another Bello launch owns {path}; inspect status before recovery") from exc
     try:
         os.write(fd, token.encode("ascii"))
         os.fsync(fd)
@@ -503,8 +557,16 @@ def _git_status(project: Path) -> str:
 
 
 def status(project_value: str | os.PathLike[str] = ".") -> dict[str, Any]:
+    """Read-only: the launcher state, else the state of a launch by an earlier helper."""
     project = _project_path(project_value)
     run_dir = _run_directory(project, create=False)
+    legacy = None if os.path.lexists(run_dir / STATE_NAME) else _legacy_run_directory(project)
+    if legacy is not None and os.path.lexists(legacy / STATE_NAME):
+        return _status(project, legacy, legacy=True)
+    return _status(project, run_dir, legacy=False)
+
+
+def _status(project: Path, run_dir: Path, *, legacy: bool) -> dict[str, Any]:
     supervisor_dir = _supervisor_directory(project)
     state = _read_json(run_dir / STATE_NAME) if run_dir.exists() else None
     raw_status = state.get("status") if state is not None else "not_launched"
@@ -549,6 +611,7 @@ def status(project_value: str | os.PathLike[str] = ".") -> dict[str, Any]:
     return {
         "project": str(project),
         "runDirectory": str(run_dir),
+        "legacyRunDirectory": legacy,
         "launcher": public_state,
         "supervisor": _supervisor_summary(project),
         "artifacts": artifacts,
@@ -570,19 +633,27 @@ def start(
     plan: str | None = None,
 ) -> dict[str, Any]:
     project = _project_path(project_value)
-    run_dir = _run_directory(project, create=True)
-    lock_path = run_dir / LOCK_NAME
-    if lock_path.exists():
-        current = status(project)
+    run_dir = _run_directory(project, create=False)
+    # A launch by an earlier helper may still be running from its own directory.
+    for directory, legacy in ((run_dir, False), (_legacy_run_directory(project), True)):
+        if directory is None or not os.path.lexists(directory / LOCK_NAME):
+            continue
+        current = _status(project, directory, legacy=legacy)
         current["duplicateRejected"] = True
         if current["launcher"]["status"] in ACTIVE_STATES:
             return current
         raise LauncherError(
             "a stale Bello launcher lock exists; inspect the recorded state before removing "
-            ".codex/bello-run/active.lock"
+            f"{directory / LOCK_NAME}"
         )
 
+    # Everything the launch needs is resolved before anything is created in the project.
     command = _build_bello_command(project, task=task, plan=plan)
+    created_supervisor = not os.path.lexists(project / RUN_DIRECTORY.parts[0])
+    run_dir = _run_directory(project, create=True)
+    if created_supervisor:
+        _exclude_supervisor_from_git(project)
+    lock_path = run_dir / LOCK_NAME
     token = secrets.token_hex(32)
     _create_lock(lock_path, token)
     launch = {

@@ -4,6 +4,8 @@ Recognise explicit reads of requirements/instructions and actual CLI help
 requests. Keep the whole normal, already-budgeted reply for mixed commands.
 This bounded static recogniser neither executes code nor opens files. Dynamic
 paths, arbitrary shell syntax and indirect Python data flow are not interpreted.
+``single_file_read`` names the one file a call prints, so a re-read can pass
+whole; it only resolves the path (symbolic links), never reads it.
 """
 
 from __future__ import annotations
@@ -281,3 +283,159 @@ def preserve_tool_output(
         return False
     path = args.get("path")
     return isinstance(path, str) and _document_path(path, task_path, workspace, goal_map_path)
+
+
+# One file printed by one simple command: (short flag letters, short letters
+# taking a value, long flags, long options taking a value) for each reader.
+_FILE_READERS = {
+    "cat": ("AbeEnstTuv", "", {"--show-all", "--number-nonblank", "--show-ends", "--number",
+                               "--squeeze-blank", "--show-tabs", "--show-nonprinting"}, set()),
+    "head": ("qvz", "nc", {"--quiet", "--silent", "--verbose", "--zero-terminated"}, {"--lines", "--bytes"}),
+    "tail": ("qvz", "nc", {"--quiet", "--silent", "--verbose", "--zero-terminated"}, {"--lines", "--bytes"}),
+    "nl": ("p", "bdfhilnsvw", {"--no-renumber"}, {
+        "--body-numbering", "--section-delimiter", "--footer-numbering", "--header-numbering",
+        "--line-increment", "--join-blank-lines", "--number-format", "--number-separator",
+        "--starting-line-number", "--number-width"}),
+    "sed": ("nErsuz", "el", {"--quiet", "--silent", "--regexp-extended", "--separate", "--unbuffered",
+                             "--null-data", "--posix"}, {"--expression", "--line-length"}),
+    "less": ("NSRrXFiIMmns", "", set(), set()),
+    "more": ("dlfpcsu", "n", set(), set()),
+}
+_GET_CONTENT_VALUES = frozenset({"-path", "-literalpath", "-totalcount", "-head", "-tail", "-first"})
+_SED_ADDRESS = r"(?:\d+|/[^/]*/)"
+_SED_PRINT = re.compile(rf"\s*(?:{_SED_ADDRESS}(?:\s*,\s*(?:{_SED_ADDRESS}|\+\d+))?)?\s*p\s*")
+# Expansions, globs, lists, pipes, subshells, input redirection and comments
+# (plus cmd.exe variables/escapes, and POSIX backslash escapes) are never a
+# plain single-file read.
+_NOT_PLAIN = re.compile(r"[$`~*?\[\]{}()|;<#%^\n\r\x00]" + ("" if os.name == "nt" else r"|\\"))
+_HARMLESS_REDIRECTIONS = frozenset({"2>&1", "2>/dev/null"})
+
+
+def _reader_file(program: str, args: list[str]) -> str | None:
+    if program in {"get-content", "gc"}:
+        paths, index = [], 0
+        while index < len(args):
+            word, index = args[index], index + 1
+            if not word.startswith("-"):
+                paths.append(word)
+            elif word.casefold() in _GET_CONTENT_VALUES and index < len(args):
+                if word.casefold() in {"-path", "-literalpath"}:
+                    paths.append(args[index])
+                index += 1
+            elif word.casefold() != "-raw":
+                return None
+        # A comma makes a PowerShell array of paths.
+        return paths[0] if len(paths) == 1 and "," not in paths[0] else None
+    if program not in _FILE_READERS:
+        return None
+    flags, valued, long_flags, long_valued = _FILE_READERS[program]
+    files: list[str] = []
+    scripts: list[str] = []
+    quiet, options, index = False, True, 0  # quiet: sed -n
+    while index < len(args):
+        word, index = args[index], index + 1
+        if not options or word == "-" or not word.startswith("-"):
+            files.append(word)
+        elif word == "--":
+            options = False
+        elif word.startswith("--"):
+            name, equals, value = word.partition("=")
+            if name in long_valued:
+                if not equals:
+                    if index == len(args):
+                        return None
+                    value, index = args[index], index + 1
+                if name == "--expression":
+                    scripts.append(value)
+            elif name in long_flags and not equals:
+                quiet = quiet or name in {"--quiet", "--silent"}
+            else:
+                return None
+        elif program in {"head", "tail"} and word[1:].isascii() and word[1:].isdigit():
+            continue  # the old -N line count
+        else:
+            for position, letter in enumerate(word[1:], 2):
+                if letter in valued:
+                    value = word[position:]
+                    if not value:
+                        if index == len(args):
+                            return None
+                        value, index = args[index], index + 1
+                    if program == "sed" and letter == "e":
+                        scripts.append(value)
+                    break
+                if letter not in flags:
+                    return None
+                quiet = quiet or letter == "n"
+    if program == "sed":
+        if not scripts and files:
+            scripts.append(files.pop(0))
+        # Only print commands, and only what they select (-n): never w, s or e.
+        if not quiet or not scripts or not all(_SED_PRINT.fullmatch(script) for script in scripts):
+            return None
+    return files[0] if len(files) == 1 and files[0] != "-" else None
+
+
+def _shell_file(source: str, depth: int = 0) -> str | None:
+    """The file named by one simple reader command, unresolved; None for anything else."""
+    if depth > 2 or len(source) > 4096 or _NOT_PLAIN.search(source):
+        return None
+    lexer = shlex.shlex(source, posix=True)
+    lexer.whitespace_split, lexer.commenters, lexer.escape = True, "", ""
+    try:
+        words = list(lexer)
+    except ValueError:
+        return None
+    if not words:
+        return None
+    program = re.split(r"[\\/]", words[0])[-1].casefold().removesuffix(".exe")
+    args = words[1:]
+    if program in {"bash", "sh", "zsh"}:
+        return _shell_file(args[1], depth + 1) if len(args) == 2 and args[0] in {"-c", "-lc"} else None
+    if program in {"pwsh", "powershell"}:
+        if args and args[0].casefold() == "-noprofile":
+            args = args[1:]
+        if len(args) >= 2 and args[0].casefold() in {"-command", "-c"}:
+            return _shell_file(" ".join(args[1:]), depth + 1)
+        return None
+    plain: list[str] = []
+    while args:
+        if args[0] in _HARMLESS_REDIRECTIONS:
+            args = args[1:]
+        elif args[:2] == ["2>", "/dev/null"]:
+            args = args[2:]
+        elif "&" in args[0] or ">" in args[0]:
+            return None
+        else:
+            plain.append(args.pop(0))
+    return _reader_file(program, plain)
+
+
+def single_file_read(
+    name: str, args: dict[str, Any], *, command: str | None = None, workspace: Path | None = None,
+) -> str | None:
+    """The real path of the one file this call prints, or None.
+
+    ``read_file`` names its path. A command qualifies only as one simple reader
+    (cat, head, tail, nl, ``sed -n`` printing, less, more, Get-Content/gc) of one
+    literal file, optionally inside ``bash|sh|zsh -c|-lc`` or ``pwsh|powershell
+    [-NoProfile] -Command``; pipes, lists, other redirections, globs, ``$``,
+    backticks, ``~`` and heredocs never do. ``command`` is the original exec of a
+    poll or stop. Relative paths resolve from the command's cwd or ``workspace``.
+    """
+    if name == "read_file":
+        path, base = args.get("path"), workspace
+    elif name in {"exec_command", "poll_command", "stop_command"}:
+        source = command if command is not None else args.get("command")
+        path = _shell_file(source) if isinstance(source, str) else None
+        cwd = args.get("cwd")
+        base = Path(_path_key(cwd, workspace)) if isinstance(cwd, str) else workspace
+    else:
+        return None
+    if (not isinstance(path, str) or not path or "\x00" in path or "\n" in path
+            or (base is None and not os.path.isabs(path))):
+        return None
+    try:
+        return os.path.normcase(os.path.realpath(_path_key(path, base)))
+    except (OSError, ValueError):
+        return None

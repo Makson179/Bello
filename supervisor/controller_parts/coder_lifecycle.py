@@ -52,6 +52,7 @@ class CoderLifecyclePort(CoordinatorPort):
         '_active_coder_subagents',
         '_active_coder_watch',
         '_active_dependency_roots',
+        '_active_history_rewritten',
         '_active_supervisor_check',
         '_active_task_path',
         '_active_workspace_root',
@@ -124,7 +125,6 @@ class CoderLifecyclePort(CoordinatorPort):
         '_sync_legacy_supervisor_queue_fields',
         '_terminal_cleanup_started',
         '_transport_recovery_mutex',
-        '_uses_coder_snapshot',
         '_wait_for_coder_activity',
         '_wait_for_revision_switch',
         '_write_run_checkpoint',
@@ -190,6 +190,10 @@ class CoderLifecycle:
     def _active_dependency_roots(self) -> tuple[compat.Path, ...]:
         snapshot = getattr(self.state, "_coder_snapshot", None)
         return getattr(snapshot, "readonly_dependency_roots", ())
+
+    def _active_history_rewritten(self) -> bool:
+        snapshot = getattr(self.state, "_coder_snapshot", None)
+        return bool(getattr(snapshot, "history_rewritten", False))
 
     def _active_task_path(self) -> compat.Path:
         return compat.Path(getattr(self.state, "workspace_task_path", self.ports.task_path)).resolve()
@@ -287,20 +291,7 @@ class CoderLifecycle:
         self.ports.tui.render("INTEGRITY", message)
         return tuple(repaired)
 
-    def _uses_coder_snapshot(self) -> bool:
-        return compat.coder_sandbox_mode() == compat.CODER_SANDBOX_WORKSPACE_WRITE
-
     def _prepare_coder_workspace(self) -> None:
-        if not self.ports._uses_coder_snapshot():
-            if self.ports.plan_path is not None:
-                raise compat.WorkspaceSnapshotError(
-                    "--plan requires the default workspace-write coder snapshot so independent reviewers can remain plan-blind"
-                )
-            self.state.workspace_root = self.ports.project_root
-            self.state.workspace_task_path = self.ports.task_path
-            self.state.workspace_plan_path = None
-            self.state._coder_snapshot = None
-            return
         snapshot = compat.create_workspace_snapshot(
             self.ports.project_root,
             self.ports.task_path,
@@ -319,6 +310,9 @@ class CoderLifecycle:
                 "original_root": str(snapshot.original_root),
                 "rewritten_symlinks": [rewrite.path for rewrite in snapshot.rewritten_symlinks],
                 "excluded_external_symlinks": list(snapshot.excluded_external_symlink_paths),
+                "history_rewritten": snapshot.history_rewritten,
+                # Tags of trees and refs naming a blob cannot pass through the rewrite.
+                "history_skipped_tags": list(snapshot.history_skipped_tags),
             }
         )
 
@@ -883,6 +877,7 @@ class CoderLifecycle:
             plan_path=self.ports._active_coder_plan_path(),
             readonly_roots=previous.readonly_roots,
             goal=self.ports._goal_enabled(),
+            history_rewritten=self.ports._active_history_rewritten(),
         )
         self.state.coder = replacement
         new_thread_id = await replacement.start_thread()
@@ -1201,6 +1196,7 @@ class CoderLifecycle:
             plan_path=self.ports._active_coder_plan_path(),
             readonly_roots=self.ports._active_dependency_roots(),
             goal=self.ports._goal_enabled(),
+            history_rewritten=self.ports._active_history_rewritten(),
         )
         await self.state.coder.start_thread()
         restarted = self.ports.store.get_bello_config()
@@ -1365,6 +1361,7 @@ class CoderLifecycle:
             plan_path=None,
             readonly_roots=self.ports._active_dependency_roots(),
             goal=self.ports._goal_enabled(),
+            history_rewritten=self.ports._active_history_rewritten(),
         )
         try:
             new_thread_id = await revision_coder.start_thread(persist_state=False)

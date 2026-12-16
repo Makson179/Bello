@@ -18,6 +18,11 @@ _PLAN_GUIDANCE_TEMPLATE = (
     "implementation reveals new facts or nuances. Do not copy or summarize the plan into workspace "
     "files, Bello runtime state, or your final message."
 )
+# Only when Bello rewrote the copy's Git history; deliberately silent about why.
+_HISTORY_NOTE = (
+    "Git note: commit ids in this workspace differ from the original repository; the message of each "
+    "commit copied from it ends with `Bello-original-commit: <original id>` naming the original commit."
+)
 # Goal mode only. The file is the coder's own optional working memory: there is no parser, score
 # gate or controller-side memory behind it, and the file need not exist.
 GOAL_MAP_FILENAME = "GOAL_MAP.md"
@@ -66,17 +71,28 @@ def with_goal_guidance(prompt: str, *, goal: bool = False) -> str:
     return f"{GOAL_CODER_GUIDANCE}\n\n{prompt}" if goal else prompt
 
 
-def build_coder_prompt(task_path: Path, *, plan_path: Path | None = None, goal: bool = False) -> str:
-    return _build_coder_prompt("coder_initial", task_path=task_path, plan_path=plan_path, goal=goal)
+def build_coder_prompt(
+    task_path: Path, *, plan_path: Path | None = None, goal: bool = False, history_rewritten: bool = False
+) -> str:
+    return _build_coder_prompt(
+        "coder_initial", task_path=task_path, plan_path=plan_path, goal=goal, history_rewritten=history_rewritten
+    )
 
 
-def build_restart_prompt(task_path: Path, *, plan_path: Path | None = None, goal: bool = False) -> str:
-    return _build_coder_prompt("coder_restart", task_path=task_path, plan_path=plan_path, goal=goal)
+def build_restart_prompt(
+    task_path: Path, *, plan_path: Path | None = None, goal: bool = False, history_rewritten: bool = False
+) -> str:
+    return _build_coder_prompt(
+        "coder_restart", task_path=task_path, plan_path=plan_path, goal=goal, history_rewritten=history_rewritten
+    )
 
 
-def build_revision_prompt(task_path: Path, reviewer_feedback: str, *, goal: bool = False) -> str:
+def build_revision_prompt(
+    task_path: Path, reviewer_feedback: str, *, goal: bool = False, history_rewritten: bool = False
+) -> str:
+    template = _insert_guidance(_template("coder_revision"), "{history_note}", _history_note(history_rewritten))
     return with_goal_guidance(
-        _template("coder_revision")
+        template
         .replace("{task_path}", str(task_path.resolve()))
         .replace("{reviewer_feedback}", reviewer_feedback),
         goal=goal,
@@ -89,17 +105,22 @@ def _build_coder_prompt(
     task_path: Path,
     plan_path: Path | None,
     goal: bool = False,
+    history_rewritten: bool = False,
 ) -> str:
-    template = _template(template_name)
-    plan_guidance = _plan_guidance(plan_path)
-    if "{plan_guidance}" in template:
-        template = template.replace("{plan_guidance}", plan_guidance)
-    elif plan_guidance:
-        # Preserve support for older BELLO_PROMPTS_FILE overrides without
-        # silently dropping the plan. Prepending keeps their completion marker
-        # and any other terminal instruction at the end of the custom prompt.
-        template = f"{plan_guidance.lstrip()}\n\n{template}"
+    template = _insert_guidance(_template(template_name), "{history_note}", _history_note(history_rewritten))
+    template = _insert_guidance(template, "{plan_guidance}", _plan_guidance(plan_path))
     return with_goal_guidance(template.replace("{task_path}", str(task_path.resolve())), goal=goal)
+
+
+def _insert_guidance(template: str, placeholder: str, guidance: str) -> str:
+    if placeholder in template:
+        return template.replace(placeholder, guidance)
+    if guidance:
+        # Preserve support for older BELLO_PROMPTS_FILE overrides without
+        # silently dropping the guidance. Prepending keeps their completion marker
+        # and any other terminal instruction at the end of the custom prompt.
+        return f"{guidance.lstrip()}\n\n{template}"
+    return template
 
 
 def _plan_guidance(plan_path: Path | None) -> str:
@@ -109,6 +130,10 @@ def _plan_guidance(plan_path: Path | None) -> str:
     # workspace. Keep that local path instead of resolving the private source.
     guidance = _PLAN_GUIDANCE_TEMPLATE.replace("{plan_path}", str(plan_path.absolute()))
     return f"\n\n{guidance}"
+
+
+def _history_note(history_rewritten: bool) -> str:
+    return f"\n\n{_HISTORY_NOTE}" if history_rewritten else ""
 
 
 def build_stateless_supervisor_prompt(packet: SupervisorWakePacket) -> str:

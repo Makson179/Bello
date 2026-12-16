@@ -327,7 +327,7 @@ async def test_windows_restricted_threads_require_elevated_sandbox_on_start_and_
             assert profile["filesystem"] == expected_fs
             assert native["permissions"] == "bello-native" and "sandbox" not in native
         assert requested == original
-        # The shared app-server must not change full-access threads or user config.
+        # Set per thread: the shared app-server and the user's config stay unchanged.
         assert not any("windows.sandbox" in arg for arg in clients[0].options["command"])
     finally:
         await backend.stop()
@@ -349,12 +349,9 @@ async def test_windows_fresh_config_enables_elevated_sandbox_without_user_setup_
         await backend.stop()
 
 
-@pytest.mark.parametrize("windows,mode", [
-    (False, "read-only"), (False, "workspace-write"), (False, "danger-full-access"),
-    (True, "danger-full-access"),
-])
-async def test_windows_sandbox_override_does_not_change_other_modes(tmp_path, monkeypatch, windows, mode):
-    monkeypatch.setattr("supervisor.runtime.codex._IS_WINDOWS", windows)
+@pytest.mark.parametrize("mode", ["read-only", "workspace-write"])
+async def test_windows_sandbox_override_does_not_change_other_platforms(tmp_path, monkeypatch, mode):
+    monkeypatch.setattr("supervisor.runtime.codex._IS_WINDOWS", False)
     backend, _, clients = make_backend(tmp_path)
     requested = {"windows": {"sandbox": "unelevated", "sandbox_private_desktop": False},
                  "windows.sandbox": "unelevated"}
@@ -365,8 +362,6 @@ async def test_windows_sandbox_override_does_not_change_other_modes(tmp_path, mo
             if method in {"thread/start", "thread/resume"}:
                 assert native["config"]["windows"] == requested["windows"]
                 assert native["config"]["windows.sandbox"] == "unelevated"
-                if mode == "danger-full-access":
-                    assert native["sandbox"] == mode and "permissions" not in native
     finally:
         await backend.stop()
 
@@ -564,6 +559,102 @@ async def test_native_collaboration_hard_disabled_on_start_and_resume(tmp_path, 
             if method == "thread/start":
                 assert bool(native["dynamicTools"]) is bello_enabled
         assert requested == original
+    finally:
+        await backend.stop()
+
+
+BELLO_SKILL_RULES = [{"name": name, "enabled": False} for name in (
+    "bello:bello-delegate", "bello:bello-config-advisor", "bello-delegate", "bello-config-advisor")]
+
+
+def user_codex_home(tmp_path, *, bello=True):
+    home = tmp_path / "user-codex-home"
+    plugins = {"browser@openai-bundled": "browser", **({"bello@bello-marketplace": "bello"} if bello else {})}
+    for plugin_id, name in plugins.items():
+        plugin, marketplace = plugin_id.split("@")
+        manifest = home / "plugins" / "cache" / marketplace / plugin / "1.0.0" / ".codex-plugin" / "plugin.json"
+        manifest.parent.mkdir(parents=True)
+        manifest.write_text(json.dumps({"name": name}), encoding="utf-8")
+    (home / "config.toml").write_text("".join(f'[plugins."{plugin_id}"]\nenabled = true\n' for plugin_id in plugins),
+                                      encoding="utf-8")
+    return home
+
+
+@pytest.mark.parametrize("requested", [
+    {"plugins": {"bello@bello-marketplace": {"enabled": True}, "browser@openai-bundled": {"enabled": True}},
+     "skills": {"config": [{"name": "bello:bello-delegate", "enabled": True}, {"name": "mine", "enabled": False}]}},
+    {"plugins.bello@bello-marketplace.enabled": True, "plugins.browser@openai-bundled.enabled": True,
+     "skills.config": [{"name": "bello-config-advisor", "enabled": True}, {"name": "mine", "enabled": False}]},
+], ids=["tables", "dotted"])
+async def test_bellos_own_plugin_and_skills_are_off_for_every_thread(tmp_path, monkeypatch, requested):
+    import tomllib
+    monkeypatch.setenv("CODEX_HOME", str(user_codex_home(tmp_path)))
+    backend, _, clients = make_backend(tmp_path)
+    original = deepcopy(requested)
+    try:
+        await backend.request("thread/start", thread_params(tmp_path, config=requested))
+        await backend.request("thread/resume", {"threadId": "host-thread", "config": requested})
+        command = clients[0].options["command"]
+        flags = [value for option, value in zip(command, command[1:]) if option == "-c"]
+        assert "plugins.bello@bello-marketplace.enabled=false" in flags
+        skill_flag = next(flag for flag in flags if flag.startswith("skills.config="))
+        assert tomllib.loads(skill_flag.replace("=", " = ", 1))["skills"]["config"] == BELLO_SKILL_RULES
+        assert not any("browser" in flag for flag in flags)
+        forwarded = [native for method, native in clients[0].calls if method in {"thread/start", "thread/resume"}]
+        assert len(forwarded) == 2
+        for native in forwarded:
+            config = native["config"]
+            assert config["plugins"] == {"browser@openai-bundled": {"enabled": True},
+                                         "bello@bello-marketplace": {"enabled": False}}
+            assert config["skills"]["config"] == [{"name": "mine", "enabled": False}, *BELLO_SKILL_RULES]
+            assert not any(key.startswith(("plugins.", "skills.")) for key in config)
+        assert requested == original
+    finally:
+        await backend.stop()
+
+
+async def test_bello_plugin_left_in_the_persistent_home_is_also_turned_off(tmp_path, monkeypatch):
+    # A Windows home is a copy: it can still configure the plugin after the user removed it.
+    monkeypatch.setenv("CODEX_HOME", str(user_codex_home(tmp_path, bello=False)))
+    copy = tmp_path / "state" / "codex-home"
+    copy.mkdir(parents=True)
+    (copy / "config.toml").write_text('[plugins."bello@bello-marketplace"]\nenabled = true\n', encoding="utf-8")
+    backend, _, clients = make_backend(tmp_path)
+    try:
+        await backend.request("thread/start", thread_params(tmp_path))
+        assert "plugins.bello@bello-marketplace.enabled=false" in clients[0].options["command"]
+        native = next(params for method, params in clients[0].calls if method == "thread/start")
+        assert native["config"]["plugins"] == {"bello@bello-marketplace": {"enabled": False}}
+    finally:
+        await backend.stop()
+
+
+async def test_bello_plugin_id_with_a_dot_is_turned_off_by_thread_config(tmp_path, monkeypatch):
+    home = user_codex_home(tmp_path, bello=False)
+    manifest = home / "plugins" / "cache" / "forks" / "bello.dev" / "2.0.0" / ".claude-plugin" / "plugin.json"
+    manifest.parent.mkdir(parents=True)
+    manifest.write_text(json.dumps({"name": "bello"}), encoding="utf-8")
+    monkeypatch.setenv("CODEX_HOME", str(home))
+    backend, _, clients = make_backend(tmp_path)
+    try:
+        await backend.request("thread/start", thread_params(tmp_path))
+        # `-c` would split the id at its dot; the thread's nested table names it whole.
+        assert not any(arg.startswith("plugins.") for arg in clients[0].options["command"])
+        native = next(params for method, params in clients[0].calls if method == "thread/start")
+        assert native["config"]["plugins"] == {"bello.dev@forks": {"enabled": False}}
+        assert native["config"]["skills"]["config"] == BELLO_SKILL_RULES
+    finally:
+        await backend.stop()
+
+
+async def test_without_bellos_plugin_no_plugin_or_skill_overrides_are_added(tmp_path, monkeypatch):
+    monkeypatch.setenv("CODEX_HOME", str(user_codex_home(tmp_path, bello=False)))
+    backend, _, clients = make_backend(tmp_path)
+    try:
+        await backend.request("thread/start", thread_params(tmp_path))
+        assert not any(arg.startswith(("plugins.", "skills.")) for arg in clients[0].options["command"])
+        native = next(params for method, params in clients[0].calls if method == "thread/start")
+        assert "plugins" not in native["config"] and "skills" not in native["config"]
     finally:
         await backend.stop()
 
@@ -1050,7 +1141,7 @@ async def test_disabled_distiller_ignores_invalid_manifest(tmp_path, monkeypatch
         await backend.stop()
 
 
-@pytest.mark.parametrize("mode", ["read-only", "workspace-write", "danger-full-access"])
+@pytest.mark.parametrize("mode", ["read-only", "workspace-write"])
 @pytest.mark.parametrize("windows", [False, True])
 async def test_native_scope_is_preserved_across_resume_and_turn(tmp_path, monkeypatch, mode, windows):
     monkeypatch.setattr(codex_backend, "_IS_WINDOWS", windows)
@@ -1066,19 +1157,15 @@ async def test_native_scope_is_preserved_across_resume_and_turn(tmp_path, monkey
             "sandboxPolicy": {"type": "workspaceWrite", "networkAccess": True}})
         for method, native in clients[0].calls:
             if method in {"thread/start", "thread/resume"}:
-                if mode == "danger-full-access":
-                    assert native["sandbox"] == mode and "permissions" not in native
-                    assert "default_permissions" not in native["config"]
-                else:
-                    assert "sandbox" not in native and native["permissions"] == "bello-native"
-                    assert native["config"]["default_permissions"] == "bello-native"
-                    assert native["runtimeWorkspaceRoots"] == [str(tmp_path), *read_roots]
-                    assert "sandbox_workspace_write.network_access" not in native["config"]
-                    profile = native["config"]["permissions"]["bello-native"]
-                    assert profile["network"] == {"enabled": False}
-                    assert ("write" in profile["filesystem"].values()) == (mode == "workspace-write")
+                assert "sandbox" not in native and native["permissions"] == "bello-native"
+                assert native["config"]["default_permissions"] == "bello-native"
+                assert native["runtimeWorkspaceRoots"] == [str(tmp_path), *read_roots]
+                assert "sandbox_workspace_write.network_access" not in native["config"]
+                profile = native["config"]["permissions"]["bello-native"]
+                assert profile["network"] == {"enabled": False}
+                assert ("write" in profile["filesystem"].values()) == (mode == "workspace-write")
             if method == "turn/start":
-                assert ("sandboxPolicy" in native) == (mode == "danger-full-access")
+                assert "sandboxPolicy" not in native
                 assert "permissions" not in native
     finally:
         await backend.stop()
@@ -1165,19 +1252,12 @@ async def test_retained_native_config_keeps_host_permissions_after_start_and_res
         await second.stop()
 
 
-async def test_explicit_full_access_preserves_legacy_caller_permission_config(tmp_path):
+async def test_full_access_thread_is_refused_before_dispatch(tmp_path):
     backend, _, clients = make_backend(tmp_path)
-    requested = {"default_permissions": "caller", "permissions": {"caller": {"extends": ":workspace"}},
-                 "sandbox_mode": "danger-full-access", "sandbox_workspace_write.network_access": True}
-    original = deepcopy(requested)
     try:
-        await backend.request("thread/start", thread_params(tmp_path, sandbox="danger-full-access", config=requested))
-        await backend.request("thread/resume", {"threadId": "host-thread"})
-        for method, native in clients[0].calls:
-            if method in {"thread/start", "thread/resume"}:
-                assert native["sandbox"] == "danger-full-access" and "permissions" not in native
-                assert {key: native["config"][key] for key in requested} == original
-        assert requested == original
+        with pytest.raises(AppServerError, match="unsupported native Codex filesystem scope"):
+            await backend.request("thread/start", thread_params(tmp_path, sandbox="danger-full-access"))
+        assert not any(method == "thread/start" for method, _ in clients[0].calls)
     finally:
         await backend.stop()
 

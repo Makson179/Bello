@@ -149,7 +149,7 @@ class Selector:
     def __init__(self):
         self.calls = []
 
-    async def distill(self, *args):
+    async def distill(self, *args, **_options):
         self.calls.append(args)
         return "short"
 

@@ -85,6 +85,8 @@ class _Authority(_StrictRecord):
     declared_grading_roots: list[str]
     rewritten_symlinks: list[_Rewrite]
     excluded_external_symlink_paths: list[str]
+    # Absent from records written before protected-path history removal.
+    history_rewritten: bool = False
     runtime_exposure_mode: Literal["copy", "symlink"]
     runtime_copy_manifests: dict[str, list[_ManifestEntry]]
     runtime_integrity_issues: list[str]
@@ -441,6 +443,7 @@ _IMMUTABLE_AUTHORITY_FIELDS = (
     "declared_grading_roots",
     "rewritten_symlinks",
     "excluded_external_symlink_paths",
+    "history_rewritten",
     "runtime_exposure_mode",
 )
 
@@ -523,6 +526,7 @@ def _capture(
         "excluded_external_symlink_paths": list(
             snapshot.excluded_external_symlink_paths
         ),
+        "history_rewritten": snapshot.history_rewritten,
         "runtime_exposure_mode": snapshot.runtime_exposure_mode,
         "runtime_copy_manifests": {
             label: [{"path": name, "state": asdict(state)} for name, state in entries]
@@ -697,6 +701,7 @@ def _restore_record(
             for item in record.rewritten_symlinks
         ),
         excluded_external_symlink_paths=tuple(record.excluded_external_symlink_paths),
+        history_rewritten=record.history_rewritten,
         runtime_exposure_mode=record.runtime_exposure_mode,
         runtime_copy_manifests=manifests,
         recovery_identity={

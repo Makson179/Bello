@@ -1110,6 +1110,119 @@ def _apply_openai_strict_json_schema(node: Any) -> None:
             _apply_openai_strict_json_schema(item)
 
 
+# Keywords whose values are maps of subschemas (keyed by any name) or plain data.
+_SCHEMA_MAPS = frozenset({"properties", "patternProperties", "dependentSchemas", "$defs", "definitions"})
+_SCHEMA_DATA = frozenset({"const", "default", "enum", "examples"})
+
+
+def nullable_properties_optional(schema: dict[str, Any]) -> dict[str, Any]:
+    """A copy of ``schema`` whose objects ($defs included) do not require nullable properties.
+
+    For engines that check an answer against the schema they are given (Claude
+    Code's --json-schema, ACP's prompt): a model may then leave out a field whose
+    value would be null, and ``fill_omitted_nullable`` restores it. Every other
+    required property and ``additionalProperties`` stay as they are. Native Codex
+    and Pi keep the strict schema (OpenAI strict mode needs every key).
+    """
+    relaxed = deepcopy(schema)
+    _relax_nullable_required(relaxed, relaxed)
+    return relaxed
+
+
+def fill_omitted_nullable(value: Any, schema: dict[str, Any]) -> Any:
+    """A copy of ``value`` with each omitted property whose schema admits null set to None.
+
+    Follows ``schema`` through properties, array items, local $refs and the one
+    object or array branch of an anyOf/oneOf (pydantic's ``X | None``). A missing
+    non-nullable property stays missing, so validation still rejects it.
+    """
+    return _fill_nullable(deepcopy(value), schema, schema, 0)
+
+
+def _relax_nullable_required(node: Any, root: dict[str, Any]) -> None:
+    if isinstance(node, list):
+        for item in node:
+            _relax_nullable_required(item, root)
+        return
+    if not isinstance(node, dict):
+        return
+    properties, required = node.get("properties"), node.get("required")
+    if isinstance(properties, dict) and isinstance(required, list):
+        node["required"] = [name for name in required
+                            if not (name in properties and _admits_null(properties[name], root))]
+    for key, value in node.items():
+        if key in _SCHEMA_MAPS and isinstance(value, dict):
+            for subschema in value.values():
+                _relax_nullable_required(subschema, root)
+        elif key not in _SCHEMA_DATA:
+            _relax_nullable_required(value, root)
+
+
+def _resolve_local_ref(node: Any, root: dict[str, Any]) -> Any:
+    """Follow ``#``/``#/...`` references; an unknown, remote or circular one gives None."""
+    seen: set[str] = set()
+    while isinstance(node, dict) and isinstance(node.get("$ref"), str):
+        ref = node["$ref"]
+        if ref in seen or not (ref == "#" or ref.startswith("#/")):
+            return None
+        seen.add(ref)
+        node = root
+        for part in ref[2:].split("/") if ref != "#" else ():
+            part = part.replace("~1", "/").replace("~0", "~")
+            if isinstance(node, dict) and part in node:
+                node = node[part]
+            elif isinstance(node, list) and part.isdigit() and int(part) < len(node):
+                node = node[int(part)]
+            else:
+                return None
+    return node
+
+
+def _admits_null(node: Any, root: dict[str, Any], seen: frozenset[int] = frozenset()) -> bool:
+    """Type "null" (alone or in a list), an enum/const null, or an anyOf/oneOf branch that is."""
+    node = _resolve_local_ref(node, root)
+    if not isinstance(node, dict) or id(node) in seen:
+        return False
+    kind = node.get("type")
+    if kind == "null" or (isinstance(kind, list) and "null" in kind):
+        return True
+    if (isinstance(node.get("enum"), list) and None in node["enum"]) or ("const" in node and node["const"] is None):
+        return True
+    return any(_admits_null(branch, root, seen | {id(node)})
+               for key in ("anyOf", "oneOf") if isinstance(node.get(key), list) for branch in node[key])
+
+
+def _schema_kind(node: Any) -> str | None:
+    if not isinstance(node, dict):
+        return None
+    if node.get("type") == "object" or isinstance(node.get("properties"), dict):
+        return "object"
+    return "array" if node.get("type") == "array" or "items" in node else None
+
+
+def _fill_nullable(value: Any, node: Any, root: dict[str, Any], depth: int) -> Any:
+    node = _resolve_local_ref(node, root)
+    kind = "object" if isinstance(value, dict) else "array" if isinstance(value, list) else None
+    if not isinstance(node, dict) or kind is None or depth > 100:
+        return value
+    for key in ("anyOf", "oneOf"):
+        branches = node.get(key) if isinstance(node.get(key), list) else []
+        matching = [branch for branch in (_resolve_local_ref(item, root) for item in branches)
+                    if _schema_kind(branch) == kind]
+        if len(matching) == 1:
+            value = _fill_nullable(value, matching[0], root, depth + 1)
+    properties = node.get("properties")
+    if kind == "object" and isinstance(properties, dict):
+        for name, subschema in properties.items():
+            if name in value:
+                value[name] = _fill_nullable(value[name], subschema, root, depth + 1)
+            elif _admits_null(subschema, root):
+                value[name] = None
+    elif kind == "array" and isinstance(node.get("items"), dict):
+        value[:] = [_fill_nullable(item, node["items"], root, depth + 1) for item in value]
+    return value
+
+
 def ensure_relative_to(path: Path, root: Path) -> bool:
     try:
         path.relative_to(root)

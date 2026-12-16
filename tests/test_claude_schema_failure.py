@@ -7,6 +7,7 @@ import pytest
 from claude_agent_sdk import AssistantMessage, TextBlock
 
 from supervisor.schemas import CompletionReviewDecision
+from supervisor.schemas.models import openai_strict_json_schema_for_completion_review_decision
 from supervisor.state import SUPERVISOR_WAKES
 from supervisor.supervisor_agent import SupervisorAgentError, SupervisorTurnError
 from tests.test_runtime_claude import backend, FakeFactory, result_message, start_thread, wait_completed
@@ -93,6 +94,38 @@ async def test_real_adapter_failure_is_hint_only_until_completed_repair(tmp_path
         await agent.close_completion_review()
     assert client.archived == ["review-thread"]
     assert agent.completion_workspace_snapshot is agent.completion_context_store is None
+
+
+async def test_m06_completion_review_omitting_nullable_fields_completes(tmp_path):
+    """M06: Haiku left out the nullable decision_artifact; the review failed and ended the run."""
+    answer = json.loads(valid_text())
+    del answer["decision_artifact"], answer["message_to_coder"]
+    adapter = await adapter_turn(tmp_path / "adapter",
+        result=result_message(result=json.dumps(answer), structured_output=answer),
+        schema=openai_strict_json_schema_for_completion_review_decision())
+    assert adapter["status"] == "completed", adapter.get("error")
+    adapter["id"] = "review-turn"
+    client = SequenceClient([adapter])
+    review = tmp_path / "review"
+    review.mkdir()
+    agent, packet, _ = setup_agent(review, client)
+    agent.model = "claude-code/claude-haiku-5-5"
+    try:
+        decision = await agent.decide_completion(packet)
+        assert decision.decision == "accept"
+        assert decision.decision_artifact is None and decision.message_to_coder is None
+        assert len(client.inputs) == 1 and client.history_reads == 0
+    finally:
+        await agent.close_completion_review()
+
+
+async def test_completion_review_omitting_a_non_nullable_field_still_fails_the_schema(tmp_path):
+    answer = json.loads(valid_text())
+    del answer["decision_artifact"], answer["clear_handoff"]
+    turn = await adapter_turn(tmp_path, result=result_message(result=json.dumps(answer), structured_output=answer),
+                              schema=openai_strict_json_schema_for_completion_review_decision())
+    assert turn["status"] == "failed"
+    assert turn["error"]["belloFailureKind"] == "output_schema_validation"
 
 
 @pytest.mark.parametrize("model,status,kind", [

@@ -833,9 +833,9 @@ class ConfigInspectionTests(unittest.TestCase):
             path = root / ".supervisor/config.json"
             path.parent.mkdir()
             path.write_text(json.dumps({"review_limit_format": "explicit", "status": "complete"}))
-            run_dir = root / ".codex/bello-run"
+            run_dir = root / ".supervisor/controller/launcher"
             run_dir.mkdir(parents=True)
-            (run_dir / "pid").write_text(str(os.getpid()))
+            (run_dir / "state.json").write_text(json.dumps({"status": "exited", "pid": os.getpid()}))
             with mock.patch.object(INSPECTOR, "_pid_identity", return_value="mismatch"):
                 recent = INSPECTOR.inspect(root, include_bello_version=False, timeout_seconds=1)
             old = time.time() - 10
@@ -846,6 +846,43 @@ class ConfigInspectionTests(unittest.TestCase):
         self.assertEqual(recent["process_observation"]["identity"], "mismatch")
         self.assertEqual(recent["apply_guard"], "uncertain")
         self.assertEqual(settled["apply_guard"], "clear")
+
+    def test_process_observation_reads_the_delegate_helper_state(self):
+        dead = 2_147_483_647
+        for location in (".supervisor/controller/launcher", ".codex/bello-run"):
+            for state, expected in (({"status": "running", "pid": os.getpid(), "launcherPid": dead}, os.getpid()),
+                                    ({"status": "launching", "launcherPid": os.getpid()}, os.getpid()),
+                                    ({"status": "exited", "pid": dead, "launcherPid": dead}, dead)):
+                with self.subTest(location=location, state=state), tempfile.TemporaryDirectory() as name:
+                    root = Path(name).resolve()
+                    (root / location).mkdir(parents=True)
+                    (root / location / "state.json").write_text(json.dumps(state))
+                    with mock.patch.object(INSPECTOR, "_pid_liveness",
+                                           side_effect=lambda pid: "alive" if pid == os.getpid() else "dead"), \
+                            mock.patch.object(INSPECTOR, "_pid_identity", return_value="confirmed"):
+                        observed = INSPECTOR._process_observation(root)
+                    self.assertEqual(observed["state_file"], str(root / location / "state.json"))
+                    self.assertEqual(observed["pid"], expected)
+                    self.assertEqual(observed["liveness"], "alive" if expected == os.getpid() else "dead")
+
+    def test_launcher_state_takes_precedence_over_the_earlier_location(self):
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name).resolve()
+            for location, pid in ((".supervisor/controller/launcher", 101), (".codex/bello-run", 202)):
+                (root / location).mkdir(parents=True)
+                (root / location / "state.json").write_text(json.dumps({"status": "exited", "pid": pid}))
+            with mock.patch.object(INSPECTOR, "_pid_liveness", return_value="dead"):
+                self.assertEqual(INSPECTOR._process_observation(root)["pid"], 101)
+            self.assertEqual(INSPECTOR._process_observation(Path(name) / "missing")["liveness"], "missing")
+
+    def test_helper_worker_counts_as_a_bello_launcher(self):
+        root = Path.cwd().resolve()
+        command = f"/usr/bin/python3 /plugins/bello/skills/bello-delegate/scripts/bello_delegate.py _run --project {root}"
+        with (
+            mock.patch.object(INSPECTOR, "_read_process_command", return_value=command),
+            mock.patch.object(INSPECTOR, "_read_process_cwd", return_value=root),
+        ):
+            self.assertEqual(INSPECTOR._pid_identity(123, root), "confirmed")
 
 
 if __name__ == "__main__":

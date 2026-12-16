@@ -15,6 +15,7 @@ import pytest
 
 from supervisor.approval_triage import CheapRuntimeReviewer, CheapRuntimeReviewerError
 from supervisor.schemas import AdversaryReport, BelloConfig
+from supervisor.schemas.models import openai_strict_json_schema_for_completion_review_decision
 from supervisor.state import SUPERVISOR_WAKES, StateStore
 from supervisor.supervisor_agent import StatelessSupervisorAgent, SupervisorAgentError
 
@@ -140,6 +141,42 @@ async def test_completion_plain_json_keeps_semantic_and_nested_field_validation(
     assert client.archived == ["review-1"]
     assert not review_root.exists()
     assert tmp_path.joinpath("app.py").read_text() == "RESULT = 'submitted'\n"
+
+
+async def test_completion_plain_json_may_omit_nullable_fields(tmp_path: Path) -> None:
+    answer = _completion_accept()
+    for name in ("decision_artifact", "message_to_coder", "handoff", "display_message"):
+        del answer[name]
+    client = PlainJsonClient([answer])
+    agent, packet, store = _agent(tmp_path, client)
+    try:
+        decision = await agent.decide_completion(packet)
+        assert decision.decision == "accept"
+        assert decision.decision_artifact is decision.message_to_coder is decision.handoff is None
+        assert len(client.turns) == 1
+        # Pi and native Codex receive the strict schema: every property required.
+        assert client.turns[0]["outputSchema"] == openai_strict_json_schema_for_completion_review_decision()
+        assert [(row["use_case"], row["status"]) for row in _audits(store)] == [("completion_review", "decision")]
+    finally:
+        await agent.close_completion_review()
+
+
+@pytest.mark.parametrize("missing", ["clear_handoff", "reason"])
+async def test_completion_plain_json_missing_a_non_nullable_field_is_still_repaired(
+    tmp_path: Path, missing: str
+) -> None:
+    invalid = _completion_accept()
+    del invalid[missing], invalid["decision_artifact"]
+    client = PlainJsonClient([invalid, _completion_accept()])
+    agent, packet, store = _agent(tmp_path, client)
+    try:
+        decision = await agent.decide_completion(packet)
+        assert decision.decision_artifact is not None
+        assert len(client.turns) == 2
+        assert missing in client.turns[1]["input"][0]["text"]
+        assert [row["status"] for row in _audits(store)] == ["error", "decision"]
+    finally:
+        await agent.close_completion_review()
 
 
 @pytest.mark.parametrize("repair_succeeds", [False, True])

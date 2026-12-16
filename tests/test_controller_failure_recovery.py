@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import json
 from pathlib import Path
+import pytest
 from supervisor.controller import ADVERSARY_MODEL, ControllerEvent, BelloController
 from supervisor.appserver import AppServerError, AppServerTimeoutError
 from supervisor.project_config import DEFAULT_MODEL, MODEL_GPT_5_5, MODEL_GPT_6_2_SOL
@@ -680,7 +681,7 @@ async def test_preflight_rate_limit_probe_failure_warns_and_continues(tmp_path: 
     assert entry["error_type"] == "AppServerError"
 
 
-async def test_preflight_accepts_configured_danger_full_access_sandbox(tmp_path: Path, monkeypatch) -> None:
+async def test_preflight_refuses_a_removed_coder_sandbox_before_its_probe_thread(tmp_path: Path, monkeypatch) -> None:
     task = tmp_path / "TASK.md"
     task.write_text("# Task", encoding="utf-8")
 
@@ -728,8 +729,8 @@ async def test_preflight_accepts_configured_danger_full_access_sandbox(tmp_path:
     controller._structured_output_self_test = _async_noop
     controller.initialize_state()
 
-    await controller.preflight()
+    with pytest.raises(RuntimeError, match="BELLO_CODER_SANDBOX=danger-full-access is no longer supported"):
+        await controller.preflight()
 
-    assert client.thread_params is not None
-    assert client.thread_params["sandbox"] == "danger-full-access"
-    assert client.unsubscribed == ["probe-thread"]
+    assert client.thread_params is None
+    assert client.unsubscribed == []

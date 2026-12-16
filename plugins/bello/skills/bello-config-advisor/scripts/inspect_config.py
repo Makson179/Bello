@@ -21,6 +21,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from inspect_models import qualified_model
 
 TARGET_VERSION = "0.8.1"
+# The bello-delegate helper's state (pid: Bello, launcherPid: the helper's worker), then earlier helpers' location.
+LAUNCHER_STATES = (Path(".supervisor/controller/launcher/state.json"), Path(".codex/bello-run/state.json"))
 ACTIVE_STATUSES = {"starting", "running", "paused", "restarting"}
 TERMINAL_STATUSES = {"complete", "escalated", "stuck", "provider_failure", "exited"}
 LEGACY_MODELS = {
@@ -586,7 +588,7 @@ def _pid_identity(pid: int, root: Path) -> str:
         return "unknown"
     if (
         re.search(
-            r"(?:^|[\\/\s\"'])bello(?:\.exe|\.cmd|\.bat)?(?=$|[\s\"'])",
+            r"(?:^|[\\/\s\"'])(?:bello(?:\.exe|\.cmd|\.bat)?|bello_delegate\.py)(?=$|[\s\"'])",
             command,
             flags=re.IGNORECASE,
         )
@@ -600,19 +602,23 @@ def _pid_identity(pid: int, root: Path) -> str:
 
 
 def _process_observation(root: Path) -> dict[str, Any]:
-    path = root / ".codex" / "bello-run" / "pid"
-    if not path.exists():
-        return {"pid_file": str(path), "pid": None, "liveness": "missing", "identity": "not_checked"}
+    path = next((root / state for state in LAUNCHER_STATES if (root / state).exists()), None)
+    if path is None:
+        return {"state_file": str(root / LAUNCHER_STATES[0]), "pid": None, "liveness": "missing",
+                "identity": "not_checked"}
     try:
-        raw = path.read_text(encoding="utf-8").strip()
-        pid = int(raw)
-        if pid <= 0:
-            raise ValueError
+        state = json.loads(path.read_text(encoding="utf-8"))
+        pids = [state[key] for key in ("pid", "launcherPid")
+                if type(state.get(key)) is int and state[key] > 0] if isinstance(state, dict) else []
     except (OSError, ValueError):
-        return {"pid_file": str(path), "pid": None, "liveness": "invalid", "identity": "not_checked"}
-    liveness = _pid_liveness(pid)
+        pids = []
+    if not pids:
+        return {"state_file": str(path), "pid": None, "liveness": "invalid", "identity": "not_checked"}
+    # Bello's own process first; a live launcher still counts while Bello is starting or exiting.
+    observed = [(pid, _pid_liveness(pid)) for pid in pids]
+    pid, liveness = min(observed, key=lambda item: ("alive", "unknown", "dead").index(item[1]))
     identity = _pid_identity(pid, root) if liveness == "alive" else "not_checked"
-    return {"pid_file": str(path), "pid": pid, "liveness": liveness, "identity": identity}
+    return {"state_file": str(path), "pid": pid, "liveness": liveness, "identity": identity}
 
 
 def _apply_guard(

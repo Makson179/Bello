@@ -49,6 +49,7 @@ from supervisor import snapshot_state as _state
 from supervisor import snapshot_security as _security
 from supervisor import snapshot_transaction as _transaction
 from supervisor import snapshot_git as _git
+from supervisor import snapshot_history as _history
 from supervisor import snapshot_runtime as _runtime
 from supervisor import snapshot_filesystem as _filesystem
 from supervisor import snapshot_windows as _windows
@@ -270,6 +271,11 @@ class WorkspaceSnapshot:
     declared_grading_roots: tuple[str | Path, ...] = ()
     rewritten_symlinks: tuple[SnapshotSymlinkRewrite, ...] = ()
     excluded_external_symlink_paths: tuple[str, ...] = ()
+    # Declared protected paths were removed from the copied Git history, so its
+    # commit ids differ from the original repository's.
+    history_rewritten: bool = False
+    # Refs the rewrite could not carry (tags of trees, refs naming a blob).
+    history_skipped_tags: tuple[str, ...] = field(default=(), compare=False)
     runtime_exposure_mode: str = RUNTIME_EXPOSURE_SYMLINK
     runtime_copy_manifests: dict[str, tuple[tuple[str, SnapshotPathState], ...]] = (
         field(default_factory=dict, repr=False, compare=False)
@@ -697,6 +703,23 @@ def _sanitize_verification_snapshot_git(snapshot_root: Path) -> None:
 
 def _sync_snapshot_remotes(original_root: Path, snapshot_root: Path) -> None:
     return _git._sync_snapshot_remotes(_services(), original_root, snapshot_root)
+
+
+def _strip_protected_history(
+    original_root: Path,
+    snapshot_root: Path,
+    declared_roots: tuple[Path, ...],
+    *,
+    temp_root: Path,
+) -> tuple[bool, tuple[str, ...]]:
+    """Remove declared protected paths from the coder clone's Git history.
+
+    Returns whether the commits were rewritten and the refs the rewrite could not
+    carry. Unreachable objects are purged in either case.
+    """
+    return _history._strip_protected_history(
+        _services(), original_root, snapshot_root, declared_roots, temp_root=temp_root
+    )
 
 
 def _optional_git_lines(cwd: Path, args: list[str]) -> list[str]:
