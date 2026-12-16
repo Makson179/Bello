@@ -865,7 +865,7 @@ class AcpBackend:
                                       "content": [{"type": "text", "text": self._instructions(record)}]}
         if spec.id == "claude":
             names = [] if tools is None else [f"mcp__bello__{tool['name']}" for tool in (record or {}).get("tools", [])]
-            options: dict[str, Any] = {"tools": [], "settingSources": [], "allowedTools": names,
+            options: dict[str, Any] = {"tools": [], "settingSources": [], "plugins": [], "allowedTools": names,
                                        "disallowedTools": ["Agent", "Task", "Bash", "Read", "Write", "Edit", "Glob",
                                                            "Grep", "WebFetch", "WebSearch", "NotebookEdit",
                                                            "TodoWrite", "Skill"]}

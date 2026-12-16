@@ -481,6 +481,165 @@ def test_isolated_codex_home_windows_rejects_reserved_names(
         appserver_module._validate_windows_codex_home_names(source, ["CON.txt"])
 
 
+def _codex_home_with_bello_plugin(tmp_path: Path) -> Path:
+    """A user's Codex home with Bello's plugin, a sibling plugin from the same
+    marketplace, another marketplace's plugin and a user skill."""
+    source = tmp_path / "codex-home"
+    (source / "skills" / "my-skill").mkdir(parents=True)
+    (source / "skills" / "my-skill" / "SKILL.md").write_text("mine\n", encoding="utf-8")
+    (source / "config.toml").write_text(
+        '[plugins."bello@bello-marketplace"]\nenabled = true\n', encoding="utf-8"
+    )
+    bello = source / "plugins" / "cache" / "bello-marketplace" / "bello" / "0.8.1"
+    (bello / ".codex-plugin").mkdir(parents=True)
+    (bello / ".codex-plugin" / "plugin.json").write_text('{"name": "bello"}', encoding="utf-8")
+    (bello / "skills" / "bello-delegate").mkdir(parents=True)
+    (bello / "skills" / "bello-delegate" / "SKILL.md").write_text("start bello\n", encoding="utf-8")
+    for plugin in ("bello-marketplace/sibling", "openai-bundled/browser"):
+        skill = source / "plugins" / "cache" / plugin / "1.0" / "skills" / "tool" / "SKILL.md"
+        skill.parent.mkdir(parents=True)
+        skill.write_text(f"{plugin}\n", encoding="utf-8")
+    (source / "plugins" / "data").mkdir()
+    return source
+
+
+def _tree(root: Path) -> dict[str, object]:
+    """Every entry below ``root`` without following links: kind and content."""
+    entries: dict[str, object] = {}
+    for path in sorted(root.rglob("*")):
+        relative = path.relative_to(root).as_posix()
+        if path.is_symlink():
+            entries[relative] = ("link", os.readlink(path))
+        elif path.is_dir():
+            entries[relative] = "directory"
+        else:
+            entries[relative] = path.read_bytes()
+    return entries
+
+
+def _reachable(root: Path) -> set[Path]:
+    """Every path Codex could reach from ``root``, following links."""
+    found: set[Path] = set()
+    for directory, names, files in os.walk(root, followlinks=True):
+        found.update((Path(directory) / name).resolve() for name in [*names, *files])
+    return found
+
+
+def _assert_view_hides_only_bello(home: Path, source: Path) -> None:
+    bello = (source / "plugins" / "cache" / "bello-marketplace" / "bello").resolve()
+    assert not any(path.is_relative_to(bello) for path in _reachable(home))
+    plugins = home / "plugins"
+    assert not plugins.is_symlink() and not (plugins / "cache").is_symlink()
+    assert not (plugins / "cache" / "bello-marketplace").is_symlink()
+    assert [path.name for path in (plugins / "cache" / "bello-marketplace").iterdir()] == ["sibling"]
+    for link in ("data", "cache/openai-bundled", "cache/bello-marketplace/sibling"):
+        assert (plugins / link).is_symlink()
+    for plugin in ("bello-marketplace/sibling", "openai-bundled/browser"):
+        skill = plugins / "cache" / plugin / "1.0" / "skills" / "tool" / "SKILL.md"
+        assert skill.read_text(encoding="utf-8") == f"{plugin}\n"
+    assert (home / "skills").is_symlink() and (home / "config.toml").is_symlink()
+    assert (home / "skills" / "my-skill" / "SKILL.md").read_text(encoding="utf-8") == "mine\n"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX homes link the user's Codex home")
+def test_isolated_codex_home_hides_bellos_own_plugin_and_keeps_the_rest(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(appserver_module, "_IS_WINDOWS", False)
+    source = _codex_home_with_bello_plugin(tmp_path)
+    before = _tree(source)
+
+    isolated = _create_isolated_codex_home(source)
+    try:
+        _assert_view_hides_only_bello(isolated, source)
+    finally:
+        appserver_module._remove_codex_home_tree(isolated)
+
+    assert _tree(source) == before
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX homes link the user's Codex home")
+def test_persistent_codex_home_converts_its_plugins_link_on_the_next_start(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(appserver_module, "_IS_WINDOWS", False)
+    source = _codex_home_with_bello_plugin(tmp_path)
+    bello = source / "plugins" / "cache" / "bello-marketplace" / "bello"
+    parked = tmp_path / "not-installed-yet"
+    bello.rename(parked)
+    state = tmp_path / "state"
+    state.mkdir(mode=0o700)
+    home = appserver_module._prepare_persistent_codex_home(source, state / "codex-home")
+    # Made before Bello's plugin was installed (or before this filtering).
+    assert os.readlink(home / "plugins") == str(source.resolve() / "plugins")
+    parked.rename(bello)
+    before = _tree(source)
+
+    assert appserver_module._prepare_persistent_codex_home(source, state / "codex-home") == home
+    _assert_view_hides_only_bello(home, source)
+
+    # The next start keeps correct links in place, drops a copy Codex wrote
+    # into the view and links a marketplace added since.
+    kept = (home / "plugins" / "cache" / "openai-bundled").lstat()
+    (home / "plugins" / "cache" / "bello-marketplace" / "bello" / "0.9").mkdir(parents=True)
+    (source / "plugins" / "cache" / "new-marketplace").mkdir()
+    before = _tree(source)
+    assert appserver_module._prepare_persistent_codex_home(source, state / "codex-home") == home
+    _assert_view_hides_only_bello(home, source)
+    assert (home / "plugins" / "cache" / "openai-bundled").lstat().st_ino == kept.st_ino
+    assert (home / "plugins" / "cache" / "new-marketplace").is_symlink()
+    assert _tree(source) == before
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX homes link the user's Codex home")
+def test_codex_home_without_bellos_plugin_keeps_todays_links(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(appserver_module, "_IS_WINDOWS", False)
+    source = _codex_home_with_bello_plugin(tmp_path)
+    shutil.rmtree(source / "plugins" / "cache" / "bello-marketplace" / "bello")
+    state = tmp_path / "state"
+    state.mkdir(mode=0o700)
+
+    isolated = _create_isolated_codex_home(source)
+    try:
+        assert os.readlink(isolated / "plugins") == str(source.resolve() / "plugins")
+    finally:
+        appserver_module._remove_codex_home_tree(isolated)
+    for _ in range(2):
+        home = appserver_module._prepare_persistent_codex_home(source, state / "codex-home")
+        assert os.readlink(home / "plugins") == str(source.resolve() / "plugins")
+
+
+def test_windows_codex_home_copy_skips_bellos_own_plugin(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(appserver_module, "_IS_WINDOWS", True)
+    source = _codex_home_with_bello_plugin(tmp_path)
+    bello = source / "plugins" / "cache" / "bello-marketplace" / "bello"
+    state = tmp_path / "state"
+    state.mkdir(mode=0o700)
+
+    home = appserver_module._prepare_persistent_codex_home(source, state / "codex-home")
+    copied = home / "plugins" / "cache" / "bello-marketplace" / "bello"
+    assert not copied.exists()
+    for plugin in ("bello-marketplace/sibling", "openai-bundled/browser"):
+        skill = home / "plugins" / "cache" / plugin / "1.0" / "skills" / "tool" / "SKILL.md"
+        assert skill.read_text(encoding="utf-8") == f"{plugin}\n"
+    assert (home / "skills" / "my-skill" / "SKILL.md").read_text(encoding="utf-8") == "mine\n"
+    assert not (home / "plugins").is_symlink()
+
+    # A copy made before this filtering, or reinstalled into the copy, goes at the next start.
+    shutil.copytree(bello, copied)
+    assert appserver_module._prepare_persistent_codex_home(source, state / "codex-home") == home
+    assert not copied.exists()
+    assert (bello / "0.8.1" / ".codex-plugin" / "plugin.json").is_file()
+
+
 async def test_request_times_out_without_appserver_response() -> None:
     class FakeStdin:
         def write(self, data):

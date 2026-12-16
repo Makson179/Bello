@@ -13,6 +13,7 @@ from collections import OrderedDict
 import inspect
 import os
 from pathlib import Path
+import re
 import shutil
 import stat
 import tempfile
@@ -24,6 +25,7 @@ from jsonschema import ValidationError
 from supervisor.appserver import (AppServerClient, AppServerError, AppServerMessage,
     AppServerTimeoutError, _private_owned_directory, _codex_home_from_environment)
 from supervisor.runtime.journal import RuntimeJournal
+from supervisor.runtime.bello_plugin import BELLO_SKILL_IDS, find_bello_plugin, is_bello_plugin_id, is_bello_skill
 from supervisor.quiescence import execution_queue_clear
 from supervisor.runtime.context_policy import context_policies_match
 from supervisor.runtime.codex_permissions import native_permission_params, validate_windows_native_scope
@@ -98,6 +100,56 @@ def _tier(value: Any) -> str:
     return "fast" if value in {"priority", "fast"} else value or "default"
 
 
+# `-c` splits its key on every dot: an id with one is turned off by thread config only.
+_DOTLESS_PLUGIN_ID = re.compile(r"[A-Za-z0-9_-]+(?:@[A-Za-z0-9_-]+)?")
+
+
+def _bello_plugin_flags(plugin_ids: tuple[str, ...]) -> list[str]:
+    """App-server overrides that turn Bello's own plugin and its skills off."""
+    if not plugin_ids:
+        return []
+    flags = [flag for plugin_id in plugin_ids if _DOTLESS_PLUGIN_ID.fullmatch(plugin_id)
+             for flag in ("-c", f"plugins.{plugin_id}.enabled=false")]
+    rules = ",".join(f'{{name="{name}",enabled=false}}' for name in BELLO_SKILL_IDS)
+    return [*flags, "-c", f"skills.config=[{rules}]"]
+
+
+def _config_table(config: dict[str, Any], root: str) -> dict[str, Any]:
+    """``config[root]`` with its dotted ``root.*`` keys folded in, split as Codex
+    splits them. Codex applies a thread's keys in no fixed order, and a table
+    replaces the dotted keys below it, so host-owned entries need one table."""
+    table = config.setdefault(root, {})
+    if not isinstance(table, dict):
+        raise AppServerError(f"native Codex {root} settings must be an object")
+    for key in [key for key in config if key.startswith(root + ".")]:
+        node, (*parents, leaf) = table, key.split(".")[1:]
+        for part in parents:
+            node = node.setdefault(part, {}) if isinstance(node, dict) else None
+        if not isinstance(node, dict):
+            raise AppServerError(f"native Codex {root} settings must be objects")
+        node[leaf] = config.pop(key)
+    return table
+
+
+def _disable_bello_plugin(config: dict[str, Any], plugin_ids: tuple[str, ...]) -> None:
+    """Turn Bello's own plugin and its skills off for one thread. Applied after
+    the caller's config, so no caller entry can turn them back on."""
+    if not plugin_ids:
+        return
+    plugins = _config_table(config, "plugins")
+    for plugin_id in [plugin_id for plugin_id in plugins if is_bello_plugin_id(plugin_id)]:
+        plugins.pop(plugin_id)
+    plugins.update({plugin_id: {"enabled": False} for plugin_id in plugin_ids})
+    skills = _config_table(config, "skills")
+    rules = skills.setdefault("config", [])
+    if not isinstance(rules, list):
+        raise AppServerError("native Codex skills.config must be a list")
+    # Later rules win, so the caller's path rules cannot re-enable these names.
+    skills["config"] = [*(rule for rule in rules if not (isinstance(rule, dict)
+                          and isinstance(rule.get("name"), str) and is_bello_skill(rule["name"]))),
+                        *({"name": name, "enabled": False} for name in BELLO_SKILL_IDS)]
+
+
 class CodexBackend:
     def __init__(self, *, state_dir: Path, emit, tool_handler=None, client_factory=None,
                  on_error=None, command: list[str] | None = None, distiller=None,
@@ -121,6 +173,7 @@ class CodexBackend:
         self._runtime_read_paths: tuple[Path, ...] = ()
         self._private_read_roots = tuple(Path(path).absolute() for path in private_read_roots)
         self._source_codex_home: Path | None = None
+        self._bello_plugin_ids: tuple[str, ...] = ()
         self._windows_scratch: dict[str, Path] = {}
         self._windows_scratch_owned: dict[Path, tuple[tuple[Path, tuple[int, int]], ...]] = {}
         self._toolchain_read_paths: dict[str, tuple[Path, ...]] = {}
@@ -230,6 +283,13 @@ class CodexBackend:
                        "-c", "features.multi_agent=false", "-c", "features.multi_agent_v2=false",
                        "-c", "features.code_mode_interrupt=true",
                        "-c", "agents.enabled=false"]
+            # Bello's own plugin, if installed for the user's Codex, must not
+            # reach any role (it could start Bello inside Bello). The per-run
+            # home hides its files; this turns it and its skills off as well.
+            self._bello_plugin_ids = tuple(sorted({
+                *find_bello_plugin(_codex_home_from_environment(os.environ)).ids,
+                *find_bello_plugin(self.state_dir / "codex-home").ids}))
+            command += _bello_plugin_flags(self._bello_plugin_ids)
             if _IS_WINDOWS:
                 # Bind the exact source home used by AppServerClient, without
                 # enumerating it or changing the user's environment.
@@ -651,6 +711,7 @@ class CodexBackend:
             config["features"]["multi_agent"] = False
             config["features"]["multi_agent_v2"] = False
             config["features"]["code_mode_interrupt"] = True
+        _disable_bello_plugin(config, self._bello_plugin_ids)
         tool_tmp = self._tool_tmp
         if params.get("runtimeScratchRoot") is not None:
             # The app-server is shared by every role. Assign review scratch in

@@ -964,6 +964,50 @@ async def test_foreign_managed_mcp_fails_before_query(tmp_path: Path) -> None:
     await instance.stop()
 
 
+@pytest.mark.parametrize("listed", [
+    {"plugins": [{"name": "bello", "path": "/claude/plugins/cache/bello-marketplace/bello/0.8.1"}]},
+    {"plugins": [{"name": "bello@bello-marketplace", "path": "/plugins/bello"}]},
+    {"skills": ["bello:bello-delegate"]},
+    {"skills": ["bello-config-advisor"]},
+], ids=["plugin", "plugin-id", "plugin-skill", "copied-skill"])
+async def test_init_listing_bellos_own_plugin_fails_closed(tmp_path: Path, listed: dict) -> None:
+    from claude_agent_sdk import SystemMessage
+
+    events: list[dict] = []
+    init = {"type": "system", "subtype": "init", "plugins": [], "skills": [], **listed}
+    factory = FakeFactory([SystemMessage(subtype="init", data=init), result_message()])
+    instance = backend(tmp_path, factory, events)
+    await start_thread(instance, tmp_path)
+    await instance.request(
+        "turn/start",
+        {"threadId": "thread-1", "turnId": "turn-1", "input": [{"type": "text", "text": "work"}]},
+    )
+    completed = await wait_completed(events)
+    assert completed["params"]["turn"]["status"] == "failed"
+    message = completed["params"]["turn"]["error"]["message"]
+    exposed = listed["plugins"][0]["name"] if "plugins" in listed else listed["skills"][0]
+    assert "Bello's own plugin" in message and exposed in message
+    await instance.stop()
+
+
+async def test_init_listing_other_plugins_and_skills_proceeds(tmp_path: Path) -> None:
+    from claude_agent_sdk import SystemMessage
+
+    events: list[dict] = []
+    init = {"type": "system", "subtype": "init", "plugins": [{"name": "bellows", "path": "/p"}],
+            "skills": ["other:bello-delegate", "bellows"]}
+    factory = FakeFactory([SystemMessage(subtype="init", data=init), result_message()])
+    instance = backend(tmp_path, factory, events)
+    await start_thread(instance, tmp_path)
+    await instance.request(
+        "turn/start",
+        {"threadId": "thread-1", "turnId": "turn-1", "input": [{"type": "text", "text": "work"}]},
+    )
+    completed = await wait_completed(events)
+    assert completed["params"]["turn"]["status"] == "completed"
+    await instance.stop()
+
+
 async def test_thread_state_resumes_without_storing_identity_or_credentials(tmp_path: Path) -> None:
     events: list[dict] = []
     factory = FakeFactory()

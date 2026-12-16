@@ -39,6 +39,7 @@ from jsonschema.exceptions import SchemaError, ValidationError
 
 from supervisor.appserver import AppServerError, AppServerTimeoutError
 from supervisor.process_fence import create_subprocess_exec
+from supervisor.runtime.bello_plugin import is_bello_plugin_id, is_bello_skill
 from supervisor.runtime.context_policy import context_policies_match
 from supervisor.runtime.models import validate_effort
 from supervisor.runtime.claude_async import BATCH_GUIDANCE, BATCH_TOOL_NAME, ClaudeAsyncBatches
@@ -1594,6 +1595,8 @@ class ClaudeBackend:
         from claude_agent_sdk import AssistantMessage, ResultMessage, SystemMessage, TextBlock
 
         if isinstance(message, SystemMessage):
+            if message.subtype == "init":
+                self._validate_init_boundary(message.data)
             self._observe_system(record, turn_id, message)
             session_id = message.data.get("session_id")
             if isinstance(session_id, str) and self._valid_uuid(session_id):
@@ -2310,6 +2313,25 @@ class ClaudeBackend:
             raise AppServerError(
                 "Claude Code managed policy exposed MCP servers outside Bello; refusing to weaken "
                 "the single ToolHost boundary (servers: " + ", ".join(foreign) + ")"
+            )
+
+    @staticmethod
+    def _validate_init_boundary(data: Any) -> None:
+        """Fail closed if the CLI loaded Bello's own plugin or skills after all.
+
+        Roles load no plugins or skills; one that could reach Bello's skills
+        could start Bello inside Bello.
+        """
+        data = data if isinstance(data, dict) else {}
+        plugins = [plugin.get("name") for plugin in data.get("plugins") or () if isinstance(plugin, dict)]
+        exposed = sorted({
+            *(name for name in plugins if isinstance(name, str) and is_bello_plugin_id(name)),
+            *(name for name in data.get("skills") or () if isinstance(name, str) and is_bello_skill(name)),
+        })
+        if exposed:
+            raise AppServerError(
+                "Claude Code loaded Bello's own plugin or skills; refusing to let a Bello role "
+                "start Bello (" + ", ".join(exposed) + ")"
             )
 
     def _validate_connected_account(self, info: Any) -> None:

@@ -164,6 +164,17 @@ async def test_coder_turn_uses_only_bellos_tools_through_mcp(acp):
     assert {n["params"]["item"]["type"] for n in started} >= {"fileChange", "fileRead"}
 
 
+async def test_claude_agent_session_loads_no_settings_plugins_or_skills(acp):
+    await acp.start([[{"say": "Hello."}]])
+    thread_id = await acp.thread()
+    turn = await acp.turn(thread_id, "Say hello.")
+    assert turn["status"] == "completed", turn
+    options = acp.traffic("session/new")[0]["params"]["_meta"]["claudeCode"]["options"]
+    # Bello's own plugin (installed for the user's Claude Code) must never reach a role.
+    assert options["settingSources"] == [] and options["plugins"] == []
+    assert "Skill" in options["disallowedTools"]
+
+
 async def test_permission_requests_allow_only_bellos_tools(acp):
     await acp.start([[
         {"permission": {"title": "mcp__bello__exec_command", "kind": "execute"}},
