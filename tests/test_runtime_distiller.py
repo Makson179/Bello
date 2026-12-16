@@ -1,9 +1,12 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import io
 import json
+import os
 import sys
+from types import SimpleNamespace
 
 import pytest
 
@@ -304,6 +307,71 @@ async def test_non_reducing_output_preserves_exact_input(tmp_path, fake_worker, 
         await distiller.close()
 
 
+SPAN_WORKER = r'''
+import json, sys
+print(json.dumps({"ready": True}), flush=True)
+for line in sys.stdin.buffer:
+    request = json.loads(line)
+    # The host asks for spans; the file-read wording never leaves the host.
+    assert request["spans"] is True and "file_read" not in request
+    start = request["log"].index("ERROR")
+    print(json.dumps({"id": request["id"], "ok": True, "spans": [[start + 1, start + 4]]}), flush=True)
+'''
+
+
+async def test_host_renders_worker_spans_as_whole_lines_with_cut_markers(tmp_path, fake_worker):
+    fake_worker(SPAN_WORKER)
+    distiller = LogDistiller(tmp_path)
+    log = "setup noise\n" * 20 + "E   ERROR at step 3\r\n" + "teardown noise\n" * 5
+    try:
+        assert await distiller.distill(log, "Find failure", "pytest -q") == (
+            "[bello: log distiller cut 20 lines here]\n"
+            "E   ERROR at step 3\r\n"
+            "[bello: log distiller cut 5 lines here]\n")
+        assert await distiller.distill(log, "Find failure", "cat run.log", file_read=True) == (
+            "[bello: log distiller cut 20 lines here; read the file again for the full text]\n"
+            "E   ERROR at step 3\r\n"
+            "[bello: log distiller cut 5 lines here; read the file again for the full text]\n")
+        # Whole kept lines that save nothing keep the exact original.
+        short = "noise\n" + "E   ERROR " + "detail " * 40 + "\n"
+        assert await distiller.distill(short, "Find failure", "pytest -q") == short
+    finally:
+        await distiller.close()
+
+
+async def test_spanless_worker_reply_falls_back_to_its_text(tmp_path, fake_worker):
+    fake_worker(r'''
+import json, sys
+print(json.dumps({"ready": True}), flush=True)
+for line in sys.stdin.buffer:
+    request = json.loads(line)
+    assert request["spans"] is True
+    print(json.dumps({"id": request["id"], "ok": True, "text": "worker excerpt"}), flush=True)
+''')
+    distiller = LogDistiller(tmp_path)
+    try:
+        assert await distiller.distill(long_log("log"), "focus", "cmd", file_read=True) == "worker excerpt"
+    finally:
+        await distiller.close()
+
+
+@pytest.mark.parametrize("spans", [[[0, 100000]], [[3, 1]], [[0.5, 2]], {"0": 4}, "0-4"])
+async def test_invalid_worker_spans_keep_the_original(tmp_path, fake_worker, spans):
+    fake_worker(r'''
+import json, sys
+print(json.dumps({"ready": True}), flush=True)
+for line in sys.stdin.buffer:
+    request = json.loads(line)
+    print(json.dumps({"id": request["id"], "ok": True, "text": "unused", "spans": SPANS}), flush=True)
+'''.replace("SPANS", repr(spans)))
+    distiller = LogDistiller(tmp_path)
+    try:
+        original = long_log("original log")
+        assert await distiller.distill(original, "focus", "cmd") == original
+    finally:
+        await distiller.close()
+
+
 async def test_close_interrupts_inflight_model_without_cancelling_caller(tmp_path, fake_worker):
     processes = fake_worker()
     distiller = LogDistiller(tmp_path)
@@ -394,3 +462,72 @@ def test_overlapping_windows_preserve_first_prediction_ownership():
 def test_full_conditioning_is_never_silently_truncated():
     with pytest.raises(ValueError, match="conditioning_exceeds_window_capacity"):
         make_entry("abc", "focus", "cmd", TinyTokenizer(), max_length=7, overlap=3)
+
+
+class ListTorch:
+    """The torch calls CPUSelector makes, on plain lists (no optional dependency)."""
+    long = "long"
+    inference_mode = staticmethod(contextlib.nullcontext)
+
+    @staticmethod
+    def tensor(data, dtype=None, device=None):
+        return data
+
+    @staticmethod
+    def ones_like(value):
+        return value
+
+
+class Scores(list):
+    def float(self):
+        return self
+
+    def cpu(self):
+        return self
+
+    def tolist(self):
+        return list(self)
+
+
+def uppercase_selector(text):
+    """TinyTokenizer gives each character a token whose id is its index; keep uppercase ones."""
+    def model(ids, _mask):
+        return [Scores(1.0 if token < len(text) and text[token].isupper() else -1.0 for token in ids[0])]
+    return worker.CPUSelector(model, TinyTokenizer(), ListTorch, 0.0)
+
+
+def test_cpu_selector_reports_merged_kept_spans_and_select_keeps_the_frozen_excerpts():
+    text = "noise line\nKEEP this line\nmore noise\nKEEP\n"
+    selector = uppercase_selector(text)
+    first, second = text.index("KEEP"), text.rindex("KEEP")
+    assert selector.kept_spans(text, "focus", "cmd") == [[first, first + 4], [second, second + 4]]
+    assert selector.select(text, "focus", "cmd") == "KEEP\nKEEP"
+    assert selector.kept_spans("", "focus", "cmd") == [] and selector.select("", "focus", "cmd") == ""
+
+
+@pytest.mark.parametrize("spans_capable", [True, False])
+def test_worker_answers_with_spans_only_when_asked_and_able(monkeypatch, spans_capable):
+    text = "noise line\nKEEP this line\n"
+
+    class SelectOnly:
+        def select(self, log, focus, command):
+            return "excerpt"
+
+    selector = uppercase_selector(text) if spans_capable else SelectOnly()
+    requests = [{"id": 1, "log": text, "focus": "f", "command": "c", "spans": True},
+                {"id": 2, "log": text, "focus": "f", "command": "c"}]
+    stdin = SimpleNamespace(buffer=io.BytesIO(b"".join(json.dumps(r).encode() + b"\n" for r in requests)))
+    pipe = io.BytesIO()
+    for key in ("HF_HUB_OFFLINE", "TRANSFORMERS_OFFLINE", "TOKENIZERS_PARALLELISM", "CUDA_VISIBLE_DEVICES"):
+        monkeypatch.setenv(key, os.environ.get(key, ""))  # main() sets these; restored afterwards
+    monkeypatch.setattr(worker, "load_selector", lambda directory: selector)
+    monkeypatch.setattr(worker.sys, "stdin", stdin)
+    monkeypatch.setattr(worker.sys, "stdout", io.TextIOWrapper(pipe, encoding="utf-8"))
+    assert worker.main(["--model-path", "."]) == 0
+    responses = [json.loads(line) for line in pipe.getvalue().splitlines()]
+    kept = text.index("KEEP")
+    assert responses == [
+        {"ready": True},
+        {"id": 1, "ok": True, **({"spans": [[kept, kept + 4]]} if spans_capable else {"text": "excerpt"})},
+        {"id": 2, "ok": True, "text": "KEEP" if spans_capable else "excerpt"},
+    ]

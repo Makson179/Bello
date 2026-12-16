@@ -546,7 +546,7 @@ async def test_real_pi_sdk_runtime_client_toolhost_and_structured_output(
         from supervisor.runtime import distiller
 
         class FakeSelector:
-            async def distill(self, text, focus, command):
+            async def distill(self, text, focus, command, **_options):
                 assert focus == "Keep the useful tool result."
                 assert isinstance(command, str) and command
                 if "synthetic-noise-" in text:

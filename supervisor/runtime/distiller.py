@@ -11,6 +11,7 @@ from pathlib import Path
 import sys
 
 from supervisor.runtime.distiller_bundle import validate_bundle
+from supervisor.runtime.distiller_render import render_lines
 from supervisor.process_fence import create_subprocess_exec
 
 
@@ -39,6 +40,8 @@ class LogDistiller:
     ``model_path`` names a local bundle described by ``distiller_worker``. No
     subprocess or optional ML dependency is loaded until the first request.
     Errors preserve the original string. Call ``close`` when the run finishes.
+    The worker reports the spans its model kept; the coder sees them as whole
+    lines with a marker for each cut block (``distiller_render``).
     """
 
     def __init__(self, model_path: str | Path) -> None:
@@ -52,8 +55,12 @@ class LogDistiller:
         self._unavailable = False
         self._sequence = 0
 
-    async def distill(self, text: str, focus: str, command: str) -> str:
-        """Keep outputs up to 200 UTF-8 bytes; otherwise select or fail open."""
+    async def distill(self, text: str, focus: str, command: str, *, file_read: bool = False) -> str:
+        """Keep outputs up to 200 UTF-8 bytes; otherwise select or fail open.
+
+        ``file_read`` marks the text of one file read: its cut markers say that
+        reading the file again gives the full text (the caller passes it whole).
+        """
         if (not text or self._closed or self._unavailable
                 or not isinstance(focus, str) or not focus.strip()
                 or not isinstance(command, str)):
@@ -72,7 +79,8 @@ class LogDistiller:
                 if self._closed or self._unavailable:
                     return text
                 self._sequence += 1
-                request = {"id": self._sequence, "log": text, "focus": focus, "command": command}
+                request = {"id": self._sequence, "log": text, "focus": focus, "command": command,
+                           "spans": True, "file_read": file_read}
                 self._request = asyncio.create_task(self._exchange(request))
                 result = await asyncio.shield(self._request)
                 # Preserve native output when selection cannot make it smaller.
@@ -114,12 +122,19 @@ class LogDistiller:
         if self._closed:
             raise RuntimeError("distiller_closed")
         assert self._process.stdin is not None
-        payload = json.dumps(request, ensure_ascii=False, allow_nan=False).encode("utf-8") + b"\n"
+        # file_read only names the host's cut markers; the worker never needs it.
+        wire = {key: value for key, value in request.items() if key != "file_read"}
+        payload = json.dumps(wire, ensure_ascii=False, allow_nan=False).encode("utf-8") + b"\n"
         self._process.stdin.write(payload)
         await self._process.stdin.drain()
         response = await self._read_response()
-        if (response.get("id") != request["id"] or response.get("ok") is not True
-                or not isinstance(response.get("text"), str)):
+        if response.get("id") != request["id"] or response.get("ok") is not True:
+            raise ValueError("invalid_distiller_response")
+        spans = response.get("spans")
+        if isinstance(spans, list):
+            return render_lines(request["log"], spans, file_read=request.get("file_read") is True)
+        # A worker without kept spans (a selector double): its own excerpts.
+        if spans is not None or not isinstance(response.get("text"), str):
             raise ValueError("invalid_distiller_response")
         return response["text"]
 
