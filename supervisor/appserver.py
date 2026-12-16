@@ -454,9 +454,10 @@ class AppServerClient:
         """Replace a failed transport while preserving persisted Codex threads.
 
         The isolated CODEX_HOME contains links (or Windows copies) of the user's
-        persistent Codex state. Removing that temporary directory does not remove
-        thread rollouts from the source CODEX_HOME, so a subsequent app-server can
-        rejoin them with ``thread/resume``.
+        persistent Codex state, and its own copy of the user's config.toml.
+        Removing that temporary directory does not remove thread rollouts from
+        the source CODEX_HOME, so a subsequent app-server can rejoin them with
+        ``thread/resume``.
         """
 
         # Codex persists the rollout path with the isolated CODEX_HOME prefix.
@@ -1016,6 +1017,8 @@ def _create_isolated_codex_home(source: Path, *, scratch_parent: Path | None = N
                     codex_home_root=source,
                     hidden=hidden_parts,
                 )
+            elif child.name.casefold() == _CODEX_CONFIG_NAME:
+                _copy_codex_config(child, destination)
             elif any(path.is_relative_to(child) for path in hidden):
                 _link_codex_home_view(child, destination, hidden)
             else:
@@ -1028,6 +1031,71 @@ def _create_isolated_codex_home(source: Path, *, scratch_parent: Path | None = N
         except OSError:
             pass
         raise
+
+
+_CODEX_CONFIG_NAME = "config.toml"
+_CODEX_CONFIG_MAX_BYTES = 16 * 1024 * 1024
+
+
+def _copy_codex_config(source: Path, destination: Path) -> bool:
+    """Give an isolated home its own copy of the user's ``config.toml``.
+
+    Codex writes into its config (a trust entry for every project it starts
+    in); through a link those writes would land in the user's file. The copy
+    keeps the user's settings byte for byte and is private to this user. A
+    missing or dangling file is skipped, as Codex runs without one; anything
+    else that cannot be copied stops the start instead of linking the file.
+    Returns whether a copy was written.
+    """
+    flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_CLOEXEC", 0)
+    try:
+        descriptor = os.open(source, flags)
+    except FileNotFoundError:
+        return False
+    except OSError as exc:
+        raise AppServerError(f"cannot read the Codex config {source}: {exc.strerror or exc}") from exc
+    try:
+        if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+            raise AppServerError(f"Codex config is not a regular file: {source}")
+        with os.fdopen(os.dup(descriptor), "rb") as stream:
+            content = stream.read(_CODEX_CONFIG_MAX_BYTES + 1)
+    except OSError as exc:
+        raise AppServerError(f"cannot read the Codex config {source}: {exc.strerror or exc}") from exc
+    finally:
+        os.close(descriptor)
+    if len(content) > _CODEX_CONFIG_MAX_BYTES:
+        raise AppServerError(f"Codex config is larger than {_CODEX_CONFIG_MAX_BYTES} bytes: {source}")
+    descriptor, temporary = tempfile.mkstemp(prefix=".config.toml.", dir=destination.parent)
+    try:
+        with os.fdopen(descriptor, "wb") as stream:
+            stream.write(content)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, destination)
+    except BaseException:
+        try:
+            os.unlink(temporary)
+        except FileNotFoundError:
+            pass
+        raise
+    return True
+
+
+def _copy_linked_codex_config_in_reused_home(source: Path, home: Path) -> None:
+    """A reused POSIX home made before configs were copied links the user's
+    ``config.toml``: replace the link with a copy. A copy is kept as it is; it
+    holds what Codex wrote during this run."""
+    config = home / _CODEX_CONFIG_NAME
+    if _IS_WINDOWS or not is_link_or_reparse(config):
+        return
+    try:
+        source = source.resolve(strict=True)
+    except (OSError, RuntimeError):
+        copied = False
+    else:
+        copied = _copy_codex_config(source / _CODEX_CONFIG_NAME, config)
+    if not copied:
+        config.unlink()
 
 
 def _link_codex_home_view(source: Path, view: Path, hidden: frozenset[Path]) -> None:
@@ -1121,6 +1189,7 @@ def _prepare_persistent_codex_home(source: Path, destination: Path) -> Path:
     if target.exists() or is_link_or_reparse(target):
         _validate_persistent_codex_home(target)
         _hide_bello_plugin_in_reused_home(source, target)
+        _copy_linked_codex_config_in_reused_home(source, target)
         return target
     scratch = None
     try:

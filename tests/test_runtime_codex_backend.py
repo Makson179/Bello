@@ -1412,6 +1412,11 @@ for line in sys.stdin:
         elif method == 'account/read': result = {'account': {'type':'chatgpt'}}
         elif method == 'model/list': result = {'data':[{'id':'gpt-6-astra','model':'gpt-6-astra','supportedReasoningEfforts':[{'reasoningEffort':'xhigh'}]}]}
         elif method == 'thread/start':
+            # Like Codex: read the settings, then trust the project in config.toml.
+            config = home / 'config.toml'
+            (home / 'config-seen.toml').write_bytes(config.read_bytes() if config.exists() else b'')
+            with config.open('a') as stream:
+                stream.write('\n[projects.%s]\ntrust_level = "trusted"\n' % json.dumps(params.get('cwd')))
             thread = {'id':'native-thread-1','turns':[]}
             save_thread(thread)
             result = {'thread':thread,'reasoningEffort':'xhigh'}
@@ -1430,6 +1435,28 @@ for line in sys.stdin:
     except Exception as error:
         send({'id':request['id'],'error':{'code':-32000,'message':type(error).__name__}})
 '''
+
+
+async def test_codex_writes_its_trust_entry_into_the_runs_config_copy(tmp_path, monkeypatch):
+    """The user's settings reach Codex; what Codex writes stays in the run's copy."""
+    source = tmp_path / "user-codex-home"
+    source.mkdir(mode=0o700)
+    settings = b'# my settings\nmodel_reasoning_summary = "concise"\n\n[projects."/home/me/work"]\ntrust_level = "trusted"\n'
+    (source / "config.toml").write_bytes(settings)
+    monkeypatch.setenv("CODEX_HOME", str(source))
+    state = tmp_path / "state"
+    command = [str(Path(sys.executable).resolve()), "-u", "-c", _FAKE_NATIVE_RPC]
+    backend = CodexBackend(state_dir=state, emit=AsyncMock(), command=command)
+    try:
+        await backend.request("thread/start", thread_params(tmp_path))
+    finally:
+        await backend.stop()
+    home = state / "codex-home"
+    assert (home / "config-seen.toml").read_bytes() == settings
+    written = (home / "config.toml").read_bytes()
+    assert written.startswith(settings) and written.count(b"[projects.") == 2
+    assert (source / "config.toml").read_bytes() == settings
+    assert sorted(path.name for path in source.iterdir()) == ["config.toml"]
 
 
 async def test_real_appserver_lifecycle_and_fake_rpc_resume_across_processes(tmp_path, monkeypatch):

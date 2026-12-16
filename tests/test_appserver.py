@@ -132,6 +132,10 @@ def test_isolated_codex_home_preserves_configuration_but_not_user_rules(tmp_path
     try:
         assert (isolated / "auth.json").is_symlink() == (not appserver_module._IS_WINDOWS)
         assert (isolated / "config.toml").read_text(encoding="utf-8") == 'model = "gpt-test"\n'
+        assert not (isolated / "config.toml").is_symlink()
+        assert (isolated / "config.toml").stat().st_nlink == 1
+        if not appserver_module._IS_WINDOWS:
+            assert (isolated / "config.toml").stat().st_mode & 0o777 == 0o600
         assert (isolated / "skills").is_symlink() == (not appserver_module._IS_WINDOWS)
         assert (isolated / "rules").is_dir()
         assert not (isolated / "rules").is_symlink()
@@ -537,7 +541,8 @@ def _assert_view_hides_only_bello(home: Path, source: Path) -> None:
     for plugin in ("bello-marketplace/sibling", "openai-bundled/browser"):
         skill = plugins / "cache" / plugin / "1.0" / "skills" / "tool" / "SKILL.md"
         assert skill.read_text(encoding="utf-8") == f"{plugin}\n"
-    assert (home / "skills").is_symlink() and (home / "config.toml").is_symlink()
+    assert (home / "skills").is_symlink() and not (home / "config.toml").is_symlink()
+    assert (home / "config.toml").read_bytes() == (source / "config.toml").read_bytes()
     assert (home / "skills" / "my-skill" / "SKILL.md").read_text(encoding="utf-8") == "mine\n"
 
 
@@ -612,6 +617,165 @@ def test_codex_home_without_bellos_plugin_keeps_todays_links(
     for _ in range(2):
         home = appserver_module._prepare_persistent_codex_home(source, state / "codex-home")
         assert os.readlink(home / "plugins") == str(source.resolve() / "plugins")
+
+
+_USER_CONFIG = b'# my settings\nmodel = "gpt-test"\n\n[projects."/home/me/work"]\ntrust_level = "trusted"\n'
+_TRUST_ENTRY = b'\n[projects."/tmp/bello-snapshot"]\ntrust_level = "trusted"\n'
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX homes link the user's Codex home")
+@pytest.mark.parametrize("write", ["append", "replace"])
+def test_isolated_codex_home_copies_config_so_codex_writes_stay_in_the_run(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    write: str,
+) -> None:
+    monkeypatch.setattr(appserver_module, "_IS_WINDOWS", False)
+    source = tmp_path / "codex-home"
+    source.mkdir()
+    (source / "config.toml").write_bytes(_USER_CONFIG)
+
+    isolated = _create_isolated_codex_home(source)
+    try:
+        config = isolated / "config.toml"
+        assert not config.is_symlink() and config.read_bytes() == _USER_CONFIG
+        assert config.stat().st_nlink == 1 and config.stat().st_mode & 0o777 == 0o600
+        # Codex adds a trust entry for the project it starts in.
+        if write == "append":
+            with config.open("ab") as stream:
+                stream.write(_TRUST_ENTRY)
+        else:
+            (isolated / "config.toml.tmp").write_bytes(_USER_CONFIG + _TRUST_ENTRY)
+            os.replace(isolated / "config.toml.tmp", config)
+        assert config.read_bytes() == _USER_CONFIG + _TRUST_ENTRY
+        assert sorted(path.name for path in isolated.iterdir()) == ["config.toml", "rules"]
+    finally:
+        appserver_module._remove_codex_home_tree(isolated)
+
+    assert (source / "config.toml").read_bytes() == _USER_CONFIG
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX homes link the user's Codex home")
+def test_isolated_codex_home_copies_a_linked_user_config_without_touching_its_target(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(appserver_module, "_IS_WINDOWS", False)
+    dotfiles = tmp_path / "dotfiles" / "codex.toml"
+    dotfiles.parent.mkdir()
+    dotfiles.write_bytes(_USER_CONFIG)
+    source = tmp_path / "codex-home"
+    source.mkdir()
+    (source / "config.toml").symlink_to(dotfiles)
+
+    isolated = _create_isolated_codex_home(source)
+    try:
+        config = isolated / "config.toml"
+        assert not config.is_symlink() and config.read_bytes() == _USER_CONFIG
+        with config.open("ab") as stream:
+            stream.write(_TRUST_ENTRY)
+    finally:
+        appserver_module._remove_codex_home_tree(isolated)
+
+    assert dotfiles.read_bytes() == _USER_CONFIG
+    assert os.readlink(source / "config.toml") == str(dotfiles)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX homes link the user's Codex home")
+@pytest.mark.parametrize("missing", ["absent", "dangling"])
+def test_isolated_codex_home_without_a_readable_config_file_starts_without_one(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    missing: str,
+) -> None:
+    monkeypatch.setattr(appserver_module, "_IS_WINDOWS", False)
+    source = tmp_path / "codex-home"
+    source.mkdir()
+    (source / "auth.json").write_text("{}\n", encoding="utf-8")
+    if missing == "dangling":
+        (source / "config.toml").symlink_to(tmp_path / "gone.toml")
+
+    isolated = _create_isolated_codex_home(source)
+    try:
+        config = isolated / "config.toml"
+        assert not config.exists() and not config.is_symlink()
+        assert (isolated / "auth.json").is_symlink()
+    finally:
+        appserver_module._remove_codex_home_tree(isolated)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX homes link the user's Codex home")
+@pytest.mark.parametrize("unusable", ["directory", "unreadable", "oversized"])
+def test_isolated_codex_home_refuses_a_config_it_cannot_copy(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    unusable: str,
+) -> None:
+    monkeypatch.setattr(appserver_module, "_IS_WINDOWS", False)
+    source = tmp_path / "codex-home"
+    source.mkdir()
+    config = source / "config.toml"
+    if unusable == "directory":
+        config.mkdir()
+    else:
+        config.write_bytes(_USER_CONFIG)
+        if unusable == "unreadable":
+            if os.geteuid() == 0:
+                pytest.skip("root reads files of any mode")
+            config.chmod(0)
+        else:
+            monkeypatch.setattr(appserver_module, "_CODEX_CONFIG_MAX_BYTES", len(_USER_CONFIG) - 1)
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+
+    try:
+        with pytest.raises(AppServerError, match="Codex config"):
+            _create_isolated_codex_home(source, scratch_parent=scratch)
+    finally:
+        if unusable == "unreadable":
+            config.chmod(0o600)
+    # No half-built home is left, and no link to the user's config either.
+    assert list(scratch.iterdir()) == []
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX homes link the user's Codex home")
+def test_persistent_codex_home_replaces_a_linked_config_and_keeps_its_own_copy(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(appserver_module, "_IS_WINDOWS", False)
+    source = tmp_path / "codex-home"
+    source.mkdir()
+    (source / "config.toml").write_bytes(_USER_CONFIG)
+    (source / "auth.json").write_text("{}\n", encoding="utf-8")
+    state = tmp_path / "state"
+    state.mkdir(mode=0o700)
+    home = appserver_module._prepare_persistent_codex_home(source, state / "codex-home")
+    config = home / "config.toml"
+    # A home made before configs were copied linked the user's file.
+    config.unlink()
+    config.symlink_to(source.resolve() / "config.toml")
+    auth = (home / "auth.json").lstat()
+
+    assert appserver_module._prepare_persistent_codex_home(source, state / "codex-home") == home
+    assert not config.is_symlink() and config.read_bytes() == _USER_CONFIG
+    assert config.stat().st_mode & 0o777 == 0o600
+    assert (home / "auth.json").lstat().st_ino == auth.st_ino
+
+    # The run's own copy holds what Codex wrote; the next start keeps it.
+    with config.open("ab") as stream:
+        stream.write(_TRUST_ENTRY)
+    (source / "config.toml").write_bytes(_USER_CONFIG + b"# edited later\n")
+    assert appserver_module._prepare_persistent_codex_home(source, state / "codex-home") == home
+    assert config.read_bytes() == _USER_CONFIG + _TRUST_ENTRY
+    assert (source / "config.toml").read_bytes() == _USER_CONFIG + b"# edited later\n"
+
+    # A linked config whose source is gone is dropped, not kept dangling.
+    config.unlink()
+    config.symlink_to(source.resolve() / "config.toml")
+    (source / "config.toml").unlink()
+    assert appserver_module._prepare_persistent_codex_home(source, state / "codex-home") == home
+    assert not config.exists() and not config.is_symlink()
 
 
 def test_windows_codex_home_copy_skips_bellos_own_plugin(
