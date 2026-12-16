@@ -78,16 +78,18 @@ def _advertised_default(model: str, catalog: ModelCatalog | None) -> str | None:
     return entry.default_effort if entry is not None else None
 
 
-def available_model_choices(project_root: Path, state_dir: Path | None = None) -> ModelChoices:
+def available_model_choices(project_root: Path, state_dir: Path | None = None,
+                            settings: ProjectConfig | None = None) -> ModelChoices:
     """Discover the live catalog. ``state_dir`` keeps the engines' private state out of
-    the project's ``.supervisor/engines`` (the editor leaves it None)."""
+    the project's ``.supervisor/engines`` (the editor leaves it None). Codex is the one a
+    run with ``settings`` starts, by default the project's saved settings."""
     from supervisor import config_editor as _editor
 
     _editor._model_effort_catalog.clear()
     _editor._discovery.clear()
     try:
-        models = (_editor._available_models_from_app_server(project_root) if state_dir is None
-                  else _editor._available_models_from_app_server(project_root, state_dir))
+        models = (_editor._available_models_from_app_server(project_root) if state_dir is None and settings is None
+                  else _editor._available_models_from_app_server(project_root, state_dir, settings))
         # A disk cache or an old saved choice does not establish that its provider
         # is still connected. Only offer the current execution engines' catalog.
         choices = _editor._normalize_model_choices(models)
@@ -98,6 +100,14 @@ def available_model_choices(project_root: Path, state_dir: Path | None = None) -
     finally:
         _editor._discovery.clear()
     return _editor.ModelChoices(choices, catalog)
+
+
+def _codex_launcher(config: ProjectConfig) -> str:
+    """The Codex a run with these saved settings starts, which discovery lists (runtime.client)."""
+    from supervisor.runtime.client import codex_launcher
+
+    return codex_launcher(async_tools=config.async_tools, no_need_for_context=config.no_need_for_context.enabled,
+                          log_distiller=config.log_distiller.enabled)
 
 
 def _model_choices_for_config(config: ProjectConfig, model_choices: tuple[str, ...] | None) -> tuple[str, ...]:
@@ -175,12 +185,17 @@ def _available_models_from_cache() -> tuple[str, ...]:
     return tuple(choices)
 
 
-def _available_models_from_app_server(project_root: Path, state_dir: Path | None = None) -> tuple[str, ...]:
+def _available_models_from_app_server(project_root: Path, state_dir: Path | None = None,
+                                      settings: ProjectConfig | None = None) -> tuple[str, ...]:
     from supervisor import config_editor as _editor
 
     async def read_models() -> tuple[str, ...]:
         client = (_editor.RuntimeClient(cwd=project_root) if state_dir is None
                   else _editor.RuntimeClient(cwd=project_root, state_dir=state_dir))
+        # The Codex a run in this project starts with its saved settings (defaults for a new
+        # project); a pinned helper that is not installed yet is reported, never downloaded.
+        client.configure_discovery(settings if settings is not None
+                                   else _editor.load_project_config(project_root, create=False))
         await client.start()
         try:
             await client.initialize()

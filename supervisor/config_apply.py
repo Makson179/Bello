@@ -89,8 +89,10 @@ def apply_project_config(project_root: Path, data: dict[str, Any], *, check: boo
             return ApplyOutcome(None, (_active_run(root, exc),))
         before = load_project_config(root, create=False)
         with tempfile.TemporaryDirectory(prefix="bello-config-") as engines:
-            # The editor's discovery, with the engines' private state outside the project.
-            choices = _editor.available_model_choices(root, state_dir=Path(engines))
+            # The editor's discovery, with the engines' private state outside the project, of the
+            # Codex a run with the settings being saved starts.
+            choices = _editor.available_model_choices(root, state_dir=Path(engines),
+                                                      settings=_codex_settings(before, data))
         after = merged_config(before, data, catalog=getattr(choices, "catalog", None), source=source)
         report = _editor.editor_report(after, choices)
         issues = (*_unverified(report), *_kept(before, after, data), *report.issues)
@@ -130,6 +132,22 @@ def merged_config(before: ProjectConfig, data: dict[str, Any], *, catalog=None,
     if after.describer.problem:
         raise ConfigInputError(f"describer: {after.describer.problem}")
     return after
+
+
+def _codex_settings(before: ProjectConfig, data: dict[str, Any]) -> ProjectConfig:
+    """The saved settings with the input's switches that choose the Codex a run starts.
+
+    An unusable value leaves the saved switches here: merging the whole input reports it.
+    """
+    payload = {**before.to_json_data(), "api_fallback": dict(before.api_fallback)}
+    for key in ("async_tools", "no_need_for_context", "log_distiller"):
+        if key in data:
+            value, saved = data[key], payload.get(key)
+            payload[key] = _merged_section(key, saved, value) if isinstance(value, dict) and isinstance(saved, dict) else value
+    try:
+        return parse_project_config(payload, path=Path("<input>"))
+    except ProjectConfigError:
+        return before
 
 
 def _merged_section(key: str, saved: dict[str, Any], given: dict[str, Any]) -> dict[str, Any]:

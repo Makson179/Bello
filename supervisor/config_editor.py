@@ -12,6 +12,7 @@ runtime dependencies here, preserving existing imports and monkeypatches.
 from __future__ import annotations
 
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 import json
 import math
 import os
@@ -89,6 +90,7 @@ from supervisor.config_editor_catalog import (
     _normalize_model_choices,
     _available_models_from_cache,
     _available_models_from_app_server,
+    _codex_launcher,
     _extract_model_ids,
 )
 
@@ -322,12 +324,17 @@ def run_config_editor(project_root: Path) -> ProjectConfig:
 
     @kb.add("enter")
     def _enter(event) -> None:
-        nonlocal config, state
+        nonlocal config, state, model_choices
         previous_config = config
         config, state, _action = select_current(config, state, model_choices)
         _save_config_change(project_root, previous_config, config)
         if config != previous_config and state.notice is None:
             state = replace(state, notice="Saved to .supervisor/config.json.")
+        if _codex_launcher(config) != _codex_launcher(previous_config):
+            # A run now starts another Codex: list that one's models. Key handlers run in prompt_toolkit's
+            # event loop, and discovery runs a loop of its own, so it runs in a thread of its own.
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                model_choices = pool.submit(available_model_choices, project_root).result()
         event.app.invalidate()
 
     @kb.add("backspace")

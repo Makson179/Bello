@@ -139,6 +139,9 @@ def test_models_cli_refresh_is_explicit_and_local(monkeypatch, refresh):
         def __init__(self, **kwargs):
             pass
 
+        def configure_discovery(self, config):
+            pass
+
         async def start(self):
             pass
 

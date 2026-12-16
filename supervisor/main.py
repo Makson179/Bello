@@ -569,15 +569,20 @@ def runtime_group() -> None:
 
 @runtime_group.command("install")
 @click.argument("component", required=False, default="all",
-                type=click.Choice(["all", "pi", "claude-code"]))
+                type=click.Choice(["all", "pi", "claude-code", "codex"]))
 def runtime_install_command(component: str) -> None:
     """Install the exact execution dependencies pinned by this Bello version.
 
     `pi` installs the pinned Pi worker (needs Node.js). `claude-code` prepares the
     official Claude Code CLI: the SDK bundle, or on native Windows Bello's verified
     download of the same official build. `all` (default) does both, preparing
-    Claude Code only when the optional `claude` extra is installed.
+    Claude Code only when the optional `claude` extra is installed. `codex` installs
+    Bello's pinned Codex helper, which a run with Smart Execution, No Need For
+    Context or the log distiller otherwise installs first.
     """
+    if component == "codex":
+        _install_codex_helper()
+        return
     failures: list[str] = []
     if component in {"all", "claude-code"}:
         from supervisor.update_check import _claude_is_installed
@@ -604,6 +609,23 @@ def runtime_install_command(component: str) -> None:
             click.echo(f"Pi runtime installed: {destination}")
     if failures:
         raise click.ClickException("\n".join(failures))
+
+
+def _install_codex_helper() -> None:
+    """The pinned helpers a run installs before its first Codex start, through the same installer."""
+    from supervisor.runtime.native_codex_install import install_pinned_helpers
+    click.echo("Preparing Bello's pinned Codex helper (downloaded once if needed)...", nl=False)
+    try:
+        executables = install_pinned_helpers()
+    except Exception as exc:
+        click.echo("")
+        raise click.ClickException(str(exc)) from exc
+    if not executables:
+        click.echo("\nBello pins no Codex helper for this platform: runs start BELLO_CODEX_BINARY or the codex on PATH.")
+        return
+    click.echo(" ready.")
+    for executable in executables:
+        click.echo(f"Codex: {executable}")
 
 
 def _prepare_claude_cli_message() -> str:
@@ -771,13 +793,23 @@ def runtime_windows_sandbox_remove(yes: bool, drive: str | None, null_device: bo
               show_default=True)
 @click.option("--refresh", is_flag=True, help="Reload local Pi catalog/auth metadata (requires --engine pi; no network or login).")
 def runtime_models_command(engine: str, refresh: bool = False) -> None:
-    """List the configured provider/model catalog without making a model request."""
+    """List the configured provider/model catalog without making a model request.
+
+    Codex is the one a run in this folder starts with its saved settings; a pinned
+    helper that is not installed yet is reported, never downloaded.
+    """
     import tempfile
     from supervisor.runtime.client import RuntimeClient
     if refresh and engine != "pi":
         raise click.UsageError("--refresh requires --engine pi (local catalog refresh only)")
+    try:
+        settings = load_project_config(Path.cwd(), create=False) if engine in {"all", "codex"} else None
+    except ProjectConfigError as exc:
+        raise click.ClickException(str(exc)) from exc
     async def read_models(directory: Path) -> dict[str, Any]:
         client = RuntimeClient(cwd=directory)
+        if settings is not None:
+            client.configure_discovery(settings)
         try:
             await client.start()
             return await client.request("model/list", {

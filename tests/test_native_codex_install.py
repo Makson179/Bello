@@ -799,7 +799,8 @@ def test_windows_x64_bundle_pins_verified_native_artifact():
 @pytest.mark.parametrize("enabled", [True, False])
 async def test_runtime_prepares_native_before_backend_rpc_only_with_distiller(tmp_path, monkeypatch, enabled):
     events = []
-    def prepare():
+    def prepare(*, install):
+        assert install  # a run installs the pinned helper
         events.append("prepare")
         return ["/cache/codex", "app-server"], Path("/cache/selection-manifest.json")
     class Backend:
@@ -828,7 +829,8 @@ async def test_runtime_prepares_async_bundle_before_backend_with_optional_distil
     command = ["/cache/async-codex", "app-server"]
     manifest = Path("/cache/selection-manifest.json")
 
-    def prepare():
+    def prepare(*, install):
+        assert install
         events.append("prepare_async")
         return command, manifest
 
@@ -880,7 +882,8 @@ def test_published_selection_and_async_pins_are_intact_and_not_disabled():
 @pytest.mark.parametrize("async_tools", [False, True])
 async def test_context_preparation_does_not_claim_verified_capability(tmp_path, monkeypatch, async_tools, distiller):
     events = []
-    def prepare():
+    def prepare(*, install):
+        assert install
         events.append("prepare")
         return ["/fixture/codex", "app-server"], None
     class Backend:
