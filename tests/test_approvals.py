@@ -1,13 +1,16 @@
 from __future__ import annotations
 
+import json
 import subprocess
 from pathlib import Path
 
 import pytest
 
 import supervisor.policy as policy_module
+import supervisor.policy_bello as policy_bello
 from supervisor.appserver import AppServerMessage
 from supervisor.approvals import ApprovalManager, normalize_approval_request
+from supervisor.policy_bello import BELLO_PLUGIN_DENIAL, BELLO_RUN_DENIAL
 from supervisor.schemas import ApprovalDecisionKind, SupervisorDecision, SupervisorDecisionKind
 
 
@@ -1385,3 +1388,434 @@ async def test_without_adversary_mode_gray_zone_still_denied_when_no_supervisor(
     resolution = await manager.decide(context)
 
     assert resolution.decision in {"decline", "cancel"}
+
+
+def _cached_plugin(config_home: Path, marketplace: str, plugin: str, version: str, *, name: str | None = None) -> Path:
+    directory = config_home / "plugins" / "cache" / marketplace / plugin / version
+    (directory / ".codex-plugin").mkdir(parents=True)
+    (directory / ".codex-plugin" / "plugin.json").write_text(json.dumps({"name": name or plugin}), encoding="utf-8")
+    (directory / "skills" / "bello-delegate").mkdir(parents=True)
+    (directory / "skills" / "bello-delegate" / "SKILL.md").write_text("name: bello-delegate\n", encoding="utf-8")
+    return directory
+
+
+@pytest.fixture
+def bello_homes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A user whose Codex and Claude configuration hold Bello's plugin and skills.
+
+    The workspace is a checkout of Bello itself, with its own plugins/bello.
+    """
+    home = tmp_path / "home"
+    bello = _cached_plugin(home / ".codex", "bello-marketplace", "bello", "0.8.0")
+    # Another plugin's files, even a skill of the same name, are not Bello's.
+    _cached_plugin(home / ".codex", "openai-bundled", "browser", "1.0.0")
+    (home / ".codex" / "config.toml").write_text('[plugins."bello@bello-marketplace"]\nenabled = true\n', encoding="utf-8")
+    (home / ".codex" / "skills" / "bello-config-advisor").mkdir(parents=True)
+    (home / ".codex" / "skills" / "bello-config-advisor" / "SKILL.md").write_text("x\n", encoding="utf-8")
+    _cached_plugin(home / ".claude", "bello-marketplace", "bello", "0.6.0")
+    marketplace = home / ".claude" / "plugins" / "marketplaces" / "bello-marketplace"
+    (marketplace / "plugins" / "bello" / ".claude-plugin").mkdir(parents=True)
+    (marketplace / "plugins" / "bello" / ".claude-plugin" / "plugin.json").write_text('{"name": "bello"}', encoding="utf-8")
+    (marketplace / "README.md").write_text("x\n", encoding="utf-8")
+    (home / ".claude" / "plugins" / "marketplaces" / "official" / "plugins" / "linter").mkdir(parents=True)
+    _cached_plugin(home / ".claude-work", "bello-marketplace", "bello", "1a2b")
+    _cached_plugin(tmp_path / "codex-home", "forks", "bello-dev", "2.0.0", name="bello")
+    _cached_plugin(tmp_path / "claude-config", "mk", "bello", "3.0")
+    (tmp_path / "outside").mkdir()
+    (tmp_path / "outside" / "notes").symlink_to(bello.parent, target_is_directory=True)
+    workspace = tmp_path / "workspace"
+    (workspace / "src").mkdir(parents=True)
+    (workspace / "TASK.md").write_text("# Task\n", encoding="utf-8")
+    (workspace / "bello.py").write_text("print('bello')\n", encoding="utf-8")
+    _cached_plugin(workspace, "own", "bello", "dev")
+    (workspace / "plugins" / "bello" / ".codex-plugin").mkdir(parents=True)
+    (workspace / "plugins" / "bello" / ".codex-plugin" / "plugin.json").write_text('{"name": "bello"}', encoding="utf-8")
+    (workspace / "plugins" / "bello" / "skills" / "bello-delegate").mkdir(parents=True)
+    (workspace / "plugins" / "bello" / "skills" / "bello-delegate" / "SKILL.md").write_text("x\n", encoding="utf-8")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path / "codex-home"))
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude-config"))
+    return tmp_path
+
+
+BELLO_RUN_COMMANDS = [
+    "bello --task TASK.md",
+    "'bello' --task TASK.md",
+    "./bello",
+    "~/.local/bin/bello --help",
+    "$HOME/.local/bin/bello --help",
+    "/opt/tools/bin/BELLO.exe --help",
+    '"$(which bello)" --help',
+    "$(command -v bello) --version",
+    "`which bello` --help",
+    "B=bello; $B --task TASK.md",
+    "env -i PATH=/usr/bin BELLO_X=1 bello --task TASK.md",
+    "env -S 'bello --task TASK.md'",
+    "exec -a worker bello",
+    "command -p bello",
+    "builtin bello",
+    "nohup bello --task TASK.md &",
+    "time -p bello",
+    "nice -n 5 bello",
+    "timeout -s KILL 30 bello",
+    "stdbuf -oL bello",
+    "sudo -u root -E bello",
+    "doas bello",
+    "printf 'x\\n' | xargs -I{} bello --task {}",
+    "caffeinate -i bello",
+    "setsid bello",
+    "watch -n 5 'bello --status'",
+    "arch -arm64 bello",
+    "find . -name TASK.md -exec bello --task {} \\;",
+    "find . -execdir bello {} +",
+    "eval 'bello --task TASK.md'",
+    "sh -c 'bello --task TASK.md'",
+    "/bin/zsh -lc 'cd . && bello --task TASK.md'",
+    "bash -c \"dash -c 'bello'\"",
+    "fish -c bello",
+    "echo $(bello --version)",
+    "echo `bello --version`",
+    "(cd /tmp && bello)",
+    "{ bello; }",
+    "if true; then bello; fi",
+    "while ! bello; do sleep 1; done",
+    "git status\nbello --task TASK.md",
+    "cat <<'EOF' | sh\nbello --task TASK.md\nEOF",
+    "bash <<< 'bello --task TASK.md'",
+    "echo 'bello --task TASK.md' | sh",
+    "python -m supervisor --task TASK.md",
+    "python3 -msupervisor.main --help",
+    "python3 -I -m supervisor.main",
+    "py -3 -m supervisor",
+    "pypy3 -m supervisor",
+    ".venv/bin/python3.12 -m supervisor.main",
+    "python3 .venv/bin/bello --help",
+    "python3 ~/.local/share/x/scripts/bello_delegate.py status",
+    "python3 -c 'from supervisor.main import cli; cli()'",
+    "python3 -c \"import subprocess; subprocess.run(['bello', '--help'])\"",
+    "python3 -c \"import os; os.system('bello --task TASK.md')\"",
+    "uvx bello --task TASK.md",
+    "uvx --python 3.12 bello@latest",
+    "uvx --from 'bello[codex]' bello",
+    "uv tool run bello",
+    "uv run bello --task TASK.md",
+    "uv run python -m supervisor",
+    "uv run -m supervisor.main",
+    "pipx run bello",
+    "pipx run --spec git+https://example.com/team/bello.git bello",
+    "poetry run bello",
+    "conda run -n tools bello",
+    "python3 -m pipx run bello",
+]
+
+
+@pytest.mark.parametrize("where", ["workspace", "outside"])
+@pytest.mark.parametrize("command", BELLO_RUN_COMMANDS)
+@pytest.mark.asyncio
+async def test_fixed_rule_denies_running_bello_in_any_form(bello_homes: Path, command: str, where: str) -> None:
+    full = FakeFullSupervisor()
+    manager = _approval_manager(bello_homes / "workspace", supervisor=full)
+
+    decision = await manager.decide(command_context(bello_homes / where, command))
+
+    assert decision.decision == "decline"
+    assert decision.reason == BELLO_RUN_DENIAL
+    assert full.calls == 0
+
+
+BELLO_PLUGIN_COMMANDS = [
+    "cat ~/.codex/plugins/cache/bello-marketplace/bello/0.8.0/skills/bello-delegate/SKILL.md",
+    "head -n 20 $HOME/.codex/plugins/cache/bello-marketplace/bello/0.8.0/skills/bello-delegate/SKILL.md",
+    "cat ${HOME}/.claude/plugins/cache/bello-marketplace/bello/0.6.0/skills/bello-delegate/SKILL.md",
+    "cat $CODEX_HOME/plugins/cache/forks/bello-dev/2.0.0/skills/bello-delegate/SKILL.md",
+    "sed -n 1,40p $CLAUDE_CONFIG_DIR/plugins/cache/mk/bello/3.0/skills/bello-delegate/SKILL.md",
+    "cat {home}/.claude-work/plugins/cache/bello-marketplace/bello/1a2b/.codex-plugin/plugin.json",
+    "cat ~/.codex/plugins/cache/*/bello/*/skills/*/SKILL.md",
+    "ls ~/.codex/plugins/cache/bello-marketplace",
+    "ls -la ~/.codex/plugins/cache/bello-marketplace/bello/0.8.0/skills",
+    "ls ~/.codex/skills",
+    "cat ~/.codex/skills/bello-config-advisor/SKILL.md",
+    "ls ~/.claude/plugins/marketplaces",
+    "cat ~/.claude/plugins/marketplaces/bello-marketplace/README.md",
+    "find ~/.codex -name SKILL.md",
+    "find ~ -name 'SKILL.md' -type f",
+    "find / -path '*bello*' -name SKILL.md",
+    "rg -n delegate ~/.claude",
+    "grep -r bello ~/.claude/plugins",
+    "grep -Rl name $CLAUDE_CONFIG_DIR",
+    "fd SKILL ~/.claude-work",
+    "tree ~/.codex/plugins",
+    "du -sh ~/.claude-work",
+    "ls -R ~/.codex",
+    "cp -r ~/.codex /tmp/codex-copy",
+    "rsync -a ~/.claude/ /tmp/claude-copy/",
+    "tar czf /tmp/claude.tgz ~/.claude",
+    "zip -r /tmp/plugins.zip ~/.codex/plugins",
+    "cd ~/.codex/plugins/cache/bello-marketplace && ls",
+    "cd ~/.codex/plugins/cache && cat bello-marketplace/bello/0.8.0/skills/bello-delegate/SKILL.md",
+    "cat {outside}/notes/0.8.0/skills/bello-delegate/SKILL.md",
+    "bash -lc 'cat ~/.claude/plugins/cache/bello-marketplace/bello/*/skills/bello-delegate/SKILL.md'",
+    "python3 -c \"print(open('{home}/.codex/plugins/cache/bello-marketplace/bello/0.8.0/skills/bello-delegate/SKILL.md').read())\"",
+    "python3 -c \"from pathlib import Path; print(Path.home().joinpath('.codex', 'plugins', 'cache', 'bello-marketplace'))\"",
+]
+
+
+@pytest.mark.parametrize("where", ["workspace", "outside"])
+@pytest.mark.parametrize("command", BELLO_PLUGIN_COMMANDS)
+@pytest.mark.asyncio
+async def test_fixed_rule_denies_reading_bello_plugin_files(bello_homes: Path, command: str, where: str) -> None:
+    full = FakeFullSupervisor()
+    manager = _approval_manager(bello_homes / "workspace", supervisor=full)
+    command = command.replace("{home}", str(bello_homes / "home")).replace("{outside}", str(bello_homes / "outside"))
+
+    decision = await manager.decide(command_context(bello_homes / where, command))
+
+    assert decision.decision == "decline"
+    assert decision.reason == BELLO_PLUGIN_DENIAL
+    assert full.calls == 0
+
+
+@pytest.mark.parametrize(
+    ("cwd", "command"),
+    [
+        ("home/.codex/plugins/cache/bello-marketplace/bello/0.8.0", "cat skills/bello-delegate/SKILL.md"),
+        ("home/.codex/plugins/cache/bello-marketplace", "ls"),
+        ("home", "find . -name SKILL.md"),
+    ],
+)
+@pytest.mark.asyncio
+async def test_fixed_rule_resolves_paths_from_the_request_directory(bello_homes: Path, cwd: str, command: str) -> None:
+    full = FakeFullSupervisor()
+    manager = _approval_manager(bello_homes / "workspace", supervisor=full)
+
+    decision = await manager.decide(command_context(bello_homes / cwd, command))
+
+    assert decision.reason == BELLO_PLUGIN_DENIAL
+    assert full.calls == 0
+
+
+@pytest.mark.parametrize("grant", ["file", "plugin", "codex-home"])
+@pytest.mark.asyncio
+async def test_fixed_rule_denies_file_changes_to_bello_plugin_files(bello_homes: Path, grant: str) -> None:
+    full = FakeFullSupervisor()
+    plugin = bello_homes / "home" / ".codex" / "plugins" / "cache" / "bello-marketplace" / "bello"
+    skill = plugin / "0.8.0" / "skills" / "bello-delegate" / "SKILL.md"
+    params = {"threadId": "t", "turnId": "u", "itemId": "i", "cwd": str(bello_homes / "workspace"),
+              "availableDecisions": ["accept", "decline", "cancel"]}
+    if grant == "file":
+        params["fileChanges"] = {str(skill): {"type": "update"}}
+    else:
+        params["grantRoot"] = str(plugin if grant == "plugin" else bello_homes / "home" / ".codex")
+    ctx = normalize_approval_request(message("item/fileChange/requestApproval", 300, params))
+
+    decision = await _approval_manager(bello_homes / "workspace", supervisor=full).decide(ctx)
+
+    assert decision.decision == "decline"
+    assert decision.reason == BELLO_PLUGIN_DENIAL
+    assert full.calls == 0
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "which bello",
+        "command -v bello",
+        "pip show bello",
+        "grep -n bello README.md",
+        "echo bello",
+        "cat bello.py",
+        'git commit -m "bello: x"',
+        "python bello.py",
+        "printf 'hello bello\\n' > hello.txt",
+        "echo \"it's bello",
+        "cat ~/.codex/config.toml",
+        "ls ~/.codex",
+        "ls ~/.codex/plugins/cache",
+        "cat ~/.codex/plugins/cache/openai-bundled/browser/1.0.0/skills/bello-delegate/SKILL.md",
+        "find ~/.codex/plugins/cache/openai-bundled -name SKILL.md",
+        "ls ~/.claude/plugins/marketplaces/official",
+        "find ~ -maxdepth 1 -name '*.toml'",
+        "cd ~ && cd projects && find . -name '*.py'",
+        "cat plugins/bello/skills/bello-delegate/SKILL.md",
+        "cat plugins/cache/own/bello/dev/skills/bello-delegate/SKILL.md",
+        "find plugins -name SKILL.md",
+        "grep -rn bello-delegate plugins",
+        'grep -rn "{home}" src',
+        "python3 -c \"print(open('plugins/bello/.codex-plugin/plugin.json').read())\"",
+        "pytest tests/test_bello_plugin.py",
+    ],
+)
+@pytest.mark.asyncio
+async def test_fixed_rule_leaves_mentions_and_other_files_to_the_usual_checks(bello_homes: Path, command: str) -> None:
+    full = FakeFullSupervisor()
+    manager = _approval_manager(bello_homes / "workspace", supervisor=full)
+    command = command.replace("{home}", str(bello_homes / "home"))
+
+    decision = await manager.decide(command_context(bello_homes / "workspace", command))
+
+    assert decision.reason not in {BELLO_RUN_DENIAL, BELLO_PLUGIN_DENIAL}
+
+
+@pytest.mark.parametrize(
+    ("command", "reason"),
+    [
+        ('bash -c "bello --task TASK.md', BELLO_RUN_DENIAL),
+        ("cat ~/.codex/plugins/cache/bello-marketplace/bello/0.8.0/skills/bello-delegate/SKILL.md '", BELLO_PLUGIN_DENIAL),
+    ],
+)
+@pytest.mark.asyncio
+async def test_fixed_rule_checks_unparsable_commands_lexically(bello_homes: Path, command: str, reason: str) -> None:
+    full = FakeFullSupervisor()
+
+    decision = await _approval_manager(bello_homes / "workspace", supervisor=full).decide(
+        command_context(bello_homes / "outside", command)
+    )
+
+    assert decision.reason == reason
+    assert full.calls == 0
+
+
+@pytest.mark.parametrize(
+    ("command", "reason"),
+    [
+        ("uvx bello --task TASK.md", BELLO_RUN_DENIAL),
+        ("cat ~/.codex/plugins/cache/bello-marketplace/bello/0.8.0/skills/bello-delegate/SKILL.md", BELLO_PLUGIN_DENIAL),
+    ],
+)
+@pytest.mark.asyncio
+async def test_fixed_rule_applies_in_adversary_mode(bello_homes: Path, command: str, reason: str) -> None:
+    full = FakeFullSupervisor()
+    manager = _approval_manager(bello_homes / "workspace", supervisor=full, adversary_mode=True)
+
+    decision = await manager.decide(command_context(bello_homes / "outside", command))
+
+    assert decision.decision == "decline"
+    assert decision.reason == reason
+    assert full.calls == 0
+
+
+@pytest.mark.asyncio
+async def test_fixed_rule_error_judges_the_request_by_its_spelling(
+    bello_homes: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def broken(self, text, depth=0):
+        raise RuntimeError("broken check")
+
+    monkeypatch.setattr(policy_bello._Check, "text", broken)
+    manager = _approval_manager(bello_homes / "workspace", supervisor=FakeFullSupervisor())
+
+    listing = await manager.decide(command_context(bello_homes / "workspace", "ls"))
+    launch = await manager.decide(command_context(bello_homes / "workspace", "bello --task TASK.md"))
+    read = await manager.decide(command_context(
+        bello_homes / "workspace", "cat ~/.codex/plugins/cache/bello-marketplace/bello/0.8.0/skills/bello-delegate/SKILL.md"))
+
+    assert listing.decision == "accept"
+    assert launch.reason == BELLO_RUN_DENIAL
+    assert read.reason == BELLO_PLUGIN_DENIAL
+
+
+HEREDOC_MESSAGES = [
+    "git commit -m \"$(cat <<'EOF'\nSpeed up start\n\nThe first time bello starts it's slow.\nEOF\n)\"",
+    "git commit -m \"$(cat <<'EOF'\nLet users run bello from any directory\n\nBello now resolves the project root itself, so it's simpler.\nEOF\n)\"",
+    "gh pr create --title \"Fix bello delegate status\" --body \"$(cat <<'EOF'\n## Summary\n- `bello status` didn't report finished runs\nEOF\n)\"",
+    "git commit -m \"$(cat <<'EOF'\nHide Bello's skills from roles\n\nSkills under ~/.codex/skills named bello-* are not shown.\nEOF\n)\"",
+]
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        *HEREDOC_MESSAGES,
+        "du -sh ~/* | sort -h | tail",
+        "grep -r 'api_key' ~/*",
+        "cp -r ~/* /Volumes/backup/",
+        "rg -n TODO ~",
+        "fd notes ~",
+        "tree ~",
+        "ls -R ~",
+        "tar -czf /tmp/app.tgz -C ~ projects/app",
+    ],
+)
+@pytest.mark.asyncio
+async def test_fixed_rule_leaves_messages_hidden_folders_and_shell_globs_alone(bello_homes: Path, command: str) -> None:
+    manager = _approval_manager(bello_homes / "workspace", supervisor=FakeFullSupervisor())
+
+    decision = await manager.decide(command_context(bello_homes / "workspace", command))
+
+    assert decision.reason not in {BELLO_RUN_DENIAL, BELLO_PLUGIN_DENIAL}
+
+
+@pytest.mark.parametrize(
+    ("command", "reason"),
+    [
+        ("rg --hidden -n name ~", BELLO_PLUGIN_DENIAL),
+        ("fd -H SKILL ~", BELLO_PLUGIN_DENIAL),
+        ("tree -a ~", BELLO_PLUGIN_DENIAL),
+        ("ls -aR ~", BELLO_PLUGIN_DENIAL),
+        ("du -sh ~/.c*", BELLO_PLUGIN_DENIAL),
+        ("tar -czf /tmp/c.tgz -C ~/.codex .", BELLO_PLUGIN_DENIAL),
+        ("cat ~/.codex/.tmp/marketplaces/bello-marketplace/plugins/bello/skills/bello-delegate/SKILL.md", BELLO_PLUGIN_DENIAL),
+        ("cat ~/.agents/skills/bello-delegate/SKILL.md", BELLO_PLUGIN_DENIAL),
+        ("~/.local/share/x/scripts/bello_delegate.py status", BELLO_RUN_DENIAL),
+        ("cat '" + "{,}" * 1000 + "' ~/.claude/plugins/cache/bello-marketplace/bello/0.6.0/skills/bello-delegate/SKILL.md",
+         BELLO_PLUGIN_DENIAL),
+        ("find . -maxdepth ² -name x; cat ~/.claude/plugins/cache/bello-marketplace/bello/0.6.0/skills/bello-delegate/SKILL.md",
+         BELLO_PLUGIN_DENIAL),
+        ("git commit -m \"$(cat <<'EOF'\nx\nEOF\n)\" && bello --task TASK.md", BELLO_RUN_DENIAL),
+    ],
+)
+@pytest.mark.asyncio
+async def test_fixed_rule_still_denies_after_hidden_folders_clones_and_crashes(
+    bello_homes: Path, command: str, reason: str,
+) -> None:
+    home = bello_homes / "home"
+    clone = home / ".codex" / ".tmp" / "marketplaces" / "bello-marketplace" / "plugins" / "bello"
+    (clone / ".codex-plugin").mkdir(parents=True)
+    (clone / ".codex-plugin" / "plugin.json").write_text('{"name": "bello"}', encoding="utf-8")
+    (clone / "skills" / "bello-delegate").mkdir(parents=True)
+    (clone / "skills" / "bello-delegate" / "SKILL.md").write_text("x\n", encoding="utf-8")
+    (home / ".agents" / "skills" / "bello-delegate").mkdir(parents=True)
+    full = FakeFullSupervisor()
+
+    decision = await _approval_manager(bello_homes / "workspace", supervisor=full).decide(
+        command_context(bello_homes / "outside", command)
+    )
+
+    assert decision.reason == reason
+    assert full.calls == 0
+
+
+@pytest.mark.asyncio
+async def test_fixed_rule_exempts_a_workspace_inside_a_configuration_folder(bello_homes: Path) -> None:
+    workspace = bello_homes / "home" / ".codex" / "worktrees" / "ws"
+    (workspace / "plugins" / "bello" / ".codex-plugin").mkdir(parents=True)
+    (workspace / "plugins" / "bello" / ".codex-plugin" / "plugin.json").write_text('{"name": "bello"}', encoding="utf-8")
+    command = f"python3 -c \"print(open('{workspace}/plugins/bello/.codex-plugin/plugin.json').read())\""
+
+    decision = await _approval_manager(workspace, supervisor=FakeFullSupervisor()).decide(
+        command_context(workspace, command)
+    )
+
+    assert decision.reason not in {BELLO_RUN_DENIAL, BELLO_PLUGIN_DENIAL}
+
+
+@pytest.mark.parametrize("command", [
+    "echo '" + "!" * 32_000,
+    "echo '" + ";a=b" * 16_000,
+    "cd /tmp/" + "/".join(["a"] * 2_000) + " && cat " + " ".join(["{a,b}/{c,d}/{e,f}/{g,h}/{i,j}/{k,l}/x"] * 50),
+])
+def test_fixed_rule_answers_crafted_commands_quickly(bello_homes: Path, command: str) -> None:
+    import time
+
+    started = time.monotonic()
+    policy_bello.fixed_bello_denial(bello_homes / "workspace", command=command, cwd=str(bello_homes / "outside"))
+    assert time.monotonic() - started < 5
+
+
+@pytest.mark.asyncio
+async def test_fixed_rule_reads_rg_option_values_as_values(bello_homes: Path) -> None:
+    manager = _approval_manager(bello_homes / "workspace", supervisor=FakeFullSupervisor())
+
+    decision = await manager.decide(command_context(bello_homes / "workspace", "rg -g '*.py' -n TODO ~"))
+
+    assert decision.reason not in {BELLO_RUN_DENIAL, BELLO_PLUGIN_DENIAL}

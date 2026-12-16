@@ -60,6 +60,8 @@ def find_bello_plugin(codex_home: Path) -> BelloPlugin:
 
 def _configured_plugins(config: Path) -> list[str]:
     try:
+        if not config.is_file():  # never block on a FIFO
+            return []
         with config.open("rb") as stream:
             plugins = tomllib.load(stream).get("plugins")
     except (OSError, ValueError):
@@ -70,6 +72,8 @@ def _configured_plugins(config: Path) -> list[str]:
 def _names_bello(version: Path) -> bool:
     for manifest in _MANIFESTS:
         try:
+            if not (version / manifest).is_file():
+                continue
             data = json.loads((version / manifest).read_text(encoding="utf-8"))
         except (OSError, ValueError, RecursionError):
             continue

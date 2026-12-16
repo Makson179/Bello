@@ -2,10 +2,14 @@
 from __future__ import annotations
 
 from pathlib import Path
+
+import pytest
+
 from supervisor.approvals import ApprovalManager
 from supervisor.controller import BelloController
 from supervisor.approvals import normalize_approval_request
 from supervisor.appserver import AppServerError, AppServerMessage
+from supervisor.policy_bello import BELLO_PLUGIN_DENIAL, BELLO_RUN_DENIAL
 from supervisor.schemas import ApprovalDecisionKind, CoderMessage, PriorIntervention, BelloConfig, SupervisorDecision, SupervisorDecisionKind, ValidationRun
 from supervisor.state import CONFIG, PROGRESS, StateStore
 from supervisor.supervisor_agent import StatelessSupervisorAgent
@@ -220,6 +224,87 @@ async def test_policy_deny_reason_is_steered_to_coder(tmp_path: Path) -> None:
 
     assert controller.client.responses == [(52, {"decision": "decline"})]
     assert controller.coder.messages == ["writes to supervisor runtime/state files are denied"]
+
+
+@pytest.mark.parametrize(
+    ("command", "reason"),
+    [
+        ("/bin/zsh -lc 'uvx bello --task TASK.md'", BELLO_RUN_DENIAL),
+        ("cat ~/.codex/plugins/cache/bello-marketplace/bello/0.8.0/skills/bello-delegate/SKILL.md", BELLO_PLUGIN_DENIAL),
+    ],
+)
+async def test_fixed_bello_rule_denial_is_steered_to_coder_without_model_call(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, command: str, reason: str,
+) -> None:
+    home = tmp_path / "home"
+    skill = home / ".codex" / "plugins" / "cache" / "bello-marketplace" / "bello" / "0.8.0" / "skills" / "bello-delegate"
+    skill.mkdir(parents=True)
+    (skill / "SKILL.md").write_text("name: bello-delegate\n", encoding="utf-8")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.delenv("CODEX_HOME", raising=False)
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    task = workspace / "TASK.md"
+    task.write_text("# Task", encoding="utf-8")
+    store = StateStore(workspace)
+    store.initialize_bello(
+        BelloConfig(project_root=str(workspace), task_path=str(task), coder_thread_id="thread", active_coder_turn_id="turn"),
+        overwrite=True,
+    )
+
+    class FakeSupervisor:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        async def decide_approval(self, context, reason):
+            self.calls += 1
+            return SupervisorDecision(
+                decision=SupervisorDecisionKind.APPROVE,
+                approval_decision=ApprovalDecisionKind.ACCEPT,
+                reason="approved",
+            )
+
+    class FakeClient:
+        def __init__(self) -> None:
+            self.responses = []
+
+        async def respond(self, request_id, response):
+            self.responses.append((request_id, response))
+
+    class FakeCoder:
+        def __init__(self) -> None:
+            self.messages = []
+
+        async def steer_or_start(self, message):
+            self.messages.append(message)
+            return "turn"
+
+    supervisor = FakeSupervisor()
+    controller = BelloController.__new__(BelloController)
+    controller.project_root = workspace
+    controller.store = store
+    controller.client = FakeClient()
+    controller.approvals = ApprovalManager(workspace, supervisor=supervisor, shell_kind="posix")
+    controller.coder = FakeCoder()
+    controller.pending_approvals = {}
+    controller.tui = _FakeTUI()
+    controller._sequence = 0
+
+    await controller.handle_server_request(
+        AppServerMessage(
+            {
+                "id": 56,
+                "method": "item/commandExecution/requestApproval",
+                "params": {"command": command, "cwd": str(tmp_path), "availableDecisions": ["accept", "decline"]},
+            }
+        )
+    )
+
+    assert controller.client.responses == [(56, {"decision": "decline"})]
+    assert controller.coder.messages == [reason]
+    assert supervisor.calls == 0
+    assert store.get_health().last_denial == reason
 
 
 async def test_adversary_file_change_request_is_denied_without_steering_coder(tmp_path: Path) -> None:

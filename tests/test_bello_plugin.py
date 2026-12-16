@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -88,3 +89,22 @@ def test_detection_tolerates_missing_and_broken_files(tmp_path: Path, config: st
 
     assert find_bello_plugin(home) == BelloPlugin()
     assert find_bello_plugin(tmp_path / "missing-home") == BelloPlugin()
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs named pipes")
+def test_find_bello_plugin_never_blocks_on_a_named_pipe(tmp_path: Path) -> None:
+    import threading
+
+    home = tmp_path / "home"
+    version = home / "plugins" / "cache" / "bello-marketplace" / "bello" / "0.8.1"
+    version.mkdir(parents=True)
+    os.mkfifo(home / "config.toml")
+    os.mkfifo(version.parent.parent / "other-plugin-manifest")
+    (version / ".codex-plugin").mkdir()
+    os.mkfifo(version / ".codex-plugin" / "plugin.json")
+    found: list[object] = []
+    worker = threading.Thread(target=lambda: found.append(find_bello_plugin(home)), daemon=True)
+    worker.start()
+    worker.join(timeout=5)
+    assert not worker.is_alive() and found
+    assert found[0].directories == (version.parent,)
