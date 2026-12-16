@@ -530,7 +530,10 @@ class RuntimeClient(AppServerClient):
                 raise AppServerError("cannot start a turn on a closed or already active thread")
             selection = parse_model_selection(params.get("model", record["qualifiedModel"]))
             if selection.qualified != record["qualifiedModel"]:
-                raise AppServerError("model changes require an explicitly created new thread")
+                # A thread switched to its API fallback still gets turns that name the role's ACP model.
+                if selection.qualified != (record.get("billingSwitch") or {}).get("from"):
+                    raise AppServerError("model changes require an explicitly created new thread")
+                params = {**params, "model": record["qualifiedModel"]}
             self._validate_scope_overrides(record, params)
             self._adopt_goal_map(thread_id, record, params)
             turn_id = str(uuid4())

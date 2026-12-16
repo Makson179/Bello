@@ -474,6 +474,23 @@ async def test_a_missing_sign_in_starts_the_role_on_its_fallback(acp):
     assert acp.traffic() == []  # the harness was never started
 
 
+async def test_after_the_switch_turns_that_name_the_role_model_run_on_the_fallback(acp):
+    await acp.start(signed_in=False)
+    pi = FakePi(acp.client)
+    acp.client._engines["pi"] = pi
+    acp.client.api_fallbacks = {("coder", "acp-claude/fake-small"): "openrouter/made-up-model"}
+    thread_id = await acp.thread()
+    # The controller names the role's configured (ACP) model on every turn, as before the switch.
+    first = await acp.turn(thread_id, "Start.", model="acp-claude/fake-small")
+    second = await acp.turn(thread_id, "Continue.", model="acp-claude/fake-small")
+    assert first["status"] == "completed" and second["status"] == "completed"
+    starts = [params for method, params in pi.calls if method == "turn/start"]
+    assert len(starts) == 2 and all(params.get("model") == "openrouter/made-up-model" for params in starts)
+    with pytest.raises(AppServerError, match="model changes require an explicitly created new thread"):
+        await acp.client.turn_start({"threadId": thread_id, "input": [{"type": "text", "text": "Other."}],
+                                     "model": "acp-claude/other-model"})
+
+
 def test_api_fallback_config_accepts_only_api_routes(tmp_path):
     from supervisor.project_config import ProjectConfigError, _api_fallback_config
     assert _api_fallback_config({"coder": "anthropic/claude-haiku-4-5", "describer": None}, path=tmp_path) == {
