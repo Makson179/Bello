@@ -2568,7 +2568,10 @@ def test_a_burst_of_changes_takes_what_moves_on_from_where_it_is_and_ends_as_the
         assert all(frame["follow"] for frame in frames)
         for i, (prev, frame) in enumerate(zip(frames, frames[1:]), 1):
             if frame["gliding"]:
-                assert min(prev["left"], frame["goal"]) - 1 <= frame["left"] <= max(prev["left"], frame["goal"]) + 1, (i, prev, frame)
+                # As for the rows: where Follow took it in the frame before counts too (the view goes on from where it
+                # is when the goal changes mid-way); a view that was not gliding was going nowhere but where it was.
+                was, was_goal, goal = prev["left"], prev["goal"] if prev["gliding"] else prev["left"], frame["goal"]
+                assert min(was, was_goal, goal) - 1 <= frame["left"] <= max(was, was_goal, goal) + 1, (i, prev, frame)
         if slow:
             assert retargets >= 3, "a row's place changed while it was on its way"
             assert sum(1 for a, b in zip(frames, frames[1:]) if a["gliding"] and b["gliding"] and a["goal"] != b["goal"]) >= 3, \
