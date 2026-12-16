@@ -230,6 +230,77 @@ async def test_a_tool_bearing_short_call_gets_its_own_process_where_mcp_is_per_d
     assert acp.backend._live[runtime].shared is False and acp.backend._live[describer].shared is True
 
 
+async def test_opencode_never_opens_a_directory_inside_the_users_project(acp, tmp_path):
+    # OpenCode writes its project id into the .git around every directory it opens (its process directory and
+    # each session's). A run's project holds Bello's state; Ask reads the user's project; other roles work in
+    # Bello's copies.
+    asked = tmp_path / "asked-project"
+    for repository in (acp.root, acp.workspace, asked):
+        (repository / ".git").mkdir(parents=True)
+    # Each process reads the script on its own: prompts are matched by their text.
+    await acp.start([{"when": "Check.", "steps": [{"say": "checked"}]}, {"when": "Title.", "steps": [{"say": "title"}]},
+                     {"when": "release", "steps": [{"say": "Juniper"}]}],
+                    harnesses=("opencode",), FAKE_ACP_MODELS='["openai/fake-small"]')
+    model = "acp-opencode/openai/fake-small"
+    runtime = await acp.thread(role="runtime", model=model, sandbox="read-only")
+    assert (await acp.turn(runtime, "Check."))["status"] == "completed"
+    describer = await acp.thread(role="describer", model=model)
+    assert (await acp.turn(describer, "Title."))["status"] == "completed"
+    asker = await acp.thread(role="asker", model=model, sandbox="read-only", cwd=str(asked),
+                             runtimeWorkspaceRoots=[str(asked)])
+    assert agent_texts(await acp.turn(asker, "What is the release named?")) == ["Juniper"]
+
+    def inside(path: str, folder: Path) -> bool:
+        return Path(path).resolve().is_relative_to(folder.resolve())
+
+    starts = [row["cwd"] for row in acp.traffic() if "argv" in row]
+    assert len(starts) == 3  # the warm process and one per tool-bearing thread
+    for folder in (acp.root, acp.workspace, asked):
+        assert not any(inside(cwd, folder) for cwd in starts), (folder, starts)
+    news = [row["params"] for row in acp.traffic("session/new")]
+    # Bello's own copy stays a session's workspace; the user's project never is.
+    assert [new["cwd"] for new in news[:2]] == [str(acp.workspace)] * 2
+    assert not inside(news[2]["cwd"], asked) and news[2]["mcpServers"][0]["name"] == "bello"
+    # Ask still reads through Bello's tools, which resolve paths against the project it is told about.
+    tools = [row["mcp_tools"] for row in acp.traffic() if "mcp_tools" in row][-1]
+    assert sorted(tools) == ["list_directory", "read_file", "search"]
+    assert f"The project you work on is {asked.resolve()}" in news[2]["systemPrompt"]["content"][0]["text"]
+    assert "private directory" not in news[0]["systemPrompt"]["content"][0]["text"]
+    folder = Path(starts[0])
+    await acp.client.stop()
+    assert not folder.exists(), "the private folder goes away with the engine"
+
+
+def test_opencode_sign_in_check_and_login_run_outside_the_current_project(tmp_path, monkeypatch):
+    from click.testing import CliRunner
+    from supervisor.main import cli
+    from supervisor.runtime.acp_harness import check_sign_in
+    project = tmp_path / "project"
+    (project / ".git").mkdir(parents=True)
+    monkeypatch.chdir(project)
+    seen = []
+
+    def run(command, **kwargs):
+        seen.append(kwargs.get("cwd"))
+        assert kwargs.get("cwd") and Path(kwargs["cwd"]).is_dir()
+        import subprocess
+        return subprocess.CompletedProcess(command, 0, stdout="●  OpenAI oauth\n", stderr="")
+
+    tools = tmp_path / "bin"
+    tools.mkdir()
+    recorded = tmp_path / "login-cwd.txt"
+    fake = tools / "opencode"
+    fake.write_text(f"#!/bin/sh\npwd > '{recorded}'\nexit 0\n")
+    fake.chmod(0o755)
+    assert check_sign_in(HARNESSES["opencode"], {"PATH": str(tools)}, run=run).signed_in
+    monkeypatch.setenv("PATH", f"{tools}:/usr/bin:/bin")
+    result = CliRunner().invoke(cli, ["runtime", "login", "acp-opencode"])
+    assert result.exit_code == 0, result.output
+    for cwd in [*seen, recorded.read_text().strip()]:
+        assert not Path(cwd).resolve().is_relative_to(project.resolve()), cwd
+        assert not Path(cwd).exists(), "a one-off folder is removed afterwards"
+
+
 async def test_a_harness_tool_that_ran_outside_bello_is_written_to_the_run_log(acp):
     await acp.start([[{"foreign_tool": "Bash"}, {"say": "done"}]])
     thread_id = await acp.thread()

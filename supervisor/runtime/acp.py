@@ -70,6 +70,9 @@ ENGINE = "acp"
 _STATE_VERSION = 1
 # Roles whose calls are short (client.py _PLAIN_ROLES): they may share a harness's warm process.
 SHORT_ROLES = frozenset({"runtime", "describer", "asker", "asker_at_moment"})
+# Roles whose workspace is the user's own project (the run map's Ask reads it, read-only); every other role
+# works in a Bello copy or a temporary folder (a run refuses a workspace that holds Bello's state).
+_USER_PROJECT_ROLES = frozenset({"asker", "asker_at_moment"})
 _TOOL_RE = re.compile(r"[a-z][a-z0-9_]{0,63}\Z")
 _MODEL_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@\-\[\]]{0,255}\Z")
 _CLIENT_INFO = {"name": "bello", "title": "Bello", "version": "0.8.1"}
@@ -220,6 +223,9 @@ class AcpBackend:
         self._settings_refused: set[str] = set()
         self._settings_warned: set[str] = set()
         self._private_workspaces: dict[str, Path] = {}
+        # Bello-private folders outside every project, for harnesses that mark the repository around a
+        # directory they open.
+        self._outside_folders: dict[str, Path] = {}
         self._closing = False
         self.activity_observer: Callable[[str, dict[str, Any]], None] | None = None
         self._state_file = self.state_dir / "threads.json"
@@ -269,6 +275,9 @@ class AcpBackend:
         self._warm.clear()
         self._spare.clear()
         await self._bridge.close()
+        for folder in self._outside_folders.values():
+            _remove_tree(str(folder))
+        self._outside_folders.clear()
 
     async def _dispatch(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
         if method == "initialize":
@@ -751,7 +760,8 @@ class AcpBackend:
     def _instructions(self, record: dict[str, Any]) -> str:
         parts = [_SYSTEM_PROMPT if record.get("tools") else _NO_TOOLS_PROMPT]
         spec = acp_harness.HARNESSES.get(record.get("harness", ""))
-        if spec is not None and spec.private_workspace and record.get("tools") and record.get("cwd"):
+        if spec is not None and record.get("tools") and record.get("cwd") and (
+                spec.private_workspace or self._session_outside(spec, record)):
             parts.append(_PRIVATE_WORKSPACE_NOTE.format(workspace=record["cwd"]))
         if record.get("developerInstructions"):
             parts.append(record["developerInstructions"])
@@ -787,7 +797,8 @@ class AcpBackend:
             tools = self._bridge.mcp_server(token)
         try:
             session = await conn.request("session/new",
-                                         self._session_params(spec, conn, self._session_cwd(spec, Path(record["cwd"])),
+                                         self._session_params(spec, conn,
+                                                              self._session_cwd(spec, Path(record["cwd"]), record),
                                                               tools=tools, short=bool(record.get("short")),
                                                               record=record),
                                          timeout=_SESSION_TIMEOUT)
@@ -812,14 +823,31 @@ class AcpBackend:
             await self._warn(record, record.get("activeTurnId"), "settings_not_accepted")
         return live
 
-    def _session_cwd(self, spec: HarnessSpec, default: Path) -> Path:
+    def _session_cwd(self, spec: HarnessSpec, default: Path, record: dict[str, Any] | None = None) -> Path:
         """Where a session runs: the role's workspace, or Bello's private workspace for this harness."""
         if spec.private_workspace:
             home = acp_harness.private_config_home(self.state_dir, spec)
             workspace, _extra = acp_harness.prepare_antigravity(home, sys.executable)
             self._private_workspaces[spec.id] = workspace
             return workspace
+        if self._session_outside(spec, record):
+            folder = self._outside_folder(spec) / "session"
+            folder.mkdir(mode=0o700, exist_ok=True)
+            return folder
         return default
+
+    @staticmethod
+    def _session_outside(spec: HarnessSpec, record: dict[str, Any] | None) -> bool:
+        """Whether a session of a repository-marking harness runs outside its workspace: when the workspace is
+        the user's own project (Ask reads it), not one of Bello's copies, which the harness may mark."""
+        return spec.marks_repository and (record or {}).get("role") in _USER_PROJECT_ROLES
+
+    def _outside_folder(self, spec: HarnessSpec) -> Path:
+        folder = self._outside_folders.get(spec.id)
+        if folder is None or not folder.is_dir():
+            folder = Path(tempfile.mkdtemp(prefix=f"bello-acp-{spec.id}-")).resolve()
+            self._outside_folders[spec.id] = folder
+        return folder
 
     def _session_params(self, spec: HarnessSpec, conn: AcpConnection, cwd: Path, *, tools: dict[str, Any] | None,
                         short: bool, record: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -895,6 +923,9 @@ class AcpBackend:
             home = acp_harness.private_config_home(self.state_dir, spec)
             cwd, extra = acp_harness.prepare_antigravity(home, sys.executable)
             self._private_workspaces[spec.id] = cwd
+        if spec.marks_repository:
+            # The process opens its own directory as a project at start: never one inside the user's project.
+            cwd = self._outside_folder(spec)
         if spec.id in self._settings_refused:
             extra = []
         try:

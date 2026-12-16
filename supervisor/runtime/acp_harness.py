@@ -14,7 +14,8 @@ provider (Pi's ``opencode`` and ``opencode-go`` providers bill an API key).
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 import json
 import os
@@ -22,6 +23,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import tempfile
 from typing import Any, Callable
 
 
@@ -90,6 +92,11 @@ class HarnessSpec:
     # Whether sessions run in a Bello-private workspace directory that carries Bello's documented
     # workspace configuration (Antigravity: a PreToolUse hook), instead of the role's own workspace.
     private_workspace: bool = False
+    # Whether the harness writes into the Git repository around a directory it opens (OpenCode records its
+    # project id in <repository>/.git/opencode for its process directory and for each session's directory).
+    # Its processes then start in a Bello-private folder outside every project, and a session whose workspace
+    # is the user's own project runs in that folder too.
+    marks_repository: bool = False
     # What Bello does to switch built-in tools off, and what can still bypass Bello.
     builtin_tools: str = ""
     bypasses: tuple[str, ...] = ()
@@ -142,6 +149,7 @@ HARNESSES: dict[str, HarnessSpec] = {
         prompt_usage="unknown",
         mcp_tool_names=("bello_",),
         mcp_per_session=False,
+        marks_repository=True,
         builtin_tools=("a Bello primary agent with permission {'*': 'deny', 'bello_*': 'allow'} "
                        "(denied tools are removed from the model's tool list)"),
         bypasses=("OpenCode's system prompt still carries its environment block",),
@@ -212,8 +220,9 @@ def check_sign_in(spec: HarnessSpec, env: Mapping[str, str], *, timeout: float =
                             text=True, timeout=timeout, check=False)
             return _claude_status(completed.stdout)
         if spec.id == "opencode":
-            completed = run([executable, "auth", "list"], env=dict(env), capture_output=True, text=True,
-                            timeout=timeout, check=False)
+            with outside_repositories(spec) as cwd:
+                completed = run([executable, "auth", "list"], env=dict(env), capture_output=True, text=True,
+                                timeout=timeout, check=False, cwd=cwd)
             return opencode_status(completed.stdout)
         completed = run([executable, "login", "--status"], env=dict(env), capture_output=True, text=True,
                         timeout=timeout, check=False)
@@ -355,6 +364,17 @@ def _write_private(path: Path, data: dict[str, Any]) -> None:
 
 def known_bypasses() -> dict[str, tuple[str, ...]]:
     return {spec.id: spec.bypasses for spec in HARNESSES.values()}
+
+
+@contextmanager
+def outside_repositories(spec: HarnessSpec) -> Iterator[str | None]:
+    """A working directory for a one-off harness command: a fresh private folder outside every project when
+    the harness marks the repository around its directory, else None (the caller's own directory)."""
+    if not spec.marks_repository:
+        yield None
+        return
+    with tempfile.TemporaryDirectory(prefix=f"bello-acp-{spec.id}-") as folder:
+        yield folder
 
 
 def private_config_home(state_dir: Path, spec: HarnessSpec) -> Path:

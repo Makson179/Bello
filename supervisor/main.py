@@ -790,8 +790,10 @@ def runtime_models_command(engine: str, refresh: bool = False) -> None:
 @click.argument("provider")
 def runtime_login_command(provider: str) -> None:
     """Authenticate with a provider's normal login flow; does not run an agent."""
+    import contextlib
     import subprocess
     from supervisor.runtime.install import worker_command
+    folder: contextlib.AbstractContextManager[str | None] = contextlib.nullcontext()
     try:
         if provider == "openai-codex":
             command = [os.environ.get("BELLO_CODEX_BINARY", "codex"), "login"]
@@ -803,7 +805,7 @@ def runtime_login_command(provider: str) -> None:
             command = [str(_prepare_claude_cli().path), "auth", "login"]
         elif provider.startswith("acp-"):
             # The harness's own sign-in flow; Bello never reads or stores its credentials.
-            from supervisor.runtime.acp_harness import harness_for_provider
+            from supervisor.runtime.acp_harness import harness_for_provider, outside_repositories
             try:
                 spec = harness_for_provider(provider)
             except KeyError as exc:
@@ -812,13 +814,16 @@ def runtime_login_command(provider: str) -> None:
             if command is None:
                 raise RuntimeError(f"{spec.label} is not installed ({spec.executable} not found). "
                                    f"Install it: {spec.install_hint}")
+            # OpenCode's sign-in opens its project for the current directory, which writes into a repository there.
+            folder = outside_repositories(spec)
         else:
             command = worker_command()
             auth = Path(command[1]).with_name("auth.mjs")
             if not auth.is_file():
                 raise RuntimeError("the Pi authentication entrypoint is missing from this installation")
             command = [command[0], str(auth), provider]
-        completed = subprocess.run(command, check=False)
+        with folder as cwd:
+            completed = subprocess.run(command, check=False, cwd=cwd)
         if completed.returncode:
             raise RuntimeError(f"provider login exited with code {completed.returncode}")
     except Exception as exc:
