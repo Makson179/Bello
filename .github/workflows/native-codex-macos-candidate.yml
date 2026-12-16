@@ -17,9 +17,10 @@ concurrency:
 # The proof job uses only the candidate its build job verified against this
 # commit's recipe (fresh or exact-cache hit), with this run/attempt's artifact
 # name, never another run/artifact ID. Editing this file changes build identity.
+# A push runs it on ci/0.8.1-rc only; started by hand it runs on any branch.
 jobs:
   macos-build:
-    if: github.ref == 'refs/heads/ci/0.8.1-rc'
+    if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/ci/0.8.1-rc'
     runs-on: macos-15
     timeout-minutes: 240
     outputs:
@@ -151,7 +152,7 @@ jobs:
           retention-days: 14
 
   macos-proof:
-    if: github.ref == 'refs/heads/ci/0.8.1-rc'
+    if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/ci/0.8.1-rc'
     needs: macos-build
     runs-on: macos-15
     timeout-minutes: 120
