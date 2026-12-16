@@ -99,15 +99,25 @@ def test_invalid_recovery_never_starts_or_modifies_preserved_state(saved_run, co
     assert _bytes(c.store.state_dir) == before
 
 
-def test_orderly_shutdown_claim_still_requires_verified_tree_fence(saved_run):
+@pytest.mark.parametrize("saved_work", [True, False])
+def test_orderly_shutdown_claim_still_requires_verified_tree_fence(saved_run, saved_work):
     c = saved_run
     path = recovery_root(c.project_root) / "run.json"
     data = json.loads(path.read_text())
     data["clean_shutdown"] = True
     path.write_text(json.dumps(data))
+    workspace = c._coder_snapshot.snapshot_root
+    if not saved_work:
+        c._coder_snapshot.cleanup()
     before = _bytes(c.store.state_dir)
-    with pytest.raises(RuntimeError, match="fenc"):
+    with pytest.raises(RecoveryBlocked) as caught:
         _restore_attempt(c)
+    saved = (f"The coder's unfinished work is in {workspace} (not applied to your project)." if saved_work
+             else "No saved coder work was found.")
+    assert str(caught.value) == (
+        "Bello cannot continue the interrupted run without proof that every process of the crashed run stopped. "
+        f"{saved} To start the task again, run Bello with --start-over."
+    )
     assert _bytes(c.store.state_dir) == before
 
 

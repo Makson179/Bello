@@ -413,9 +413,12 @@ def _run_cli_body(ctx: click.Context, *, is_watchdog_worker: bool, recover: bool
         owner.__enter__()
         owned = True
         if recover:
-            from supervisor.controller_recovery import recovery_disposition
-            if not os.environ.get(PERMIT_ENV) or not recovery_disposition(Path.cwd()).get("eligible"):
-                raise RuntimeError("--recover requires an eligible interrupted run with a trusted fencing receipt")
+            from supervisor.controller_recovery import recover_option_refusal, recovery_disposition
+            if not os.environ.get(PERMIT_ENV):
+                raise RuntimeError(recover_option_refusal(Path.cwd()))
+            state = recovery_disposition(Path.cwd())
+            if not state.get("eligible"):
+                raise RuntimeError(recover_option_refusal(Path.cwd(), state.get("reason", "the run is not recoverable")))
         # Preserved recovery state must be validated before any missing config
         # is synthesized. A new explicit run may create its initial config.
         has_run = (owner.root / "run.json").exists()
