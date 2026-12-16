@@ -85,6 +85,7 @@ from supervisor.policy_parsing import (
     _grep_like_paths,
     _windows_py_launcher_args,
     _git_path_args,
+    _git_revision_path,
     parse_command,
     _shell_payload_from_tokens,
     _strip_pytest_selector,
@@ -397,11 +398,34 @@ class PolicyEngine:
         )
         if cwd_hit is not None:
             return cwd_hit
-        for token in analysis.tokens:
+        candidates = list(analysis.tokens)
+        shell_payload = _shell_payload_from_tokens(analysis.tokens)
+        if shell_payload:
+            # Native Codex reports ``/bin/zsh -lc '<payload>'``: check the
+            # payload's operands as for the same command without the wrapper.
+            nested_tokens, _problem = _lex_shell_command(shell_payload)
+            if nested_tokens:
+                candidates.extend(nested_tokens)
+        for token in candidates:
             if token in SHELL_OPERATORS or token in SHELL_REDIRECT_OPERATORS or token in {"(", ")"}:
                 continue
             if token.startswith("-") or "=" in token and "/" not in token:
                 continue
+            revision_path = _git_revision_path(token)
+            if revision_path is not None and (
+                _looks_pathish(revision_path) or (self.windows_paths and "\\" in revision_path)
+            ):
+                # Git resolves ``<rev>:<path>`` and ``:<path>`` from the
+                # repository root; only ``./`` and ``../`` follow the cwd.
+                relative = revision_path.startswith(("./", "../"))
+                hit = _declared_grading_path_hit(
+                    revision_path,
+                    cwd=cwd_path if relative else self.workspace,
+                    roots=self.declared_grading_roots,
+                    windows_paths=self.windows_paths,
+                )
+                if hit is not None:
+                    return hit
             pathish = token.startswith(("~", "/", ".")) or "/" in token or (self.windows_paths and "\\" in token)
             if not pathish:
                 continue

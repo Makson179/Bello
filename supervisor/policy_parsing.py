@@ -350,6 +350,28 @@ def _git_path_args(args: list[str]) -> list[str]:
     return path_args
 
 
+def _git_revision_path(token: str) -> str | None:
+    """Return the path named by a Git ``<rev>:<path>`` or ``:[<stage>:]<path>``.
+
+    Mirrors Git's object-name split: the first ``:`` outside ``{...}`` ends
+    the revision. ``:/<text>`` searches commit messages and names no path.
+    """
+    if token.startswith(":"):
+        if token.startswith(":/"):
+            return None
+        staged = token[1:2] in {"0", "1", "2", "3"} and token[2:3] == ":"
+        return (token[3:] if staged else token[1:]) or None
+    depth = 0
+    for index, char in enumerate(token):
+        if char == "{":
+            depth += 1
+        elif char == "}" and depth:
+            depth -= 1
+        elif char == ":" and not depth:
+            return token[index + 1 :] or None
+    return None
+
+
 def parse_command(
     command: str,
     *,
