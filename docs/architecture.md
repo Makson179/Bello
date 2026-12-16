@@ -83,7 +83,10 @@ retain the original rollback semantics.
 surface. `policy_types.py` defines shared parsed-command and analysis records.
 `policy_parsing.py` handles conservative shell and operand parsing;
 `policy_paths.py` handles path identity and scope; `policy_analysis.py` classifies
-segments and risk; `policy_rules.py` contains denial predicates. `PolicyEngine`
+segments and risk; `policy_rules.py` contains denial predicates.
+`policy_bello.py` holds Bello's fixed rule for escalated requests (running
+Bello, reaching Bello's own plugin and skill files); `ApprovalManager.decide`
+applies it before `PolicyEngine` and any model call. `PolicyEngine`
 owns workspace, roots and shell configuration. These helpers own no mutable
 engine state. Runtime helper lookup continues through the public policy module
 so patched shell/platform boundaries still apply to nested calls.

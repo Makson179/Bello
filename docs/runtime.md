@@ -676,6 +676,18 @@ escalation request passes through Bello's existing approval handler; read-only
 roles with approvals disabled cannot escalate. An accepted escalation applies
 to that command, not subsequent commands or child agents.
 
+Before any other approval check or model call, a fixed rule denies two kinds of
+escalation, whoever would approve them: a command that runs Bello itself
+(`bello` in any spelling or path, `python -m supervisor`, or a launcher such as
+`uvx`, `uv run` or `pipx run`, also behind wrappers such as `env`, `sudo`,
+`xargs`, `find -exec` or `sh -c`), and a command or file change that reads,
+lists or walks Bello's own plugin and skill files in the user's Codex or Claude
+configuration (`$CODEX_HOME`, `~/.codex`, `$CLAUDE_CONFIG_DIR` and `~/.claude*`,
+and Codex's user skills in `~/.agents`). Paths inside the run's workspace are
+exempt, so a checkout of Bello can be worked on. A request the check cannot
+finish within a second is judged by its spelling alone. The agent receives the
+reason and the run continues.
+
 The coder always works in its own sandboxed copy of the project
 (workspace-write); a command that needs more access asks for approval.
 `BELLO_CODER_SANDBOX` accepts only `workspace-write`; the former `read-only` and
