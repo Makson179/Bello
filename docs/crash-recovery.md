@@ -101,6 +101,16 @@ next step: run Bello with `--start-over` (instead of `--recover` after
 from it first. An explicit new-run
 request is a separate decision, not an automatic fallback after failed recovery.
 
+A completed run leaves nothing to recover. When its saved settings change
+afterwards (`bello config`, `bello config --apply` or the editor), the next
+plain `bello` run starts a new run with them by itself and prints one line
+saying so. The previous run's history, its report archived in
+`.supervisor/previous_runs/` and any saved work in `.supervisor/recovery/` are
+kept, as for every new run after a completed one (`--start-over` would delete
+them). After a run that ended escalated, stuck, with a provider failure or by
+`/quit`, or when the state differs from the run's final record in anything but
+saved settings, Bello still refuses and names `--start-over`.
+
 ## Verification
 
 Recovery tests use isolated projects and synthetic providers. They cover process
