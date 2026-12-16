@@ -493,7 +493,16 @@ completion review, adversary and the distiller default to off. Turning completio
 review off preserves the adversary setting. A revision coder can handle feedback
 when either completion review or adversary is enabled.
 
-Outside Goal, without an explicit readiness marker, automatic final review waits
+Outside Goal, when a coder turn ends without the readiness marker and the coder
+is idle, Bello sends one short reminder: if the work is done, reply with a
+summary and the marker; otherwise continue. With runtime supervision on, it
+follows the runtime check of that turn and is skipped when the runtime sends the
+coder its own message. It waits while a review, approval, subagent or pause is
+pending, and is sent once per idle episode: until Bello or you give the coder a
+new instruction, the coder submits the marker, or the coder restarts. If the
+coder again ends a turn without the marker, the rules below apply.
+
+After that reminder, without an explicit readiness marker, automatic final review waits
 for **40 minutes of continuous coder inactivity**. Coder activity, a new turn, pending
 approval, pause, or a changed coder lifecycle resets that window; routine status
 notifications and watchdog polls do not. Active turns and subagents prevent this
