@@ -15,7 +15,7 @@ Set `SKILL_DIR` to the directory containing this `SKILL.md`. For a Claude Code p
 python <SKILL_DIR>/scripts/bello_delegate.py status --project <repository>
 ```
 
-The helper emits JSON. Use its absolute `project` and `runDirectory` fields in later calls.
+The helper emits JSON. Use its absolute `project` and `runDirectory` fields in later calls. It keeps its launch state in Bello's private `.supervisor/controller/launcher` inside the project; `legacyRunDirectory: true` means the state came from `.codex/bello-run`, where earlier helpers kept it.
 
 ## Start a run
 
@@ -41,4 +41,4 @@ Runtime supervision, completion review, adversary, and log distiller are indepen
 
 Poll `status` at reasonable intervals while the helper reports `launching` or `running`. Treat process-liveness fields as corroboration, not proof: use `.supervisor/config.json`, `PROGRESS.md`, `DECISIONS.md`, and `FINAL_REPORT.md` as the durable source of run state. The helper also returns bounded stdout, stderr, and Git-status summaries.
 
-Stop polling when the launcher reports `exited`, `launch_failed`, or `stale`. On success, report the final Bello status, concise result, changed files, and validations from `FINAL_REPORT.md`. On failure or staleness, report the diagnostic without silently starting a replacement run. Do not edit Bello's `.supervisor` state files or take over the delegated coding work unless the user explicitly asks.
+Stop polling when the launcher reports `exited`, `launch_failed`, or `stale`. On success, report the final Bello status, concise result, changed files, and validations from `FINAL_REPORT.md`. On failure or staleness, report the diagnostic without silently starting a replacement run. Do not edit Bello's `.supervisor` state files, including the launcher's, or take over the delegated coding work unless the user explicitly asks.
