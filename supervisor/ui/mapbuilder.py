@@ -79,6 +79,12 @@ WORKER_ROLES = {"coder", "revision", "subagent"}
 TOOL_KINDS = {"exec", "read", "search", "list", "web", "write", "tool"}
 # Deliveries from these senders are a supervisor's verdict reaching the coder.
 KEY_DELIVERY_SOURCES = {"runtime", "completion", "adversary", "approval"}
+# Bello's one reminder after a coder turn that ended without the readiness marker: how its text starts
+# (controller.NO_MARKER_TURN_END_NUDGE), and its row on the map.
+NO_MARKER_REMINDER = "Your last turn ended without the readiness marker."
+REMINDER_TITLE = "Bello's reminder: finish with the readiness marker or continue"
+REMINDER_TEXT = ("Bello reminded the coder once after a turn that ended without the readiness marker: finish with the "
+                 "marker if the work is done, otherwise continue.")
 # Pills of a reviewer's failed model call (``provider/*`` events and ``provider_failure_recovery``).
 PROVIDER_PILLS = {"timed out, retrying", "no answer, retrying", "no answer, skipped", "no answer, gave up", "no answer",
                   "it timed out", "its turn failed", "rate limited", "not signed in", "an error", "failed",
@@ -2787,14 +2793,15 @@ class MapBuilder:
         coder = "revision" if "revision" in self.agents and self.agents["revision"].threads else "coder"
         self._ready_node(coder, event)
 
-    def _goal_row(self, ts: float | None) -> str | None:
-        """The coder's latest row when it is a Goal continuation not yet paired with its other record."""
+    def _unpaired_row(self, ts: float | None, flag: str) -> str | None:
+        """The coder's latest row when it is a Goal continuation (``flag`` "goal") or Bello's reminder ("reminder")
+        not yet paired with its other record."""
 
         coder = self.agents.get("revision") if "revision" in self.agents and self.agents["revision"].threads else self.agents.get("coder")
         last = coder.last_node if coder else None
         info = self.details.get(last or "", {})
         node = self.nodes.get(last or "", {})
-        if not last or not info.get("goal") or info.get("paired"):
+        if not last or not info.get(flag) or info.get("paired"):
             return None
         if ts is not None and node.get("t0") is not None and abs(ts - node["t0"]) > 30:
             return None
@@ -2804,10 +2811,10 @@ class MapBuilder:
         data = event["data"]
         text = str(data.get("text") or "")
         source, title, color = self._delivery_source(text)
-        if source == "goal":
-            last = self._goal_row(event["ts"])
+        if source in {"goal", "reminder"}:
+            last = self._unpaired_row(event["ts"], source)
             if last is not None:
-                # The goal/auto_next event came first: the same continuation.
+                # The goal/auto_next or completion/no_marker_nudge event came first: the same message.
                 self.details[last].update({"message": text, "message_chars": data.get("chars"), "paired": True})
                 return
         if source == "user":
@@ -2825,12 +2832,15 @@ class MapBuilder:
         if getattr(self, "_fix_phase_pending", False) and source in {"completion", "adversary"}:
             self._fix_phase_pending = False
             self._set_phase(getattr(self, "_fix_phase_label", "Fixes"), event["ts"])
-        node_id = self._add_node(coder, "recv", L.Label(title, "template:deliver"), event["ts"], shape="ring", status="ok", icon="recv",
+        template = "template:no-marker-reminder" if source == "reminder" else "template:deliver"
+        node_id = self._add_node(coder, "recv", L.Label(title, template), event["ts"], shape="ring", status="ok", icon="recv",
                                  details={"message": text, "message_chars": data.get("chars"), "source": source,
                                           "new_turn": data.get("new_turn"), "goal": source == "goal" or None,
+                                          "reminder": source == "reminder" or None,
                                           "from_user": source == "user" or None,
                                           "text": "Bello passed your message on to the coder (runtime supervision is off)."
-                                          if source == "user" else "Bello delivered this message to the coder."})
+                                          if source == "user" else REMINDER_TEXT if source == "reminder"
+                                          else "Bello delivered this message to the coder."})
         self._take_signals(node_id)
         self._set_agent(coder, state="working", doing=_ing(title))
         if source == "runtime" and "runtime" in self.agents:
@@ -2868,6 +2878,8 @@ class MapBuilder:
         lowered = text.lower()
         if ("denied" in lowered and "approval" in lowered) or (delivered and delivered in self.denial_reasons[-20:]):
             return "approval", "Read why an action was denied", "runtime"
+        if text.startswith(NO_MARKER_REMINDER):
+            return "reminder", REMINDER_TITLE, "coder"
         if text.startswith(("Continue toward the original Goal", "Goal mode: maintain a concise GOAL_MAP.md")) \
                 or ("goal" in lowered and ("continue" in lowered or "next" in lowered)):
             return "goal", "Goal: keep going", "coder"
@@ -3658,9 +3670,20 @@ class MapBuilder:
                 return
             if decision == "readiness_validation_waived":
                 return
+            if decision == "no_marker_nudge":
+                # Bello writes the delivery (mark deliver) and this event for one reminder (completion.py): one row.
+                last = self._unpaired_row(ts, "reminder")
+                if last is not None:
+                    self.details[last]["reason"] = reason
+                    self.details[last]["paired"] = True
+                    return
+                coder = "revision" if "revision" in self.agents and self.agents["revision"].threads and self.agents["revision"].state != "sleeping" else "coder"
+                self._add_node(coder, "recv", L.Label(REMINDER_TITLE, "template:no-marker-reminder"), ts, shape="ring", status="ok",
+                               icon="recv", details={"reason": reason, "source": "reminder", "reminder": True, "text": REMINDER_TEXT})
+                return
         if event_type == "goal/auto_next":
             # Bello writes the delivery (mark deliver) and this event for one continuation (completion.py): one row.
-            last = self._goal_row(ts)
+            last = self._unpaired_row(ts, "goal")
             if last is not None:
                 self.details[last]["reason"] = reason
                 self.details[last]["paired"] = True

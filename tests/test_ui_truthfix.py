@@ -579,6 +579,64 @@ def test_g14_a_goal_continuation_is_one_row(tmp_path: Path) -> None:
     assert [row["t"] for row in titled(builder, r"^Goal: keep going$")] == ["Goal: keep going"]
 
 
+# --- The readiness reminder: one named row, like Bello's other messages to the coder ----------------------------------
+
+REMINDER_REASON = "coder turn ended without the readiness marker; sent one reminder"
+
+
+def reminder_run(project: Path, *, event_first: bool = False, delivered: bool = True) -> RealRun:
+    """A coder turn ends without the marker; Bello sends its one reminder (completion.py _resume_no_marker_nudge)."""
+    from supervisor.controller import NO_MARKER_TURN_END_NUDGE
+
+    run = RealRun(project)
+    run.at(5).write("textkit/slug.py")
+    run.at(8).note("turn/completed", {"threadId": run.coder, "turnId": run.turn, "turn": {"id": run.turn, "status": "completed"}},
+                   thread=run.coder, turn=run.turn)
+    run.at(9)
+    if event_first:  # the event's own timestamp can sort before the delivery's (activity times are in milliseconds)
+        run.event("completion/no_marker_nudge", reason=REMINDER_REASON)
+    if delivered:
+        run.deliver(NO_MARKER_TURN_END_NUDGE)
+    run.log({"type": "no_marker_nudge", "sequence": run.seq, "reason": REMINDER_REASON, "nudge_count": 1})
+    if not event_first:
+        run.event("completion/no_marker_nudge", reason=REMINDER_REASON)
+    run.at(12).write("textkit/counts.py")
+    return run
+
+
+@pytest.mark.parametrize("event_first", [False, True], ids=["delivery first", "event first"])
+def test_the_readiness_reminder_is_one_named_row_on_the_coders_lane(tmp_path: Path, event_first: bool) -> None:
+    from supervisor.controller import NO_MARKER_TURN_END_NUDGE
+
+    reminder_run(tmp_path / "p", event_first=event_first)
+    _engine, builder = build(tmp_path / "p")
+    row = one(builder, r"reminder")
+    assert row["t"] == "Bello's reminder: finish with the readiness marker or continue"
+    assert (row["a"], row["k"], row["i"], row.get("muted"), row.get("key")) == ("coder", "recv", "recv", None, None)
+    assert builder.details[row["id"]]["reason"] == REMINDER_REASON
+    details = builder.node_details(row["id"])
+    assert details["kindLabel"] == "message in"
+    assert [b["text"] for b in blocks(builder, row, "quote")] == [NO_MARKER_TURN_END_NUDGE]
+    # Not an event the map does not know, and not a nameless message from Bello.
+    assert not [r for r in rows(builder) if r["k"] == "unknown"]
+    assert not titled(builder, r"^Get a message from Bello|no_marker_nudge")
+
+
+def test_a_reminder_without_its_delivery_record_is_still_named(tmp_path: Path) -> None:
+    reminder_run(tmp_path / "p", delivered=False)  # no activity record of the text (an older or partial log)
+    _engine, builder = build(tmp_path / "p")
+    row = one(builder, r"^Bello's reminder: finish with the readiness marker or continue$")
+    assert (row["a"], row["k"]) == ("coder", "recv")
+    assert not [r for r in rows(builder) if r["k"] == "unknown"]
+
+
+def test_the_map_knows_the_reminder_bello_sends() -> None:
+    from supervisor.controller import NO_MARKER_TURN_END_NUDGE
+    from supervisor.ui.mapbuilder import NO_MARKER_REMINDER
+
+    assert NO_MARKER_TURN_END_NUDGE.startswith(NO_MARKER_REMINDER)
+
+
 # --- G16: records with no step of their own -------------------------------------------------------------------------
 
 def test_g16_cleanup_errors_warnings_and_metrics_are_not_dropped(tmp_path: Path) -> None:

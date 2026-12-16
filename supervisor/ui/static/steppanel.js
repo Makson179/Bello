@@ -301,6 +301,9 @@ function derive(model, node, d, step, commands) {
     out.summary = (step && step.explain) || '';
     if (said) out.facts.push(said);
     out.story = grouped(commands).map((x) => x.label + (x.n > 1 ? ' (' + x.n + ' times)' : '') + '.');
+  } else if (node.k === 'recv' && node.ts === 'template:no-marker-reminder') {
+    // Bello's one reminder after a coder turn without the readiness marker, in Bello's recorded words: not a helper's result
+    out.summary = d.text || '';
   } else if (kind === 'merge' || node.k === 'recv') {
     const helper = model.agents.get((blockOf(d, 'links') || { items: [{}] }).items[0].agent);
     const name = helper ? model.agentLabel(helper) : 'a helper';
