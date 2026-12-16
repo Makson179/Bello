@@ -899,6 +899,10 @@ class NarrationWriter:
         if not state.is_dir() or state.is_symlink():
             raise DescriberError("the run folder is not there")
         path = self.files.path(N.NARRATION_FILE)  # checks the allowlist and the parents
+        try:
+            self.files.stat(N.NARRATION_FILE)  # refuses a link before opening it: Windows has no O_NOFOLLOW
+        except UnsafePath as exc:
+            raise DescriberError("narration.jsonl is not a plain file") from exc
         flags = (os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
                  | getattr(os, "O_NONBLOCK", 0))  # a planted FIFO never blocks the describer
         fd = os.open(path, flags, 0o600)
