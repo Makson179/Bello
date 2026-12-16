@@ -17,6 +17,7 @@ class CoderLifecycleState:
     """Unset fields intentionally remain absent for legacy __new__ construction."""
     _active_provider_phase: str
     _coder_activity_mutex: compat.asyncio.Lock | None
+    _coder_instruction_count: int
     _coder_snapshot: compat.WorkspaceSnapshot | None
     _coder_started: bool
     _coder_watch: compat._ActiveCoderWatch
@@ -77,6 +78,7 @@ class CoderLifecyclePort(CoordinatorPort):
         '_handle_coder_turn_completed',
         '_handle_no_marker_idle',
         '_resume_goal_auto_next',
+        '_resume_no_marker_nudge',
         '_arm_goal_auto_next',
         '_interrupt_stale_revision_turn',
         '_last_completion_marker_sequence',
@@ -368,6 +370,9 @@ class CoderLifecycle:
             if message_at_send is not None:
                 message = message_at_send()
             self.ports._reset_no_marker_idle()
+            if message not in (compat.NO_MARKER_IDLE_NUDGE, compat.NO_MARKER_TURN_END_NUDGE):
+                # A new instruction starts a new idle episode; readiness reminders keep the current one.
+                self.state._coder_instruction_count = getattr(self.state, "_coder_instruction_count", 0) + 1
             if force_new_turn:
                 result = await target.start_turn(message)
             else:
@@ -433,6 +438,8 @@ class CoderLifecycle:
             return
         task = getattr(self.ports, "_supervisor_task", None)
         if task is not None and not task.done():
+            return
+        if await self.ports._resume_no_marker_nudge():
             return
         if not self.ports._no_marker_idle_ready(now=now):
             return
@@ -850,6 +857,7 @@ class CoderLifecycle:
         if active_turn_id:
             self.ports._clear_persisted_coder_turn(cfg.coder_thread_id, active_turn_id)
         if start_continuation:
+            self.state._coder_instruction_count = getattr(self.state, "_coder_instruction_count", 0) + 1
             await coder.start_turn(self._transport_recovery_prompt())
 
     def _transport_recovery_prompt(self) -> str:

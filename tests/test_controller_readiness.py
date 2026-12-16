@@ -7,7 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace
 import pytest
 from supervisor.approvals import ApprovalManager
-from supervisor.controller import NO_MARKER_IDLE_NUDGE, POST_RESTART_CONTINUE_NUDGE, BelloController, _has_malformed_readiness_marker, _has_readiness_marker
+from supervisor.controller import NO_MARKER_IDLE_NUDGE, NO_MARKER_TURN_END_NUDGE, POST_RESTART_CONTINUE_NUDGE, BelloController, _has_malformed_readiness_marker, _has_readiness_marker
 from supervisor.appserver import AppServerMessage
 from supervisor.schemas import AppEventSource, CoderMessage, CompletionReviewDecision, RestartHandoff, BelloConfig, BelloStatus, SupervisorDecisionKind, SupervisorWakePacket, ValidationRun
 from supervisor.state import CONFIG, EVENTS, FINAL_REPORT, LOG, PROGRESS, RUNTIME_TRACE, StateStore
@@ -229,7 +229,7 @@ async def test_former_material_limitation_phrases_are_not_terminal(tmp_path: Pat
     await controller._handle_coder_turn_completed(item_id="message-item")
 
     assert store.get_bello_config().status == BelloStatus.STARTING
-    assert coder.messages == [NO_MARKER_IDLE_NUDGE]
+    assert coder.messages == [NO_MARKER_TURN_END_NUDGE]
     assert coder.interrupted is False
     assert "coder/material_limitation" not in store.path(EVENTS).read_text(encoding="utf-8")
     assert store.path(FINAL_REPORT).read_text(encoding="utf-8") == ""
@@ -415,6 +415,16 @@ async def test_denied_native_turn_runtime_noop_continues_idle_policy(
     assert controller.pending_approvals == {}
     assert len(cheap.calls) == int(cheap_runtime)
     assert len(fake.runtime_packets) == int(not cheap_runtime)
+    # The noop is followed at once by the episode's one reminder. Its reply
+    # ends without the marker too, which keeps the ordinary idle policy.
+    assert controller.coder.messages[-1] == NO_MARKER_TURN_END_NUDGE
+    await controller.handle_notification(AppServerMessage({
+        "method": "turn/completed",
+        "params": {"threadId": "thread", "turn": {"id": "resumed-turn", "status": "completed"}},
+    }))
+    await controller._supervisor_task
+    assert len(cheap.calls) + len(fake.runtime_packets) == 2
+    assert controller.coder.messages.count(NO_MARKER_TURN_END_NUDGE) == 1
     if completion_review:
         assert fake.completion_packets == []
         assert "not used" not in controller.coder.messages

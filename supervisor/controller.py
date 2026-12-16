@@ -149,6 +149,11 @@ POST_RESTART_CONTINUE_NUDGE = (
     "You are a fresh generation after a restart. Read HANDOFF.md and continue the task from there. "
     "Do not declare readiness until you have done new work and validated it."
 )
+# Sent once per idle episode when a coder turn ends without the marker.
+NO_MARKER_TURN_END_NUDGE = (
+    "Your last turn ended without the readiness marker. If the work is done, reply with a short summary "
+    f"and end with {READINESS_MARKER} on its own line; otherwise continue with the task."
+)
 LARGE_DIFF_CHANGED_LINES_THRESHOLD = 500
 LARGE_DIFF_CHANGED_FILES_THRESHOLD = 10
 PROTECTED_RUNTIME_WAKE_REASONS = {
@@ -611,6 +616,7 @@ class BelloController:
     _coder_snapshot = OwnedField('coder_lifecycle', '_coder_snapshot')
     _coder_started = OwnedField('coder_lifecycle', '_coder_started')
     _coder_watch = OwnedField('coder_lifecycle', '_coder_watch')
+    _coder_instruction_count = OwnedField('coder_lifecycle', '_coder_instruction_count')
     _current_turn_action_count = OwnedField('coder_lifecycle', '_current_turn_action_count')
     _generation_has_coder_turn = OwnedField('coder_lifecycle', '_generation_has_coder_turn')
     _idle_guard_fired_for_sequence = OwnedField('coder_lifecycle', '_idle_guard_fired_for_sequence')
@@ -799,6 +805,8 @@ class BelloController:
     _no_marker_completion_review_key = OwnedField('completion', '_no_marker_completion_review_key')
     _no_marker_idle_since = OwnedField('completion', '_no_marker_idle_since')
     _no_marker_idle_identity = OwnedField('completion', '_no_marker_idle_identity')
+    _no_marker_nudge_pending = OwnedField('completion', '_no_marker_nudge_pending')
+    _no_marker_nudge_episode = OwnedField('completion', '_no_marker_nudge_episode')
     _goal_auto_next_pending = OwnedField('completion', '_goal_auto_next_pending')
     _pending_adversary_report = OwnedField('completion', '_pending_adversary_report')
     _readiness_event_journal = OwnedField('completion', '_readiness_event_journal')
@@ -813,6 +821,7 @@ class BelloController:
     _handle_coder_turn_completed = service_method('completion', Completion._handle_coder_turn_completed)
     _arm_goal_auto_next = service_method('completion', Completion._arm_goal_auto_next)
     _resume_goal_auto_next = service_method('completion', Completion._resume_goal_auto_next)
+    _resume_no_marker_nudge = service_method('completion', Completion._resume_no_marker_nudge)
     _continue_after_readiness_marker = service_method('completion', Completion._continue_after_readiness_marker)
     _done_without_fresh_behavioral_validation = service_method('completion', Completion._done_without_fresh_behavioral_validation)
     _steer_for_marker = service_method('completion', Completion._steer_for_marker)
@@ -1087,6 +1096,10 @@ class BelloController:
         self._last_controller_activity_monotonic = time.monotonic()
         self._idle_guard_fired_for_sequence: int | None = None
         self._no_marker_completion_review_key: str | None = None
+        # Process-local: recovery starts the coder with a new instruction, i.e. a new episode.
+        self._coder_instruction_count = 0
+        self._no_marker_nudge_pending: tuple[int, str | None, int, int] | None = None
+        self._no_marker_nudge_episode: tuple[int, str | None, int, int] | None = None
         self._last_large_diff_signature: str | None = None
         self._last_restart_budget_signature: str | None = None
         self._last_suspicious_file_signature: str | None = None
@@ -1686,6 +1699,10 @@ class BelloController:
                     await self.handle_controller_event(completed)
                 elif isinstance(completed, UserCommand):
                     await self.handle_user_command(completed)
+            # A readiness reminder that waited only for queued events (or a
+            # review, approval or pause that just ended) goes out now.
+            if getattr(self, "_no_marker_nudge_pending", None) is not None:
+                await self._send_pending_no_marker_nudge()
             # Quota/status notifications must not indefinitely postpone the
             # active-turn diagnostic just because the event queue stays busy.
             now = time.monotonic()
@@ -1693,6 +1710,17 @@ class BelloController:
                 self._last_active_guard_tick = now
                 await self._handle_controller_idle_guard(now=now)
                 self._maybe_schedule_goal_progress_review()
+
+
+    @durable_transition
+    async def _send_pending_no_marker_nudge(self) -> None:
+        """The event loop's retry of a pending readiness reminder, sealed like a handled event."""
+        try:
+            await self._resume_no_marker_nudge()
+        except AppServerError as exc:
+            # As for handled events: a transport failure is recovered there.
+            if not getattr(self, "_transport_error_pending", False):
+                await self.fail_provider(f"app-server RPC failed while sending the readiness reminder: {exc}")
 
 
     @durable_transition

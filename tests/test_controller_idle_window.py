@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from supervisor.appserver import AppServerMessage
-from supervisor.controller import ControllerEvent
+from supervisor.controller import NO_MARKER_TURN_END_NUDGE, ControllerEvent
 from supervisor.controller_parts.defaults import NO_MARKER_IDLE_REVIEW_SUMMARY
 from supervisor.schemas import BelloStatus, CoderMessage
 from supervisor.tui import UserCommand
@@ -36,6 +36,10 @@ async def test_turn_completed_cannot_force_review_before_40_minutes(idle, runtim
     controller, store, reviewer, clock = idle
     store.update_bello_config(lambda cfg: cfg.model_copy(update={"runtime_enabled": runtime}))
     await controller._handle_coder_turn_completed(item_id=None)
+    # The first end gets the episode's one reminder; its reply ends the same way.
+    assert controller.coder.steers == [NO_MARKER_TURN_END_NUDGE]
+    await controller._handle_coder_turn_completed(item_id=None)
+    assert controller.coder.steers == [NO_MARKER_TURN_END_NUDGE]
     assert reviewer.completion_packets == []
     for seconds in (60, 120, 600, 1800, 2399):
         clock[0] = seconds

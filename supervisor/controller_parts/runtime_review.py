@@ -125,6 +125,7 @@ class RuntimeReviewPort(CoordinatorPort):
         '_record_supervisor_decision_metric',
         '_refresh_coder_subagents',
         '_resume_idle_after_runtime_noop',
+        '_resume_no_marker_nudge',
         '_resume_readiness_after_runtime_noop',
         '_retain_runtime_trigger_summary',
         '_review_safe_packet_state',
@@ -813,6 +814,17 @@ class RuntimeReview:
                 False,
             ):
                 self.ports._cancel_queued_completion_review()
+            if (getattr(self.state, "_supervisor_next_runtime_summary", None) is None
+                    and getattr(self.state, "_supervisor_next_completion_summary", None) is None):
+                # A no-marker turn end may have waited only for this verdict. A
+                # check queued while the reminder goes out is taken up below.
+                await self.ports._resume_no_marker_nudge()
+                if (
+                    not self.ports.running
+                    or getattr(self.ports, "paused", False)
+                    or getattr(self.ports, "_finalizing", False)
+                ):
+                    return
             runtime_summary = getattr(self.state, "_supervisor_next_runtime_summary", None)
             completion_summary = getattr(self.state, "_supervisor_next_completion_summary", None)
             if runtime_summary is not None:
