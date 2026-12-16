@@ -484,6 +484,29 @@ def test_api_fallback_config_accepts_only_api_routes(tmp_path):
             _api_fallback_config(bad, path=tmp_path)
 
 
+def test_api_fallback_on_a_role_not_on_acp_is_an_error_as_the_run_refuses_it(tmp_path):
+    from supervisor.config_validation import ModelCatalog, validate_project_config
+    from supervisor.project_config import DescriberConfig, ProjectConfig
+    config = ProjectConfig(coder_mod="claude-code/claude-sonnet-5-5", runtime_mod="acp-claude/haiku",
+                           describer=DescriberConfig(model="claude-code/claude-haiku-5-5"),
+                           api_fallback={"coder": "openrouter/made-up-model", "runtime": "openrouter/made-up-model",
+                                         "describer": "openrouter/made-up-model"})
+    report = validate_project_config(config, ModelCatalog())
+    [error] = [issue for issue in report.errors if issue.category == "fallback"]
+    assert "api_fallback.coder" in error.message and "for the coder, which runs on claude-code/" in error.message
+    assert "An API fallback applies only to roles on ACP harnesses" in error.message
+    assert error.settings == ("api_fallback",)
+    # The describer only ignores its fallback (the run does not refuse it): a warning, same rule.
+    [warning] = [issue for issue in report.warnings if issue.category == "fallback"]
+    assert "api_fallback.describer" in warning.message and "applies only to roles on ACP harnesses" in warning.message
+    # The run refuses the same fallback, naming the role.
+    client = RuntimeClient(cwd=tmp_path, state_dir=tmp_path / "state", backends={})
+    with pytest.raises(ValueError, match="coder role .*applies only to roles on ACP harnesses"):
+        client.configure_run(api_fallbacks={("coder", "claude-code/claude-sonnet-5-5"): "openrouter/made-up-model"})
+    client.configure_run(api_fallbacks={("runtime", "acp-claude/haiku"): "openrouter/made-up-model"})
+    assert client.api_fallbacks == {("runtime", "acp-claude/haiku"): "openrouter/made-up-model"}
+
+
 async def test_a_checkpoint_that_cannot_reduce_is_skipped_not_looped(acp):
     from supervisor.project_config import NoNeedForContextConfig
     await acp.start([[

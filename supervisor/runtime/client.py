@@ -134,8 +134,12 @@ class RuntimeClient(AppServerClient):
         """Controller-owned policy. Never configurable by a provider tool call."""
         if api_fallbacks is not None:
             for (role, model), fallback in api_fallbacks.items():
-                if parse_model_selection(fallback).engine != "pi" or parse_model_selection(model).engine != "acp":
+                if parse_model_selection(fallback).engine != "pi":
                     raise ValueError("an API fallback maps an ACP role model to an explicit Pi provider/model")
+                if parse_model_selection(model).engine != "acp":
+                    # The same rule `bello config` reports as an error.
+                    raise ValueError(f"api_fallback for the {role} role ({model}): an API fallback applies only "
+                                     "to roles on ACP harnesses")
             # (belloRole, qualified ACP model) -> explicit API fallback; children inherit their parent's.
             self.api_fallbacks = dict(api_fallbacks)
         if not isinstance(runtime_enabled, bool):

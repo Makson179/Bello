@@ -519,10 +519,16 @@ def validate_project_config(
 
 _FALLBACK_ROLE_MODELS = {"coder": "coder_mod", "revision_coder": "revision_coder_mod", "runtime": "runtime_mod",
                          "completion": "completion_mod", "adversary": "adversary_mod"}
+_FALLBACK_ROLE_NAMES = {"coder": "coder", "revision_coder": "revision coder", "runtime": "runtime supervisor",
+                        "completion": "completion review", "adversary": "adversary", "describer": "describer"}
 
 
 def _fallback_issues(config: ProjectConfig, catalog: ModelCatalog) -> list[ConfigIssue]:
-    """An API fallback never blocks a run: it is checked only when it would be used, and warned about here."""
+    """An API fallback is checked only when it would be used, except where it is set on a role not on ACP.
+
+    The run refuses to start with a fallback on a run role that is not on an ACP harness, so that is an
+    error here; the describer's is only ignored (the map starts it on its own), so that stays a warning.
+    """
     issues: list[ConfigIssue] = []
     for role, fallback in sorted(getattr(config, "api_fallback", {}).items()):
         field = _FALLBACK_ROLE_MODELS.get(role)
@@ -532,10 +538,15 @@ def _fallback_issues(config: ProjectConfig, catalog: ModelCatalog) -> list[Confi
         except ModelSelectionError:
             on_acp = False
         if not on_acp:
+            name = _FALLBACK_ROLE_NAMES.get(role, role)
+            refused = role != "describer"
             issues.append(ConfigIssue(
-                "warning", "fallback", "API fallback not used",
-                f"api_fallback.{role} ({fallback}) is used only when this role runs on an ACP harness subscription; "
-                f"{model} is not one, so the fallback has no effect.", ("api_fallback",),
+                "error" if refused else "warning", "fallback", "API fallback on a role not on ACP",
+                f"api_fallback.{role} ({fallback}) is set for the {name}, which runs on {model}, not on an ACP "
+                "harness. An API fallback applies only to roles on ACP harnesses, so "
+                + ("a run with this config does not start. Remove the fallback or put the role on an ACP harness."
+                   if refused else "this one has no effect."),
+                ("api_fallback",),
             ))
         elif catalog.discovered and not catalog.available(fallback):
             issues.append(ConfigIssue(
