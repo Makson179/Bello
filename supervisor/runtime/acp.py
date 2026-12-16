@@ -670,6 +670,13 @@ class AcpBackend:
             if stop == "refusal":
                 await self._complete_turn(record, turn_id, "failed", tally, f"{spec.label} refused the request")
                 return
+            notice = self._limit_notice(spec, record, turn_id)
+            if notice is not None:
+                # The harness answered with its own subscription-limit notice instead of the model's reply.
+                await self._complete_turn(record, turn_id, "failed", tally,
+                                          f"{spec.label} reported a subscription limit: {notice[:400]}",
+                                          route_failure="subscription_limit")
+                return
             if schema is not None:
                 answer = self._last_text(record, turn_id)
                 value, reason = _parse_json(answer, schema)
@@ -1365,6 +1372,13 @@ class AcpBackend:
         await self.emit({"method": "item/completed",
                          "params": {"threadId": record["id"], "turnId": turn_id, "itemId": item["id"],
                                     "item": deepcopy(item)}})
+
+    def _limit_notice(self, spec: HarnessSpec, record: dict[str, Any], turn_id: str) -> str | None:
+        """The harness's subscription-limit notice, when it is the whole last reply of the turn."""
+        if not spec.limit_notice:
+            return None
+        text = self._last_text(record, turn_id).strip()
+        return text if text and re.fullmatch(spec.limit_notice, text, re.IGNORECASE) else None
 
     def _last_text(self, record: dict[str, Any], turn_id: str) -> str:
         for item in reversed(self._turn(record, turn_id)["items"]):

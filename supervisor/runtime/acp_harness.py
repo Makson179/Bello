@@ -97,6 +97,9 @@ class HarnessSpec:
     # Its processes then start in a Bello-private folder outside every project, and a session whose workspace
     # is the user's own project runs in that folder too.
     marks_repository: bool = False
+    # The harness's own subscription-limit notice when it arrives as the reply of a finished prompt instead of as an
+    # error (a regular expression for the whole reply): such a prompt is a subscription limit, not an answer.
+    limit_notice: str = ""
     # What Bello does to switch built-in tools off, and what can still bypass Bello.
     builtin_tools: str = ""
     bypasses: tuple[str, ...] = ()
@@ -170,6 +173,9 @@ HARNESSES: dict[str, HarnessSpec] = {
         mcp_tool_names=("mcp_bello_",),
         mcp_per_session=False,
         private_workspace=True,
+        # Seen on 2026-12-16: "⚠ Individual quota reached. Please upgrade your subscription to increase your
+        # limits. Resets in 157h48m42s." as the whole reply, with stop reason end_turn.
+        limit_notice=r"\W*Individual quota reached\..{0,300}",
         builtin_tools=("agy acp --settings with Bello's permission rules (every built-in action denied, deny wins "
                        "over the user's allow rules; only mcp(bello/*) allowed) and a PreToolUse hook in Bello's "
                        "private session workspace that denies every tool but Bello's; permission requests for "

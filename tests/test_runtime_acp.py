@@ -354,6 +354,22 @@ async def test_sign_in_and_limit_failures_are_classified(acp):
     assert turn["error"]["belloRouteFailure"] == "subscription_limit"
 
 
+async def test_an_antigravity_quota_notice_given_as_its_reply_is_a_subscription_limit(acp):
+    # Antigravity ends the prompt normally (end_turn) with its own notice as the whole reply.
+    notice = ("⚠ Individual quota reached. Please upgrade your subscription to increase your limits. "
+              "Resets in 157h48m42s.")
+    await acp.start([{"when": "first", "steps": [{"say": notice}]},
+                     {"when": "second", "steps": [{"say": "The made-up quota table has 3 rows; none is reached."}]}],
+                    harnesses=("antigravity",))
+    thread_id = await acp.thread(model="acp-antigravity/fake-small", role="describer")
+    turn = await acp.turn(thread_id, "The first request.")
+    assert turn["status"] == "failed" and turn["error"]["belloRouteFailure"] == "subscription_limit"
+    assert turn["error"]["message"] == f"Antigravity (ACP) reported a subscription limit: {notice}"
+    # A reply that only mentions a quota is an answer.
+    turn = await acp.turn(thread_id, "The second request.")
+    assert turn["status"] == "completed" and "error" not in turn
+
+
 async def test_not_signed_in_stops_before_any_session(acp):
     await acp.start(signed_in=False)
     with pytest.raises(AppServerError, match="not signed in"):
