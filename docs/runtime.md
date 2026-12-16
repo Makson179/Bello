@@ -101,7 +101,14 @@ limitation, not something log distillation fixes.
 
 The native Codex home is retained under private run state so persisted rollout
 paths remain valid after stopping and restarting Bello. It is outside the tool
-read/write roots and is not the system Codex configuration directory.
+read/write roots and is not the system Codex configuration directory. It links
+the entries of the user's Codex home, except Bello's own plugin and the user's
+rules, and holds its own copy of the user's `config.toml` (mode 0600): the
+user's settings apply to the run, and what Codex writes into its configuration
+during the run, such as the trust entry for each workspace it starts in, stays
+in that copy. Edits to the user's `config.toml` made during a run do not reach
+that run. The copy is removed with the run's engine state when the next run
+starts.
 
 If you installed Bello's own plugin for Codex, Bello's roles never see it: the
 native Codex home links your other plugins and skills but not the Bello
