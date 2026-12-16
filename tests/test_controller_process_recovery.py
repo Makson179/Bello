@@ -59,7 +59,7 @@ def saved_run(tmp_path, request, monkeypatch):
 
 
 def _bytes(root):
-    return {str(path.relative_to(root)): path.read_bytes()
+    return {path.relative_to(root).as_posix(): path.read_bytes()
             for path in root.rglob("*") if path.is_file() and not path.is_symlink()}
 
 
