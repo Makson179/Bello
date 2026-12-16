@@ -640,9 +640,6 @@ class DurableRun:
             return False
         if not c.recovery_enabled:
             raise RecoveryBlocked("unfinished run requires recovery; use explicit --start-over for a new run")
-        from supervisor.coder import coder_sandbox_mode
-        if coder_sandbox_mode() == "danger-full-access":
-            raise RecoveryBlocked("full-access coder can modify recovery authority; automatic recovery is not trusted")
         if record.implementation != implementation_fingerprint():
             raise RecoveryBlocked("Bello code or dependency environment changed; the old run requires manual recovery")
         if record.prompt_identity != self.prompt_identity:
@@ -655,10 +652,10 @@ class DurableRun:
             raise RecoveryBlocked("--clean cannot be combined with recovery of an unfinished run; use explicit --start-over for a new run")
         if (self.root / "snapshot-apply.json").exists():
             raise RecoveryBlocked("final workspace application has started; its result/report must be inspected before recovery")
-        from supervisor.coder import coder_sandbox_mode
+        from supervisor.coder import CODER_SANDBOX_WORKSPACE_WRITE
         checks = (
             record.project_root == str(c.project_root), record.task_path == str(c.task_path),
-            record.task_hash == c._canonical_task_hash, record.sandbox == coder_sandbox_mode(),
+            record.task_hash == c._canonical_task_hash, record.sandbox == CODER_SANDBOX_WORKSPACE_WRITE,
             record.plan_path == (str(c.plan_path) if c.plan_path else None),
             record.plan_hash == (_digest(c.plan_path) if c.plan_path else None),
             record.runtime_state_dir == (str(c.client.state_dir.resolve()) if hasattr(c.client, "state_dir") else None),
@@ -720,9 +717,6 @@ class DurableRun:
 
     def _unsafe_reason(self, phase: str) -> str | None:
         c = self.controller
-        from supervisor.coder import coder_sandbox_mode
-        if coder_sandbox_mode() == "danger-full-access":
-            return "full-access coder can modify recovery authority"
         if not c.recovery_enabled:
             return "automatic controller recovery is disabled"
         if self.transition_depth:
@@ -755,7 +749,7 @@ class DurableRun:
 
     def checkpoint(self, phase: str, *, clean_shutdown: bool = False) -> None:
         c = self.controller
-        from supervisor.coder import coder_sandbox_mode
+        from supervisor.coder import CODER_SANDBOX_WORKSPACE_WRITE
         cfg = c.store.get_bello_config()
         terminal = cfg.status in _TERMINAL
         reason = "terminal run" if terminal else self._unsafe_reason(phase)
@@ -782,7 +776,7 @@ class DurableRun:
             engine_identity=engines,
             project_root=str(c.project_root), task_path=str(c.task_path), task_hash=c._canonical_task_hash,
             plan_path=str(c.plan_path) if c.plan_path else None,
-            plan_hash=_digest(c.plan_path) if c.plan_path else None, sandbox=coder_sandbox_mode(),
+            plan_hash=_digest(c.plan_path) if c.plan_path else None, sandbox=CODER_SANDBOX_WORKSPACE_WRITE,
             runtime_state_dir=str(c.client.state_dir.resolve()) if hasattr(c.client, "state_dir") else None,
             runtime_tools_digest=tools_digest,
             phase=phase, eligible=reason is None, reason=reason or "safe coder continuation boundary",

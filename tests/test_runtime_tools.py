@@ -149,6 +149,18 @@ async def test_outside_scope_error_identifies_workspace_and_remediation_without_
     assert not host[4]
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", ["read_file", "write_file"])
+async def test_file_tools_stay_in_scope_even_for_a_scope_recorded_with_full_access(host, name):
+    # No thread can be given full access any more; a scope that says so gains nothing.
+    host[2][("thread", "turn")] = ToolScope(host[1], "danger-full-access")
+    outside = host[1].parent / "outside.txt"
+    result = await call(host, name, {"path": str(outside), **({"content": "x"} if name == "write_file" else {})})
+    assert result["isError"]
+    assert "outside this agent's assigned workspace" in result["content"][0]["text"]
+    assert not host[4]
+
+
 @pytest.mark.parametrize("options", [{"async_tools": True}, {"runtime_enabled": False},
                                      {"async_tools": True, "runtime_enabled": False}])
 def test_replaced_exec_descriptions_keep_the_cwd_contract(options):

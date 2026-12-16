@@ -40,7 +40,6 @@ from supervisor.runtime.models import engine_effort, parse_model_selection
 from supervisor.config_validation import preflight_profiles
 from supervisor.approvals import ApprovalManager, normalize_approval_request
 from supervisor.coder import (
-    CODER_SANDBOX_DANGER_FULL_ACCESS,
     CODER_SANDBOX_WORKSPACE_WRITE,
     DEFAULT_INTELLIGENCE,
     CoderSession,
@@ -553,7 +552,6 @@ from supervisor.controller_parts.preflight import (
     _selected_model_availability,
     _readable_available_models,
     _extract_model_ids,
-    _sandbox_is_read_only,
     _sandbox_matches_mode,
 )
 from supervisor.controller_parts.event_protocol import (
@@ -641,7 +639,6 @@ class BelloController:
     _runtime_integrity_issue = service_method('coder_lifecycle', CoderLifecycle._runtime_integrity_issue)
     _escalate_runtime_integrity_issue = service_method('coder_lifecycle', CoderLifecycle._escalate_runtime_integrity_issue)
     _repair_snapshot_runtime_controls = service_method('coder_lifecycle', CoderLifecycle._repair_snapshot_runtime_controls)
-    _uses_coder_snapshot = service_method('coder_lifecycle', CoderLifecycle._uses_coder_snapshot)
     _prepare_coder_workspace = service_method('coder_lifecycle', CoderLifecycle._prepare_coder_workspace)
     _coder_lifecycle_accepts_activity = service_method('coder_lifecycle', CoderLifecycle._coder_lifecycle_accepts_activity)
     _coder_activity_lock = service_method('coder_lifecycle', CoderLifecycle._coder_activity_lock)
@@ -1304,6 +1301,7 @@ class BelloController:
 
 
     async def run(self) -> None:
+        coder_sandbox_mode()  # Refuse a removed BELLO_CODER_SANDBOX before any run state exists.
         with RunOwner(self.project_root, controller=True):
             # Even an explicitly nonrecovering run records its disposition so
             # the next invocation cannot silently reset unfinished work.

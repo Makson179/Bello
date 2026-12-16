@@ -340,6 +340,17 @@ async def test_rejects_workspace_with_private_runtime_state(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_full_access_thread_is_refused_before_any_engine_call(tmp_path):
+    client, workspace, codex, _ = await make_client(tmp_path)
+    try:
+        with pytest.raises(AppServerError, match="unsupported sandbox mode: danger-full-access"):
+            await start(client, workspace, sandbox="danger-full-access")
+        assert not codex.calls
+    finally:
+        await client.stop()
+
+
+@pytest.mark.asyncio
 async def test_active_turn_ownership_and_scope_are_host_owned(tmp_path):
     client, workspace, codex, _ = await make_client(tmp_path)
     try:

@@ -344,6 +344,12 @@ def cli(
         raise click.ClickException("--recover cannot be combined with --no-auto-recover")
     if recover and (start_over or clean):
         raise click.ClickException("--recover cannot be combined with --start-over or --clean")
+    from supervisor.coder import coder_sandbox_mode
+    try:
+        # Before the run map, the guardian or any run state is created.
+        coder_sandbox_mode()
+    except RuntimeError as exc:
+        raise click.ClickException(str(exc)) from exc
     # The run map server belongs to the outermost process, so its link survives
     # controller restarts; a watchdog worker reuses the link it inherited.
     ui_process = None

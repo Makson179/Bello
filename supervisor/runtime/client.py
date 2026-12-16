@@ -629,7 +629,7 @@ class RuntimeClient(AppServerClient):
         selection = parse_model_selection(params.get("model", "gpt-6.2-sol"))
         root = Path(params.get("cwd", self.cwd)).resolve(strict=True)
         mode = params.get("sandbox", "read-only")
-        if mode not in {"read-only", "workspace-write", "danger-full-access"}:
+        if mode not in {"read-only", "workspace-write"}:
             raise AppServerError(f"unsupported sandbox mode: {mode}")
         if params.get("runtimeScratchRoot") is not None:
             scratch_policy = SandboxPolicy(root=root, mode=mode, temp_root=Path(params["runtimeScratchRoot"]))
@@ -737,8 +737,7 @@ class RuntimeClient(AppServerClient):
                 self._save(thread_id)
             response["thread"].update(self._public_thread(thread_id))
             sandbox = ({"type": "workspaceWrite", "networkAccess": record["networkAccess"], "writableRoots": [str(root)]}
-                       if mode == "workspace-write" else {"type": "readOnly", "networkAccess": record["networkAccess"]}
-                       if mode == "read-only" else {"type": "dangerFullAccess"})
+                       if mode == "workspace-write" else {"type": "readOnly", "networkAccess": record["networkAccess"]})
             await self._emit({"method": "thread/started", "params": {"threadId": thread_id, "thread": self._public_thread(thread_id)}})
             return {**response, "approvalPolicy": record.get("approvalPolicy", "on-request"), "sandbox": sandbox}
         except BaseException as exc:
@@ -792,7 +791,7 @@ class RuntimeClient(AppServerClient):
         if "sandbox" in params and params["sandbox"] != record["sandbox"]:
             raise AppServerError("a resumed thread cannot change its sandbox")
         policy = params.get("sandboxPolicy", {})
-        modes = {"readOnly": "read-only", "workspaceWrite": "workspace-write", "dangerFullAccess": "danger-full-access"}
+        modes = {"readOnly": "read-only", "workspaceWrite": "workspace-write"}
         if policy and (modes.get(policy.get("type")) != record["sandbox"]
                        or policy.get("networkAccess", False) != record.get("networkAccess", False)):
             raise AppServerError("a turn cannot weaken the thread's sandbox policy")

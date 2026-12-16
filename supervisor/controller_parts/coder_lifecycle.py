@@ -125,7 +125,6 @@ class CoderLifecyclePort(CoordinatorPort):
         '_sync_legacy_supervisor_queue_fields',
         '_terminal_cleanup_started',
         '_transport_recovery_mutex',
-        '_uses_coder_snapshot',
         '_wait_for_coder_activity',
         '_wait_for_revision_switch',
         '_write_run_checkpoint',
@@ -292,20 +291,7 @@ class CoderLifecycle:
         self.ports.tui.render("INTEGRITY", message)
         return tuple(repaired)
 
-    def _uses_coder_snapshot(self) -> bool:
-        return compat.coder_sandbox_mode() == compat.CODER_SANDBOX_WORKSPACE_WRITE
-
     def _prepare_coder_workspace(self) -> None:
-        if not self.ports._uses_coder_snapshot():
-            if self.ports.plan_path is not None:
-                raise compat.WorkspaceSnapshotError(
-                    "--plan requires the default workspace-write coder snapshot so independent reviewers can remain plan-blind"
-                )
-            self.state.workspace_root = self.ports.project_root
-            self.state.workspace_task_path = self.ports.task_path
-            self.state.workspace_plan_path = None
-            self.state._coder_snapshot = None
-            return
         snapshot = compat.create_workspace_snapshot(
             self.ports.project_root,
             self.ports.task_path,

@@ -779,47 +779,45 @@ class CodexBackend:
             native["developerInstructions"] = ((native.get("developerInstructions") or "") + "\n" + interactive).strip()
         native.update(model=model, modelProvider="openai", config=config, dynamicTools=dynamic)
         toolchain_paths: tuple[Path, ...] = ()
-        if params.get("sandbox", "workspace-write") != "danger-full-access":
-            cwd = params.get("cwd")
-            if isinstance(cwd, str) and Path(cwd).is_absolute():
-                if cwd not in self._toolchain_read_paths:
-                    self._toolchain_read_paths[cwd] = native_toolchain_read_paths(Path(cwd))
-                toolchain_paths = self._toolchain_read_paths[cwd]
+        cwd = params.get("cwd")
+        if isinstance(cwd, str) and Path(cwd).is_absolute():
+            if cwd not in self._toolchain_read_paths:
+                self._toolchain_read_paths[cwd] = native_toolchain_read_paths(Path(cwd))
+            toolchain_paths = self._toolchain_read_paths[cwd]
         # Read-only tools receive no writable TMP; the native host itself
         # may still use its private per-backend temporary directory.
         permissions = native_permission_params(params,
             temp_dir=tool_tmp if params.get("sandbox", "workspace-write") == "workspace-write" else None,
             runtime_read_paths=(*self._runtime_read_paths, *toolchain_paths),
             windows_root_read=root_read, private_read_roots=private_read_roots)
-        if "permissions" in permissions:
-            native.pop("sandbox", None)
-            # Retained session config must select exactly the host-owned
-            # profile, including when Codex rebuilds it without typed request
-            # overrides. Dotted caller entries can otherwise amend its rules.
+        native.pop("sandbox", None)
+        # Retained session config must select exactly the host-owned
+        # profile, including when Codex rebuilds it without typed request
+        # overrides. Dotted caller entries can otherwise amend its rules.
+        for key in list(config):
+            if key.split(".", 1)[0] in {"permissions", "default_permissions", "sandbox_mode"}:
+                config.pop(key)
+        config.pop("sandbox_workspace_write.network_access", None)
+        if isinstance(config.get("sandbox_workspace_write"), dict):
+            config["sandbox_workspace_write"].pop("network_access", None)
+        config.update(permissions.pop("config"))
+        if _IS_WINDOWS:
+            # A permission profile does not enable the native Windows OS
+            # sandbox. Its default is Disabled. Require the elevated
+            # dedicated-user boundary per thread; unelevated does not
+            # support this restricted profile. Windows read access still
+            # depends on host ACLs: public files may remain readable.
+            # Never fall back to unrestricted execution if setup fails.
+            windows = config.setdefault("windows", {})
+            if not isinstance(windows, dict):
+                raise AppServerError("native Codex Windows settings must be an object; restricted runs require the elevated Windows sandbox")
             for key in list(config):
-                if key.split(".", 1)[0] in {"permissions", "default_permissions", "sandbox_mode"}:
+                if key == "windows.sandbox" or key.startswith("windows.sandbox."):
                     config.pop(key)
-            config.pop("sandbox_workspace_write.network_access", None)
-            if isinstance(config.get("sandbox_workspace_write"), dict):
-                config["sandbox_workspace_write"].pop("network_access", None)
-            config.update(permissions.pop("config"))
-            if _IS_WINDOWS:
-                # A permission profile does not enable the native Windows OS
-                # sandbox. Its default is Disabled. Require the elevated
-                # dedicated-user boundary per thread; unelevated does not
-                # support this restricted profile. Windows read access still
-                # depends on host ACLs: public files may remain readable.
-                # Never fall back to unrestricted execution if setup fails.
-                windows = config.setdefault("windows", {})
-                if not isinstance(windows, dict):
-                    raise AppServerError("native Codex Windows settings must be an object; restricted runs require the elevated Windows sandbox")
-                for key in list(config):
-                    if key == "windows.sandbox" or key.startswith("windows.sandbox."):
-                        config.pop(key)
-                for key in list(windows):
-                    if key.startswith("sandbox."):
-                        windows.pop(key)
-                windows["sandbox"] = "elevated"
+            for key in list(windows):
+                if key.startswith("sandbox."):
+                    windows.pop(key)
+            windows["sandbox"] = "elevated"
         native.update(permissions)
         return native
 
@@ -837,7 +835,7 @@ class CodexBackend:
             raise AppServerError("native Codex selected a different reasoning effort than requested")
         if "serviceTier" in response and _tier(response["serviceTier"]) != _tier(params.get("serviceTier")):
             raise AppServerError("native Codex selected a different service tier than requested")
-        if params.get("sandbox", "workspace-write") != "danger-full-access" and "activePermissionProfile" in response:
+        if "activePermissionProfile" in response:
             active = response["activePermissionProfile"]
             if not isinstance(active, dict) or active.get("id") != "bello-native" or active.get("extends") is not None:
                 raise AppServerError("native Codex selected a different filesystem permission profile than requested")
@@ -918,9 +916,8 @@ class CodexBackend:
                 raise AppServerError("native Codex model changes require a new thread")
             await self._validate({**record["params"], **params, "model": model}, timeout)
             forwarded = {key: deepcopy(params[key]) for key in _TURN_FIELDS if key in params}
-            if record["params"].get("sandbox", "workspace-write") != "danger-full-access":
-                # Preserve the thread's scoped filesystem/network permission profile.
-                forwarded.pop("sandboxPolicy", None)
+            # Preserve the thread's scoped filesystem/network permission profile.
+            forwarded.pop("sandboxPolicy", None)
             if _effort(params) is not None:
                 forwarded["effort"] = _effort(params)
             if isinstance(forwarded.get("input"), str):

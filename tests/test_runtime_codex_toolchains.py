@@ -424,7 +424,7 @@ def test_non_macos_never_queries_xcode(monkeypatch):
 
 
 @pytest.mark.parametrize("windows", [False, True])
-def test_backend_discovers_once_per_cwd_and_skips_full_access(tmp_path, monkeypatch, windows):
+def test_backend_discovers_once_per_cwd(tmp_path, monkeypatch, windows):
     monkeypatch.setattr("supervisor.runtime.codex._IS_WINDOWS", windows)
     calls = []
     dependency = tmp_path / "runtime"
@@ -444,6 +444,4 @@ def test_backend_discovers_once_per_cwd_and_skips_full_access(tmp_path, monkeypa
     backend._thread_params({**params, "sandbox": "read-only"})
     assert calls == [Path(params["cwd"])]
     backend._thread_params({**params, "cwd": str(tmp_path / "other")})
-    assert len(calls) == 2
-    backend._thread_params({**params, "cwd": str(tmp_path / "full"), "sandbox": "danger-full-access"})
     assert len(calls) == 2

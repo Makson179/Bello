@@ -480,7 +480,7 @@ class ToolHost:
         path = path.resolve()
         workspace = scope.root.resolve()
         roots = (workspace,) if writing else (workspace, *scope.readable_roots)
-        if scope.mode != "danger-full-access" and not any(path == root or path.is_relative_to(root) for root in roots):
+        if not any(path == root or path.is_relative_to(root) for root in roots):
             raise PermissionError(
                 "path is outside this agent's assigned workspace or permitted readable roots. "
                 f"Assigned workspace: {workspace}. Use a workspace-relative path for generated files "

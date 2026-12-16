@@ -20,9 +20,13 @@ from supervisor.state import StateStore
 
 
 CODER_SANDBOX_ENV = "BELLO_CODER_SANDBOX"
-CODER_SANDBOX_READ_ONLY = "read-only"
 CODER_SANDBOX_WORKSPACE_WRITE = "workspace-write"
-CODER_SANDBOX_DANGER_FULL_ACCESS = "danger-full-access"
+_CODER_SANDBOX_ALIASES = frozenset({"workspace-write", "workspace_write", "workspacewrite"})
+# Former coder modes. They ran the coder in the project itself, which holds
+# Bello's private state, so no such run could start since 0.6.0.
+_REMOVED_CODER_SANDBOXES = frozenset({
+    "read-only", "readonly", "read_only", "danger-full-access", "danger_full_access", "danger",
+})
 CODEX_FAST_SERVICE_TIER = "priority"
 DEFAULT_INTELLIGENCE = "xhigh"
 # Time to acknowledge an explicit interruption, not a coding/tool execution limit.
@@ -30,38 +34,28 @@ CODER_INTERRUPT_RPC_TIMEOUT_SECONDS = 600.0
 
 
 def coder_sandbox_mode() -> str:
-    raw = os.environ.get(CODER_SANDBOX_ENV, CODER_SANDBOX_WORKSPACE_WRITE).strip().lower()
-    aliases = {
-        "read-only": CODER_SANDBOX_READ_ONLY,
-        "readonly": CODER_SANDBOX_READ_ONLY,
-        "read_only": CODER_SANDBOX_READ_ONLY,
-        "workspace-write": CODER_SANDBOX_WORKSPACE_WRITE,
-        "workspace_write": CODER_SANDBOX_WORKSPACE_WRITE,
-        "workspacewrite": CODER_SANDBOX_WORKSPACE_WRITE,
-        "danger-full-access": CODER_SANDBOX_DANGER_FULL_ACCESS,
-        "danger_full_access": CODER_SANDBOX_DANGER_FULL_ACCESS,
-        "danger": CODER_SANDBOX_DANGER_FULL_ACCESS,
+    """The coder's sandbox, always workspace-write; refuse any other BELLO_CODER_SANDBOX."""
+    value = os.environ.get(CODER_SANDBOX_ENV, CODER_SANDBOX_WORKSPACE_WRITE).strip()
+    if value.lower() in _CODER_SANDBOX_ALIASES:
+        return CODER_SANDBOX_WORKSPACE_WRITE
+    if value.lower() in _REMOVED_CODER_SANDBOXES:
+        raise RuntimeError(
+            f"{CODER_SANDBOX_ENV}={value} is no longer supported: the coder always works in its own "
+            "sandboxed copy of the project, and a command that needs more access asks for approval. "
+            f"Unset {CODER_SANDBOX_ENV} and start Bello again."
+        )
+    raise RuntimeError(
+        f"unsupported {CODER_SANDBOX_ENV}={value!r}; expected {CODER_SANDBOX_WORKSPACE_WRITE}. "
+        f"Unset {CODER_SANDBOX_ENV} and start Bello again."
+    )
+
+
+def coder_turn_sandbox_policy(project_root: Path) -> dict[str, Any]:
+    return {
+        "type": "workspaceWrite",
+        "writableRoots": [str(project_root.resolve())],
+        "networkAccess": False,
     }
-    try:
-        return aliases[raw]
-    except KeyError as exc:
-        supported = f"{CODER_SANDBOX_READ_ONLY}, {CODER_SANDBOX_WORKSPACE_WRITE}, {CODER_SANDBOX_DANGER_FULL_ACCESS}"
-        raise RuntimeError(f"unsupported {CODER_SANDBOX_ENV}={raw!r}; expected one of: {supported}") from exc
-
-
-def coder_turn_sandbox_policy(project_root: Path | None = None) -> dict[str, Any]:
-    mode = coder_sandbox_mode()
-    if mode == CODER_SANDBOX_DANGER_FULL_ACCESS:
-        return {"type": "dangerFullAccess"}
-    if mode == CODER_SANDBOX_WORKSPACE_WRITE:
-        if project_root is None:
-            raise RuntimeError("workspace-write coder sandbox requires a project root")
-        return {
-            "type": "workspaceWrite",
-            "writableRoots": [str(project_root.resolve())],
-            "networkAccess": False,
-        }
-    return {"type": "readOnly", "networkAccess": False}
 
 
 def codex_service_tier(*, fast: bool) -> str | None:

@@ -154,21 +154,7 @@ def _extract_model_ids(value: compat.Any) -> set[str]:
     return ids
 
 
-def _sandbox_is_read_only(value: compat.Any) -> bool:
-    if value == "read-only":
-        return True
-    if isinstance(value, dict):
-        return value.get("type") == "readOnly" and value.get("networkAccess") is False
-    return False
-
-
 def _sandbox_matches_mode(value: compat.Any, mode: str, *, workspace_root: compat.Path | None = None) -> bool:
-    if mode == compat.CODER_SANDBOX_DANGER_FULL_ACCESS:
-        if value == "danger-full-access":
-            return True
-        if isinstance(value, dict):
-            return value.get("type") == "dangerFullAccess"
-        return False
     if mode == compat.CODER_SANDBOX_WORKSPACE_WRITE:
         if not isinstance(value, dict) or value.get("type") != "workspaceWrite":
             return False
@@ -187,4 +173,5 @@ def _sandbox_matches_mode(value: compat.Any, mode: str, *, workspace_root: compa
             except OSError:
                 return False
         return True
-    return compat._sandbox_is_read_only(value)
+    # The coder's only sandbox is workspace-write; BELLO_CODER_SANDBOX refuses the rest.
+    return False

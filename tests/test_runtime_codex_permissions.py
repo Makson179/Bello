@@ -59,10 +59,9 @@ def test_readonly_profile_does_not_grant_any_writes(tmp_path):
     }
 
 
-def test_explicit_full_access_keeps_legacy_and_does_not_add_a_profile():
-    assert native_permission_params({"sandbox": "danger-full-access"}) == {
-        "sandbox": "danger-full-access",
-    }
+def test_full_access_is_not_mapped():
+    with pytest.raises(AppServerError, match="unsupported native Codex filesystem scope"):
+        native_permission_params({"cwd": "/work", "sandbox": "danger-full-access"})
 
 
 @pytest.mark.parametrize("roots", [None, []])

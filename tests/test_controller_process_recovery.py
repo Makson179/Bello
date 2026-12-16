@@ -226,17 +226,17 @@ def test_live_prompt_override_change_marks_run_nonresumable_without_blessing_new
     assert "prompt source changed" in saved_run._durable_run.record.reason
 
 
-def test_full_access_never_trusts_recovery_authority(saved_run, monkeypatch):
-    monkeypatch.setenv("BELLO_CODER_SANDBOX", "danger-full-access")
-    saved_run._write_run_checkpoint("coder")
-    assert not recovery_disposition(saved_run.project_root)["eligible"]
-    # Even a forged eligibility bit must not make writable authority trusted.
+@pytest.mark.parametrize("sandbox", ["danger-full-access", "read-only"])
+def test_record_of_a_removed_coder_sandbox_still_loads_but_is_not_restored(saved_run, sandbox):
+    assert saved_run._durable_run.record.sandbox == "workspace-write"
     path = recovery_root(saved_run.project_root) / "run.json"
     record = json.loads(path.read_text())
-    record["eligible"] = True
+    record["sandbox"] = sandbox
     path.write_text(json.dumps(record))
+    # The strict record keeps its sandbox field, so older run.json files stay readable.
+    assert recovery_disposition(saved_run.project_root)["eligible"]
     before = _bytes(saved_run.store.state_dir)
-    with pytest.raises(RecoveryBlocked, match="full-access coder"):
+    with pytest.raises(RecoveryBlocked, match="sandbox/runtime identity changed"):
         _restore_attempt(saved_run)
     assert _bytes(saved_run.store.state_dir) == before
 
