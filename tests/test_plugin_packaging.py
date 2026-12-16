@@ -101,6 +101,16 @@ def test_skill_uses_saved_configuration_without_frontend_model_inference() -> No
     assert "--super-mod" not in skill
 
 
+def test_skills_save_approved_settings_only_through_bello_config_apply() -> None:
+    for name in ("bello-config-advisor", "bello-delegate"):
+        skill = " ".join((PLUGIN / "skills" / name / "SKILL.md").read_text(encoding="utf-8").split())
+
+        assert "bello config --apply" in skill and "--check" in skill
+        assert "temporary file outside the repository" in skill
+        assert "Never write `.supervisor/config.json` directly" in skill
+        assert "interactive `bello config` editor" in skill
+
+
 def test_default_command_is_only_bello_and_explicit_files_add_only_task_and_plan(
     tmp_path: Path,
 ) -> None:

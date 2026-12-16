@@ -486,6 +486,11 @@ def load_project_config(project_root: Path, *, create: bool = True) -> ProjectCo
         raise ProjectConfigError(f"could not read Bello config at {path}: {exc}") from exc
     if not isinstance(payload, dict):
         raise ProjectConfigError(f"invalid Bello config at {path}: expected a JSON object")
+    return parse_project_config(payload, path=path)
+
+
+def parse_project_config(payload: dict[str, Any], *, path: Path) -> ProjectConfig:
+    """Read saved settings exactly as `load_project_config` reads config.json (`path` names the source)."""
     normalized_payload = normalize_review_limit_payload(payload)
     if normalized_payload.get(REVIEW_LIMIT_FORMAT_FIELD) != EXPLICIT_REVIEW_LIMIT_FORMAT:
         raise ProjectConfigError(

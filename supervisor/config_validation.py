@@ -359,7 +359,7 @@ def choose_effort(current: str, supported: tuple[str, ...], *, advertised_defaul
 
 IssueLevel = Literal["error", "warning"]
 IssueCategory = Literal["availability", "effort", "fast", "triage", "dependency", "retirement", "describer",
-                        "fallback", "context"]
+                        "fallback", "context", "workspace", "run"]
 
 
 @dataclass(frozen=True)

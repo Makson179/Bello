@@ -834,15 +834,60 @@ def runtime_login_command(provider: str) -> None:
 
 
 @cli.command("config")
-def config_command() -> None:
+@click.option("--apply", "apply_path", type=click.Path(exists=True, dir_okay=False, allow_dash=True),
+              help="Save the settings in this JSON file ('-' reads stdin) without the editor: a full or partial "
+                   "object with the keys bello config saves. start_over and protected_path keep their saved values.")
+@click.option("--check", is_flag=True, help="With --apply: validate against the live model catalog; save nothing.")
+def config_command(apply_path: str | None, check: bool) -> None:
+    """Edit this folder's saved settings; --apply saves them from JSON without a terminal."""
+    if check and apply_path is None:
+        raise click.UsageError("--check requires --apply")
+    if apply_path is not None:
+        _apply_config(Path.cwd(), apply_path, check=check)
+        return
     try:
-        before = load_project_config(Path.cwd(), create=True)
+        # Only read here: the editor creates a missing scaffold itself, after its terminal check.
+        before = load_project_config(Path.cwd(), create=False)
         config = run_config_editor(Path.cwd())
     except (ProjectConfigError, RuntimeError) as exc:
         raise click.ClickException(str(exc)) from exc
     # Each change was saved when it was made; say whether anything changed.
     heading = "Saved Bello config" if config != before else "Bello config unchanged"
     click.echo(f"{heading}: {project_config_path(Path.cwd())}")
+    _echo_config_summary(config)
+
+
+def _apply_config(project_root: Path, apply_path: str, *, check: bool) -> None:
+    from supervisor import config_apply
+
+    try:
+        # A byte order mark (Windows PowerShell writes one) is not part of the JSON.
+        with click.open_file(apply_path, encoding="utf-8-sig") as stream:
+            text = stream.read()
+        outcome = config_apply.apply_project_config(
+            project_root, config_apply.read_input(text), check=check,
+            source="<stdin>" if apply_path == "-" else apply_path)
+    except (config_apply.ConfigInputError, UnicodeDecodeError) as exc:
+        raise click.BadParameter(str(exc), param_hint="'--apply'") from exc
+    except (ProjectConfigError, OSError) as exc:
+        raise click.ClickException(str(exc)) from exc
+    path = project_config_path(project_root)
+    if outcome.errors or outcome.config is None:
+        click.echo(f"Bello config not saved: {path}")
+    else:
+        heading = ("Bello config is valid (not saved)" if check
+                   else "Saved Bello config" if outcome.saved else "Bello config unchanged")
+        click.echo(f"{heading}: {path}")
+        _echo_config_summary(outcome.config)
+    if outcome.notice:
+        click.echo(f"- note: {outcome.notice}")
+    for issue in outcome.issues:
+        click.echo(f"- {issue.level} [{issue.category}] {issue.title}: {issue.message}")
+    if outcome.errors:
+        raise click.exceptions.Exit(1)
+
+
+def _echo_config_summary(config: ProjectConfig) -> None:
     click.echo(f"goal: {str(config.goal).lower()}")
     click.echo(f"coder-mod: {config.coder_mod}")
     click.echo(f"coder-intelligence: {config.coder_intelligence}")
