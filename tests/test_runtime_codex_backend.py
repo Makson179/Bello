@@ -1257,7 +1257,9 @@ async def test_full_access_thread_is_refused_before_dispatch(tmp_path):
     try:
         with pytest.raises(AppServerError, match="unsupported native Codex filesystem scope"):
             await backend.request("thread/start", thread_params(tmp_path, sandbox="danger-full-access"))
-        assert not any(method == "thread/start" for method, _ in clients[0].calls)
+        # On Windows the scope is checked before the native app-server is even started.
+        assert len(clients) == (0 if codex_backend._IS_WINDOWS else 1)
+        assert not any(method == "thread/start" for client in clients for method, _ in client.calls)
     finally:
         await backend.stop()
 
