@@ -1197,6 +1197,12 @@ def _resolve_run_settings(
                           if no_need_for_context_threshold_tokens is None else no_need_for_context_threshold_tokens),
         **context_retention,
     )
+    selected_adversary_runs = project_config.adversary_runs if adversary_runs is None else adversary_runs
+    _validate_context_threshold(
+        selected_context, project_config, coder_model=selected_coder_model, completion_model=selected_completion_model,
+        adversary_model=selected_adversary_model, completion_review=selected_completion_review,
+        adversary=selected_adversary and selected_adversary_runs > 0,
+    )
     _validate_model_intelligence("coder", selected_coder_model, selected_coder_intelligence)
     if project_config.revision_coder_enabled and (selected_completion_review or selected_adversary):
         _validate_model_intelligence(
@@ -1242,6 +1248,29 @@ def _resolve_run_settings(
         adversary=selected_adversary,
         adversary_runs=project_config.adversary_runs if adversary_runs is None else adversary_runs,
     )
+
+
+def _validate_context_threshold(context: NoNeedForContextConfig, project_config: ProjectConfig, *, coder_model: str,
+                                completion_model: str, adversary_model: str, completion_review: bool,
+                                adversary: bool) -> None:
+    """Refuse a No Need For Context threshold below the minimum of an active role's engine (config validation)."""
+    from supervisor.config_validation import context_threshold_issues, preflight_profiles
+
+    policies = [("multi_agent", project_config.multi_agent)]
+    if completion_review:
+        policies.append(("completion_multi_agent", project_config.completion_multi_agent))
+    if adversary:
+        policies.append(("adversary_multi_agent", project_config.adversary_multi_agent))
+    uses = preflight_profiles(
+        coder=(coder_model, ""),
+        completion=(completion_model, "") if completion_review else None,
+        revision_coder=((project_config.revision_coder_mod, "")
+                        if project_config.revision_coder_enabled and (completion_review or adversary) else None),
+        adversary=(adversary_model, "") if adversary else None,
+        policies=policies,
+    )
+    for issue in context_threshold_issues(context, uses):
+        raise RuntimeError(issue.message)
 
 
 def _validate_model_intelligence(role: str, model: str, intelligence: str) -> None:

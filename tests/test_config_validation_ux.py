@@ -655,3 +655,48 @@ def test_cli_accepts_no_effort_for_qualified_models(monkeypatch, tmp_path):
                                       NO_EFFORT, "--no-runtime"])
     assert result.exit_code == 0, result.output
     assert (captured[0].coder_model, captured[0].coder_intelligence) == (HAIKU, NO_EFFORT)
+
+
+# --- No Need For Context: a threshold below what a fresh session of a role's engine holds ----------------------
+
+
+def test_a_context_threshold_below_the_engines_minimum_is_an_error_naming_it():
+    from supervisor.config_validation import CONTEXT_THRESHOLD_MINIMUM
+    from supervisor.project_config import NoNeedForContextConfig
+
+    def context_issues(config):
+        return [issue for issue in validate_project_config(config, None).issues if issue.category == "context"]
+
+    # The 2026-12-16 loop: a Claude Code coder at 6,000 tokens.
+    low = NoNeedForContextConfig(enabled=True, threshold_tokens=6000, retain_tokens=1000)
+    [issue] = context_issues(claude_only(coder_mod=HAIKU, no_need_for_context=low))
+    assert issue.level == "error" and issue.settings == ("no_need_for_context_threshold_tokens",)
+    assert "6,000" in issue.message and "minimum of 40,000 tokens" in issue.message
+    assert f"Claude Code needs at least 40,000 tokens for the coder ({HAIKU})" in issue.message
+    # Every role with No Need For Context counts, with its own engine's minimum; the runtime supervisor never does.
+    codex = NoNeedForContextConfig(enabled=True, threshold_tokens=50_000, retain_tokens=12_000)
+    [issue] = context_issues(claude_only(no_need_for_context=codex, completion_review=True,
+                                         completion_mod="openai-codex/gpt-6-luna", completion_intelligence="medium"))
+    assert "minimum of 55,000 tokens" in issue.message
+    assert "completion review (openai-codex/gpt-6-luna)" in issue.message
+    assert not context_issues(claude_only(no_need_for_context=codex, runtime_mod="openai-codex/gpt-6-luna"))
+    assert not context_issues(claude_only(coder_mod=HAIKU, no_need_for_context=NoNeedForContextConfig(
+        enabled=True, threshold_tokens=40_000, retain_tokens=12_000)))
+    assert not context_issues(claude_only(coder_mod=HAIKU, no_need_for_context=NoNeedForContextConfig(
+        enabled=False, threshold_tokens=6000, retain_tokens=1000)))
+    assert CONTEXT_THRESHOLD_MINIMUM == {"claude-code": 40_000, "codex": 55_000, "pi": 20_000, "acp": 45_000}
+
+
+def test_a_run_refuses_a_context_threshold_below_the_engines_minimum(tmp_path):
+    from supervisor.project_config import NoNeedForContextConfig
+    saved = claude_only(coder_mod=HAIKU, no_need_for_context=NoNeedForContextConfig(
+        enabled=True, threshold_tokens=60_000, retain_tokens=12_000))
+    assert _resolve_run_settings(project_config=saved).no_need_for_context.threshold_tokens == 60_000
+    # A one-run override is checked the same way as the saved value.
+    with pytest.raises(RuntimeError, match=r"6,000, below the minimum of 40,000 tokens"):
+        _resolve_run_settings(project_config=saved, no_need_for_context_threshold_tokens=6000,
+                              no_need_for_context_retain_tokens=1000)
+    pi = claude_only(coder_mod="neon/gpt-6-luna", no_need_for_context=NoNeedForContextConfig(
+        enabled=True, threshold_tokens=9000, retain_tokens=1000))
+    with pytest.raises(RuntimeError, match=r"Pi needs at least 20,000 tokens for the coder \(neon/gpt-6-luna\)"):
+        _resolve_run_settings(project_config=pi)

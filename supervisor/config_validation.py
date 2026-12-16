@@ -23,7 +23,7 @@ import os
 import re
 from typing import Any, Iterable, Literal, Mapping
 
-from supervisor.project_config import MultiAgentConfig, ProjectConfig, removed_model_message
+from supervisor.project_config import MultiAgentConfig, NoNeedForContextConfig, ProjectConfig, removed_model_message
 from supervisor.runtime.engine_status import ENGINE_LABELS, EngineFailure, classify_engine_failure
 from supervisor.runtime.models import NO_EFFORT, ModelSelectionError, parse_model_selection
 
@@ -359,7 +359,7 @@ def choose_effort(current: str, supported: tuple[str, ...], *, advertised_defaul
 
 IssueLevel = Literal["error", "warning"]
 IssueCategory = Literal["availability", "effort", "fast", "triage", "dependency", "retirement", "describer",
-                        "fallback"]
+                        "fallback", "context"]
 
 
 @dataclass(frozen=True)
@@ -510,11 +510,60 @@ def validate_project_config(
                 "cheap-runtime false to make that explicit, or connect the triage route.",
                 ("cheap_runtime",),
             ))
+    issues.extend(context_threshold_issues(config.no_need_for_context, uses))
     issues.extend(_fallback_issues(config, catalog))
     issues.extend(_describer_issues(config, catalog))
     failures = tuple(catalog.failures[name] for name in sorted(catalog.failures))
     return ConfigReport(issues=tuple(issues), verified=catalog.discovered, failures=failures,
                         discovery_error=catalog.discovery_error)
+
+
+# The smallest No Need For Context threshold per engine. A fresh session of a role with No Need For Context (every
+# role but the runtime supervisor) already holds the engine's own prompt, Bello's instructions and the role's first
+# request. The largest first request measured on 2026-12-16 (e2e-1216 runs): Claude Code 19,822 tokens, native Codex
+# 25,410 and Pi 9,665 (each a completion review's), ACP 20,915 (a Claude Agent completion review's first turn;
+# OpenCode and Antigravity report no usage). The minimum is twice that, rounded up to 5,000 tokens, so a fresh
+# session fills at most about half of the threshold. Below it a compaction leaves no room and the next one follows
+# at once (2026-12-16 run N3: a Claude Code coder at 6,000 compacted 15 times in a row).
+CONTEXT_THRESHOLD_MINIMUM = {"claude-code": 40_000, "codex": 55_000, "pi": 20_000, "acp": 45_000}
+_CONTEXT_ROLE_NAMES = {"coder": "coder", "completion": "completion review", "revision-coder": "revision coder",
+                       "adversary": "adversary", "subagent": "subagents"}
+
+
+def context_threshold_issues(context: NoNeedForContextConfig, uses: Iterable[ProfileUse]) -> list[ConfigIssue]:
+    """An error when No Need For Context is on with a threshold below the minimum of a role's engine.
+
+    The run refuses such a threshold at start the same way (main._resolve_run_settings).
+    """
+    if not context.enabled:
+        return []
+    low: dict[str, list[str]] = {}
+    for use in uses:
+        if use.role not in _CONTEXT_ROLE_NAMES:
+            continue  # the runtime supervisor never compacts
+        try:
+            engine = parse_model_selection(use.model).engine
+        except ModelSelectionError:
+            continue
+        minimum = CONTEXT_THRESHOLD_MINIMUM.get(engine)
+        if minimum is not None and context.threshold_tokens < minimum:
+            role = f"{_CONTEXT_ROLE_NAMES[use.role]} ({use.model})"
+            if role not in low.setdefault(engine, []):
+                low[engine].append(role)
+    if not low:
+        return []
+    needed = max(CONTEXT_THRESHOLD_MINIMUM[engine] for engine in low)
+    engines = "; ".join(f"{ENGINE_LABELS.get(engine, engine)} needs at least {CONTEXT_THRESHOLD_MINIMUM[engine]:,} "
+                        f"tokens for the {', '.join(roles)}" for engine, roles in low.items())
+    return [ConfigIssue(
+        "error", "context", "No Need For Context threshold too low",
+        f"no_need_for_context.threshold_tokens is {context.threshold_tokens:,}, below the minimum of {needed:,} "
+        f"tokens for this configuration: {engines}. A fresh session of these roles already fills about half of "
+        "that minimum (the engine's own prompt, Bello's instructions and the first request), so a compaction would "
+        f"free no room and repeat. Set threshold_tokens to at least {needed:,} (saved, or --context-threshold-tokens "
+        "for one run), or turn No Need For Context off.",
+        ("no_need_for_context_threshold_tokens",),
+    )]
 
 
 _FALLBACK_ROLE_MODELS = {"coder": "coder_mod", "revision_coder": "revision_coder_mod", "runtime": "runtime_mod",

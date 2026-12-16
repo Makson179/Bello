@@ -108,6 +108,10 @@ _MCP_REQUEST_CONTEXT: ContextVar[Any | None] = ContextVar(
 )
 
 
+_LOOP_PAUSE_MESSAGE = ("Context compaction paused: the last compaction did not make the context meaningfully "
+                       "smaller, so another would only repeat it.")
+
+
 class _CaptureMcpRequestContext:
     """Expose the MCP 2.x request context to the SDK's args-only tool handler."""
 
@@ -982,6 +986,8 @@ class ClaudeBackend:
             # The configured threshold is authoritative. The owned PreCompact
             # hook blocks the SDK's independent automatic-compaction policy;
             # its advertised trigger must not silently lower Bello's setting.
+            # After a checkpoint, this is the new session's first measured size.
+            claude_context.observe_size(state, total)
             batches = self._async_batches.get((record["id"], record.get("activeTurnId")))
             older, retained = claude_context.partition_rounds(state, policy)
             projected = total + (claude_context.estimate_tokens(state["pending"]) if state["pending"] else 0)
@@ -998,6 +1004,19 @@ class ClaudeBackend:
             # until the fresh session has grown (see claude_context).
             required = projected >= effective_limit - 4096
             if not claude_context.checkpoint_due(state, threshold, projected, required=required):
+                return client, None
+            loop = None if required else claude_context.pause_after_loop(state)
+            if loop is not None:
+                self._persist_schedule()
+                try:
+                    await self.emit({"method": "thread/contextCompactionFailed", "params": {
+                        "threadId": record["id"], "message": _LOOP_PAUSE_MESSAGE,
+                        "generation": state["generation"], "trigger": "threshold", "stage": "schedule",
+                        "attempts": [], "previousTokens": total, "projectedTokens": projected,
+                        "configuredThresholdTokens": threshold, **loop, "originalContextContinues": True,
+                    }})
+                except Exception:
+                    pass  # Telemetry is best effort; the original context continues.
                 return client, None
             trigger = "inputLimit" if required else "threshold"
             prior_failures = claude_context.failed_checkpoints(state)
@@ -1061,7 +1080,7 @@ class ClaudeBackend:
                     # an immediate compaction loop. Keep the original instead.
                     raise _CheckpointFailure("not_reducing", attempts)
                 self._check_context_cancel(command_task, record)
-                claude_context.note_checkpoint_commit(candidate, threshold, projected_fresh)
+                claude_context.note_checkpoint_commit(candidate, threshold, projected_fresh, before_tokens=projected)
                 stage = "archive"
                 self._archive_context(record)
                 stage = "commit"

@@ -190,9 +190,9 @@ def test_context_absolute_tail_is_at_most_half_the_threshold():
         _resolve_run_settings(project_config=ProjectConfig(), no_need_for_context_enabled=True,
                               no_need_for_context_threshold_tokens=20000)
     lowered = _resolve_run_settings(project_config=ProjectConfig(), no_need_for_context_enabled=True,
-                                    no_need_for_context_threshold_tokens=20000,
+                                    no_need_for_context_threshold_tokens=60000,
                                     no_need_for_context_retain_tokens=4000).no_need_for_context
-    assert lowered == NoNeedForContextConfig(True, 20000, retain_tokens=4000)
+    assert lowered == NoNeedForContextConfig(True, 60000, retain_tokens=4000)
 
 
 def test_a_disabled_context_policy_is_bounded_only_when_enabled(tmp_path):
@@ -208,8 +208,10 @@ def test_a_disabled_context_policy_is_bounded_only_when_enabled(tmp_path):
     with pytest.raises(ProjectConfigError, match="at most half of threshold_tokens"):
         _resolve_run_settings(project_config=ProjectConfig(no_need_for_context=disabled),
                               no_need_for_context_enabled=True)
-    fixed = _resolve_run_settings(project_config=ProjectConfig(no_need_for_context=disabled),
-                                  no_need_for_context_enabled=True, no_need_for_context_retain_tokens=2000)
+    # 20,000 tokens is at least the minimum for a coder on Pi (the default native Codex coder needs 55,000).
+    on_pi = ProjectConfig(coder_mod="neon/gpt-6-luna", no_need_for_context=disabled)
+    fixed = _resolve_run_settings(project_config=on_pi, no_need_for_context_enabled=True,
+                                  no_need_for_context_retain_tokens=2000)
     assert fixed.no_need_for_context == NoNeedForContextConfig(True, 20000, retain_tokens=2000)
 
 

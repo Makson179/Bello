@@ -1183,6 +1183,31 @@ class BelloController:
         except Exception:
             pass
 
+    def _record_compaction_pause(self, params: dict[str, Any], *, thread_id: Any, turn_id: Any) -> None:
+        """Never silent: No Need For Context stopped compacting a thread that kept compacting without room."""
+        payload = _bounded_subagent_event_payload("thread/contextCompactionFailed", params)
+        identity = self._activity_thread_identity(thread_id) or {}
+        role = identity.get("role") or "agent"
+        minutes = max(1, round((payload.get("paused_seconds") or 0) / 60))
+        line = (f"No Need For Context paused for the {role} for {minutes} min: its last compaction went from "
+                f"{payload.get('previous_checkpoint_tokens', '?')} to {payload.get('fresh_tokens', '?')} tokens "
+                f"(the new session's first request), against a threshold of "
+                f"{payload.get('configured_threshold_tokens', '?')}; compacting again would only repeat it (raise "
+                "no_need_for_context.threshold_tokens)")
+        try:
+            self.tui.render("SYSTEM", line)
+        except Exception:
+            pass
+        try:
+            self.store.append_text_locked(PROGRESS, f"- {line}\n")
+            self.store.append_raw_log({
+                "timestamp": datetime.now(timezone.utc).isoformat(), "type": "context_compaction_paused",
+                "thread_id": thread_id if isinstance(thread_id, str) else None,
+                "turn_id": turn_id if isinstance(turn_id, str) else None, "role": role, **payload,
+            })
+        except Exception:
+            pass
+
     def _api_fallbacks(self) -> dict[tuple[str, str], str]:
         """(belloRole, qualified model) -> the role's explicit API fallback, for this run's role models."""
         config = getattr(self, "project_config", None)
@@ -1978,6 +2003,8 @@ class BelloController:
             self._record_billing_switch(params, thread_id=thread_id, turn_id=turn_id)
         if method == "thread/harnessWarning":
             self._record_harness_warning(params, thread_id=thread_id, turn_id=turn_id)
+        if method == "thread/contextCompactionFailed" and params.get("category") == "compaction_loop":
+            self._record_compaction_pause(params, thread_id=thread_id, turn_id=turn_id)
         if method == "item/completed" and thread_id == cfg.coder_thread_id and isinstance(turn_id, str):
             item = params.get("item")
             if isinstance(item, dict) and isinstance(item.get("id"), str):

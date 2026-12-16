@@ -23,7 +23,7 @@ from supervisor.runtime import claude_context
 from supervisor.runtime.claude_context import (  # noqa: F401  (re-exported for the ACP engine)
     CHECKPOINT_RETRY_LIMIT, CONTINUE_PROMPT, DEFAULT_RETAIN_TOKENS, DEFAULT_THRESHOLD, SUMMARY_ATTEMPTS,
     SUMMARY_SYSTEM, checkpoint_due, estimate_tokens, inspect_handoff, note_checkpoint_commit,
-    note_checkpoint_failure, partition_rounds, retry_note, summary_prompt,
+    note_checkpoint_failure, observe_size, partition_rounds, pause_after_loop, retry_note, summary_prompt,
 )
 
 

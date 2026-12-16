@@ -1018,7 +1018,7 @@ class AcpBackend:
             state["generation"] = int(state.get("generation") or 0) + 1
             state["bootstrapPending"] = True
             fresh = acp_context.estimate_tokens(acp_context.bootstrap_preview(state))
-            acp_context.note_checkpoint_commit(state, threshold, fresh)
+            acp_context.note_checkpoint_commit(state, threshold, fresh, before_tokens=previous)
             self._persist()
             await self._drop_live(record["id"], keep_context=True, keep_process=True)
             new_live = await self._ensure_live(record)
@@ -1188,6 +1188,7 @@ class AcpBackend:
                         policy = record.get("noNeedForContext") or {}
                         if policy.get("enabled"):
                             acp_context.note_checkpoint_commit(state, policy["thresholdTokens"], used)
+                            acp_context.observe_size(state, used)
                             self._persist()
             if isinstance(size, int) and not isinstance(size, bool):
                 live.size = size
@@ -1299,10 +1300,23 @@ class AcpBackend:
             live.estimate += acp_context.estimate_tokens({"name": name, "arguments": arguments,
                                                           "content": result.get("content")})
             projected = max(live.used or 0, live.estimate)
+            if state is not None:
+                acp_context.observe_size(state, projected)
             if state is not None and policy.get("enabled") and acp_context.checkpoint_due(
                     state, policy["thresholdTokens"], projected, required=False):
                 fresh = int(state.get("harnessOverhead") or 0) + acp_context.fresh_estimate(state, policy)
-                if fresh >= 0.9 * policy["thresholdTokens"]:
+                loop = acp_context.pause_after_loop(state)
+                if loop is not None:
+                    self._persist()
+                    await self.emit({"method": "thread/contextCompactionFailed", "params": {
+                        "threadId": thread_id, "engine": ENGINE,
+                        "message": "Context compaction paused: the last compaction did not make the context "
+                                   "meaningfully smaller, so another would only repeat it.",
+                        "generation": state.get("generation", 0), "trigger": "threshold", "stage": "schedule",
+                        "attempts": [], "previousTokens": projected, "projectedTokens": projected,
+                        "configuredThresholdTokens": policy["thresholdTokens"], **loop,
+                        "originalContextContinues": True}})
+                elif fresh >= 0.9 * policy["thresholdTokens"]:
                     # A new session would start at the threshold again (the harness's own prompt is large
                     # against it): no checkpoint, the schedule backs off like any failed one.
                     schedule = acp_context.note_checkpoint_failure(state, policy["thresholdTokens"], projected)

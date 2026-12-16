@@ -87,6 +87,7 @@ _CONTEXT_INTS = frozenset({
     "generation", "retainedRounds", "previousTokens", "projectedTokens", "configuredThresholdTokens",
     "effectiveThresholdTokens", "consecutiveFailures", "retryAtTokens", "priorFailedCheckpoints",
     "summarizedRounds", "freshTokens", "summaryChars", "summaryTimeoutSeconds", "summaryMaxOutputTokens",
+    "previousCheckpointTokens", "roundsSinceCheckpoint", "pausedSeconds",
 })
 _CONTEXT_BOOLS = frozenset({"thresholdRetriesExhausted", "originalContextContinues"})
 _CONTEXT_LABELS = frozenset({"trigger", "stage", "category", "summaryFormat", "historyRepresentation"})
