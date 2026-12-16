@@ -5,6 +5,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
+from jsonschema import Draft202012Validator
 import pytest
 
 from supervisor.prompts import (
@@ -29,6 +30,10 @@ from supervisor.schemas.models import (
     SupervisorDecision,
     SupervisorWakePacket,
     TriggeringAction,
+    fill_omitted_nullable,
+    nullable_properties_optional,
+    openai_strict_json_schema_for_adv_report_controller_decision,
+    openai_strict_json_schema_for_cheap_runtime_decision,
     openai_strict_json_schema_for_completion_review_decision,
     openai_strict_json_schema_for_supervisor_decision,
 )
@@ -112,6 +117,110 @@ def test_completion_review_decision_schema_is_strict() -> None:
     assert "last_relevant_edit_seq" not in schema["properties"]
     assert "last_validation_seq" not in schema["properties"]
     assert "validation_id" in schema["$defs"]["EvidenceItem"]["properties"]
+
+
+STRICT_SCHEMAS = [
+    openai_strict_json_schema_for_supervisor_decision,
+    openai_strict_json_schema_for_completion_review_decision,
+    openai_strict_json_schema_for_adv_report_controller_decision,
+    openai_strict_json_schema_for_cheap_runtime_decision,
+]
+
+
+@pytest.mark.parametrize("strict_schema", STRICT_SCHEMAS)
+def test_strict_schemas_for_codex_and_pi_require_every_property(strict_schema) -> None:
+    objects = [node for node in _walk_schema(strict_schema()) if isinstance(node.get("properties"), dict)]
+    assert objects
+    for node in objects:
+        assert node["required"] == list(node["properties"])
+        assert node["additionalProperties"] is False
+
+
+@pytest.mark.parametrize("strict_schema", STRICT_SCHEMAS)
+def test_relaxed_schema_only_drops_nullable_properties_from_required(strict_schema) -> None:
+    strict = strict_schema()
+    relaxed = nullable_properties_optional(strict)
+    Draft202012Validator.check_schema(relaxed)
+    assert strict == strict_schema(), "the strict schema is not changed"
+    for before, after in zip(_walk_schema(strict), _walk_schema(relaxed)):
+        assert set(before) == set(after)
+        if isinstance(before.get("properties"), dict):
+            assert after["properties"] == before["properties"]
+            assert after["additionalProperties"] is False
+            nullable = {name for name, value in before["properties"].items()
+                        if {"type": "null"} in value.get("anyOf", [])}
+            assert after["required"] == [name for name in before["required"] if name not in nullable]
+
+
+def test_completion_review_relaxed_schema_keeps_non_nullable_fields_required() -> None:
+    relaxed = nullable_properties_optional(openai_strict_json_schema_for_completion_review_decision())
+    assert relaxed["required"] == [
+        "decision", "reason", "files_reviewed", "behavior_evidence_matrix", "uncovered_behaviors",
+        "validation_gaps", "claim_evidence_mismatches", "packet_or_access_limitations", "changed_test_risks",
+        "behavior_surface", "clear_handoff", "wake_sequence", "generation",
+    ]
+    assert relaxed["$defs"]["CompletionDecisionArtifact"]["required"] == [
+        "current_state", "resolved_concerns", "stale_concerns", "uncovered_edge_candidates"]
+
+
+def test_every_form_of_null_makes_a_property_optional() -> None:
+    schema = {
+        "type": "object", "additionalProperties": False,
+        "properties": {
+            "null": {"type": "null"}, "listed": {"type": ["string", "null"]},
+            "any": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+            "one": {"oneOf": [{"type": "integer"}, {"type": "null"}]},
+            "enum": {"enum": ["a", None]}, "const": {"const": None},
+            "ref": {"$ref": "#/$defs/Maybe"}, "chain": {"$ref": "#/$defs/Alias"},
+            "text": {"type": "string"}, "choice": {"enum": ["a", "b"]},
+            "either": {"anyOf": [{"type": "string"}, {"type": "integer"}]}, "def": {"$ref": "#/$defs/Item"},
+            "default": {"type": "object", "properties": {"x": {"type": ["integer", "null"]}}, "required": ["x"]},
+            "data": {"const": {"properties": {"x": {"type": "null"}}, "required": ["x"]}},
+        },
+        "required": ["null", "listed", "any", "one", "enum", "const", "ref", "chain",
+                     "text", "choice", "either", "def", "default", "data"],
+        "$defs": {
+            "Maybe": {"anyOf": [{"$ref": "#/$defs/Item"}, {"type": "null"}]},
+            "Alias": {"$ref": "#/$defs/Maybe"},
+            "Item": {"type": "object", "properties": {"a": {"type": "string"}, "b": {"type": "null"}},
+                     "required": ["a", "b"], "additionalProperties": False},
+        },
+    }
+    relaxed = nullable_properties_optional(schema)
+    Draft202012Validator.check_schema(relaxed)
+    assert relaxed["required"] == ["text", "choice", "either", "def", "default", "data"]
+    assert relaxed["$defs"]["Item"]["required"] == ["a"]
+    assert relaxed["properties"]["default"]["required"] == []
+    # Data is not a schema: a const value keeps its own keys.
+    assert relaxed["properties"]["data"] == schema["properties"]["data"]
+    assert schema["required"][0] == "null", "the input is not changed"
+
+
+def test_fill_omitted_nullable_restores_nulls_and_nothing_else() -> None:
+    strict = openai_strict_json_schema_for_completion_review_decision()
+    answer = json.loads(CompletionReviewDecision.model_validate(
+        {"decision": "accept", "reason": "done", "message_to_coder": None, "persistent_decision": None,
+         "progress_update": None, "clear_handoff": False, "display_message": None, "handoff": None,
+         "wake_sequence": 1, "generation": 0,
+         "decision_artifact": {"current_state": "done", "resolved_concerns": [], "stale_concerns": [],
+                               "uncovered_edge_candidates": []},
+         "files_reviewed": [{"path": "app.py", "reason": "changed", "kind": "source", "inspected": True}]},
+    ).model_dump_json())
+    for name in ("message_to_coder", "handoff", "display_message"):
+        del answer[name]
+    del answer["decision_artifact"]["actionable_gap_or_none"]
+    del answer["files_reviewed"][0]["limitation"]
+    del answer["clear_handoff"]  # not nullable: stays missing
+    filled = fill_omitted_nullable(answer, strict)
+    assert "message_to_coder" not in answer, "the input is not changed"
+    assert filled["message_to_coder"] is filled["handoff"] is filled["display_message"] is None
+    assert filled["decision_artifact"]["actionable_gap_or_none"] is None
+    assert filled["files_reviewed"][0]["limitation"] is None
+    assert "clear_handoff" not in filled
+    assert filled["decision_artifact"]["current_state"] == "done"
+    errors = list(Draft202012Validator(strict).iter_errors(filled))
+    assert [error.message for error in errors] == ["'clear_handoff' is a required property"]
+    assert fill_omitted_nullable("not an object", strict) == "not an object"
 
 
 def test_completion_review_decision_accepts_expected_shapes() -> None:

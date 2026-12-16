@@ -44,6 +44,7 @@ from supervisor.runtime.models import validate_effort
 from supervisor.runtime.claude_async import BATCH_GUIDANCE, BATCH_TOOL_NAME, ClaudeAsyncBatches
 from supervisor.runtime.claude_cli import OfficialCli, resolve_official_cli, sdk_bundled_cli
 from supervisor.runtime import claude_context
+from supervisor.schemas.models import fill_omitted_nullable, nullable_properties_optional
 
 
 SUPPORTED_EFFORTS = ("low", "medium", "high", "xhigh", "max")
@@ -480,6 +481,9 @@ class ClaudeBackend:
                 Draft202012Validator.check_schema(schema)
             except SchemaError as exc:
                 raise AppServerError("outputSchema is not a valid Draft 2020-12 JSON Schema") from exc
+            # The CLI checks the answer against this schema (--json-schema) and so does
+            # Bello: a field that would be null may be left out; it is filled in below.
+            schema = nullable_properties_optional(schema)
         turn = {"id": turn_id, "status": "inProgress", "items": []}
         record["turns"].append(turn)
         record["activeTurnId"] = turn_id
@@ -1629,6 +1633,7 @@ class ClaudeBackend:
                 error = "Claude Code returned output that did not satisfy outputSchema"
                 output_schema_failure = True
             else:
+                structured = fill_omitted_nullable(structured, schema)
                 canonical = json.dumps(structured, ensure_ascii=False, separators=(",", ":"))
                 turn = self._turn(record, turn_id)
                 if not turn["items"] or turn["items"][-1].get("text") != canonical:

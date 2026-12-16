@@ -342,6 +342,32 @@ async def test_structured_output_fails_clearly_after_one_retry(acp):
     assert len(acp.traffic("session/prompt")) == 2
 
 
+NULLABLE_VERDICT = {"type": "object", "additionalProperties": False, "required": ["verdict", "note"],
+                    "properties": {"verdict": {"type": "string"},
+                                   "note": {"anyOf": [{"type": "string"}, {"type": "null"}]}}}
+
+
+async def test_structured_output_may_omit_a_nullable_field(acp):
+    await acp.start([[{"say": '{"verdict": "yes"}'}]])
+    thread_id = await acp.thread(role="runtime")
+    turn = await acp.turn(thread_id, "Is it done?", outputSchema=NULLABLE_VERDICT)
+    assert turn["status"] == "completed"
+    assert agent_texts(turn)[-1] == '{"verdict":"yes","note":null}'
+    [prompt] = acp.traffic("session/prompt")
+    shown = json.loads(prompt["params"]["prompt"][-1]["text"].split("JSON Schema:\n", 1)[1])
+    assert shown["required"] == ["verdict"] and shown["additionalProperties"] is False
+
+
+async def test_structured_output_missing_a_non_nullable_field_is_repaired_then_fails(acp):
+    await acp.start([[{"say": '{"note": null}'}], [{"say": '{"note": "still no verdict"}'}]])
+    thread_id = await acp.thread(role="runtime")
+    turn = await acp.turn(thread_id, "Is it done?", outputSchema=NULLABLE_VERDICT)
+    assert turn["status"] == "failed"
+    assert turn["error"]["belloFailureKind"] == "output_schema_validation"
+    prompts = acp.traffic("session/prompt")
+    assert len(prompts) == 2 and "'verdict' is a required property" in prompts[1]["params"]["prompt"][-1]["text"]
+
+
 async def test_sign_in_and_limit_failures_are_classified(acp):
     await acp.start([[{"error": {"code": -32000, "message": "Authentication required"}}],
                      [{"error": {"code": -32603, "message": "Internal error: You have exhausted your quota"}}]])
