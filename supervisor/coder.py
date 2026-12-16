@@ -288,6 +288,8 @@ class CoderSession:
     cleanup_rpc_timeout_seconds: float = CODER_INTERRUPT_RPC_TIMEOUT_SECONDS
     # Goal mode: the coder is told to keep GOAL_MAP.md and its reads bypass log-distiller shortening.
     goal: bool = False
+    # The workspace's Git history was rewritten; prompts say how commits map back.
+    history_rewritten: bool = False
     _task_read_path: Path = field(init=False, repr=False)
 
     def __post_init__(self) -> None:
@@ -357,17 +359,26 @@ class CoderSession:
 
     async def start_initial_turn(self) -> str:
         return await self.start_turn(
-            build_coder_prompt(self._task_read_path, plan_path=self.plan_path, goal=self.goal)
+            build_coder_prompt(
+                self._task_read_path, plan_path=self.plan_path, goal=self.goal,
+                history_rewritten=self.history_rewritten,
+            )
         )
 
     async def start_restart_turn(self) -> str:
         return await self.start_turn(
-            build_restart_prompt(self._task_read_path, plan_path=self.plan_path, goal=self.goal)
+            build_restart_prompt(
+                self._task_read_path, plan_path=self.plan_path, goal=self.goal,
+                history_rewritten=self.history_rewritten,
+            )
         )
 
     async def start_revision_turn(self, reviewer_feedback: str, *, persist_state: bool = True) -> str:
         return await self.start_turn(
-            build_revision_prompt(self._task_read_path, reviewer_feedback, goal=self.goal),
+            build_revision_prompt(
+                self._task_read_path, reviewer_feedback, goal=self.goal,
+                history_rewritten=self.history_rewritten,
+            ),
             persist_state=persist_state,
         )
 

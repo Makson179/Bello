@@ -632,6 +632,7 @@ class BelloController:
     workspace_task_path = OwnedField('coder_lifecycle', 'workspace_task_path')
     _active_workspace_root = service_method('coder_lifecycle', CoderLifecycle._active_workspace_root)
     _active_dependency_roots = service_method('coder_lifecycle', CoderLifecycle._active_dependency_roots)
+    _active_history_rewritten = service_method('coder_lifecycle', CoderLifecycle._active_history_rewritten)
     _active_task_path = service_method('coder_lifecycle', CoderLifecycle._active_task_path)
     _active_coder_plan_path = service_method('coder_lifecycle', CoderLifecycle._active_coder_plan_path)
     _canonical_task_text = service_method('coder_lifecycle', CoderLifecycle._canonical_task_text)
@@ -1395,6 +1396,7 @@ class BelloController:
                 plan_path=self._active_coder_plan_path(),
                 readonly_roots=self._active_dependency_roots(),
                 goal=self._goal_enabled(),
+                history_rewritten=self._active_history_rewritten(),
             )
             if self._durable_run is not None and self._durable_run.restored:
                 await resume_coder(self)

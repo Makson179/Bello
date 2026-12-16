@@ -298,7 +298,8 @@ class Completion:
             # handoff and readiness protocol), as start_restart_turn would.
             from supervisor.prompts.supervisor import build_restart_prompt
             task = getattr(coder, "task_read_path", None)
-            message = (build_restart_prompt(task, plan_path=getattr(coder, "plan_path", None), goal=True)
+            message = (build_restart_prompt(task, plan_path=getattr(coder, "plan_path", None), goal=True,
+                                            history_rewritten=getattr(coder, "history_rewritten", False))
                        if task is not None else compat.POST_RESTART_CONTINUE_NUDGE)
         delivered, _ = await self.ports._deliver_coder_message(message, before_send=claim)
         if delivered:
