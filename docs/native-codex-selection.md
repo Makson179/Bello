@@ -70,8 +70,8 @@ The current managed helper is the published
 `native-codex-0.161.0-nnc-tokens-20261105` release. Its exact download pins, payload
 hashes and qualification provenance are in the
 [qualified release ledger](../scripts/native-codex-0.161.0-qualified-release.json);
-see the [0.161.0 build and qualification guide](native-codex-candidate.md) for the
-current recipe and the separate postpublication delivery checks.
+see the [0.177.4 build and qualification guide](native-codex-candidate.md) for the
+current candidate recipe and the separate postpublication delivery checks.
 
 The following hashes and proof links describe historical 0.153.4 selection-only
 archives, not the current automatic-download pins. The historical Linux x86-64

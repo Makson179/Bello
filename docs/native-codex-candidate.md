@@ -20,14 +20,14 @@ x64 and macOS Apple Silicon. Its patch
 [qualified release ledger](../scripts/native-codex-0.161.0-qualified-release.json)
 are kept unchanged as the published helper's provenance.
 
-Use a fresh, isolated checkout of that exact official Git commit, with no account
-credentials. The source preparation helper is stdlib-only and makes no network
-requests:
+Use a fresh, isolated checkout of the exact official 0.177.4 Git commit
+(`50c90d2e…`), with no account credentials. The source preparation helper is
+stdlib-only and makes no network requests:
 
 ```sh
 python /absolute/path/to/Bello/scripts/prepare_native_codex_candidate.py identity
 python /absolute/path/to/Bello/scripts/prepare_native_codex_candidate.py prepare \
-  --source /absolute/path/to/fresh-codex-0.161.0-checkout
+  --source /absolute/path/to/fresh-codex-0.177.4-checkout
 ```
 
 Preparation refuses another Git revision, a dirty checkout, or linked/missing
@@ -35,7 +35,7 @@ patch inputs. A local Git commit made from an extracted source archive is **not*
 the official upstream commit and is intentionally refused; archive-based
 experiments need their own source/archive provenance receipt. Preparation applies
 the named versioned patch and updates only source-less `0.0.0` workspace versions
-in `Cargo.lock` to `0.161.0`. Registry and Git dependency versions remain locked.
+in `Cargo.lock` to `0.177.4`. Registry and Git dependency versions remain locked.
 
 The JSON output hashes the candidate patch and preparation helpers. This is a
 **source-input identity**, not a binary capability manifest or proof of a
@@ -54,7 +54,7 @@ its capabilities and exact executable hash, and run the selection, asynchronous
 execution, cancellation, history, and context proofs against that **same** binary.
 Native proofs use a synthetic local provider; they are not live model quality tests.
 macOS results do not qualify Windows ACLs or Linux sandboxing. Do not feed a
-0.161.0 candidate into the older 0.155.1 packaging/receipt helpers or overwrite
+0.177.4 candidate into the older 0.155.1 packaging/receipt helpers or overwrite
 the working global Codex/Bello installation. New published URLs or download pins
 must only be added after real platform artifacts and their proofs exist.
 
