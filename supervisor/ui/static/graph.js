@@ -1650,7 +1650,7 @@ export class GraphView {
       const size = nv ? (geo.nameSize + nv).toFixed(2) + 'px' : geo.nameSize.toFixed(1) + 'px';
       if (size !== this.nameSize) { this.heads.style.setProperty('--name-size', size); this.nameSize = size; }
       this.size(this.heads, 'headsW', 'width', Math.round(this.headWidth() + hv) + 'px');
-      if (gliding !== this.gliding) { this.heads.classList.toggle('gliding', gliding); this.gliding = gliding; }
+      if (gliding !== this.gliding) { this.heads.classList.toggle('gliding', gliding); this.row.classList.toggle('gliding', gliding); this.gliding = gliding; }
       this.sized = this.nameOff.on || gliding;
     }
 
