@@ -6,7 +6,9 @@ temporary profile and ``--remote-debugging-port=0``, and talks to the page over
 a plain WebSocket. Every JavaScript exception, unhandled rejection, console
 error and CSP violation the page reports is collected in ``Browser.errors``.
 A browser that cannot be run, or exits while it starts, raises ``BrowserUnavailable``;
-one that runs but does not open its page in time is an error.
+one that runs but does not open its page in time is an error. The pages never take the
+host's motion setting (``MOTION``), and ``Browser.frame_clock`` puts them on a clock that
+goes by the frames drawn, not by how fast the machine draws them (``FRAME_CLOCK``).
 """
 from __future__ import annotations
 
@@ -20,6 +22,7 @@ import struct
 import subprocess
 import tempfile
 import sys
+import threading
 import time
 import urllib.request
 from collections.abc import Callable
@@ -42,6 +45,103 @@ KEYS = {
     "ArrowRight": (39, ""), "PageUp": (33, ""), "+": (187, "+"), "-": (189, "-"),
     "PageDown": (34, ""), "Home": (36, ""), "End": (35, ""), "/": (191, "/"), "?": (191, "?"), "0": (48, "0"),
 }
+# The system's motion setting as the pages see it. The host's own can ask for less motion (it does on the macOS and
+# Windows runners of GitHub Actions), and then nothing on a page moves: the pages get no preference unless a test asks
+# for less motion itself, and go back to none after it.
+MOTION = [{"name": "prefers-reduced-motion", "value": "no-preference"}]
+LESS_MOTION = [{"name": "prefers-reduced-motion", "value": "reduce"}]
+
+# A clock for the page (``Browser.frame_clock``), in place before the page's own scripts. Every frame the browser
+# draws is one sixtieth of a second after the one before (or after the moment the page asked for it), however long or
+# short a time the machine takes to draw it, and the page's time is the frame's: what ``performance.now()`` says, what
+# a frame callback gets, when a timer fires and how far a finite CSS animation or transition has come. So a move of
+# 300 ms takes 18 frames on a fast machine and on a slow one. While the page asks for no frame its time goes with the
+# real time; once it asks for one, the time goes no further than that frame's until the frame comes (so a page that
+# waits for the time to pass while it holds the main thread waits for ever: it tells by ``Date.now()``).
+# ``__frameClock.late(ms)`` makes the next frame that much later, as after a frame that the machine took long to draw.
+# A CSS animation or transition that runs for ever goes by itself.
+FRAME_CLOCK = r"""(() => {
+  if (window.__frameClock) return;
+  const STEP = 1000 / 60;
+  const realNow = performance.now.bind(performance), realFrame = window.requestAnimationFrame.bind(window);
+  const realTimeout = window.setTimeout.bind(window), realClear = window.clearTimeout.bind(window);
+  // the time goes with the real time from `since` on, from `base`, and never past `cap`: the next frame's time
+  let base = realNow(), since = base, cap = Infinity, asked = false, drawing = false, frames = 0, last = 0, wakeUp = 0, late = 0;
+  const now = () => Math.min(base + (realNow() - since), cap);
+  const callbacks = new Map(), timers = new Map(), driven = new Map();
+  const report = (error) => realTimeout(() => { throw error; });  // the page's error, reported as the browser would
+  const ask = () => {
+    if (asked || drawing) return;
+    asked = true;
+    cap = Math.min(cap, now() + STEP);
+    realFrame(frame);
+  };
+  // the timers due by now, in their order; then a real timer for the next one, if the time gets there before a frame
+  const fire = () => {
+    const t = now(), due = [...timers.values()].filter((x) => x.at <= t).sort((a, b) => a.at - b.at || a.id - b.id);
+    for (const x of due) {
+      if (!timers.has(x.id)) continue;
+      if (x.every) { x.at += x.every; if (x.at <= t) x.at = t + x.every; } else timers.delete(x.id);
+      try { if (typeof x.fn === 'function') x.fn(...x.args); } catch (error) { report(error); }
+    }
+    wake();
+  };
+  const wake = () => {
+    if (wakeUp) { realClear(wakeUp); wakeUp = 0; }
+    let next = null;
+    for (const x of timers.values()) if (!next || x.at < next.at) next = x;
+    if (next && next.at <= cap) wakeUp = realTimeout(fire, Math.max(0, next.at - now()));
+  };
+  const timer = (fn, ms, args, every) => {
+    const wait = Math.max(0, Number(ms) || 0), id = ++last;
+    timers.set(id, { id, fn, args, at: now() + wait, every: every ? Math.max(1, wait) : 0 });
+    wake();
+    return id;
+  };
+  // a finite CSS animation or transition goes by this clock from the frame it is first seen in
+  const finite = (anim) => { const timing = anim.effect && anim.effect.getComputedTiming(); return !!timing && timing.endTime < Infinity; };
+  const drive = (anim, at) => {
+    if (anim.playState === 'idle' || !anim.effect || (anim.effect.target && !anim.effect.target.isConnected)) { driven.delete(anim); return; }
+    if (at >= anim.effect.getComputedTiming().endTime) { driven.delete(anim); anim.finish(); } else anim.currentTime = at;
+  };
+  const take = (t) => {
+    for (const anim of document.getAnimations()) {
+      if (driven.has(anim) || anim.playState !== 'running' || !finite(anim)) continue;
+      anim.pause();
+      anim.currentTime = 0;
+      driven.set(anim, t);
+    }
+  };
+  const frame = () => {
+    asked = false;
+    drawing = true;
+    const t = cap + late;
+    base = t; since = realNow(); cap = t; frames++; late = 0;
+    try {
+      fire();
+      for (const [anim, start] of [...driven]) { try { drive(anim, t - start); } catch (error) { driven.delete(anim); } }
+      // the callbacks asked for before the frame, less those cancelled meanwhile (one of them can cancel another)
+      for (const id of [...callbacks.keys()]) {
+        const fn = callbacks.get(id);
+        if (!fn) continue;
+        callbacks.delete(id);
+        try { fn(t); } catch (error) { report(error); }
+      }
+      try { take(t); } catch (error) { report(error); }
+    } finally { drawing = false; }
+    if (callbacks.size || driven.size) { asked = true; cap = t + STEP; realFrame(frame); } else cap = Infinity;
+    wake();
+  };
+  Object.defineProperty(performance, 'now', { configurable: true, writable: true, value: now });
+  window.requestAnimationFrame = (fn) => { const id = ++last; callbacks.set(id, fn); ask(); return id; };
+  window.cancelAnimationFrame = (id) => { callbacks.delete(id); };
+  window.setTimeout = (fn, ms, ...args) => timer(fn, ms, args, false);
+  window.setInterval = (fn, ms, ...args) => timer(fn, ms, args, true);
+  window.clearTimeout = window.clearInterval = (id) => { if (timers.delete(id)) wake(); };
+  // a CSS animation or transition that begins between frames: the next frame takes it from its start
+  for (const name of ['animationstart', 'transitionrun']) window.addEventListener(name, ask, true);
+  window.__frameClock = { now, frames: () => frames, step: STEP, late: (ms) => { late += Math.max(0, Number(ms) || 0); } };
+})();"""
 
 
 class BrowserUnavailable(RuntimeError):
@@ -142,6 +242,54 @@ class _WebSocket:
             pass
 
 
+class PageClock:
+    """The time of the page's frame clock (``FRAME_CLOCK``) in seconds, read over a connection of its own, so that the
+    map server's threads can play a replay by it while the test talks to the page: the run then gets as far for each
+    frame the page draws, however slowly the machine draws it. When another page opens, the time goes on from where it
+    was; it never goes back."""
+
+    EXPRESSION = "window.__frameClock ? [performance.timeOrigin, window.__frameClock.now()] : null"
+
+    def __init__(self, url: str, timeout: float):
+        self.url, self.timeout = url, timeout
+        self.lock = threading.Lock()
+        self.ws: _WebSocket | None = None
+        self.next_id = 0
+        self.page: tuple[float, float] | None = None  # the time origin of the page last read, and its time then (ms)
+        self.seconds = 0.0
+
+    def __call__(self) -> float:
+        with self.lock:
+            reading = self._read()
+            if reading is not None:
+                if self.page is not None and reading[0] == self.page[0] and reading[1] > self.page[1]:
+                    self.seconds += (reading[1] - self.page[1]) / 1000
+                self.page = reading
+            return self.seconds
+
+    def _read(self) -> tuple[float, float] | None:
+        try:
+            if self.ws is None:
+                self.ws = _WebSocket(self.url, self.timeout)
+            self.next_id += 1
+            self.ws.send(json.dumps({"id": self.next_id, "method": "Runtime.evaluate",
+                                     "params": {"expression": self.EXPRESSION, "returnByValue": True}}))
+            while True:
+                message = json.loads(self.ws.recv())
+                if message.get("id") == self.next_id:
+                    value = message.get("result", {}).get("result", {}).get("value")
+                    return (float(value[0]), float(value[1])) if isinstance(value, list) and len(value) == 2 else None
+        except (OSError, ValueError, TypeError):
+            # a page that is going or coming, or a browser that is gone: the time stands until the next reading
+            self.close()
+            return None
+
+    def close(self) -> None:
+        if self.ws is not None:
+            self.ws.close()
+            self.ws = None
+
+
 class Browser:
     """One headless browser with one page. Use as a context manager."""
 
@@ -156,6 +304,8 @@ class Browser:
         self.proc: subprocess.Popen | None = None
         self.stderr: Any = None
         self.ws: _WebSocket | None = None
+        self.page_url = ""
+        self.clock: PageClock | None = None
         self.next_id = 0
         self.errors: list[str] = []
         self.events: list[dict[str, Any]] = []
@@ -210,11 +360,13 @@ class Browser:
             # It runs but is stuck: a failure to look at, not a missing browser.
             raise RuntimeError(f"the browser did not open a page within {self.start_timeout:g} s{self._stderr_tail()}")
         try:
-            self.ws = _WebSocket(page["webSocketDebuggerUrl"], self.timeout)
+            self.page_url = page["webSocketDebuggerUrl"]
+            self.ws = _WebSocket(self.page_url, self.timeout)
             for method in ("Page.enable", "Runtime.enable", "Log.enable"):
                 self.call(method)
             # Without it, headless Chrome hides the page after an Escape key and stops animation frames.
             self.call("Emulation.setFocusEmulationEnabled", enabled=True)
+            self.call("Emulation.setEmulatedMedia", features=MOTION)
             self.size(self.width, self.height)
         except (OSError, RuntimeError) as exc:
             # A browser that dies right after it starts (killed for memory, a crash) is unavailable too.
@@ -227,6 +379,8 @@ class Browser:
             raise BrowserUnavailable(f"the browser exited with {code} right after it started{self._stderr_tail()}") from exc
 
     def close(self) -> None:
+        if self.clock is not None:
+            self.clock.close()
         if self.ws is not None:
             self.ws.close()
             self.ws = None
@@ -274,6 +428,16 @@ class Browser:
                 return message.get("result", {})
             if "method" in message:
                 self._event(message)
+
+    def frame_clock(self) -> PageClock:
+        """Every page opened from now on runs on ``FRAME_CLOCK`` (the page open now too); returns the clock to play a
+        replay by."""
+
+        if self.clock is None:
+            self.call("Page.addScriptToEvaluateOnNewDocument", source=FRAME_CLOCK)
+            self.eval(FRAME_CLOCK + " 0")
+            self.clock = PageClock(self.page_url, self.timeout)
+        return self.clock
 
     def size(self, width: int, height: int) -> None:
         self.width, self.height = width, height

@@ -16,6 +16,12 @@ somebody watches moves to its new state (a step fades in, a row makes room, word
 the checks measure the settled page: ``geometry()`` lets everything that is on its way arrive first,
 and ``settled()`` says that nothing is on its way. The tests of the motion itself (the last section)
 record the page at every frame instead.
+
+The pages run on the tests' own clock (``FRAME_CLOCK`` in tests/support/browser.py): each frame the
+browser draws is one sixtieth of a second after the one before, however long the machine takes to draw
+it, and a replay plays by the same clock. So what moves goes through as many frames, and the run's next
+records come at the same point of its way, on a fast machine and on a slow one. The pages never take the
+host's motion setting either: they ask for less motion only where a test says so.
 """
 from __future__ import annotations
 
@@ -44,7 +50,7 @@ from supervisor.ui.sources import ReplayReader
 from tests.support import fanout_run
 from tests.support import narration as NS
 from tests.support.activity_story import write_run
-from tests.support.browser import Browser, BrowserUnavailable, find_browser
+from tests.support.browser import LESS_MOTION, MOTION, Browser, BrowserUnavailable, find_browser
 from tests.support.real_run import CODER, REVIEW_MODEL, WORK, RealRun
 from tests.support.scripted_runs import write
 from tests.test_ui_graph_builder import finish_queued_run, queued_run
@@ -88,19 +94,26 @@ def _js(value: object) -> str:
 # needs it off, says so and gets its day (_dated).
 TODAY = (7, 1)
 _DAYS: dict[Browser, tuple[str, tuple[int, int]]] = {}
+# What a replay plays by (serving): the clock of the pages the tests' browser opens.
+_REPLAY_CLOCK: Callable[[], float] = time.monotonic
 
 
 @pytest.fixture(scope="module")
 def browser() -> Iterator[Browser]:
+    global _REPLAY_CLOCK
     assert CHROME is not None
     with contextlib.ExitStack() as stack:
         try:
             instance = stack.enter_context(Browser(CHROME))
         except BrowserUnavailable as exc:
             pytest.skip(f"the browser {CHROME} could not start: {exc}")
+        _REPLAY_CLOCK = instance.frame_clock()
         _day(instance, *TODAY)
-        yield instance
-        _DAYS.pop(instance, None)
+        try:
+            yield instance
+        finally:
+            _REPLAY_CLOCK = time.monotonic
+            _DAYS.pop(instance, None)
 
 
 def _day(browser: Browser, month: int, day: int) -> None:
@@ -137,7 +150,7 @@ def serving(project: Path, *, sample: bool = False, until: float | None = None, 
     makes the map's questions (none: an older map that takes no questions)."""
 
     files = RunFiles.for_project(project)
-    replay = None if live else ReplayReader(files, speed=speed, until=until)
+    replay = None if live else ReplayReader(files, speed=speed, until=until, clock=_REPLAY_CLOCK)
     if replay is not None and readers is not None:
         readers.append(replay)
     engine = Engine(files, replay=replay, poll_seconds=0.05, sample_layout=sample)
@@ -321,6 +334,51 @@ def test_the_harness_fails_on_page_errors_and_unhandled_rejections(browser: Brow
 
         browser.until(both_reported, message="both errors reported", page_errors_fail=False)
         browser.errors.clear()
+
+
+# Thirty frames of the page's clock: the time each frame got, what performance.now() said in it, a timer of 100 ms set
+# just before the first, and a transition of 300 ms (opacity, linear) that began with them.
+CLOCK = """(async () => {
+    const box = document.createElement('div'), frames = [], fired = [], fade = [];
+    box.style.cssText = 'position: fixed; left: 0; top: 0; width: 10px; height: 10px; opacity: 0; transition: opacity 300ms linear';
+    document.body.appendChild(box);
+    getComputedStyle(box).opacity;
+    const t0 = performance.now();
+    setTimeout(() => fired.push(performance.now() - t0), 100);
+    box.style.opacity = '1';
+    await new Promise((done) => {
+      const tick = (time) => {
+        frames.push([time, performance.now()]);
+        fade.push(+getComputedStyle(box).opacity);
+        if (frames.length < 30) requestAnimationFrame(tick); else done();
+      };
+      requestAnimationFrame(tick);
+    });
+    box.remove();
+    return {frames, fired, fade}; })()"""
+
+
+def test_the_pages_clock_goes_by_the_frames_drawn_however_slowly_the_machine_draws_them(browser: Browser, tmp_path: Path) -> None:
+    project, sample = _project("activity-story", tmp_path)
+    with serving(project, sample=sample) as url, opened(browser, url) as page:
+        page.wait_for(AT_REST, message="the page at rest")
+        # whatever the host's own setting, the page asks for no less motion
+        assert page.eval("window.matchMedia('(prefers-reduced-motion: no-preference)').matches")
+        # the page's main thread twenty times slower
+        browser.call("Emulation.setCPUThrottlingRate", rate=20)
+        try:
+            got = page.eval(CLOCK)
+        finally:
+            browser.call("Emulation.setCPUThrottlingRate", rate=1)
+        times = [time for time, _ in got["frames"]]
+        assert all(abs(b - a - 1000 / 60) < 1e-6 for a, b in zip(times, times[1:])), times
+        assert all(now == time for time, now in got["frames"]), "a frame's time is the page's time in it"
+        assert len(got["fired"]) == 1 and 100 <= got["fired"][0] < 100 + 1000 / 60, got["fired"]
+        # the transition: the same way in every frame, from nothing to all of it
+        fade = got["fade"]
+        steps = [round(b - a, 4) for a, b in zip(fade, fade[1:]) if 0 < b < 1]
+        assert fade[0] == 0 and fade[-1] == 1 and len(steps) >= 15, fade
+        assert all(abs(step - 1000 / 60 / 300) < 1e-3 for step in steps), fade
 
 
 def test_a_page_left_on_a_map_server_that_is_gone_reports_nothing_into_the_next_page(browser: Browser, tmp_path: Path) -> None:
@@ -960,10 +1018,12 @@ def test_follow_stays_on_when_the_pages_own_scroll_arrives_late(browser: Browser
     with serving(project, sample=sample, until=240) as url, opened(browser, url, width=NARROW) as page:
         page.wait_for(f"{FOLLOW} && document.getElementById('gScroll').scrollLeft > 150", message="following a run wider than the view")
         page.wait_for(NEXT_FRAMES)
-        # The page scrolls itself, then the main thread is blocked for 400 ms before the next frame.
+        # The page scrolls itself, then the main thread is blocked for 400 ms before the next frame (which the page's
+        # clock, going by the frames, is told is late).
         moved = page.eval("""(() => { const g = window.__belloMap.graph, box = document.getElementById('gScroll'), before = box.scrollLeft;
             g.setScroll(before - 120);
-            const until = performance.now() + 400; while (performance.now() < until) { /* the main thread is blocked */ }
+            window.__frameClock.late(400);
+            const until = Date.now() + 400; while (Date.now() < until) { /* the main thread is blocked */ }
             return box.scrollLeft !== before; })()""")
         assert moved
         for _ in range(4):
@@ -2654,7 +2714,7 @@ def test_follow_glides_to_now_and_its_own_scroll_never_turns_it_off(browser: Bro
         _slow(page, 4)
         home = _follow_from(page, 300)
         page.wait_for(f"window.__belloMap.graph.scrollOff.on && {LEFT} > {home - 280}", message="the glide under way")
-        page.eval("(() => { const until = performance.now() + 150; while (performance.now() < until) { /* the main thread is blocked */ } })(); 0")
+        page.eval("(() => { window.__frameClock.late(150); const until = Date.now() + 150; while (Date.now() < until) { /* the main thread is blocked */ } })(); 0")
         page.wait_for(f"{FOLLOW} && {AT_REST}", message="Follow has brought now back again")
         frames = _recorded(page)
         glide = frames[next(i for i, frame in enumerate(frames) if frame["follow"]):]
@@ -2746,7 +2806,7 @@ def test_nothing_moves_when_the_system_asks_for_less_motion_or_motion_is_switche
         _whole_terminal(page)
         try:
             if less:
-                browser.call("Emulation.setEmulatedMedia", features=[{"name": "prefers-reduced-motion", "value": "reduce"}])
+                browser.call("Emulation.setEmulatedMedia", features=LESS_MOTION)
                 page.wait_for("window.matchMedia('(prefers-reduced-motion: reduce)').matches", message="the system's setting")
             else:
                 page.eval("window.__belloMap.motion.off = true; 0")
@@ -2789,7 +2849,7 @@ def test_nothing_moves_when_the_system_asks_for_less_motion_or_motion_is_switche
             if less:
                 assert {frame["animations"] for frame in frames} == {0}
         finally:
-            browser.call("Emulation.setEmulatedMedia", features=[])
+            browser.call("Emulation.setEmulatedMedia", features=MOTION)
         _reload(page)
         _whole_terminal(page)
         page.wait_for(f"{STATUS} === 'Paused' && {AT_REST}", message="the page drawn at once")
@@ -3677,7 +3737,7 @@ def test_with_less_motion_the_mascot_never_walks_it_is_where_it_goes_at_once(bro
     with serving(project, sample=sample, until=1462, speed=8) as url, opened(browser, url) as page:
         _paused(page)
         try:
-            browser.call("Emulation.setEmulatedMedia", features=[{"name": "prefers-reduced-motion", "value": "reduce"}])
+            browser.call("Emulation.setEmulatedMedia", features=LESS_MOTION)
             page.wait_for("window.matchMedia('(prefers-reduced-motion: reduce)').matches", message="the system's setting")
             page.eval("""(() => { const m = window.__belloMap.mascot(); window.__mascotTicks = 0; const real = m.tickFn;
                 m.tickFn = (now) => { window.__mascotTicks++; return real(now); }; })(); 0""")
@@ -3692,7 +3752,7 @@ def test_with_less_motion_the_mascot_never_walks_it_is_where_it_goes_at_once(bro
             assert {frame["mode"] for frame in frames} == {"sit"} and not any(frame["running"] for frame in frames), "it never walked"
             assert page.eval("window.__mascotTicks") == 0, "it asked for no frame"
         finally:
-            browser.call("Emulation.setEmulatedMedia", features=[])
+            browser.call("Emulation.setEmulatedMedia", features=MOTION)
 
 
 def test_a_napping_mascot_asks_for_no_frames(browser: Browser, tmp_path: Path) -> None:
@@ -4154,7 +4214,7 @@ def test_the_new_year_mood_is_on_in_its_season_quiet_and_never_over_words(browse
     # less motion keeps everything still
     with _dated(browser, 12, 20), serving(project, sample=sample, until=1462, speed=0.02) as url, \
             opened(browser, url, holiday=True) as page:
-        browser.call("Emulation.setEmulatedMedia", features=[{"name": "prefers-reduced-motion", "value": "reduce"}])
+        browser.call("Emulation.setEmulatedMedia", features=LESS_MOTION)
         try:
             _paused(page)
             _play(page)
@@ -4163,7 +4223,7 @@ def test_the_new_year_mood_is_on_in_its_season_quiet_and_never_over_words(browse
             page.wait_for(PAUSE.replace("MS", "1200"))
             assert page.eval("window.__belloMap.mascot().holiday.drawn") == before, "less motion: still"
         finally:
-            browser.call("Emulation.setEmulatedMedia", features=[])
+            browser.call("Emulation.setEmulatedMedia", features=MOTION)
     # and outside November 15 to January 15 none of it, whatever the link asks
     with _dated(browser, 7, 1), serving(project, sample=sample, until=1462, speed=0.02) as url, opened(browser, url, holiday=True) as page:
         _paused(page)
@@ -4587,14 +4647,14 @@ def test_the_new_year_mood_leaves_the_steps_to_the_pointer_and_the_keyboard_and_
         page.click_at(check["x"], check["y"])
         page.wait_for(f"{PANEL_OPEN} && {SELECTED} === {_js(check['id'])}", message="the check opened")
     # with less motion the mood is simply there, and a page where nothing changes asks for no frame and runs no timer
-    browser.call("Emulation.setEmulatedMedia", features=[{"name": "prefers-reduced-motion", "value": "reduce"}])
+    browser.call("Emulation.setEmulatedMedia", features=LESS_MOTION)
     try:
         with _dated(browser, 12, 20), serving(project, sample=sample) as url, opened(browser, url, holiday=True) as page:
             page.wait_for(f"{ENDED} && {AT_REST} && !!document.querySelector('#app.festive') && {CAPS} === 0", message="the finished run")
             page.wait_for(NEXT_FRAMES)
             assert page.eval(IDLE) == NOTHING
     finally:
-        browser.call("Emulation.setEmulatedMedia", features=[])
+        browser.call("Emulation.setEmulatedMedia", features=MOTION)
 
 
 

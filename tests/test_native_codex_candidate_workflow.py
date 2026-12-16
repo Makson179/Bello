@@ -33,7 +33,7 @@ def _branches(push):
     return [entry.strip().strip("'\"") for entry in value[1:-1].split(",")]
 
 
-def test_exact_branch_push_and_guarded_dispatch_never_publish(workflow):
+def test_exact_branch_push_and_dispatch_on_any_branch_never_publish(workflow):
     triggers = _block(workflow, "on")
     assert _branches(_block(triggers, "push")) == [BRANCH]
     assert re.search(r"^  workflow_dispatch:\s*$", triggers, re.M)
@@ -45,8 +45,9 @@ def test_exact_branch_push_and_guarded_dispatch_never_publish(workflow):
     assert _field(_block(workflow, "concurrency"), "cancel-in-progress") == "false"
     jobs = _jobs(workflow)
     assert set(jobs) == {"linux-build", "windows-build", "linux-proof", "windows-proof"}
+    # A push runs every job on the branch only; started by hand, every job runs on any branch.
     for job in jobs.values():
-        assert _field(job, "if") == f"github.ref == '{REF}'"
+        assert _field(job, "if") == f"github.event_name == 'workflow_dispatch' || github.ref == '{REF}'"
         for step in _steps(job):
             if _action(step) == "actions/checkout":
                 assert _field(_block(step, "with"), "persist-credentials") == "false"

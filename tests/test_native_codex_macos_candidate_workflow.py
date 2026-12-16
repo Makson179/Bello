@@ -20,7 +20,9 @@ def step(title):
 
 def test_only_authorized_branch_read_permissions_no_release_or_cancellation():
     assert f"branches: ['{BRANCH}']" in TEXT
-    assert TEXT.count(f"if: github.ref == 'refs/heads/{BRANCH}'") == 2
+    # A push runs both jobs on the branch only; started by hand, both run on any branch.
+    assert TEXT.count(f"if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/{BRANCH}'") == 2
+    assert len(re.findall(r"^    if: ", TEXT, re.M)) == 2
     assert "072" not in TEXT and "recovery-validation" not in TEXT
     assert "workflow_dispatch:" in TEXT and "paths:" not in TEXT
     assert "contents: read" in TEXT and "contents: write" not in TEXT

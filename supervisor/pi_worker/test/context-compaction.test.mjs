@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { getEventListeners } from "node:events";
 import { SessionManager, estimateTokens } from "@earendil-works/pi-coding-agent";
@@ -975,7 +975,9 @@ test("a resumed context that was already compacted does not compact again below 
 
 test("closing and reopening the persisted session any number of times does not change when it compacts", async (t) => {
   const selected = { enabled: true, thresholdTokens: 1500, retainPercent: 20 };
-  const run = async (reopenAt) => {
+  // The same conversation either way, a prompt at the start of each segment: the session is closed and reopened
+  // between the segments, or kept open.
+  const run = async (reopenAt, reopen) => {
     const { initial, resume } = await resumeFixture(t, { policyOverride: selected, toolOutput: (id) => `out-${id} ` + "e".repeat(400) });
     let session = initial.session, manager = initial.manager, completed = 0, previousEnd = 0;
     for (const [segment, end] of [...reopenAt, 120].entries()) {
@@ -984,21 +986,40 @@ test("closing and reopening the persisted session any number of times does not c
       await session.prompt(segment === 0 ? "Original task." : "Continue the original task.", { expandPromptTemplates: false });
       await session.flushContextCompactionNotifications();
       previousEnd = end;
-      if (end !== 120) {
+      if (reopen && end !== 120) {
         session.dispose();
         ({ session, manager } = await resume({ label: `reopened${segment}`, steps: 0 }));
       }
     }
     completed = stateEntries(manager).filter((entry) => entry.data.status === "completed").length;
-    return { completed, tokens: sessionTokens(manager.buildSessionProjection().messages), entries: stateEntries(manager).length };
+    return { completed, tokens: sessionTokens(manager.buildSessionProjection().messages), entries: stateEntries(manager).length,
+      tokensBefore: stateEntries(manager).map((entry) => entry.data.tokensBefore) };
   };
-  const uninterrupted = await run([]);
-  assert.ok(uninterrupted.completed >= 8, "the scenario crosses the threshold repeatedly");
-  for (const reopenAt of [[60], [30, 60, 90], [10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110]]) {
-    const resumed = await run(reopenAt);
-    assert.equal(resumed.completed, uninterrupted.completed, `reopen at ${reopenAt}`);
-    assert.equal(resumed.entries, uninterrupted.entries, `reopen at ${reopenAt}`);
-    assert.ok(Math.abs(resumed.tokens - uninterrupted.tokens) < 100, `reopen at ${reopenAt}`);
+  // Every prompt is context, so a run with fewer prompts is another conversation: it can reach the threshold a step
+  // earlier or later, by the length of all else in the context, the temp directory too (Pi writes the workspace path
+  // into its system prompt). Against a run with the first prompt only, reopening at 60 failed on Windows, whose
+  // runners' temp directory is C:\Users\RUNNER~1\AppData\Local\Temp.
+  const compare = async (reopenAt, where = "") => {
+    const open = await run(reopenAt, false);
+    assert.ok(open.completed >= 8, "the scenario crosses the threshold repeatedly");
+    assert.deepEqual(await run(reopenAt, true), open, `reopen at ${reopenAt}${where}`);
+  };
+  for (const reopenAt of [[60], [30, 60, 90], [10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110]]) await compare(reopenAt);
+  // The temp directories of the CI hosts, on any other host too: Linux /tmp, Windows C:\Users\RUNNER~1\AppData\Local\Temp
+  // and its long form C:\Users\runneradmin\AppData\Local\Temp, macOS /var/folders/<2>/<30>/T.
+  if (process.platform === "win32") return;
+  const previous = process.env.TMPDIR, parent = mkdtempSync("/tmp/b");
+  t.after(() => rmSync(parent, { recursive: true, force: true }));
+  try {
+    for (const length of [4, 36, 39, 48]) {
+      const root = length === 4 ? "/tmp" : join(parent, "t".repeat(length - parent.length - 1));
+      mkdirSync(root, { recursive: true });
+      process.env.TMPDIR = root;
+      await compare([60], ` in a temp directory of ${length} characters`);
+    }
+  } finally {
+    if (previous === undefined) delete process.env.TMPDIR;
+    else process.env.TMPDIR = previous;
   }
 });
 

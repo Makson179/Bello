@@ -18,9 +18,10 @@ concurrency:
 # own build job verified against THIS commit's recipe (fresh or exact-cache hit).
 # Artifacts use this run/attempt's exact name, never another run or artifact ID;
 # nothing is published or pinned. Editing this file changes the build identity.
+# A push runs it on ci/0.8.1-rc only; started by hand it runs on any branch.
 jobs:
   linux-build:
-    if: github.ref == 'refs/heads/ci/0.8.1-rc'
+    if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/ci/0.8.1-rc'
     runs-on: ubuntu-22.04
     timeout-minutes: 150
     outputs:
@@ -165,7 +166,7 @@ jobs:
           retention-days: 14
 
   windows-build:
-    if: github.ref == 'refs/heads/ci/0.8.1-rc'
+    if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/ci/0.8.1-rc'
     runs-on: windows-2025
     timeout-minutes: 240
     outputs:
@@ -305,7 +306,7 @@ jobs:
           retention-days: 14
 
   linux-proof:
-    if: github.ref == 'refs/heads/ci/0.8.1-rc'
+    if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/ci/0.8.1-rc'
     needs: linux-build
     runs-on: ubuntu-22.04
     timeout-minutes: 150
@@ -541,7 +542,7 @@ jobs:
           retention-days: 14
 
   windows-proof:
-    if: github.ref == 'refs/heads/ci/0.8.1-rc'
+    if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/ci/0.8.1-rc'
     needs: windows-build
     runs-on: ${{ matrix.os }}
     timeout-minutes: 180
