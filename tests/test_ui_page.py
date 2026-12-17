@@ -4299,6 +4299,27 @@ def test_the_new_year_mood_is_on_in_its_season_quiet_and_never_over_words(browse
         assert page.eval(decorations) == 0 and page.eval("window.__belloMap.mascot().holiday.on") is False
 
 
+def test_less_motion_asked_for_while_a_snow_frame_is_on_its_way_moves_the_snow_no_more(browser: Browser, tmp_path: Path) -> None:
+    """A frame of the snow asked for before less motion was asked for draws nothing when it comes (on a machine that
+    draws frames slowly it can come long after)."""
+
+    project, sample = _project("activity-story", tmp_path)
+    with _dated(browser, 12, 20), serving(project, sample=sample, until=1462, speed=0.02) as url, opened(browser, url, holiday=True) as page:
+        _paused(page)
+        # the snow falls in a paused replay; the moment a frame of it is asked for and not yet drawn, the page is to be
+        # still (the tests' switch, in the same task: no frame comes in between), and then less motion is asked for
+        drawn = page.wait_for("""(() => { const h = window.__belloMap.mascot().holiday;
+            if (h.snowTimer !== -1) return null; window.__belloMap.motion.off = true; return h.drawn; })()""", message="a snow frame on its way")
+        browser.call("Emulation.setEmulatedMedia", features=LESS_MOTION)
+        try:
+            page.eval("window.__belloMap.motion.off = false; 0")
+            page.wait_for(NEXT_FRAMES)
+            page.wait_for(PAUSE.replace("MS", "600"))
+            assert page.eval("window.__belloMap.mascot().holiday.drawn") == drawn, "less motion: still, also the frame asked for before"
+        finally:
+            browser.call("Emulation.setEmulatedMedia", features=MOTION)
+
+
 # The New Year garland is the string of warm pixel lights the map had before the larger dress (M, 2026-12-02: the way
 # ours was): along the top edge of the header and only there, a bulb every 24 px on a wire that sags 3.5 px between hooks
 # about 72 px apart; each bulb 4 by 5 pixels of 1.25 px (a socket, the glass, a glint) in five warm colours in turn, with

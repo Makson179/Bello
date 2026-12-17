@@ -1497,6 +1497,8 @@ class Holiday {
         this.snowTimer = -1;  // a frame is on its way
         requestAnimationFrame((now) => {
           if (this.snowTimer !== -1) return;
+          // (the page may have become still since the frame was asked for: less motion asked for meanwhile)
+          if (!this.canvas || this.calm()) { this.snowTimer = 0; this.motion(); return; }
           this.paintSnow(now);
           this.snowTimer = this.calm() ? 0 : window.setTimeout(step, SNOW_MS);
           if (!this.snowTimer) this.motion();
