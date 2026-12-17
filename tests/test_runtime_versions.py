@@ -31,13 +31,14 @@ DAY = 86400
 @pytest.fixture
 def runtime(tmp_path, monkeypatch):
     root = tmp_path / "runtime"
-    root.mkdir(mode=0o700)
     monkeypatch.setenv("BELLO_RUNTIME_DIR", str(root))
     return root
 
 
 def _version(root: Path, component: str, name: str, *, used_days_ago: float | None, payload: int = 4096) -> Path:
-    (root / component).mkdir(mode=0o700, exist_ok=True)
+    # Private folders, as Bello creates them: Windows installers refuse an inherited, shared ACL.
+    native_codex_install._private_directory(root, parents=True)
+    native_codex_install._private_directory(root / component)
     directory = root / component / name
     (directory / "bin").mkdir(parents=True, mode=0o700)
     (directory / "bin" / "tool").write_bytes(b"x" * payload)
@@ -55,7 +56,7 @@ def _by_name(outcomes):
 
 def test_nothing_to_clean_reports_nothing(runtime):
     assert versions.remove_unused_versions() == []
-    (runtime / "native-codex").mkdir()
+    (runtime / "native-codex").mkdir(parents=True)
     assert versions.remove_unused_versions() == []
 
 
@@ -120,7 +121,12 @@ def test_a_version_in_use_by_a_running_bello_is_kept_however_old(runtime):
     finally:
         holder.kill()
         holder.wait()
-    outcome, = versions.remove_unused_versions(["claude-code"], now=time.time() + 30 * DAY)
+    deadline = time.monotonic() + 30  # Windows releases a killed process's locks a moment later
+    while True:
+        outcome, = versions.remove_unused_versions(["claude-code"], now=time.time() + 30 * DAY)
+        if outcome.removed or time.monotonic() > deadline:
+            break
+        time.sleep(0.1)
     assert outcome.removed and not directory.exists()
 
 
@@ -154,8 +160,11 @@ def test_nothing_outside_the_runtime_folder_or_its_patterns_is_touched(runtime, 
     (outside / "bin").mkdir(parents=True)
     (outside / "bin" / "precious").write_text("made-up file outside the runtime folder")
     folder = runtime / "native-codex"
-    folder.mkdir()
-    (folder / OLD).symlink_to(outside, target_is_directory=True)  # a link with a version name
+    folder.mkdir(parents=True)
+    try:
+        (folder / OLD).symlink_to(outside, target_is_directory=True)  # a link with a version name
+    except OSError:
+        pytest.skip("this Windows account may not create symbolic links")
     (folder / f".{OLD}.last-used").touch()
     stamp = time.time() - 30 * DAY
     os.utime(folder / f".{OLD}.last-used", (stamp, stamp))
