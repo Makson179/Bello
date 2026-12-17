@@ -596,7 +596,7 @@ class AppServerClient:
         result = await self.request(
             "initialize",
             {
-                "clientInfo": {"name": "bello", "title": "Bello", "version": "0.8.1"},
+                "clientInfo": {"name": "bello", "title": "Bello", "version": "0.9.0"},
                 "capabilities": {"experimentalApi": True, "requestAttestation": False},
             },
             timeout=timeout,

@@ -20,7 +20,7 @@ from typing import Any
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from inspect_models import qualified_model
 
-TARGET_VERSION = "0.8.1"
+TARGET_VERSION = "0.9.0"
 # The bello-delegate helper's state (pid: Bello, launcherPid: the helper's worker), then earlier helpers' location.
 LAUNCHER_STATES = (Path(".supervisor/controller/launcher/state.json"), Path(".codex/bello-run/state.json"))
 ACTIVE_STATUSES = {"starting", "running", "paused", "restarting"}

@@ -1,6 +1,6 @@
 {
   "name": "@bello/pi-worker",
-  "version": "0.8.1",
+  "version": "0.9.0",
   "private": true,
   "description": "Pinned Pi SDK execution worker for Bello",
   "type": "module",
