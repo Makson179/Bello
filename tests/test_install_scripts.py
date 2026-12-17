@@ -118,9 +118,14 @@ def test_install_ps1_parses_and_its_dry_run_prints_every_step(tmp_path):
     result = subprocess.run([shell, "-NoProfile", "-NonInteractive", "-Command", parse],
                             capture_output=True, text=True, timeout=120, check=False)
     assert result.returncode == 0, result.stdout + result.stderr
-    environment = {**os.environ, "BELLO_INSTALL_DRY_RUN": "1", "UV_INSTALL_DIR": str(tmp_path / "uv-not-installed"),
-                   "PATH": os.pathsep.join(entry for entry in os.environ.get("PATH", "").split(os.pathsep)
-                                           if entry and not (Path(entry) / ("uv.exe" if os.name == "nt" else "uv")).exists())}
+    # None of this machine's own: no BELLO_INSTALL_SPEC, and no folder with a uv that install.ps1 would find on PATH
+    # (Windows finds uv.exe, uv.cmd and the rest through PATHEXT).
+    names = ["uv"] if os.name != "nt" else [
+        "uv" + extension for extension in os.environ.get("PATHEXT", ".COM;.EXE;.BAT;.CMD").split(";") if extension]
+    path = os.pathsep.join(entry for entry in os.environ.get("PATH", "").split(os.pathsep)
+                           if entry and not any((Path(entry) / name).exists() for name in names))
+    environment = {**{name: value for name, value in os.environ.items() if name != "BELLO_INSTALL_SPEC"},
+                   "BELLO_INSTALL_DRY_RUN": "1", "UV_INSTALL_DIR": str(tmp_path / "uv-not-installed"), "PATH": path}
     result = subprocess.run([shell, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File",
                              str(INSTALL_PS1)], env=environment, capture_output=True, text=True, timeout=120,
                             check=False)
