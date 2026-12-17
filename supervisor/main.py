@@ -30,6 +30,8 @@ from supervisor.task_select import TaskSelectionError
 
 
 OPTIONAL_BOOL_FLAGS = {"--fast", "--start-over", "--clean", "--adversary", "--completion-review"}
+# The values click.BOOL reads; any other word after a bare switch is not its value (`bello --clean "fix it"`).
+BOOL_WORDS = frozenset({"1", "0", "true", "false", "t", "f", "yes", "no", "y", "n", "on", "off"})
 # `default` sends no effort: for a model that advertises none (e.g. Claude Haiku).
 EFFORT_FLAG_CHOICES = ("off", "minimal", *INTELLIGENCE_CHOICES, NO_EFFORT)
 EFFORT_FLAG_NOTE = (
@@ -48,16 +50,33 @@ class BelloClickGroup(click.Group):
             context["bello_process_args"] = normalized_args
         return super().main(args=normalized_args, **extra)
 
+    def parse_args(self, ctx: click.Context, args: list[str]) -> list[str]:
+        return super().parse_args(ctx, _task_argument(self, ctx, list(args)))
+
+    def resolve_command(self, ctx: click.Context, args: list[str]) -> Any:
+        try:
+            return super().resolve_command(ctx, args)
+        except click.exceptions.NoSuchCommand as exc:
+            if not exc.possibilities:
+                exc.message += (' A task given in the command needs at least two words, in quotes: '
+                                'bello "fix the login"; a task file: bello TASK.md or bello --task TASK.md.')
+            raise
+
 
 @click.group(
     name="bello",
     cls=BelloClickGroup,
     invoke_without_command=True,
     no_args_is_help=False,
-    subcommand_metavar="[COMMAND] [ARGS]...",
+    subcommand_metavar='["TASK TEXT" | TASK.md | COMMAND [ARGS]...]',
     context_settings={"help_option_names": ["-h", "--help"]},
+    help=('Run a coding task: bello "fix the login" (the task as text, kept in Bello\'s state folder), '
+          "bello TASK.md or bello --task TASK.md (a task file). With neither, Bello resumes the last task "
+          "given as text, else uses the saved or the only task file."),
 )
 @click.option("--task", "task_path", type=click.Path(exists=False, dir_okay=False, path_type=Path))
+@click.option("--task-text", "task_text", default=None, hidden=True,
+              help='The task as text, as `bello "fix the login"` gives it; Bello keeps it in its state folder.')
 @click.option(
     "--plan",
     "plan_path",
@@ -306,6 +325,7 @@ class BelloClickGroup(click.Group):
 def cli(
     ctx: click.Context,
     task_path: Path | None,
+    task_text: str | None,
     plan_path: Path | None,
     coder_model: str | None,
     runtime_model: str | None,
@@ -382,7 +402,8 @@ def cli(
                                                     async_tools=async_tools)
     try:
         _run_cli_body(ctx, is_watchdog_worker=is_watchdog_worker, recover=recover, auto_recover=auto_recover,
-                      watch_cli=watch_cli, PERMIT_ENV=PERMIT_ENV, task_path=task_path, plan_path=plan_path,
+                      watch_cli=watch_cli, PERMIT_ENV=PERMIT_ENV, task_path=task_path, task_text=task_text,
+                      plan_path=plan_path,
                       coder_model=coder_model, runtime_model=runtime_model, completion_model=completion_model,
                       adversary_model=adversary_model, legacy_supervisor_model=legacy_supervisor_model,
                       coder_intelligence=coder_intelligence, runtime_intelligence=runtime_intelligence,
@@ -420,7 +441,8 @@ def _run_cli_body(ctx: click.Context, *, is_watchdog_worker: bool, recover: bool
                   no_need_for_context_threshold_tokens: int | None, no_need_for_context_retain_percent: float | None,
                   no_need_for_context_retain_tokens: int | None, log_distiller_enabled: bool | None,
                   distiller_model_path: Path | None, completion_review: bool | None, adversary: bool | None,
-                  adversary_runs: int | None, describer_enabled: bool | None = None) -> None:
+                  adversary_runs: int | None, describer_enabled: bool | None = None,
+                  task_text: str | None = None) -> None:
     if auto_recover and not is_watchdog_worker and isinstance(ctx.obj, dict) and ctx.obj.get("bello_process_launch"):
         try:
             raise SystemExit(watch_cli(ctx.obj["bello_process_args"], explicit_recovery=recover))
@@ -434,6 +456,8 @@ def _run_cli_body(ctx: click.Context, *, is_watchdog_worker: bool, recover: bool
         owner = RunOwner(Path.cwd())
         owner.__enter__()
         owned = True
+        if task_text is not None:
+            task_path = _task_text_file(task_text, task_path)
         if recover:
             from supervisor.controller_recovery import recover_option_refusal, recovery_disposition
             if not os.environ.get(PERMIT_ENV):
@@ -445,6 +469,10 @@ def _run_cli_body(ctx: click.Context, *, is_watchdog_worker: bool, recover: bool
         # is synthesized. A new explicit run may create its initial config.
         has_run = (owner.root / "run.json").exists()
         project_config = load_project_config(Path.cwd(), create=bool(start_over) or not has_run)
+        if task_path is None and not project_config.task:
+            # A plain `bello` resumes the last task given as text, as it finds a task file.
+            from supervisor.task_text import last_task_text
+            task_path = last_task_text(Path.cwd())
         run_settings = _resolve_run_settings(
             project_config=project_config,
             task_path=task_path,
@@ -491,6 +519,19 @@ def _run_cli_body(ctx: click.Context, *, is_watchdog_worker: bool, recover: bool
     finally:
         if owned and owner is not None:
             owner.__exit__(None, None, None)
+
+
+def _task_text_file(text: str, task_path: Path | None) -> Path:
+    """Keep a task given as text in Bello's state folder; the run uses that file as its task."""
+    from supervisor.task_text import TaskTextError, task_text_path, write_task_text
+
+    try:
+        stored = task_text_path(Path.cwd(), text)
+    except TaskTextError as exc:
+        raise click.UsageError(str(exc)) from exc
+    if task_path is not None and Path(task_path).resolve() != stored.resolve():
+        raise click.UsageError("Give the task either as text or with --task, not both.")
+    return write_task_text(Path.cwd(), text)
 
 
 @cli.command("update")
@@ -1392,11 +1433,79 @@ def _normalize_optional_bool_args(args: list[str]) -> list[str]:
         if arg in OPTIONAL_BOOL_FLAGS:
             next_arg = args[index + 1] if index + 1 < len(args) else None
             normalized.append(arg)
-            if next_arg is None or next_arg.startswith("-"):
+            if next_arg is None or next_arg.startswith("-") or next_arg.strip().lower() not in BOOL_WORDS:
                 normalized.append("true")
             continue
         normalized.append(arg)
     return normalized
+
+
+def _is_file(name: str) -> bool:
+    # Before Python 3.14 a long text (one name over 255 bytes) or a NUL raises instead of answering False.
+    try:
+        return Path(name).is_file()
+    except (OSError, ValueError):
+        return False
+
+
+def _task_argument(group: click.Group, ctx: click.Context, args: list[str]) -> list[str]:
+    """`bello "fix the login"` and `bello TASK.md`: the task named in the command, as an option.
+
+    The first word that is neither an option nor an option's value decides. A Bello
+    command (ui, config, ...) stays a command. The name of an existing file is the task
+    file, as with --task FILE. Text with a space in it is the task itself: Bello keeps
+    it in its state folder (supervisor/task_text.py). Any other single word stays what
+    it was: an unknown command.
+    """
+
+    takes_value = {name for param in group.get_params(ctx) if isinstance(param, click.Option)
+                   and not param.is_flag and not param.count for name in param.opts}
+    positions: list[int] = []
+    task_options: list[str] = []
+    index = 0
+    while index < len(args):
+        token = args[index]
+        if token == "--":
+            positions.extend(range(index + 1, len(args)))
+            break
+        if token.startswith("-") and token != "-":
+            name, equals, value = token.partition("=")
+            if name == "--task":
+                if equals:
+                    task_options.append(value)
+                elif index + 1 < len(args):
+                    task_options.append(args[index + 1])
+            index += 2 if token in takes_value else 1
+            continue
+        if not positions and group.get_command(ctx, token) is not None:
+            return args
+        positions.append(index)
+        index += 1
+    if not positions:
+        return args
+    if len(positions) > 1:
+        raise click.UsageError('Give the task as one argument: put the text in quotes, for example '
+                               'bello "fix the login".', ctx=ctx)
+    token = args[positions[0]]
+    rest = args[:positions[0]] + args[positions[0] + 1:]
+    if not token.strip():
+        raise click.UsageError("the task text is empty", ctx=ctx)
+    if _is_file(token):
+        given = Path(token).resolve()
+        if any(Path(value).resolve() != given for value in task_options):
+            raise click.UsageError("Give the task once: as a file name or with --task, not both.", ctx=ctx)
+        return ["--task", token, *rest]
+    if not any(character.isspace() for character in token.strip()):
+        return args
+    from supervisor.task_text import TaskTextError, task_text_path
+    try:
+        stored = task_text_path(Path.cwd(), token).resolve()
+    except TaskTextError as exc:
+        raise click.UsageError(str(exc), ctx=ctx) from exc
+    # A restart after a crash names the task text's own file with --task: that is the same task.
+    if any(Path(value).resolve() != stored for value in task_options):
+        raise click.UsageError("Give the task either as text or with --task, not both.", ctx=ctx)
+    return ["--task-text", token, *rest]
 
 
 if __name__ == "__main__":

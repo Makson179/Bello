@@ -49,13 +49,15 @@ def _restore_runtime_links(
     ops: SnapshotServices, /, snapshot: WorkspaceSnapshot
 ) -> tuple[str, ...]:
     repaired: list[str] = []
-    mounts: list[tuple[Path, Path, str]] = [
-        (
-            snapshot.snapshot_root / snapshot.task_relative_path,
-            snapshot.original_root / snapshot.task_relative_path,
-            "task",
-        ),
-    ]
+    mounts: list[tuple[Path, Path, str]] = []
+    if snapshot.task_source_relative_path is None:
+        mounts.append(
+            (
+                snapshot.snapshot_root / snapshot.task_relative_path,
+                snapshot.original_root / snapshot.task_relative_path,
+                "task",
+            )
+        )
     state_source = snapshot.original_root / ".supervisor"
     if state_source.is_dir():
         mounts.append(
@@ -126,6 +128,28 @@ def _restore_runtime_links(
         if was_replaced:
             repaired.append(label)
 
+    if snapshot.task_source_relative_path is not None:
+        # A task given as text: an isolated copy, restored from its recorded bytes.
+        task = snapshot.snapshot_root / snapshot.task_relative_path
+        expected = snapshot.runtime_copy_manifests.get("task", ())
+        try:
+            current = ops._runtime_exposure_manifest(task)
+        except (OSError, ops.WorkspaceSnapshotError):
+            current = ()
+        if current != expected:
+            issue = "the coder modified the isolated task copy during an action"
+            if issue not in snapshot.runtime_integrity_issues:
+                snapshot.runtime_integrity_issues.append(issue)
+            ops._remove_path(task)
+            ops._ensure_safe_runtime_destination_parent(task, snapshot.snapshot_root)
+            ops._atomic_replace_bytes(
+                task,
+                snapshot.task_bytes,
+                0o644 if ops._is_windows_platform() else 0o444,
+            )
+            snapshot.runtime_copy_manifests["task"] = ops._runtime_exposure_manifest(task)
+            repaired.append("task")
+
     if snapshot.plan_exposed and snapshot.plan_path is not None:
         expected = snapshot.runtime_copy_manifests.get("plan", ())
         try:
@@ -160,7 +184,20 @@ def _runtime_task_integrity_issue(
     ops: SnapshotServices, /, snapshot: WorkspaceSnapshot
 ) -> str | None:
     task = snapshot.snapshot_root / snapshot.task_relative_path
-    if snapshot.runtime_exposure_mode == ops.RUNTIME_EXPOSURE_SYMLINK:
+    if snapshot.task_source_relative_path is not None:
+        # A task given as text: its file in the state folder and the workspace's isolated copy.
+        source = snapshot.original_root / snapshot.task_source_relative_path
+        try:
+            source_metadata = source.lstat()
+            if ops.is_link_or_reparse(
+                source, stat_result=source_metadata
+            ) or not stat.S_ISREG(source_metadata.st_mode):
+                return "the original task text is no longer a regular file"
+            if ops._sha256_file(source) != snapshot.task_sha256:
+                return "the original task text changed after the run started"
+        except OSError:
+            return "the original task text is missing or unreadable"
+    elif snapshot.runtime_exposure_mode == ops.RUNTIME_EXPOSURE_SYMLINK:
         if not task.is_symlink():
             return "the coder workspace replaced or removed the read-only task link"
         try:

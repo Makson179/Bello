@@ -383,11 +383,17 @@ def _verification_trusted_mounts(
                     f"trusted verification dependency exposure was modified: {relative}"
                 )
         return {}
-    mounts: dict[str, Path] = {
-        source_snapshot.task_relative_path: (
+    mounts: dict[str, Path] = {}
+    if source_snapshot.task_source_relative_path is not None:
+        # A task given as text is an isolated copy, not a link: check it like one.
+        if issue := source_snapshot.task_integrity_issue():
+            raise ops.WorkspaceSnapshotError(
+                f"trusted verification task exposure failed integrity validation: {issue}"
+            )
+    else:
+        mounts[source_snapshot.task_relative_path] = (
             source_snapshot.original_root / source_snapshot.task_relative_path
-        ),
-    }
+        )
     for relative in source_snapshot.readonly_dependency_paths:
         mounts[relative] = source_snapshot.original_root / relative
     for relative, target in mounts.items():

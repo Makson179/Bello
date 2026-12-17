@@ -8,6 +8,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
+from supervisor.task_text import is_task_text, task_text_label
+
 from . import compat
 from .interfaces import CoordinatorPort
 
@@ -288,6 +290,12 @@ class Settings:
         except (AttributeError, FileNotFoundError, TypeError, ValueError):
             return compat.DescriberConfig()
 
+    def _task_display(self) -> str:
+        """The task in the settings line: its project path, or a task given as text, quoted and short."""
+        if is_task_text(self.ports.project_root, self.ports.task_path):
+            return task_text_label(self.ports._canonical_task_text())
+        return compat._workspace_display_path(self.ports.project_root, str(self.ports.task_path))
+
     def _saved_run_map(self) -> str:
         """The project's saved run map setting; the run never changes it (its switches are for one run)."""
         config = getattr(self.ports, "project_config", None)
@@ -351,7 +359,9 @@ class Settings:
         if config is not None:
             return config
         return compat.ProjectConfig(
-            task=compat._workspace_display_path(self.ports.project_root, str(self.ports.task_path)),
+            # A task given as text is never the folder's saved default.
+            task=(None if is_task_text(self.ports.project_root, self.ports.task_path)
+                  else compat._workspace_display_path(self.ports.project_root, str(self.ports.task_path))),
             goal=self.ports._goal_enabled(),
             goal_adversary_after_returns=self.ports._goal_adversary_after_returns(),
             goal_runtime=self.ports._goal_runtime(),
@@ -410,7 +420,7 @@ class Settings:
         return (
             f"settings: {'goal=true ' if self.ports._goal_enabled() else ''}"
             f"{goal_checkpoint_summary}"
-            f"task={compat._workspace_display_path(self.ports.project_root, str(self.ports.task_path))} "
+            f"task={self._task_display()} "
             f"coder-mod={self.ports._coder_model()} "
             f"runtime-mod={self.ports._runtime_model()} "
             f"completion-mod={self.ports._completion_model()} "

@@ -258,6 +258,9 @@ class WorkspaceSnapshot:
     git_config_mode: int
     git_worktree_config_bytes: bytes | None
     git_worktree_config_mode: int | None
+    # A task given as text: its file in Bello's state folder, relative to the project. The
+    # workspace then shows a read-only copy at task_relative_path instead of a link.
+    task_source_relative_path: str | None = None
     plan_source_path: Path | None = None
     plan_path: Path | None = None
     plan_relative_path: str | None = None
