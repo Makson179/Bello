@@ -57,6 +57,7 @@ COMPONENTS = {
 # Staging left by an interrupted install, or a removal interrupted after its rename.
 _LEFTOVER = re.compile(r"\.(?:download|trash)-[A-Za-z0-9_-]+")
 _WINDOWS_RANGE = 0x7FFFFFFF  # every per-process byte below; locked at once by cleanup
+FIRST_SEEN = b"first seen by cleanup, no use recorded\n"
 _held: dict[str, int] = {}
 
 
@@ -115,6 +116,10 @@ def mark_in_use(directory: Path) -> None:
         os.close(fd)
         return
     _held[str(marker)] = fd
+    try:
+        os.ftruncate(fd, 0)  # an empty file means "used"; cleanup writes FIRST_SEEN into one it creates
+    except OSError:
+        pass
     _touch(marker)
 
 
@@ -281,7 +286,11 @@ def _consider(component: str, path: Path, current: set[str], now: float) -> Outc
         return kept(f"its last-used file is unreadable ({error})")
     if metadata is None:
         try:
-            os.close(os.open(marker, os.O_CREAT | os.O_WRONLY | getattr(os, "O_NOFOLLOW", 0), 0o600))
+            fd = os.open(marker, os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_NOFOLLOW", 0), 0o600)
+            try:
+                os.write(fd, FIRST_SEEN)
+            finally:
+                os.close(fd)
         except OSError as error:
             return kept(f"could not record when it was last used ({error})")
         return kept("no use recorded yet (an older Bello may still use it); removable from "
@@ -289,8 +298,9 @@ def _consider(component: str, path: Path, current: set[str], now: float) -> Outc
     if is_link_or_reparse(marker, stat_result=metadata) or not stat.S_ISREG(metadata.st_mode):
         return kept("its last-used file is not a regular file")
     if now - metadata.st_mtime < KEEP_UNUSED_DAYS * 86400:
-        return kept(f"last used {_date(metadata.st_mtime)}; removable from "
-                    f"{_date(metadata.st_mtime + KEEP_UNUSED_DAYS * 86400)} if unused")
+        since = (f"no use recorded since {_date(metadata.st_mtime)} (an older Bello may still use it)"
+                 if metadata.st_size else f"last used {_date(metadata.st_mtime)}")
+        return kept(f"{since}; removable from {_date(metadata.st_mtime + KEEP_UNUSED_DAYS * 86400)} if unused")
     try:
         install_lock = _try_exclusive(_install_lock(path), whole_range=False)
     except OSError as error:

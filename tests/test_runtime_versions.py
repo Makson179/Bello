@@ -88,8 +88,19 @@ def test_a_version_without_a_marker_gets_one_and_a_full_grace_period(runtime):
     outcome, = versions.remove_unused_versions(["pi"])
     assert not outcome.removed and outcome.reason.startswith("no use recorded yet")
     assert (runtime / "pi" / f".{'a' * 20}.last-used").is_file() and directory.is_dir()
+    outcome, = versions.remove_unused_versions(["pi"], now=time.time() + 3 * DAY)
+    assert not outcome.removed and outcome.reason.startswith("no use recorded since ")
     outcome, = versions.remove_unused_versions(["pi"], now=time.time() + 8 * DAY)
     assert outcome.removed and not directory.exists()
+
+
+def test_a_use_after_first_sight_counts_as_use(runtime):
+    directory = _version(runtime, "native-codex", OLD, used_days_ago=None)
+    versions.remove_unused_versions(["native-codex"])  # first sight
+    versions.mark_in_use(directory)
+    versions.release_all()
+    outcome, = versions.remove_unused_versions(["native-codex"], now=time.time() + 3 * DAY)
+    assert not outcome.removed and outcome.reason.startswith("last used ")
 
 
 def test_a_version_in_use_by_a_running_bello_is_kept_however_old(runtime):
