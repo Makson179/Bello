@@ -259,12 +259,24 @@ def _path_is_blocked(path: Path, roots: Iterable[Path]) -> bool:
                 os.path.normcase(os.path.abspath(root)),
                 os.path.normcase(str(root.resolve(strict=False))),
             }
-            if any(os.path.commonpath([candidate, boundary]) == boundary
-                   for candidate in candidates for boundary in boundaries):
+            if any(_canonical_within(candidate, boundary) for candidate in candidates for boundary in boundaries):
                 return True
         except (OSError, ValueError, RuntimeError):
             return True
     return False
+
+
+def _canonical_within(candidate: str, boundary: str) -> bool:
+    try:
+        return os.path.commonpath([candidate, boundary]) == boundary
+    except ValueError:
+        # Windows commonpath raises for distinct drives or UNC shares: a program on C: cannot be inside a D: folder.
+        # Paths it cannot compare otherwise (drive-relative ones) stay blocked.
+        candidate_drive, boundary_drive = os.path.splitdrive(candidate)[0], os.path.splitdrive(boundary)[0]
+        if (candidate_drive and boundary_drive and candidate_drive != boundary_drive
+                and os.path.isabs(candidate) and os.path.isabs(boundary)):
+            return False
+        raise
 
 
 def _is_link_or_reparse(path: Path, metadata: os.stat_result) -> bool:

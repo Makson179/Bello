@@ -3,12 +3,14 @@ from __future__ import annotations
 import importlib.util
 from importlib import metadata
 import json
+import ntpath
 import os
 from pathlib import Path
 import re
 import stat
 import sys
 import time
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
@@ -826,13 +828,13 @@ def test_a_task_text_bello_cannot_take_is_refused_before_anything_starts(tmp_pat
         launcher._build_bello_command(project, executable=tmp_path / "bello", **arguments)
 
 
-@pytest.mark.parametrize("command_tail", [
-    ["--task-text", "fix the login", "--task-text", "again"],
-    ["--task-text", "fix the login", "--task", "TASK.md"],
-    ["--task-text", ""],
-    ["--task-text"],
+@pytest.mark.parametrize(("command_tail", "message"), [
+    (["--task-text", "fix the login", "--task-text", "again"], "contains unsupported options"),
+    (["--task-text", "fix the login", "--task", "TASK.md"], "contains unsupported options"),
+    (["--task-text", ""], "launch command is invalid"),
+    (["--task-text"], "contains unsupported options"),
 ])
-def test_a_saved_launch_with_a_changed_task_text_is_refused(tmp_path: Path, command_tail) -> None:
+def test_a_saved_launch_with_a_changed_task_text_is_refused(tmp_path: Path, command_tail, message) -> None:
     launcher = _load_launcher()
     project = tmp_path / "project"
     project.mkdir()
@@ -840,8 +842,30 @@ def test_a_saved_launch_with_a_changed_task_text_is_refused(tmp_path: Path, comm
     executable = tmp_path / "bello"
     executable.write_text("placeholder", encoding="utf-8")
     command = [str(executable.resolve()), *command_tail]
-    with pytest.raises(launcher.LauncherError):
+    with pytest.raises(launcher.LauncherError, match=message):
         launcher._validate_saved_command(project, {"command": command, "executable": command[0]})
+
+
+@pytest.mark.parametrize(("executable", "folder", "blocked"), [
+    (r"C:\Users\me\.local\bin\bello.exe", r"D:\a\project", False),
+    (r"D:\tools\bello.exe", r"C:\work", False),
+    (r"\\server\tools\bello.exe", r"\\server\work\project", False),
+    (r"D:\a\project\bello.exe", r"D:\a\project", True),
+    (r"d:\A\PROJECT\bello.exe", r"D:\a\project", True),
+    (r"D:\a\project-sibling\bello.exe", r"D:\a\project", False),
+])
+def test_a_saved_bello_on_another_drive_is_not_inside_the_project_or_the_current_folder(
+    monkeypatch: pytest.MonkeyPatch, executable: str, folder: str, blocked: bool,
+) -> None:
+    # Windows path rules on every host; these stand for paths already resolved.
+    launcher = _load_launcher()
+
+    class Resolved(str):
+        def resolve(self, strict: bool = False) -> str:
+            return str(self)
+
+    monkeypatch.setattr(launcher, "os", SimpleNamespace(path=ntpath))
+    assert launcher._path_is_blocked(Resolved(executable), [Resolved(folder)]) is blocked
 
 
 @pytest.mark.skipif(os.name == "nt", reason="the test fixture uses a POSIX shebang")
