@@ -270,11 +270,11 @@ def test_ready_means_only_offline_checks(discover):
 def test_enabled_distiller_without_its_packages_installs_them_on_first_use(discover, monkeypatch, installed,
                                                                           installer):
     import importlib.util
-    import shutil
 
     from supervisor.project_config import LogDistillerConfig
+    from supervisor.runtime import dependency_install
 
-    real_find_spec, real_which = importlib.util.find_spec, shutil.which
+    real_find_spec, real_resolve = importlib.util.find_spec, dependency_install.resolve_trusted_executable
 
     def find_spec(name, *args):
         if name == "pip":
@@ -284,8 +284,9 @@ def test_enabled_distiller_without_its_packages_installs_them_on_first_use(disco
         return real_find_spec(name, *args)
 
     monkeypatch.setattr(importlib.util, "find_spec", find_spec)
-    monkeypatch.setattr(shutil, "which", lambda name, *args, **kwargs: (
-        None if name == "uv" else real_which(name, *args, **kwargs)))
+    # No uv, by Bello's own lookup (on Windows it reads PATH itself, not through shutil.which).
+    monkeypatch.setattr(dependency_install, "resolve_trusted_executable", lambda name, *args, **kwargs: (
+        None if name == "uv" else real_resolve(name, *args, **kwargs)))
     monkeypatch.setattr("supervisor.update_check.detect_install_mode", lambda: "pipx")
     monkeypatch.setattr("supervisor.runtime.native_codex_install._platform_key", lambda: ("Darwin", "arm64"))
     choices = discover(AUTHENTICATED)

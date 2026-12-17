@@ -10,7 +10,6 @@ import importlib.metadata
 import importlib.util
 from pathlib import Path
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -84,7 +83,7 @@ def env(monkeypatch, tmp_path):
     monkeypatch.setattr("supervisor.runtime.native_codex_install._platform_key", lambda: state.platform)
 
     real_version, real_distribution = importlib.metadata.version, importlib.metadata.distribution
-    real_find_spec, real_which = importlib.util.find_spec, shutil.which
+    real_find_spec, real_resolve = importlib.util.find_spec, dependency_install.resolve_trusted_executable
 
     def version(name):
         key = canonicalize_name(name)
@@ -104,8 +103,9 @@ def env(monkeypatch, tmp_path):
             return object() if DISTILLER_MODULES[name] in state.installed else None
         return real_find_spec(name, *args)
 
-    def which(name, *args, **kwargs):
-        return state.uv if name == "uv" else real_which(name, *args, **kwargs)
+    def resolve(name, *args, **kwargs):
+        # Bello's own lookup: on Windows it reads PATH itself, not through shutil.which.
+        return state.uv if name == "uv" else real_resolve(name, *args, **kwargs)
 
     def run(command, **kwargs):
         state.commands.append((command, kwargs))
@@ -120,7 +120,7 @@ def env(monkeypatch, tmp_path):
     monkeypatch.setattr(importlib.metadata, "version", version)
     monkeypatch.setattr(importlib.metadata, "distribution", distribution)
     monkeypatch.setattr(importlib.util, "find_spec", find_spec)
-    monkeypatch.setattr(shutil, "which", which)
+    monkeypatch.setattr(dependency_install, "resolve_trusted_executable", resolve)
     monkeypatch.setattr(subprocess, "run", run)
     state.echo = lambda message: (state.messages.append(message), state.events.append("echo"))
     return state
