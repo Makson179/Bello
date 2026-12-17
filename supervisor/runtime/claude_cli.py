@@ -33,6 +33,7 @@ import importlib.metadata as metadata
 import os
 from pathlib import Path, PurePosixPath
 import stat
+import sys
 import tarfile
 import tempfile
 from typing import Callable, Literal
@@ -441,6 +442,14 @@ def download_size(release: OfficialCliRelease) -> int:
     return release.size if archive is None else archive.size
 
 
+def download_source(release: OfficialCliRelease) -> str:
+    """What a fresh install downloads first, in words."""
+    archive = _sources(release)[0][1]
+    if archive is None:
+        return "the official binary from downloads.claude.ai"
+    return "Anthropic's zstd copy" if archive is release.zstd else "Anthropic's npm package"
+
+
 def _download(release: OfficialCliRelease, destination: Path) -> None:
     """Write exactly the pinned build to destination, from the first source that delivers it.
 
@@ -455,6 +464,11 @@ def _download(release: OfficialCliRelease, destination: Path) -> None:
         raise ValueError("the Claude Code CLI download must use Anthropic's official release host or npm package")
     failures: list[str] = []
     for label, archive in _sources(release):
+        if failures:
+            # The size first announced was the first source's: say what is downloaded instead.
+            size = release.size if archive is None else archive.size
+            print(f"Claude Code CLI download: {failures[-1]}; trying {label} (~{size // 1_000_000} MB) instead.",
+                  file=sys.stderr, flush=True)
         try:
             if archive is None:
                 _fetch(release.url, destination, release.size, release.sha256)

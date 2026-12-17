@@ -602,8 +602,17 @@ class Settings:
         prepare_engines = getattr(self.ports.client, "prepare_engines", None)
         if callable(prepare_engines):
             if any(model.startswith("claude-code/") for model in self.ports.client.required_models):
-                self.ports.tui.status("checking the official Claude Code CLI (one-time verified download if needed)")
+                from supervisor.runtime.claude_cli import download_size, managed_release
+                release = managed_release()
+                size = f" of ~{download_size(release) // 1_000_000} MB" if release is not None else ""
+                self.ports.tui.status(f"checking the official Claude Code CLI (one-time verified download{size} "
+                                      "if needed)")
             await prepare_engines(self.ports.client.required_models)
+        helper = getattr(self.ports.client, "codex_helper_download", None)
+        line = helper() if callable(helper) else None
+        if isinstance(line, str) and line:
+            # The first Codex start below downloads it: say so, with its size.
+            self.ports.tui.status(line)
         on_fallback: dict[str, list[str]] = {}
         try:
             models = await self.ports.client.model_list()

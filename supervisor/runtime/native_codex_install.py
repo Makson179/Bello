@@ -17,6 +17,7 @@ from pathlib import Path, PurePosixPath
 import platform
 import re
 import stat
+import sys
 import tarfile
 import tempfile
 from urllib.request import Request, urlopen
@@ -422,10 +423,15 @@ def _download(bundle: NativeBundle, destination: Path) -> None:
         try:
             _fetch(url, sha256, size, destination)
             return
-        except Exception:
+        except Exception as error:
             destination.unlink(missing_ok=True)
             if index == len(sources) - 1:
                 raise
+            following = sources[index + 1][2]
+            print(f"Bello's Codex helper: the .tar.xz download failed ({type(error).__name__}: {error}); "
+                  "downloading the same files as .tar.gz"
+                  + (f" (~{round(following / 1_000_000)} MB)" if following else "") + " instead.",
+                  file=sys.stderr, flush=True)
 
 
 def _fetch(url: str, sha256: str, size: int | None, destination: Path) -> None:

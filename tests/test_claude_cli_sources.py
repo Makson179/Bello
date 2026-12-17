@@ -174,6 +174,28 @@ def test_every_source_is_tried_in_order_until_one_delivers_the_pinned_build(netw
     assert requests == [ZSTD_URL, NPM_URL, RAW_URL]
 
 
+def test_a_fallback_says_which_download_replaced_the_announced_one(network, capsys):
+    served, requests = network
+    zstd = _zstd_copy()
+    package = _npm_package()
+    served[NPM_URL] = package  # the zstd copy answers 404
+    assert _install(_release(npm=package, zstd=zstd)).read_bytes() == PAYLOAD
+    assert requests == [ZSTD_URL, NPM_URL]
+    note = capsys.readouterr().err
+    assert ("Claude Code CLI download: downloads.claude.ai (zstd): HTTP 404; trying registry.npmjs.org "
+            f"(~{len(package) // 1_000_000} MB) instead.") in note
+
+
+def test_the_first_download_is_named_by_its_source(monkeypatch):
+    release = claude_cli.MANAGED_RELEASES[("Darwin", "arm64")]
+    if claude_cli._zstd() is not None:
+        assert claude_cli.download_source(release) == "Anthropic's zstd copy"
+    monkeypatch.setattr(claude_cli, "_zstd", lambda: None)
+    assert claude_cli.download_source(release) == "Anthropic's npm package"
+    assert claude_cli.download_size(release) == release.npm.size
+    assert claude_cli.download_source(replace(release, npm=None)) == "the official binary from downloads.claude.ai"
+
+
 def test_an_archive_with_another_digest_is_never_opened(network, monkeypatch):
     served, requests = network
     monkeypatch.setattr(claude_cli, "_zstd", lambda: None)

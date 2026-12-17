@@ -874,8 +874,11 @@ def _install_codex_helper() -> None:
 
 def _prepare_codex_helpers() -> list[str]:
     """The pinned helpers a run installs before its first Codex start, through the same installer."""
+    from supervisor.runtime.native_codex_archives import megabytes, pinned_helper_download
     from supervisor.runtime.native_codex_install import install_pinned_helpers
-    click.echo("Preparing Bello's pinned Codex helper (downloaded once if needed)...", nl=False)
+    download = pinned_helper_download()
+    size = f", ~{megabytes(download[0])} as {download[1]}" if download else ""
+    click.echo(f"Preparing Bello's pinned Codex helper (downloaded once if needed{size})...", nl=False)
     try:
         executables = install_pinned_helpers()
     except Exception:

@@ -53,6 +53,13 @@ def _route_failure_text(text: str) -> str | None:
     return None
 
 
+def _engine_of(model: str) -> str | None:
+    try:
+        return parse_model_selection(model).engine
+    except ValueError:
+        return None
+
+
 def codex_launcher(*, async_tools: bool, no_need_for_context: bool, log_distiller: bool) -> str:
     """Which Codex app-server a run with these switches starts (RuntimeClient._load_engine).
 
@@ -275,6 +282,25 @@ class RuntimeClient(AppServerClient):
             # The official CLI may need a one-time verified download (native
             # Windows). Never a PATH executable or another version.
             await asyncio.to_thread(ClaudeBackend._official_cli, prepare=True)
+
+    def codex_helper_download(self) -> str | None:
+        """A status line for a run whose first Codex start downloads Bello's pinned helper; None otherwise."""
+        if self._discovery_only or "codex" in self._engines or not any(
+                _engine_of(model) == "codex" for model in self.required_models):
+            return None
+        launcher = codex_launcher(async_tools=self.async_tools, no_need_for_context=self.no_need_for_context.enabled,
+                                  log_distiller=self._distiller is not None or self._discovery_distiller)
+        if launcher == "host" or any(os.environ.get(name, "").strip()
+                                     for name in ("BELLO_CODEX_BINARY", "BELLO_CODEX_SELECTION_MANIFEST")):
+            return None
+        from supervisor.runtime import native_codex_install as install
+        from supervisor.runtime.native_codex_archives import first_download, megabytes
+        bundle = (install.ASYNC_BUNDLES if launcher == "async" else install.BUNDLES).get(install._platform_key())
+        if bundle is None or (install._runtime_root() / "native-codex" / bundle.archive_sha256).exists():
+            return None
+        download = first_download(bundle.url, bundle.archive_sha256)
+        size = f" of ~{megabytes(download[0])} as {download[1]}" if download else ""
+        return f"preparing Bello's pinned Codex helper (one-time verified download{size})"
 
     async def _engine(self, name: str):
         async with self._engine_lock:

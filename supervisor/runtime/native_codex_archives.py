@@ -17,6 +17,7 @@ SHA-256, adds:
 from __future__ import annotations
 
 from dataclasses import dataclass
+import importlib.util
 
 
 @dataclass(frozen=True)
@@ -56,3 +57,34 @@ ARCHIVES: dict[str, ArchiveDetails] = {
                          177_013_713, "0c6d3ecefa88fe03a0aa73067c6d4c178a2177d72532be3d6a0fe66759873055"),
     ),
 }
+
+
+def first_download(url: str, archive_sha256: str) -> tuple[int, str] | None:
+    """(bytes, file type) a fresh install of this pinned archive downloads first; None when not known here.
+
+    The pinned .tar.xz, or its same-content .tar.gz where this Python has no lzma module (as the
+    installer decides); the installer says so if it has to fall back after a failed download.
+    """
+    details = ARCHIVES.get(archive_sha256)
+    if details is None:
+        return None
+    if details.gzip is not None and not _lzma_available():
+        return details.gzip.size, ".tar.gz"
+    return details.size, ".tar.xz" if url.endswith(".tar.xz") else ".tar.gz"
+
+
+def _lzma_available() -> bool:
+    return importlib.util.find_spec("lzma") is not None
+
+
+def pinned_helper_download() -> tuple[int, str] | None:
+    """What a fresh install of this platform's pinned Codex helper downloads first; None when not known."""
+    from supervisor.runtime.native_codex_install import ASYNC_BUNDLES, BUNDLES, _platform_key
+
+    key = _platform_key()
+    bundle = ASYNC_BUNDLES.get(key) or BUNDLES.get(key)
+    return None if bundle is None else first_download(bundle.url, bundle.archive_sha256)
+
+
+def megabytes(size: int) -> str:
+    return f"{round(size / 1_000_000)} MB"

@@ -75,3 +75,26 @@ def test_the_editor_offers_it_and_saves_the_choice():
     assert row.label == "run map" and row.value == "open" and row.help_text
     assert [option.value for option in row.options] == list(RUN_MAP_CHOICES)
     assert _replace_config_field(ProjectConfig(task="TASK.md"), "run_map", "link").run_map == "link"
+
+
+
+@pytest.mark.parametrize(("environment", "saved", "level", "text"), [
+    ({}, None, "ok", "Run map: starts with every run, prints its link and opens it once in the browser"),
+    ({"BELLO_UI": "0"}, None, "info", "Run map: off (BELLO_UI turns it off)"),
+    ({}, "off", "info", "Run map: off (this folder's saved run_map is off)"),
+    ({}, "link", "ok", "Run map: starts with every run and prints its link (this folder's saved run_map is link)"),
+    ({"CI": "true"}, None, "ok", "Run map: starts with every run and prints its link; no browser is opened here (CI)"),
+])
+def test_doctor_says_what_a_run_here_does_with_its_map(monkeypatch, tmp_path, environment, saved, level, text):
+    from supervisor import doctor
+    monkeypatch.chdir(tmp_path)
+    for name in ("BELLO_UI", "CI", "BROWSER", "SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY"):
+        monkeypatch.delenv(name, raising=False)
+    for name, value in environment.items():
+        monkeypatch.setenv(name, value)
+    if saved is not None:
+        (tmp_path / ".supervisor").mkdir()
+        (tmp_path / ".supervisor" / "config.json").write_text(json.dumps({"run_map": saved}), encoding="utf-8")
+    result = doctor._run_map_result()
+    assert (result.level, result.message.split(";")[0] if level == "info" else result.message) == (
+        level, text.split(";")[0] if level == "info" else text)

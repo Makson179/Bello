@@ -71,6 +71,7 @@ def collect_doctor_results() -> list[DoctorResult]:
     )
 
     results.extend(_runtime_dependency_results())
+    results.append(_run_map_result())
     results.extend(_subscription_results())
 
     info = update_check.read_install_info()
@@ -126,7 +127,8 @@ def _runtime_dependency_results() -> list[DoctorResult]:
         results.append(DoctorResult("ok", "Pinned Pi runtime installed"))
     except Exception as exc:
         results.append(DoctorResult("warn", "Pi runtime dependency check failed",
-                                    f"{exc}. Required only for Pi providers; native Codex does not need Pi."))
+                                    f"{str(exc).rstrip('.')}. Required only for Pi providers; native Codex does "
+                                    "not need Pi."))
     results.append(_sandbox_dependency_result())
     results.append(_claude_dependency_result(ClaudeBackend, AppServerError))
     results.append(_distiller_result())
@@ -150,11 +152,34 @@ def _codex_executable_result() -> DoctorResult:
         return DoctorResult("ok", f"Codex executable (Bello's pinned helper): {helper}")
     codex = _doctor_executable("codex")
     if subscriptions.codex_helper_pinned():
-        return DoctorResult("ok", "Codex executable: Bello's pinned helper will be fetched automatically on first use",
-                            f"Also found on PATH: {codex}" if codex else None)
+        from supervisor.runtime.native_codex_archives import megabytes, pinned_helper_download
+        download = pinned_helper_download()
+        size = f" (about {megabytes(download[0])}, {download[1]})" if download else ""
+        return DoctorResult("ok", f"Codex executable: Bello's pinned helper will be fetched automatically on first use"
+                            f"{size}", f"Also found on PATH: {codex}" if codex else None)
     if codex:
         return DoctorResult("ok", f"Codex executable (on PATH): {codex}")
     return DoctorResult("warn", "Codex executable not found", _missing_codex_detail())
+
+
+def _run_map_result() -> DoctorResult:
+    """Whether a run in this folder starts its map and opens it in the browser (nothing is started here)."""
+    from supervisor.ui.cli import browser_unavailable, run_map_switches, saved_run_map
+
+    start, open_map = run_map_switches(Path.cwd(), ui=None, no_open=False)
+    saved = saved_run_map(Path.cwd())
+    if not start:
+        why = "this folder's saved run_map is off" if saved == "off" else "BELLO_UI turns it off"
+        return DoctorResult("info", f"Run map: off ({why}); `bello ui` opens a run's map, --ui turns it on for one run")
+    if not open_map:
+        return DoctorResult("ok", "Run map: starts with every run and prints its link (this folder's saved run_map "
+                            "is link)")
+    reason = browser_unavailable()
+    if reason:
+        return DoctorResult("ok", "Run map: starts with every run and prints its link; no browser is opened here "
+                            f"({reason})")
+    return DoctorResult("ok", "Run map: starts with every run, prints its link and opens it once in the browser",
+                        "--no-ui runs without it, --no-open only prints the link; `bello config` saves either.")
 
 
 def _subscription_results() -> list[DoctorResult]:
@@ -213,7 +238,8 @@ def _not_installed_text(status: SubscriptionStatus) -> str:
         return "install the Codex CLI"
     if status.provider == subscriptions.CLAUDE_CODE:
         if status.fetched_on_first_use:
-            return "Bello fetches its official CLI automatically on first use"
+            # `bello runtime login claude-code` installs what is missing, then opens Claude Code's own sign-in.
+            return f"Bello fetches its official CLI automatically on first use; sign in with: {status.login_command}"
         return "install Bello's optional claude extra, which bundles its official CLI"
     return status.detail or "see its install instructions"
 
@@ -223,7 +249,9 @@ def _claude_dependency_result(backend: type, error_type: type[Exception]) -> Doc
 
     Nothing is run or downloaded here; the sign-in lines ask an installed CLI for its status.
     """
-    from supervisor.runtime.claude_cli import ClaudeCliError, INSTALL_COMMAND, managed_release
+    from supervisor.runtime.claude_cli import (
+        ClaudeCliError, INSTALL_COMMAND, download_size, download_source, managed_release,
+    )
 
     try:
         cli = backend._official_cli()
@@ -234,9 +262,9 @@ def _claude_dependency_result(backend: type, error_type: type[Exception]) -> Doc
         if exc.kind == "not-prepared" and release is not None:
             return DoctorResult(
                 "ok", f"Official Claude Code CLI {release.cli_version} will be fetched automatically on first use "
-                f"(about {release.size // 1_000_000} MB)",
-                "Bello downloads the official build paired with its pinned claude-agent-sdk from downloads.claude.ai "
-                "and checks its pinned SHA-256. Optional subscription backend.",
+                f"(about {download_size(release) // 1_000_000} MB, {download_source(release)})",
+                "Bello downloads the official build paired with its pinned claude-agent-sdk from Anthropic and checks "
+                "its pinned SHA-256. Optional subscription backend.",
             )
         if exc.kind in {"not-prepared", "invalid-cache", "sdk-mismatch"}:
             return DoctorResult(
@@ -261,8 +289,8 @@ def _claude_dependency_result(backend: type, error_type: type[Exception]) -> Doc
                             "Optional subscription backend.")
     return DoctorResult(
         "ok", f"Official Claude Code CLI {cli.cli_version} found (Bello-verified download): {cli.path}",
-        "Bello uses the official build explicitly paired with its pinned claude-agent-sdk, from "
-        "downloads.claude.ai and checked against its pinned SHA-256. Optional subscription backend.",
+        "Bello uses the official build explicitly paired with its pinned claude-agent-sdk, from Anthropic and "
+        "checked against its pinned SHA-256. Optional subscription backend.",
     )
 
 
@@ -318,7 +346,8 @@ def _distiller_packages_missing_result(error: Exception) -> DoctorResult:
     plan = dependency_install.distiller_plan() or "its packages"
     return DoctorResult("info", "Log distiller (optional, off unless turned on): its Python packages "
                         f"({plan}) will be fetched automatically on first use",
-                        f"{error}. The first run with the distiller on installs them, then fetches its model "
+                        "The first run with the distiller on installs them into Bello's environment, then fetches "
+                        "its model "
                         f"({_DISTILLER_MODEL_MB} MB).")
 
 

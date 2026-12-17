@@ -77,9 +77,12 @@ def test_codex_login_uses_the_codex_on_path(codex_login):
 
 
 def test_codex_login_without_a_codex_cli_prepares_bellos_pinned_helper(codex_login):
+    from supervisor.runtime.native_codex_archives import megabytes, pinned_helper_download
     result = CliRunner().invoke(cli, ["runtime", "login", "openai-codex"])
     assert result.exit_code == 0, result.output
-    assert result.output == "Preparing Bello's pinned Codex helper (downloaded once if needed)... ready.\n"
+    size, kind = pinned_helper_download()
+    assert result.output == (f"Preparing Bello's pinned Codex helper (downloaded once if needed, ~{megabytes(size)} "
+                             f"as {kind})... ready.\n")
     assert codex_login.installs == [True]
     [(command, kwargs, environment)] = codex_login.calls
     assert command == [codex_login.helper, "login"]

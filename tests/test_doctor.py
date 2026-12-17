@@ -381,7 +381,8 @@ def test_neither_signed_in_warns_once_that_either_one_is_enough(monkeypatch: pyt
 
     assert lines[:2] == [
         DoctorResult("warn", "Codex: not signed in, sign in with: bello runtime login openai-codex"),
-        DoctorResult("warn", "Claude Code: not installed, Bello fetches its official CLI automatically on first use",
+        DoctorResult("warn", "Claude Code: not installed, Bello fetches its official CLI automatically on first use; "
+                     "sign in with: bello runtime login claude-code",
                      "Bello needs Codex or Claude Code signed in to start a task; either one is enough."),
     ]
     assert {line.level for line in lines[2:]} == {"info"}  # the ACP harnesses stay optional

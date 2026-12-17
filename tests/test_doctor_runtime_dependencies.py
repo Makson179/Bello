@@ -245,11 +245,17 @@ def test_unprepared_official_cli_is_fetched_automatically_on_first_use(
     monkeypatch.setattr(native_codex_install, "_platform_key", lambda: platform_key)
     release = claude_cli.MANAGED_RELEASES[platform_key]
     isolated_dependencies.error = claude_cli._not_prepared(release)
-    result = claude_result()
-    assert result.level == "ok"
-    assert result.message == (f"Official Claude Code CLI 2.1.347 will be fetched automatically on first use "
-                              f"(about {release.size // 1_000_000} MB)")
-    assert "bello runtime install" not in result.detail and "runtime login" not in result.detail
+    # The size and the source are those of the first download a run tries: the zstd copy where this
+    # Python decodes zstd, else the npm package.
+    for decoder, archive, source in ((object(), release.zstd, "Anthropic's zstd copy"),
+                                     (None, release.npm, "Anthropic's npm package")):
+        monkeypatch.setattr(claude_cli, "_zstd", lambda decoder=decoder: decoder)
+        result = claude_result()
+        assert result.level == "ok"
+        assert result.message == (f"Official Claude Code CLI 2.1.347 will be fetched automatically on first use "
+                                  f"(about {archive.size // 1_000_000} MB, {source})")
+        assert f"{release.size // 1_000_000} MB" not in result.message
+        assert "bello runtime install" not in result.detail and "runtime login" not in result.detail
 
 
 @pytest.mark.parametrize("kind", ["missing-bundle", "sdk-mismatch", "invalid-cache"])
@@ -326,12 +332,16 @@ def test_installed_pinned_codex_helper_is_the_codex_executable(monkeypatch: pyte
 @pytest.mark.parametrize("on_path", [None, "/usr/local/bin/codex"])
 def test_pinned_codex_helper_is_fetched_on_first_use_without_a_warning(
         monkeypatch: pytest.MonkeyPatch, on_path: str | None) -> None:
+    from supervisor.runtime import native_codex_archives
     monkeypatch.setattr(native_codex_install, "_platform_key", lambda: ("Darwin", "arm64"))
     monkeypatch.setattr(doctor, "_doctor_executable", lambda _name: on_path)
     result = codex_result()
     assert result == doctor.DoctorResult(
-        "ok", "Codex executable: Bello's pinned helper will be fetched automatically on first use",
-        f"Also found on PATH: {on_path}" if on_path else None)
+        "ok", "Codex executable: Bello's pinned helper will be fetched automatically on first use "
+        "(about 90 MB, .tar.xz)", f"Also found on PATH: {on_path}" if on_path else None)
+    # Where this Python has no lzma module the installer takes the same files as .tar.gz.
+    monkeypatch.setattr(native_codex_archives, "_lzma_available", lambda: False)
+    assert codex_result().message.endswith("(about 169 MB, .tar.gz)")
 
 
 def test_codex_on_path_is_used_where_no_helper_is_pinned(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -372,7 +382,9 @@ def test_distiller_without_its_packages_is_a_neutral_note_that_the_first_use_ins
     assert result.level == "info"
     assert result.message == ("Log distiller (optional, off unless turned on): its Python packages "
                               "(torch and 3 more packages (about 182 MB)) will be fetched automatically on first use")
-    assert result.detail.startswith("Log distiller dependencies are missing: torch.")
+    # Bello installs them itself: no manual install command, and no doubled full stop.
+    assert result.detail == ("The first run with the distiller on installs them into Bello's environment, then "
+                             "fetches its model (599 MB).")
 
 
 def test_distiller_packages_this_python_cannot_install_name_the_command(monkeypatch) -> None:

@@ -134,6 +134,33 @@ def test_a_failed_xz_download_falls_back_to_its_same_content_gz(helper, failure)
     assert requests == [XZ_URL, GZ_URL]
 
 
+def test_a_fallback_says_which_download_replaced_the_announced_one(helper, capsys):
+    _, _, _, gz, served, _, _ = helper
+    served[XZ_URL] = HTTPError(XZ_URL, 404, "Not Found", {}, None)
+    _installed(helper)
+    note = capsys.readouterr().err
+    assert "the .tar.xz download failed (HTTPError: HTTP Error 404: Not Found)" in note
+    assert f"downloading the same files as .tar.gz (~{round(len(gz) / 1_000_000)} MB) instead." in note
+
+
+def test_a_fresh_install_announces_the_size_of_what_it_downloads_first(monkeypatch):
+    bundle = install.BUNDLES[("Darwin", "arm64")]
+    assert archives.first_download(bundle.url, bundle.archive_sha256) == (90_160_220, ".tar.xz")
+    monkeypatch.setattr(archives, "_lzma_available", lambda: False)
+    assert archives.first_download(bundle.url, bundle.archive_sha256) == (169_111_476, ".tar.gz")
+    assert archives.first_download(bundle.url, "0" * 64) is None
+    assert archives.megabytes(90_160_220) == "90 MB"
+
+
+def test_the_helpers_prepare_message_names_its_download(monkeypatch, capsys):
+    from supervisor.main import _prepare_codex_helpers
+    monkeypatch.setattr(install, "_platform_key", lambda: ("Darwin", "arm64"))
+    monkeypatch.setattr(install, "install_pinned_helpers", lambda: ["/made-up/codex"])
+    assert _prepare_codex_helpers() == ["/made-up/codex"]
+    assert capsys.readouterr().out == (
+        "Preparing Bello's pinned Codex helper (downloaded once if needed, ~90 MB as .tar.xz)... ready.\n")
+
+
 def test_a_python_without_lzma_downloads_only_the_gz(helper, monkeypatch):
     *_, requests, _ = helper
     monkeypatch.setattr(install, "_HAS_LZMA", False)
@@ -204,3 +231,26 @@ def test_release_tooling_still_reads_three_literal_pin_fields():
     # Sizes and fallbacks live outside BUNDLES, so the masked installer hash
     # the release scripts record stays independent of pin values.
     assert len(release_tooling.installer_implementation()) == 64
+
+
+def test_a_run_says_when_its_first_codex_start_downloads_the_helper(tmp_path, monkeypatch):
+    from supervisor.project_config import DEFAULT_MODEL
+    from supervisor.runtime.client import RuntimeClient
+    monkeypatch.setenv("BELLO_RUNTIME_DIR", str(tmp_path / "runtime"))
+    for name in ("BELLO_CODEX_BINARY", "BELLO_CODEX_SELECTION_MANIFEST"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(install, "_platform_key", lambda: ("Darwin", "arm64"))
+    client = RuntimeClient(cwd=tmp_path, state_dir=tmp_path / "state")
+    client.configure_run(runtime_enabled=True, async_tools=True)
+    client.required_models = (DEFAULT_MODEL,)
+    assert client.codex_helper_download() == (
+        "preparing Bello's pinned Codex helper (one-time verified download of ~90 MB as .tar.xz)")
+    client.required_models = ("claude-code/claude-haiku-5-5",)
+    assert client.codex_helper_download() is None  # no Codex role
+    client.required_models = (DEFAULT_MODEL,)
+    monkeypatch.setenv("BELLO_CODEX_BINARY", "/made-up/codex")
+    assert client.codex_helper_download() is None  # an explicit build replaces the helper
+    monkeypatch.delenv("BELLO_CODEX_BINARY")
+    (tmp_path / "runtime" / "native-codex" / install.ASYNC_BUNDLES[("Darwin", "arm64")].archive_sha256).mkdir(
+        parents=True)
+    assert client.codex_helper_download() is None  # installed already
