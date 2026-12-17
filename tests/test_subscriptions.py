@@ -15,9 +15,23 @@ from supervisor.runtime.subscriptions import SubscriptionStatus
 
 
 def _script(path: Path, body: str) -> Path:
+    """A stand-in executable named like ``path`` that runs ``body`` with this Python; returns what was made.
+
+    Windows starts no ``#!`` script and finds commands through PATHEXT: there it is a ``.cmd`` file."""
+    if os.name == "nt":
+        script = path.with_name(f"{path.name}-fake.py")
+        script.write_text(body, encoding="utf-8")
+        launcher = path.with_name(f"{path.name}.cmd")
+        launcher.write_text(f'@"{sys.executable}" "{script}" %*\r\n', encoding="utf-8")
+        return launcher
     path.write_text(f"#!{sys.executable}\n{body}", encoding="utf-8")
     path.chmod(0o755)
     return path
+
+
+# Windows reads `codex login status` (test_codex_login_status_reading_used_on_windows), never the app-server.
+app_server_check = pytest.mark.skipif(sys.platform == "win32",
+                                      reason="Windows reads `codex login status` instead of the app-server check")
 
 
 def _claude(directory: Path, answer: str | None, *, sleep: float = 0.0) -> Path:
@@ -82,12 +96,11 @@ SIGNED_IN = json.dumps({"loggedIn": True, "authMethod": "claude.ai", "apiProvide
 
 
 def test_claude_signed_in_reports_plan_and_keeps_no_identity(clean_environment):
-    _claude(clean_environment, SIGNED_IN)
+    claude = _claude(clean_environment, SIGNED_IN)
 
     status = subscriptions.claude_code_status(timeout=5)
 
-    assert status == SubscriptionStatus("claude-code", "signed-in", plan="max",
-                                        source=str(clean_environment / "claude"))
+    assert status == SubscriptionStatus("claude-code", "signed-in", plan="max", source=str(claude))
     assert "example.invalid" not in repr(status)
     assert [json.loads(line) for line in (clean_environment / "argv.jsonl").read_text().splitlines()] == [
         ["auth", "status", "--json"]]
@@ -161,6 +174,7 @@ def test_claude_prefers_bello_managed_official_cli(clean_environment, monkeypatc
     assert not (clean_environment / "argv.jsonl").exists()
 
 
+@app_server_check
 def test_codex_signed_in_through_the_app_server_account_check(clean_environment):
     codex = _codex(clean_environment, {"requiresOpenaiAuth": True,
                                        "account": {"type": "chatgpt", "planType": "plus",
@@ -176,6 +190,7 @@ def test_codex_signed_in_through_the_app_server_account_check(clean_environment)
     assert requests[-1]["params"] == {"refreshToken": False}
 
 
+@app_server_check
 @pytest.mark.parametrize(("account", "detail"), [
     (None, "not signed in"),
     ({"type": "apiKey"}, "signed in with an API key, not a ChatGPT subscription"),
@@ -189,6 +204,7 @@ def test_codex_not_signed_in(clean_environment, account, detail):
     assert status.login_command == "bello runtime login openai-codex"
 
 
+@app_server_check
 def test_codex_hanging_app_server_is_unknown_within_the_timeout(clean_environment):
     _codex(clean_environment, {}, mode="hang")
 
@@ -199,6 +215,7 @@ def test_codex_hanging_app_server_is_unknown_within_the_timeout(clean_environmen
     assert (status.state, status.detail) == ("unknown", "the status check timed out")
 
 
+@app_server_check
 def test_codex_invalid_answer_is_unknown(clean_environment):
     _codex(clean_environment, {}, mode="garbage")
 
@@ -219,6 +236,7 @@ def test_codex_missing_says_whether_the_pinned_helper_is_fetched_on_first_use(cl
     assert (status.state, status.fetched_on_first_use) == ("not-installed", False)
 
 
+@app_server_check
 def test_codex_asks_the_installed_pinned_helper_before_path(clean_environment, monkeypatch, tmp_path):
     from supervisor.runtime import native_codex_install as install
     monkeypatch.setattr(install, "_platform_key", lambda: ("Darwin", "arm64"))
@@ -266,7 +284,7 @@ def test_acp_statuses_read_each_installed_harness(monkeypatch, tmp_path):
                "opencode": subprocess.TimeoutExpired("opencode", 1)}
 
     def run(command, **_kwargs):
-        answer = answers[Path(command[0]).name]
+        answer = answers[Path(command[0]).stem]
         if isinstance(answer, BaseException):
             raise answer
         return answer
@@ -288,7 +306,7 @@ def test_acp_harnesses_are_asked_side_by_side_and_a_broken_check_is_unknown(monk
         _script(bin_dir / name, "")
 
     def run(command, **_kwargs):
-        if Path(command[0]).name == "agy":
+        if Path(command[0]).stem == "agy":
             raise RuntimeError("boom")
         time.sleep(0.6)
         return subprocess.CompletedProcess([], 0, stdout=SIGNED_IN, stderr="")
