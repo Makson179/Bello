@@ -1051,7 +1051,9 @@ class BelloController:
         self.adv_report_controller: StatelessSupervisorAgent | None = None
         self.approvals: ApprovalManager | None = None
         self.runtime_triage_config: CheapRuntimeTriageConfig = runtime_triage_config_from_env(
-            enabled=project_config.cheap_runtime if project_config is not None else True
+            enabled=project_config.cheap_runtime if project_config is not None else True,
+            runtime_model=self.runtime_model,
+            run_models=(self.coder_model, self.runtime_model, self.completion_model, self.adversary_model),
         )
         self.runtime_triage_reviewer: CheapRuntimeReviewer | None = None
         self.coder: CoderSession | None = None

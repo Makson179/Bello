@@ -89,6 +89,7 @@ class RuntimeReviewPort(CoordinatorPort):
         '_cheap_runtime_structured_output_self_test',
         '_close_completion_review_session',
         '_coder_lifecycle_accepts_activity',
+        '_coder_model',
         '_completion_knowledge',
         '_completion_payload_window',
         '_completion_review_budget_action',
@@ -134,6 +135,7 @@ class RuntimeReviewPort(CoordinatorPort):
         '_run_adversary_before_complete',
         '_run_supervisor_check',
         '_runtime_enabled',
+        '_runtime_model',
         '_runtime_noop_idle_context_is_current',
         '_runtime_noop_readiness_context_is_current',
         '_runtime_pending_trigger_actions',
@@ -1644,7 +1646,11 @@ class RuntimeReview:
         if not self.ports._runtime_enabled():
             self.state.runtime_triage_reviewer = None
             return
-        config = compat.runtime_triage_config_from_env(enabled=self.ports._cheap_runtime_enabled())
+        runtime_model = self.ports._runtime_model()
+        config = compat.runtime_triage_config_from_env(
+            enabled=self.ports._cheap_runtime_enabled(), runtime_model=runtime_model,
+            run_models=getattr(self.ports.client, "required_models", None) or (self.ports._coder_model(), runtime_model),
+        )
         self.state.runtime_triage_config = config
         self.state.runtime_triage_reviewer = None
         if not config.enabled:

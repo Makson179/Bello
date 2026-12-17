@@ -291,7 +291,8 @@ def test_cheap_runtime_route_is_a_visible_warning_not_an_error(discover):
     assert report.errors == ()
     assert [issue.title for issue in report.warnings] == ["Cheap triage route not connected"]
     assert params(config, choices)["cheap_runtime"].issue_level == "warning"
-    assert "gpt-6-luna" in params(config, choices)["cheap_runtime"].issue
+    # A runtime on Claude Code with no Codex role triages on Claude Code, which this catalog lacks.
+    assert "claude-code/claude-haiku-5-5" in params(config, choices)["cheap_runtime"].issue
 
 
 # --- Discovery failures are shown, sanitized -----------------------------------------------

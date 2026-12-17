@@ -501,7 +501,7 @@ def validate_project_config(
                                       ("log_distiller_enabled",)))
 
     if config.effective_cheap_runtime and catalog.discovered:
-        model = triage_model or _default_triage_model()
+        model = triage_model or _default_triage_model(config.runtime_mod, [use.model for use in uses])
         if model and not catalog.available(model):
             issues.append(ConfigIssue(
                 "warning", "triage", "Cheap triage route not connected",
@@ -677,8 +677,8 @@ def _effort_issues(model: str, engine: str, entry: CatalogModel | None,
     return issues
 
 
-def _default_triage_model() -> str | None:
-    from supervisor.approval_triage import RUNTIME_TRIAGE_MODEL_ENV, DEFAULT_TRIAGE_MODEL
+def _default_triage_model(runtime_model: str | None = None, run_models: Iterable[str] = ()) -> str | None:
+    from supervisor.approval_triage import RUNTIME_TRIAGE_MODEL_ENV, default_triage_model
 
     value = os.environ.get(RUNTIME_TRIAGE_MODEL_ENV, "").strip()
-    return value or DEFAULT_TRIAGE_MODEL
+    return value or default_triage_model(runtime_model, run_models)

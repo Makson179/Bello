@@ -5,7 +5,7 @@ import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterable
 
 from pydantic import ValidationError
 
@@ -26,6 +26,10 @@ from supervisor.supervisor_agent import _agent_message_text_from_turns, _parse_j
 # Default cheap-triage model: the newest efficient Luna for frequent, narrow
 # runtime routing decisions.
 DEFAULT_TRIAGE_MODEL = MODEL_GPT_6_LUNA
+# A runtime supervisor on Claude Code with no role on Codex triages on the same
+# subscription instead of starting Codex just for triage (Haiku 5.5 triaged in
+# Bello's end-to-end checks of 2026-12-16).
+CLAUDE_CODE_TRIAGE_MODEL = "claude-code/claude-haiku-5-5"
 # Use this model's advertised default, not an unrelated native user profile
 # (which may request an unsupported effort such as ultra).
 DEFAULT_TRIAGE_EFFORT = "medium"
@@ -43,14 +47,33 @@ class CheapRuntimeTriageConfig:
     effort: str | None = None
 
 
-def runtime_triage_config_from_env(*, enabled: bool = True) -> CheapRuntimeTriageConfig:
+def runtime_triage_config_from_env(*, enabled: bool = True, runtime_model: str | None = None,
+                                   run_models: Iterable[str | None] = ()) -> CheapRuntimeTriageConfig:
     # The project config owns the on/off switch; env remains available for advanced
     # model, effort and timeout overrides. The selected backend validates an
     # explicit effort against its advertised model capabilities; do not alias it.
-    model = _env_str(os.environ.get(RUNTIME_TRIAGE_MODEL_ENV)) or DEFAULT_TRIAGE_MODEL
+    model = _env_str(os.environ.get(RUNTIME_TRIAGE_MODEL_ENV)) or default_triage_model(runtime_model, run_models)
     effort = _env_str(os.environ.get(RUNTIME_TRIAGE_EFFORT_ENV)) or _default_triage_effort(model)
     timeout_seconds = _env_float(os.environ.get(RUNTIME_TRIAGE_TIMEOUT_ENV), DEFAULT_RUNTIME_TRIAGE_TIMEOUT_SECONDS)
     return CheapRuntimeTriageConfig(enabled=enabled, model=model, timeout_seconds=timeout_seconds, effort=effort)
+
+
+def default_triage_model(runtime_model: str | None = None, run_models: Iterable[str | None] = ()) -> str:
+    """gpt-6-luna through Codex, or Claude Haiku 5.5 when the runtime supervisor runs on Claude Code and
+    no other model of the run (``run_models``) runs on Codex."""
+    if _engine(runtime_model) == "claude-code" and not any(_engine(model) == "codex" for model in run_models):
+        return CLAUDE_CODE_TRIAGE_MODEL
+    return DEFAULT_TRIAGE_MODEL
+
+
+def _engine(model: str | None) -> str | None:
+    from supervisor.runtime.models import ModelSelectionError, parse_model_selection
+    if not isinstance(model, str) or not model.strip():
+        return None
+    try:
+        return parse_model_selection(model).engine
+    except ModelSelectionError:
+        return None
 
 
 def _default_triage_effort(model: str | None) -> str | None:

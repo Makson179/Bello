@@ -19,6 +19,7 @@ from supervisor.project_config import (
     NoNeedForContextConfig,
     ProjectConfig,
     ProjectConfigError,
+    ensure_runtime_state_initialized,
     intelligence_choices_for_model,
     load_project_config,
     project_config_path,
@@ -350,6 +351,19 @@ def cli(
         coder_sandbox_mode()
     except RuntimeError as exc:
         raise click.ClickException(str(exc)) from exc
+    # Before the run map, the describer or any run state: where the models of roles the project leaves
+    # unset come from (the watchdog worker inherits the decision).
+    picked_runtime_model = None
+    if not is_watchdog_worker:
+        picked_runtime_model = _decide_subscription_defaults(
+            recover=recover, start_over=start_over,
+            models={"coder": coder_model, "runtime": runtime_model or legacy_supervisor_model,
+                    "completion": completion_model or legacy_supervisor_model, "adversary": adversary_model},
+            efforts={"coder": coder_intelligence, "runtime": runtime_intelligence or legacy_supervisor_intelligence,
+                     "completion": completion_intelligence or legacy_supervisor_intelligence,
+                     "adversary": adversary_intelligence},
+            goal=goal, goal_runtime=goal_runtime, runtime_enabled=runtime_enabled,
+            completion_review=completion_review, adversary=adversary)
     # The run map server belongs to the outermost process, so its link survives
     # controller restarts; a watchdog worker reuses the link it inherited.
     ui_process = None
@@ -363,7 +377,8 @@ def cli(
             # The describer runs next to the map, in its own process: it never blocks the run.
             from supervisor.describer import start_with_run as start_describer
             describer_process = start_describer(Path.cwd(), enabled=describer_enabled,
-                                                runtime_model=runtime_model or legacy_supervisor_model,
+                                                runtime_model=(runtime_model or legacy_supervisor_model
+                                                               or picked_runtime_model),
                                                 async_tools=async_tools)
     try:
         _run_cli_body(ctx, is_watchdog_worker=is_watchdog_worker, recover=recover, auto_recover=auto_recover,
@@ -411,7 +426,11 @@ def _run_cli_body(ctx: click.Context, *, is_watchdog_worker: bool, recover: bool
         except RuntimeError as exc:
             raise click.ClickException(str(exc)) from exc
     _startup_update_gate()
+    from supervisor import subscription_defaults
     from supervisor.controller_recovery import RunOwner
+    # Read once by the process that runs the task; its engines need not inherit it.
+    decision = subscription_defaults.decision_from_env()
+    os.environ.pop(subscription_defaults.DECISION_ENV, None)
     owner = None
     owned = False
     try:
@@ -428,7 +447,20 @@ def _run_cli_body(ctx: click.Context, *, is_watchdog_worker: bool, recover: bool
         # Preserved recovery state must be validated before any missing config
         # is synthesized. A new explicit run may create its initial config.
         has_run = (owner.root / "run.json").exists()
-        project_config = load_project_config(Path.cwd(), create=bool(start_over) or not has_run)
+        create = bool(start_over) or not has_run
+        project_config = load_project_config(Path.cwd(), create=False)
+        if create:
+            if decision is not None:
+                project_config = _with_subscription_defaults(
+                    project_config, decision,
+                    models={"coder": coder_model, "runtime": runtime_model or legacy_supervisor_model,
+                            "completion": completion_model or legacy_supervisor_model, "adversary": adversary_model},
+                    efforts={"coder": coder_intelligence,
+                             "runtime": runtime_intelligence or legacy_supervisor_intelligence,
+                             "completion": completion_intelligence or legacy_supervisor_intelligence,
+                             "adversary": adversary_intelligence})
+            # A new run creates the project's first configuration, with those models.
+            ensure_runtime_state_initialized(Path.cwd(), project_config)
         run_settings = _resolve_run_settings(
             project_config=project_config,
             task_path=task_path,
@@ -475,6 +507,71 @@ def _run_cli_body(ctx: click.Context, *, is_watchdog_worker: bool, recover: bool
     finally:
         if owned and owner is not None:
             owner.__exit__(None, None, None)
+
+
+class StoppedBeforeRun(click.ClickException):
+    """Something the run needs is missing, found before any run state exists.
+
+    Exit code 2, like a provider failure, which the watchdog passes through without a recovery message.
+    """
+
+    exit_code = 2
+
+
+def _decide_subscription_defaults(*, recover: bool, start_over: bool | None, models: dict[str, str | None],
+                                  efforts: dict[str, str | None], goal: bool | None, goal_runtime: bool | None,
+                                  runtime_enabled: bool | None, completion_review: bool | None,
+                                  adversary: bool | None) -> str | None:
+    """Ask which subscriptions are signed in when the saved configuration leaves a role's model to Bello;
+    return the runtime supervisor's model when it is chosen here (for the describer).
+
+    A resumed run keeps the models it started with, and a project whose saved roles all name a model is
+    never checked. Neither Codex nor Claude Code signed in stops here, before anything is created, when a
+    role this run starts has no model (a flag for this run counts).
+    """
+    from supervisor import subscription_defaults as defaults
+    from supervisor.controller_recovery import recovery_root
+    os.environ.pop(defaults.DECISION_ENV, None)
+    root = Path.cwd()
+    if recover or (not start_over and (recovery_root(root) / "run.json").exists()):
+        return None
+    try:
+        config = load_project_config(root, create=False)
+    except ProjectConfigError:
+        return None  # the run reports it
+    goal_on = config.goal if goal is None else goal
+    if goal_on:
+        runtime_on = config.goal_runtime if goal_runtime is None else goal_runtime
+    else:
+        runtime_on = config.runtime_enabled if runtime_enabled is None else runtime_enabled
+    completion_on = goal_on or (config.completion_review if completion_review is None else completion_review)
+    # The flags are for this run only: the saved configuration still needs models for what it leaves.
+    if not defaults.unset_settings(root):
+        return None
+    needed = defaults.needs_models(defaults.unset_settings(root, models=models, efforts=efforts), config,
+                                   runtime=runtime_on, completion=completion_on,
+                                   adversary=config.adversary if adversary is None else adversary)
+    try:
+        decision = defaults.decide(prepare_codex=_prepare_codex_helpers if needed else None)
+    except defaults.NoSubscriptionSignedIn as exc:
+        if needed:
+            raise StoppedBeforeRun(str(exc)) from exc
+        return None  # every role this run starts is named by a flag: as before
+    os.environ[defaults.DECISION_ENV] = decision.to_env()
+    runtime_left = not models.get("runtime") and "runtime" in defaults.unset_settings(root).models
+    return defaults.CLAUDE_CODE_PROFILES["runtime"][0] if decision.source == "claude-code" and runtime_left else None
+
+
+def _with_subscription_defaults(config: ProjectConfig, decision: Any, *, models: dict[str, str | None],
+                                efforts: dict[str, str | None]) -> ProjectConfig:
+    """The decision applied to what the saved configuration leaves unset, announced in the run header for
+    the roles this run's flags do not name."""
+    from supervisor import subscription_defaults as defaults
+    chosen = defaults.with_defaults(config, defaults.unset_settings(Path.cwd()), decision.source)
+    line = defaults.header_line(decision, chosen, defaults.unset_settings(Path.cwd(), models=models, efforts=efforts))
+    if line:
+        click.echo(f"[SYSTEM] {line}")
+    return chosen
 
 
 @cli.command("update")
@@ -1146,7 +1243,8 @@ async def _run_bello(settings: RunSettings) -> int:
         adversary_enabled=settings.adversary,
         adversary_runs=settings.adversary_runs,
         completion_review=settings.completion_review,
-        project_config=load_project_config(Path.cwd(), create=False),
+        project_config=(settings.project_config if settings.project_config is not None
+                        else load_project_config(Path.cwd(), create=False)),
         recovery_enabled=settings.recovery_enabled,
     )
     await controller.run()
@@ -1191,6 +1289,8 @@ class RunSettings:
     recovery_enabled: bool = True
     # Messages for explicit choices that Goal overrides (shown once at startup).
     goal_notices: tuple[str, ...] = ()
+    # The configuration these settings were resolved from (None: read it again).
+    project_config: ProjectConfig | None = field(default=None, compare=False, repr=False)
 
 
 def _resolve_run_settings(
@@ -1362,6 +1462,7 @@ def _resolve_run_settings(
         # An explicit --adversary wins; otherwise an explicit --adversary-runs implies on/off (0 = off).
         adversary=selected_adversary,
         adversary_runs=project_config.adversary_runs if adversary_runs is None else adversary_runs,
+        project_config=project_config,
     )
 
 
