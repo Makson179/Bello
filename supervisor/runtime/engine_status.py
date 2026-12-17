@@ -9,6 +9,7 @@ hidden and point to ``bello doctor``.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 import re
 from typing import Literal
@@ -49,8 +50,19 @@ def _rule(pattern: str) -> re.Pattern[str]:
     return re.compile(pattern, re.IGNORECASE)
 
 
-# (engine or "*", pattern over Bello's own message, kind, summary, action)
-_RULES: tuple[tuple[str, re.Pattern[str], FailureKind, str, str | None], ...] = (
+def _missing_codex() -> str:
+    """How to get Codex, without a sign-in command: nothing can be signed in to before Codex is there."""
+    from supervisor.runtime.subscriptions import codex_helper_pinned
+    if codex_helper_pinned():
+        return ("with Smart Execution on, Bello fetches its pinned Codex helper by itself "
+                "(now: bello runtime install codex); otherwise install the Codex CLI")
+    return "install the Codex CLI"
+
+
+# (engine or "*", pattern over Bello's own message, kind, summary, action). A sign-in command is the
+# action only where the message is a verdict that the subscription is not signed in (the engine's own
+# account check, which asks the same official CLI as `bello doctor`).
+_RULES: tuple[tuple[str, re.Pattern[str], FailureKind, str, str | Callable[[], str] | None], ...] = (
     ("claude-code", _rule(r"not signed in"), "login", "not signed in",
      "bello runtime login claude-code"),
     ("claude-code", _rule(r"no paid Claude subscription"), "login",
@@ -80,8 +92,16 @@ _RULES: tuple[tuple[str, re.Pattern[str], FailureKind, str, str | None], ...] = 
      "Bello's pinned Codex helper is not installed yet",
      "bello runtime install codex, or the first run that uses Codex installs it"),
     ("codex", _rule(r"executable not found|No such file|cannot find|not recognized"), "dependency",
-     "the native Codex CLI was not found", "install Codex, then run bello runtime login openai-codex"),
-    ("codex", _rule(r"\blogin\b|auth"), "login", "not signed in", "bello runtime login openai-codex"),
+     "the native Codex CLI was not found", _missing_codex),
+    # CodexBackend's account check, the legacy preflight, and Codex's own words for an expired sign-in
+    # (a refresh token that merely failed to refresh, over a network say, is no verdict).
+    ("codex", _rule(r"not signed in|not logged in|requires a ChatGPT subscription login|Codex auth missing|"
+                    r"sign in again|log in again|log out and sign in|"
+                    r"refresh token (?:has expired|expired|was already used|was revoked|is invalid)"),
+     "login", "not signed in", "bello runtime login openai-codex"),
+    # Any other authentication failure is no verdict on the sign-in; doctor asks Codex itself.
+    ("codex", _rule(r"\blogin\b|auth"), "unavailable", "an authentication error was reported (details hidden)",
+     "bello doctor"),
     ("codex", _rule(r"bello_async_tools|Async tools requires"), "unsupported-setting",
      "this Codex build does not support Smart Execution (async tools)",
      "turn async-tools off or use a compatible Codex build"),
@@ -91,11 +111,13 @@ _RULES: tuple[tuple[str, re.Pattern[str], FailureKind, str, str | None], ...] = 
      "the pinned Pi runtime is not installed", "bello runtime install pi"),
     ("acp", _rule(r"is not installed"), "dependency", "an ACP harness is not installed",
      "install it, then bello runtime models --engine acp"),
+    ("acp", _rule(r"as far as Bello can tell|sign-in status could not be read"), "unavailable",
+     "an ACP harness's sign-in status could not be read", "bello doctor"),
     ("acp", _rule(r"not signed in|no subscription sign-in"), "login",
      "an ACP harness is not signed in to its subscription", "bello runtime login acp-<harness>"),
     ("acp", _rule(r"did not offer a model|protocol version"), "unavailable",
      "an ACP harness did not answer as expected", "bello doctor"),
-    ("*", _rule(r"not signed in|not authenticated|not configured"), "login", "not signed in", None),
+    ("*", _rule(r"not signed in|not authenticated"), "login", "not signed in", None),
 )
 _ENVIRONMENT_REFUSAL = _rule(r"refuses environment-based API/provider auth")
 
@@ -114,6 +136,8 @@ def classify_engine_failure(engine: str, message: object) -> EngineFailure:
         )
     for rule_engine, pattern, kind, summary, action in _RULES:
         if rule_engine in {engine, "*"} and pattern.search(text):
+            if callable(action):
+                action = action()
             return EngineFailure(engine, kind, summary, action or _default_login(engine))
     return EngineFailure(engine, "unavailable", "unavailable (details hidden)", "bello doctor")
 

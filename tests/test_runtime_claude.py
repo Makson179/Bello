@@ -396,6 +396,17 @@ async def test_initialize_requires_existing_first_party_paid_subscription(tmp_pa
         await instance.request("initialize", {})
 
 
+async def test_signed_out_claude_code_names_the_sign_in_command_doctor_names(tmp_path: Path) -> None:
+    from supervisor.runtime.engine_status import classify_engine_failure
+    instance = backend(tmp_path, FakeFactory(), [], auth={"loggedIn": False, "authMethod": "none"})
+    with pytest.raises(AppServerError) as raised:
+        await instance.request("initialize", {})
+    text = str(raised.value)
+    assert "Sign in with: bello runtime login claude-code" in text
+    assert "Bello never signs in for you" in text
+    assert classify_engine_failure("claude-code", text).action == "bello runtime login claude-code"
+
+
 async def test_secure_sdk_options_and_streamed_normalized_events(tmp_path: Path) -> None:
     events: list[dict] = []
     factory = FakeFactory(

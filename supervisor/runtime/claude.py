@@ -395,8 +395,8 @@ class ClaudeBackend:
         raw = await self._run_auth_probe()
         if raw.get("loggedIn") is not True:
             raise AppServerError(
-                "Claude Code is not signed in. Run `claude` interactively and sign in with the "
-                "Claude subscription account before starting Bello. `claude -p` cannot perform login."
+                "Claude Code is not signed in. Sign in with: bello runtime login claude-code (Claude Code's own "
+                "sign-in, with your Claude subscription account; Bello never signs in for you)."
             )
         if raw.get("apiProvider") != "firstParty" or raw.get("authMethod") != "claude.ai":
             raise AppServerError(

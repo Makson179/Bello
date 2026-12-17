@@ -71,8 +71,8 @@ def isolated_effort_catalog(monkeypatch):
 def discover(monkeypatch, tmp_path):
     """Run the editor's real discovery against the Claude engine; other engines fail."""
 
-    def install(models, *, codex="native Codex login required", pi="Pi dependencies are not installed",
-                claude_engine=None):
+    def install(models, *, codex="native Codex requires a ChatGPT subscription login; API-key fallback is forbidden",
+                pi="Pi dependencies are not installed", claude_engine=None):
         def make_client(*, cwd, **kwargs):
             engine = claude_engine or claude(tmp_path / "engine", models)[0]
             return RuntimeClient(cwd=cwd, backends={
@@ -306,10 +306,11 @@ def test_discovery_failures_are_visible_but_never_echo_external_text(discover):
     )
     failures = choices.catalog.failures
     assert set(failures) == {"codex", "pi"}
-    assert failures["codex"].kind == "login" and failures["codex"].action == "bello runtime login openai-codex"
+    # A failed login is no verdict on the sign-in: doctor asks Codex itself.
+    assert failures["codex"].kind == "unavailable" and failures["codex"].action == "bello doctor"
     assert failures["pi"].kind == "dependency"
     output = rendered(claude_only(), choices)
-    assert "Codex: not signed in" in output
+    assert "Codex: an authentication" in output and "Codex: not signed in" not in output
     assert secret not in output and "upstream" not in output and "html" not in output
     assert SONNET_55 in choices  # one failed engine does not drop the others' models
 

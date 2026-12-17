@@ -505,7 +505,8 @@ class Settings:
         self.ports.tui.status("checking Codex account")
         account = await self.ports.client.account_read()
         if account.get("requiresOpenaiAuth") and account.get("account") is None:
-            raise RuntimeError("Codex auth missing. Run `codex login` before starting Bello.")
+            raise RuntimeError("Codex is not signed in. Sign in with: bello runtime login openai-codex (Codex's own "
+                               "sign-in; Bello never signs in for you).")
         self.ports.tui.status("checking Codex rate limits")
         try:
             await self.ports.client.account_rate_limits_read()

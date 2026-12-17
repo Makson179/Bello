@@ -362,6 +362,13 @@ class AcpBackend:
 
     async def _require_sign_in(self, spec: HarnessSpec, model: str | None = None) -> AuthStatus:
         status = await self._auth_status(spec)
+        if not status.known:
+            # No verdict, so no sign-in command. The wording still counts as "not signed in to a
+            # subscription" for a configured API fallback (client._route_failure_text).
+            raise AppServerError(
+                f"{spec.label} is not signed in to a subscription as far as Bello can tell: "
+                f"{status.detail or 'its sign-in status could not be read'}. Check it with: bello doctor"
+            )
         if not status.signed_in:
             raise AppServerError(
                 f"{spec.label} is not signed in to a subscription ({status.detail or 'no sign-in'}). "

@@ -430,6 +430,26 @@ async def test_not_signed_in_stops_before_any_session(acp):
     assert acp.traffic() == []
 
 
+async def test_an_unreadable_sign_in_status_names_doctor_and_still_starts_the_api_fallback(acp):
+    from supervisor.runtime.engine_status import classify_engine_failure
+    await acp.start()
+    acp.backend._sign_in = lambda spec, env: AuthStatus(
+        False, detail="the sign-in status could not be read (TimeoutExpired)", known=False)
+    with pytest.raises(AppServerError) as raised:
+        await acp.thread(role="runtime")
+    text = str(raised.value)
+    assert "Check it with: bello doctor" in text and "runtime login" not in text
+    assert classify_engine_failure("acp", f"Claude Agent (ACP): {text}").action == "bello doctor"
+    # The same words still count as a missing sign-in for a configured API fallback.
+    acp.client._engines["pi"] = FakePi(acp.client)
+    acp.client.api_fallbacks = {("runtime", "acp-claude/fake-small"): "openrouter/made-up-model"}
+    thread_id = await acp.thread(role="runtime")
+    [switch] = [n["params"] for n in acp.notifications if n["method"] == "thread/billingRouteChanged"]
+    assert switch["reason"] == "sign_in"
+    assert acp.client._threads[thread_id]["qualifiedModel"] == "openrouter/made-up-model"
+    assert acp.traffic() == []  # the harness was never started
+
+
 async def test_interrupt_cancels_the_prompt(acp):
     await acp.start([[{"say": "working"}, {"wait_cancel": True}]])
     thread_id = await acp.thread()
