@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from supervisor.schemas import BelloStatus
+from supervisor.task_text import is_task_text, task_text_report
 
 from . import compat
 from .interfaces import CoordinatorPort
@@ -72,6 +73,8 @@ class ShutdownPort(CoordinatorPort):
         'task_path',
         'tui',
         'validations',
+        'project_root',
+        '_canonical_task_text',
     })
     writes = frozenset({
         '_coder_snapshot',
@@ -87,6 +90,13 @@ class Shutdown:
     def __init__(self, ports: ShutdownPort) -> None:
         self.state = ShutdownState()
         self.ports = ports
+
+    def _report_task(self) -> str:
+        """The final report's task: its path, or a task given as text with where Bello keeps it."""
+        task_path = self.ports.task_path
+        if is_task_text(getattr(self.ports, "project_root", None), task_path):
+            return task_text_report(self.ports.project_root, task_path, self.ports._canonical_task_text())
+        return str(task_path)
 
     async def finalize(
         self,
@@ -132,7 +142,7 @@ class Shutdown:
         health = self.ports.store.get_health()
         accepted_completion = getattr(self.ports, "_accepted_completion_decision", None)
         report = compat.FinalReport(
-            task_path=str(self.ports.task_path),
+            task_path=self._report_task(),
             status=status,
             result=result,
             files_changed=[file.path for file in changed_files]

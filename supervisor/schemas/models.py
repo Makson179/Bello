@@ -234,6 +234,17 @@ class BelloConfig(BaseModel):
         from supervisor.project_config import describer_from_data
         return describer_from_data(value).to_json_data()
 
+    # The saved run map setting (see ProjectConfig.run_map); never part of the run itself.
+    run_map: str = "open"
+
+    @field_validator("run_map", mode="before")
+    @classmethod
+    def validate_run_map(cls, value: Any) -> str:
+        # Never raises: what cannot be used means the default, as when the map reads it.
+        from supervisor.project_config import RUN_MAP_CHOICES
+        text = value.strip().lower() if isinstance(value, str) else ""
+        return text if text in RUN_MAP_CHOICES else "open"
+
     # Runtime-state mirror of the strictly validated ProjectConfig structure. Keep this
     # as JSON data because StateStore patches it with model_copy(update=...), which does
     # not revalidate nested model instances.

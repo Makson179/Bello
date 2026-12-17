@@ -6,12 +6,14 @@ success; construction failures unwind controls before removing the temporary tre
 from __future__ import annotations
 
 import hashlib
+import os
 import shutil
 import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING, Iterable
 
 from supervisor.snapshot_services import SnapshotServices
+from supervisor.task_text import WORKSPACE_PATH as TASK_TEXT_WORKSPACE_PATH, is_task_text_relative
 
 if TYPE_CHECKING:
     from supervisor.workspace_snapshot import (
@@ -53,6 +55,16 @@ def create_workspace_snapshot(
         raise ops.WorkspaceSnapshotError(
             f"task path is outside project root: {original_task}"
         ) from exc
+    task_source_relative: Path | None = None
+    if is_task_text_relative(task_relative):
+        # A task given as text lives in Bello's own state folder, which the coder cannot
+        # read: its workspace gets a read-only copy at a fixed path instead of a link.
+        task_source_relative = task_relative
+        task_relative = Path(TASK_TEXT_WORKSPACE_PATH)
+        if os.path.lexists(original_root / task_relative):
+            raise ops.WorkspaceSnapshotError(
+                f"the project has its own {TASK_TEXT_WORKSPACE_PATH}; give the task as a file with --task"
+            )
     reserved_names = {
         ops._name_key(name) for name in ops.SNAPSHOT_RESERVED_TASK_PATH_NAMES
     }
@@ -154,13 +166,21 @@ def create_workspace_snapshot(
             )
         )
         snapshot_task = snapshot_root / task_relative
-        ops._create_runtime_exposure(
-            snapshot_task,
-            original_task,
-            mode=exposure_mode,
-            safe_destination_root=snapshot_root,
-        )
-        if exposure_mode == ops.RUNTIME_EXPOSURE_COPY:
+        if task_source_relative is not None:
+            ops._ensure_safe_runtime_destination_parent(snapshot_task, snapshot_root)
+            ops._atomic_replace_bytes(
+                snapshot_task,
+                task_bytes,
+                0o644 if ops._is_windows_platform() else 0o444,
+            )
+        else:
+            ops._create_runtime_exposure(
+                snapshot_task,
+                original_task,
+                mode=exposure_mode,
+                safe_destination_root=snapshot_root,
+            )
+        if task_source_relative is not None or exposure_mode == ops.RUNTIME_EXPOSURE_COPY:
             runtime_copy_manifests["task"] = ops._runtime_exposure_manifest(
                 snapshot_task
             )
@@ -290,6 +310,9 @@ def create_workspace_snapshot(
             task_bytes=task_bytes,
             task_sha256=hashlib.sha256(task_bytes).hexdigest(),
             baseline_commit=baseline_commit,
+            task_source_relative_path=(
+                None if task_source_relative is None else task_source_relative.as_posix()
+            ),
             git_config_bytes=git_config_bytes,
             git_config_mode=git_config_mode,
             git_worktree_config_bytes=git_worktree_config_bytes,

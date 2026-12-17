@@ -10,7 +10,7 @@ the map server reads that file like its other sources and the page shows the tex
 
 It runs in one of two ways, never inside the run's controller:
 
-* beside a run whose map is on (``bello --ui`` or ``BELLO_UI=1``): a separate process that
+* beside a run whose map is on (the default; not with ``--no-ui``): a separate process that
   the outermost ``bello`` process starts next to the map server and that stops with the run
   (:func:`start_with_run`, ``python -m supervisor.describer follow``);
 * on demand on a finished run or a recording: ``bello describe PATH``.
@@ -1451,7 +1451,7 @@ async def describe_run(path: Path, settings: DescriberSettings, *, model: Model 
     view.poll()
     if _live(view):
         raise click.ClickException("this run is still going; its describer runs next to its map "
-                                   "(bello --ui). Run bello describe once it has finished.")
+                                   "(the map is on by default). Run bello describe once it has finished.")
     model = model or RuntimeModel(settings, prepare=True)
     describer = Describer(view, model, log=echo, again=again)
     describer.collect()

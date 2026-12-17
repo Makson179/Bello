@@ -6,6 +6,7 @@ details, a few run documents, and replay controls.
 """
 from __future__ import annotations
 
+import json
 import math
 import os
 import sys
@@ -115,12 +116,41 @@ class Engine:
         return data
 
     def _task_text(self) -> str | None:
-        data = self._project_file("TASK.md")
+        data = self.files.read_task_text(self._config_task_hash())
+        if data is None:
+            data = self._project_file("TASK.md")
         return data.decode("utf-8", errors="replace") if data else None
+
+    def _config_task_hash(self) -> str | None:
+        """The hash of the run's task in config.json (it finds a task given as text in the command)."""
+        try:
+            raw = self.files.read("config.json", limit=2 * 1024 * 1024)
+            value = json.loads(raw).get("task_hash") if raw else None
+        except (OSError, ValueError, AttributeError, UnsafePath):
+            return None
+        return value if isinstance(value, str) else None
+
+    def _refresh_task(self) -> None:
+        # A task given as text is kept once the run owns the folder, after the map started, and a
+        # later run in the folder may give another: follow the run's task_hash.
+        if self.replay is not None:
+            return
+        task_hash = self._config_task_hash()
+        if task_hash == self._seen_task_hash:
+            return
+        self._seen_task_hash = task_hash
+        data = self.files.read_task_text(task_hash)
+        if data is not None:
+            self.builder.set_task_text(data.decode("utf-8", errors="replace"), from_command=True)
 
     def _new_model(self) -> None:
         self.normalizer = Normalizer()
-        self.builder = MapBuilder(task_text=self._task_text(), project_name=self.files.project_root.name)
+        self._seen_task_hash = self._config_task_hash()
+        given = self.files.read_task_text(self._seen_task_hash)
+        task = given if given is not None else self._project_file("TASK.md")
+        self.builder = MapBuilder(task_text=task.decode("utf-8", errors="replace") if task else None,
+                                  project_name=self.files.project_root.name)
+        self.builder.task_from_command = given is not None
         self.stats = StatsLedger()
         if self.replay is not None:
             self.builder.run["replay"] = self._replay_state()
@@ -205,6 +235,7 @@ class Engine:
         with self.cond:
             if batch.new_run and self.builder.rows and self.replay is None:
                 self._new_model()
+            self._refresh_task()
             events = self.normalizer.feed_all(batch.records)
             self.builder.apply(events)
             self.stats.apply(events)

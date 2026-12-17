@@ -30,8 +30,8 @@ from supervisor.project_config import (
 )
 
 
-# The keys the editor saves; api_fallback is written only once it is set.
-INPUT_KEYS = frozenset(ProjectConfig().to_json_data()) | {"api_fallback"}
+# The keys the editor saves; api_fallback and run_map are written only once they are set.
+INPUT_KEYS = frozenset(ProjectConfig().to_json_data()) | {"api_fallback", "run_map"}
 # Kept from the saved configuration: changed in the editor or by a run flag, never here.
 KEPT_KEYS = ("start_over", "protected_path")
 _ROLES = ("coder", "revision_coder", "runtime", "completion", "adversary")

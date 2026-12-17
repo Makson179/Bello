@@ -373,3 +373,14 @@ def test_unchanged_input_writes_nothing(project, discovery, tmp_path):
     assert project_config_path(project).read_text(encoding="utf-8") == before
     assert not (project / ".supervisor" / "controller").exists()
 
+
+
+def test_the_run_map_setting_is_applied_and_checked(project, discovery, tmp_path):
+    saved(project)
+    result = apply(tmp_path, {"run_map": "link"})
+    assert result.exit_code == 0, result.output
+    assert "run-map: link" in result.output and raw(project)["run_map"] == "link"
+    assert load_project_config(project, create=False).run_map == "link"
+    refused = apply(tmp_path, {"run_map": "sometimes"})
+    assert refused.exit_code != 0 and "run_map must be one of: open, link, off" in refused.output
+    assert raw(project)["run_map"] == "link"

@@ -19,6 +19,7 @@ from supervisor.project_config import (
     MODEL_GPT_6_3_ASTRA,
     MODEL_GPT_6_ASTRA,
     MODEL_GPT_6_LUNA,
+    RUN_MAP_CHOICES,
     ProjectConfig,
 )
 
@@ -516,6 +517,15 @@ def _parameter_defs(
         ),) if config.log_distiller.enabled else ()),
         *_editor._describer_parameters(config, models, catalog),
         _editor.EditorParameter(
+            "run_map",
+            "run map",
+            config.run_map,
+            tuple(_editor.EditorOption(value, "run_map", value) for value in RUN_MAP_CHOICES),
+            help_text=("open: every run starts its live map (local, read-only), prints the link and opens it in the "
+                       "browser once the run has started; link: it only prints the link; off: no map (bello ui opens "
+                       "it later). --ui/--no-ui, --no-open and BELLO_UI decide for one run."),
+        ),
+        _editor.EditorParameter(
             "clean",
             "clean",
             _editor._format_bool(config.clean),
@@ -760,7 +770,7 @@ def _describer_parameters(
         "describer",
         _editor._format_bool(describer.enabled),
         (_editor.EditorOption("true", "describer_enabled", True), _editor.EditorOption("false", "describer_enabled", False)),
-        help_text=("While the run map is on (--ui or BELLO_UI=1), a model gives the map's key steps and "
+        help_text=("While the run map is on (by default; not with --no-ui), a model gives the map's key steps and "
                    "subagents short plain names and concrete descriptions, beside the run and never in its way. "
                    "bello describe adds them to a finished run. --no-describer turns it off for one run."),
     )

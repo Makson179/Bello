@@ -10,6 +10,7 @@ caps how many bytes one read may return. Paths such as
 from __future__ import annotations
 
 import errno
+import hashlib
 import os
 import re
 import stat
@@ -48,6 +49,8 @@ _EXACT = frozenset({
 _PATTERNS = (
     re.compile(r"engines/pi/threads/[A-Za-z0-9._-]{1,200}\.json"),
     re.compile(r"previous_runs/run[0-9]{1,6}/(task\.md|FINAL_REPORT\.md)"),
+    # A task given as text (supervisor/task_text.py).
+    re.compile(r"controller/task/TASK-[0-9a-f]{12}\.md"),
 )
 # Never readable, even if a future edit widens the allowlist by mistake.
 _DENIED = (
@@ -240,6 +243,19 @@ class RunFiles:
             _check_directory(self.project_root)
             data, _ = read_regular_file(self.project_root / name, limit=limit)
         except (FileNotFoundError, UnsafePath, NotADirectoryError):
+            return None
+        return data
+
+    def read_task_text(self, task_hash: str | None, *, limit: int = 512 * 1024) -> bytes | None:
+        """A task given as text: kept under the first 12 hex digits of its sha256, read only if it matches."""
+
+        if not isinstance(task_hash, str) or not re.fullmatch(r"[0-9a-f]{64}", task_hash):
+            return None
+        try:
+            data = self.read(f"controller/task/TASK-{task_hash[:12]}.md", limit=limit)
+        except (UnsafePath, NotADirectoryError):
+            return None
+        if data is None or hashlib.sha256(data).hexdigest() != task_hash:
             return None
         return data
 

@@ -274,6 +274,8 @@ class MapBuilder:
     def __init__(self, *, task_text: str | None = None, project_name: str = "", epoch: str | None = None):
         self.epoch = epoch or secrets.token_hex(6)
         self.task_text = task_text
+        # The task was given as text in the command (bello "fix the login"), not as a file.
+        self.task_from_command = False
         self.project_name = project_name
         self.ops: list[tuple[int, list[Any]]] = []
         self.cursor = -1
@@ -892,6 +894,14 @@ class MapBuilder:
         if self.run.get("lastTs") != self._sent_last_ts:
             self._sent_last_ts = self.run.get("lastTs")
             self._op(["run", {"lastTs": self._sent_last_ts}])
+
+    def set_task_text(self, task_text: str, *, from_command: bool = False) -> None:
+        """The task, once it is known: a task given as text is written after the map started."""
+        self.task_text = task_text
+        self.task_from_command = from_command
+        self.task_hash = hashlib.sha256(task_text.encode("utf-8")).hexdigest()[:16]
+        self.run["task"] = L.task_heading(task_text)
+        self._op(["run", {"task": self.run["task"]}])
 
     def _ensure_root(self, ts: float | None) -> None:
         if self.root is not None:
@@ -4161,7 +4171,8 @@ class MapBuilder:
         label = agent.task_label
         if agent.role in {"coder", "revision"}:
             task = self.task_text or ""
-            label = "Task, from " + (str(self.config.get("task_path") or "TASK.md").split("/")[-1])
+            label = ("Task, from the command" if self.task_from_command
+                     else "Task, from " + (str(self.config.get("task_path") or "TASK.md").split("/")[-1]))
         if agent.role == "subagent" and not task:
             blocks.append({"type": "partial", "text": "The task its parent gave it is not recorded by this Bello version."})
         if agent.role == "subagent" and agent.closed and not agent.result_delivered and not self.run.get("activity"):

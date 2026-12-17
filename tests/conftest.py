@@ -9,6 +9,16 @@ from supervisor.state import StateStore
 from tests.support.controller import posix_command_semantics  # noqa: F401 (pytest fixture)
 
 
+@pytest.fixture(autouse=True)
+def _no_run_map_unless_asked(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A run starts its map and may open a browser by default; a test asks for the map itself."""
+    monkeypatch.setenv("BELLO_UI", "0")
+    # A started map hands its link over in these; whatever a test leaves there is removed after it.
+    for name in ("BELLO_UI_URL", "BELLO_UI_OPEN"):
+        monkeypatch.setenv(name, "")
+        monkeypatch.delenv(name)
+
+
 @pytest.fixture
 def workspace(tmp_path: Path) -> Path:
     (tmp_path / "TASK.md").write_text("# Task\n\nDo the work.\n", encoding="utf-8")
