@@ -145,7 +145,8 @@ FRAME_CLOCK = r"""(() => {
 })();"""
 # How much longer than its timeout a wait on such a page may take by the wall clock (``Limit``): its timeout goes by
 # the page's time, which a machine that draws frames slowly makes far slower than the real one; a page that draws no
-# frame at all fails after this many times the timeout.
+# frame at all fails after this many times the timeout. A DevTools call may take as long: what the page is asked to
+# evaluate may itself wait for the page's time.
 SLOWER = 20
 
 
@@ -444,18 +445,30 @@ class Browser:
                 self.errors.append(f"{entry.get('source')}: {entry.get('text')} {entry.get('url', '')}".strip())
 
     def call(self, method: str, **params: Any) -> dict[str, Any]:
+        return self._call(method, params)
+
+    def _call(self, method: str, params: dict[str, Any], wait: float | None = None) -> dict[str, Any]:
+        """``wait``: how long the browser may take to answer, when that is longer than the DevTools timeout."""
+
         assert self.ws is not None
         self.next_id += 1
         my_id = self.next_id
         self.ws.send(json.dumps({"id": my_id, "method": method, "params": params}))
-        while True:
-            message = json.loads(self.ws.recv())
-            if message.get("id") == my_id:
-                if "error" in message:
-                    raise RuntimeError(f"{method}: {message['error']}")
-                return message.get("result", {})
-            if "method" in message:
-                self._event(message)
+        longer = wait is not None and wait > self.timeout
+        if longer:
+            self.ws.sock.settimeout(wait)
+        try:
+            while True:
+                message = json.loads(self.ws.recv())
+                if message.get("id") == my_id:
+                    if "error" in message:
+                        raise RuntimeError(f"{method}: {message['error']}")
+                    return message.get("result", {})
+                if "method" in message:
+                    self._event(message)
+        finally:
+            if longer:
+                self.ws.sock.settimeout(self.timeout)
 
     def frame_clock(self) -> PageClock:
         """Every page opened from now on runs on ``FRAME_CLOCK`` (the page open now too); returns the clock to play a
@@ -474,8 +487,14 @@ class Browser:
     def goto(self, url: str) -> None:
         self.call("Page.navigate", url=url)
 
-    def eval(self, expression: str) -> Any:
-        result = self.call("Runtime.evaluate", expression=expression, awaitPromise=True, returnByValue=True)
+    def eval(self, expression: str, *, wait: float | None = None) -> Any:
+        """The value of ``expression``; a promise it gives is awaited. On a page that runs on the frame clock the
+        browser may take ``SLOWER`` times the DevTools timeout to answer (the promise may wait for the page's time);
+        ``wait`` says how long instead, if longer than the DevTools timeout."""
+
+        if wait is None and self.clock is not None:
+            wait = SLOWER * self.timeout
+        result = self._call("Runtime.evaluate", {"expression": expression, "awaitPromise": True, "returnByValue": True}, wait)
         if result.get("exceptionDetails"):
             details = result["exceptionDetails"]
             raise RuntimeError((details.get("exception") or {}).get("description") or details.get("text"))
@@ -496,7 +515,7 @@ class Browser:
         last_error = ""
         while True:
             try:
-                value = self.eval(expression)
+                value = self.eval(expression, wait=limit.left())
                 if value:
                     return value
             except RuntimeError as exc:
