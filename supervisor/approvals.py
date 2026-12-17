@@ -175,7 +175,7 @@ class ApprovalManager:
             cwd=context.cwd,
             paths=context.paths,
             grant_root=context.grant_root,
-            windows=self.policy.windows_paths,
+            shell=self.policy.shell_kind,
         )
         if fixed_denial is not None:
             return self._deny(context, fixed_denial)
