@@ -145,7 +145,7 @@ def test_the_map_server_tails_narration_like_its_other_sources(tmp_path):
 def test_the_run_map_package_never_calls_a_model():
     root = Path(__file__).resolve().parents[1] / "supervisor" / "ui"
     for path in root.glob("*.py"):
-        text = path.read_text()
+        text = path.read_text(encoding="utf-8")
         for forbidden in ("supervisor.runtime", "supervisor.appserver", "supervisor.describer", "RuntimeClient", "from supervisor import describer"):
             assert forbidden not in text, (path.name, forbidden)
 
