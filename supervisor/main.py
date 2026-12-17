@@ -629,12 +629,12 @@ def _install_codex_helper() -> None:
 
 
 def _prepare_claude_cli_message() -> str:
-    from supervisor.runtime.claude_cli import managed_release
+    from supervisor.runtime.claude_cli import download_size, managed_release
     release = managed_release()
     if release is None:
         return "Checking the official Claude Code CLI bundled with claude-agent-sdk..."
     return (f"Preparing the official Claude Code CLI {release.cli_version} "
-            f"(downloaded once from downloads.claude.ai if needed, ~{release.size // 1_000_000} MB)...")
+            f"(downloaded once from Anthropic if needed, ~{download_size(release) // 1_000_000} MB)...")
 
 
 def _prepare_claude_cli():
