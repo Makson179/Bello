@@ -8,7 +8,8 @@ error and CSP violation the page reports is collected in ``Browser.errors``.
 A browser that cannot be run, or exits while it starts, raises ``BrowserUnavailable``;
 one that runs but does not open its page in time is an error. The pages never take the
 host's motion setting (``MOTION``), and ``Browser.frame_clock`` puts them on a clock that
-goes by the frames drawn, not by how fast the machine draws them (``FRAME_CLOCK``).
+goes by the frames drawn, not by how fast the machine draws them (``FRAME_CLOCK``). A wait on
+such a page counts its timeout in the page's time (``Limit``).
 """
 from __future__ import annotations
 
@@ -142,6 +143,10 @@ FRAME_CLOCK = r"""(() => {
   for (const name of ['animationstart', 'transitionrun']) window.addEventListener(name, ask, true);
   window.__frameClock = { now, frames: () => frames, step: STEP, late: (ms) => { late += Math.max(0, Number(ms) || 0); } };
 })();"""
+# How much longer than its timeout a wait on such a page may take by the wall clock (``Limit``): its timeout goes by
+# the page's time, which a machine that draws frames slowly makes far slower than the real one; a page that draws no
+# frame at all fails after this many times the timeout.
+SLOWER = 20
 
 
 class BrowserUnavailable(RuntimeError):
@@ -288,6 +293,29 @@ class PageClock:
         if self.ws is not None:
             self.ws.close()
             self.ws = None
+
+
+class Limit:
+    """How long a wait of ``timeout`` seconds goes on: on pages that run on the frame clock (``clock``) until the page's
+    time has gone that far, which takes as many frames on a slow machine as on a fast one, and at most ``SLOWER`` times
+    as long by the wall clock; on other pages that long by the wall clock."""
+
+    def __init__(self, timeout: float, clock: PageClock | None = None):
+        self.timeout, self.clock = timeout, clock
+        self.started = time.monotonic()
+        self.most = timeout * (SLOWER if clock is not None else 1)
+        self.page = clock() if clock is not None else 0.0
+
+    def left(self) -> float:
+        """The wall-clock time the wait may still take."""
+
+        return max(0.0, self.started + self.most - time.monotonic())
+
+    def over(self) -> bool:
+        if not self.left():
+            return True
+        gone = self.clock() - self.page if self.clock is not None else time.monotonic() - self.started
+        return gone > self.timeout
 
 
 class Browser:
@@ -458,8 +486,13 @@ class Browser:
 
         self.eval("0")
 
+    def limit(self, timeout: float) -> Limit:
+        """The limit of a wait of ``timeout`` seconds: of the page's time while the pages run on the frame clock."""
+
+        return Limit(timeout, self.clock)
+
     def wait_for(self, expression: str, *, timeout: float = 10.0, message: str = "") -> Any:
-        deadline = time.monotonic() + timeout
+        limit = self.limit(timeout)
         last_error = ""
         while True:
             try:
@@ -470,21 +503,21 @@ class Browser:
                 last_error = str(exc)
             if self.errors:
                 raise AssertionError(f"the page reported errors while waiting for {message or expression}: {self.errors}")
-            if time.monotonic() > deadline:
+            if limit.over():
                 raise AssertionError(f"timed out waiting for {message or expression}" + (f" ({last_error})" if last_error else ""))
             time.sleep(0.03)
 
     def until(self, check: Callable[[], T], *, timeout: float = 10.0, message: str = "", page_errors_fail: bool = True) -> T:
         """Run ``check`` until it stops raising AssertionError (or RuntimeError from ``eval``) and return its result."""
 
-        deadline = time.monotonic() + timeout
+        limit = self.limit(timeout)
         while True:
             try:
                 return check()
             except (AssertionError, RuntimeError) as exc:
                 if page_errors_fail and self.errors:
                     raise AssertionError(f"the page reported errors while waiting for {message or check}: {self.errors}") from exc
-                if time.monotonic() > deadline:
+                if limit.over():
                     raise AssertionError(f"timed out waiting for {message or check}: {exc}") from exc
             time.sleep(0.03)
 
