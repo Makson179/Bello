@@ -730,6 +730,8 @@ export class GraphView {
     const instant = this.resized || this.jumped;
     this.jumped = false;
     if (this.follow && !this.drag) this.followNow(instant);
+    // (a view Follow put in its place at once needs no room kept for where it was)
+    if (this.room > this.cover && !this.scrollOff.on) this.trimRoom();
     this.resized = false;
     this.renderControls();
   }
@@ -741,7 +743,7 @@ export class GraphView {
   followNow(instant) {
     const geo = this.geo;
     if (!geo) return;
-    const box = this.scroll, least = this.least, back = this.room > 0, seen = box.clientWidth - (geo.now ? this.cover : 0);
+    const box = this.scroll, least = this.least, back = this.room > 0, seen = this.viewWidth() - (geo.now ? this.cover : 0);
     if (this.fit) { if (least || back) this.glideTo(least, instant); else if (box.scrollLeft) this.setScroll(0); return; }
     const total = this.headWidth() + geo.svgW;
     if (total <= seen + 1 && !least && !back) { if (box.scrollLeft || instant) this.setScroll(0); return; }
@@ -789,9 +791,18 @@ export class GraphView {
   setRoom(px) {
     this.room = px;
     if (!this.geo) return;
-    const total = this.headWidth() + this.geo.svgW, fits = total <= this.scroll.clientWidth + 1;
+    const total = this.headWidth() + this.geo.svgW, fits = total <= this.viewWidth() + 1;
     this.size(this.row, 'rowW', 'width', (total + px) + 'px');
     this.scroll.classList.toggle('roomy', px > 0 && fits);
+  }
+
+  // How wide the view is once what is drawn is in place. Where scrollbars take room, a drawing that fits the area's own
+  // size has none: the scrollbars there now came with what was drawn before (a drawing a little wider for a moment
+  // brings a horizontal one, the height it filled then overflows and a vertical one comes too) and go with it.
+  viewWidth() {
+    const box = this.scroll, geo = this.geo;
+    const fits = geo && this.headWidth() + geo.svgW <= box.offsetWidth && geo.totalH <= box.offsetHeight;
+    return fits ? box.offsetWidth : box.clientWidth;
   }
 
   // The room not needed any more: none of it left of where the view is or is going.
@@ -886,7 +897,10 @@ export class GraphView {
     this.viewR = box.scrollLeft + 2 * box.clientWidth;
     const headW = this.headWidth(), was = this.was;
     if (this.room > this.cover && !this.scrollOff.on) this.trimRoom();
-    this.setRoom(this.room);
+    // a drawing narrower than where Follow has the view (the view as wide as it will be: see viewWidth): room at its
+    // right keeps the view where it is, rather than the browser moving it at once, and Follow takes it from there
+    const keep = this.follow && !this.drag ? Math.ceil(box.scrollLeft + this.viewWidth() - (headW + geo.svgW)) : 0;
+    this.setRoom(Math.max(this.room, keep));
     this.size(this.row, 'rowH', 'height', geo.totalH + 'px');
     this.size(this.canvas, 'canvasW', 'width', geo.svgW + 'px');
     this.size(this.canvas, 'canvasH', 'height', geo.totalH + 'px');
