@@ -291,7 +291,7 @@ def test_the_answer_s_model_follows_the_runtime_model_the_run_really_used(tmp_pa
     monkeypatch.setattr(K, "model_for", lambda project, runtime_model=None: seen.append((str(project), runtime_model)) or Model())
     assert asyncio.run(K.answer_job(_job(runtime_model=haiku)))["ok"]
     assert asyncio.run(K.answer_job(_job()))["ok"]
-    assert seen == [("/tmp/p", haiku), ("/tmp/p", None)]
+    assert seen == [(str(Path("/tmp/p")), haiku), (str(Path("/tmp/p")), None)]  # the job's project as a path of the platform
 
 
 def test_one_question_at_a_time_and_a_failure_says_why(tmp_path):

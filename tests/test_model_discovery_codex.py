@@ -213,7 +213,7 @@ def test_bello_runtime_install_without_a_component_does_not_download_the_codex_h
     monkeypatch.setattr("supervisor.update_check._claude_is_installed", lambda: False)
     result = CliRunner().invoke(cli, ["runtime", "install"])
     assert result.exit_code == 0, result.output
-    assert result.output == "Pi runtime installed: /fixture/pi\n"
+    assert result.output == f"Pi runtime installed: {Path('/fixture/pi')}\n"  # the platform's own spelling of the path
     assert downloads == []
 
 
