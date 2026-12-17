@@ -11,9 +11,9 @@
 # uv's own settings apply as usual, e.g. UV_INSTALL_DIR, UV_NO_MODIFY_PATH, UV_TOOL_DIR,
 # UV_TOOL_BIN_DIR, UV_PYTHON_INSTALL_DIR, UV_CACHE_DIR.
 
-$ErrorActionPreference = 'Stop'
-
 function Install-Bello {
+    # Function scope: `irm | iex` runs this in the user's own session, whose settings stay as they were.
+    $ErrorActionPreference = 'Stop'
     $spec = if ($env:BELLO_INSTALL_SPEC) { $env:BELLO_INSTALL_SPEC } else { 'bello' }
     # The Python versions Bello is tested on; uv uses one that is installed, or downloads the newest.
     $pythonVersions = '>=3.11,<3.15'
