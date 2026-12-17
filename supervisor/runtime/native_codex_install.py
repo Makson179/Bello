@@ -36,24 +36,24 @@ class NativeBundle:
 BUNDLES: dict[tuple[str, str], NativeBundle] = {
     ("Linux", "x86_64"): NativeBundle(
         url=("https://github.com/Makson179/Bello/releases/download/"
-             "native-codex-0.161.0-nnc-tokens-20261105/"
-             "bello-native-codex-0.161.0-x86_64-unknown-linux-gnu.tar.gz"),
-        archive_sha256="1c706edf20af1e975065003bb429b16711f1e1286e996ec03df474fe6e465851",
-        manifest_sha256="9e0a0254ccf614b2ec7b23d3a2f037a277195f5d2240aa3fcf44bb85994bf512",
+             "native-codex-0.177.4-20261217/"
+             "bello-native-codex-0.177.4-x86_64-unknown-linux-gnu.tar.gz"),
+        archive_sha256="95501b0f4c7735861b6c86e97c8edd2ed593cddb0a586a3d20a71e02ada3848c",
+        manifest_sha256="10bb2a9e328fccf1e30e3f79687a4e536bd8738ba567751cac99f48fc86bbbff",
     ),
     ("Darwin", "arm64"): NativeBundle(
         url=("https://github.com/Makson179/Bello/releases/download/"
-             "native-codex-0.161.0-nnc-tokens-20261105/"
-             "bello-native-codex-0.161.0-aarch64-apple-darwin.tar.gz"),
-        archive_sha256="70fedf5fa329cf7324c3558636e3656c920ff22be8e8ba4dae2e42b9742ed866",
-        manifest_sha256="0b4eac66a6aeefafa09bbad4f70c5526a34fd61c7b0efe69b359d631c6d23f7c",
+             "native-codex-0.177.4-20261217/"
+             "bello-native-codex-0.177.4-aarch64-apple-darwin.tar.gz"),
+        archive_sha256="a43d0ac6b9faa1878bb2f3297e13064382b1d208f74b0c654fff54539d860b9e",
+        manifest_sha256="71f82c335fe08db9d9547876c162c2b5724510e4552f130078dd276fb217a68f",
     ),
     ("Windows", "x86_64"): NativeBundle(
         url=("https://github.com/Makson179/Bello/releases/download/"
-             "native-codex-0.161.0-nnc-tokens-20261105/"
-             "bello-native-codex-0.161.0-x86_64-pc-windows-msvc.tar.gz"),
-        archive_sha256="534b9f262e2ad845ba7f89f649dca5205ff8d0959263c182df3fe02371050605",
-        manifest_sha256="6b318671a684bc12b429215f9dffdd9e799d51a685a95c9ccdbcf804f4ee44ca",
+             "native-codex-0.177.4-20261217/"
+             "bello-native-codex-0.177.4-x86_64-pc-windows-msvc.tar.gz"),
+        archive_sha256="0c6d3ecefa88fe03a0aa73067c6d4c178a2177d72532be3d6a0fe66759873055",
+        manifest_sha256="4ee6d2b2b236a0ef132f0e0c7e9b7feb3b21d94e91642d7efa1892b8f7ae1b2e",
     ),
 }
 # Keep capability-specific pins separate: the published selection-v1 binaries do
@@ -64,24 +64,24 @@ BUNDLES: dict[tuple[str, str], NativeBundle] = {
 ASYNC_BUNDLES: dict[tuple[str, str], NativeBundle] = {
     ("Linux", "x86_64"): NativeBundle(
         url=("https://github.com/Makson179/Bello/releases/download/"
-             "native-codex-0.161.0-nnc-tokens-20261105/"
-             "bello-native-codex-0.161.0-x86_64-unknown-linux-gnu.tar.gz"),
-        archive_sha256="1c706edf20af1e975065003bb429b16711f1e1286e996ec03df474fe6e465851",
-        manifest_sha256="9e0a0254ccf614b2ec7b23d3a2f037a277195f5d2240aa3fcf44bb85994bf512",
+             "native-codex-0.177.4-20261217/"
+             "bello-native-codex-0.177.4-x86_64-unknown-linux-gnu.tar.gz"),
+        archive_sha256="95501b0f4c7735861b6c86e97c8edd2ed593cddb0a586a3d20a71e02ada3848c",
+        manifest_sha256="10bb2a9e328fccf1e30e3f79687a4e536bd8738ba567751cac99f48fc86bbbff",
     ),
     ("Darwin", "arm64"): NativeBundle(
         url=("https://github.com/Makson179/Bello/releases/download/"
-             "native-codex-0.161.0-nnc-tokens-20261105/"
-             "bello-native-codex-0.161.0-aarch64-apple-darwin.tar.gz"),
-        archive_sha256="70fedf5fa329cf7324c3558636e3656c920ff22be8e8ba4dae2e42b9742ed866",
-        manifest_sha256="0b4eac66a6aeefafa09bbad4f70c5526a34fd61c7b0efe69b359d631c6d23f7c",
+             "native-codex-0.177.4-20261217/"
+             "bello-native-codex-0.177.4-aarch64-apple-darwin.tar.gz"),
+        archive_sha256="a43d0ac6b9faa1878bb2f3297e13064382b1d208f74b0c654fff54539d860b9e",
+        manifest_sha256="71f82c335fe08db9d9547876c162c2b5724510e4552f130078dd276fb217a68f",
     ),
     ("Windows", "x86_64"): NativeBundle(
         url=("https://github.com/Makson179/Bello/releases/download/"
-             "native-codex-0.161.0-nnc-tokens-20261105/"
-             "bello-native-codex-0.161.0-x86_64-pc-windows-msvc.tar.gz"),
-        archive_sha256="534b9f262e2ad845ba7f89f649dca5205ff8d0959263c182df3fe02371050605",
-        manifest_sha256="6b318671a684bc12b429215f9dffdd9e799d51a685a95c9ccdbcf804f4ee44ca",
+             "native-codex-0.177.4-20261217/"
+             "bello-native-codex-0.177.4-x86_64-pc-windows-msvc.tar.gz"),
+        archive_sha256="0c6d3ecefa88fe03a0aa73067c6d4c178a2177d72532be3d6a0fe66759873055",
+        manifest_sha256="4ee6d2b2b236a0ef132f0e0c7e9b7feb3b21d94e91642d7efa1892b8f7ae1b2e",
     ),
 }
 _MAX_DOWNLOAD = 1024 * 1024 * 1024

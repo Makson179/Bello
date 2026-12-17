@@ -520,8 +520,8 @@ def test_public_proof_rejects_old_or_different_capability_pins(monkeypatch, targ
     monkeypatch.setattr(installer, "BUNDLES", {key: old})
     monkeypatch.setattr(installer, "ASYNC_BUNDLES", {key: old})
     with pytest.raises(ValueError): release.published_bundle(target)
-    spec = installer.NativeBundle("https://github.com/Makson179/Bello/releases/download/native-0161/"
-        f"bello-native-codex-0.161.0-{release.profile(target)[2]}.tar.gz", "a" * 64, "b" * 64)
+    spec = installer.NativeBundle("https://github.com/Makson179/Bello/releases/download/native-0177/"
+        f"bello-native-codex-0.177.4-{release.profile(target)[2]}.tar.gz", "a" * 64, "b" * 64)
     monkeypatch.setattr(installer, "BUNDLES", {key: spec})
     monkeypatch.setattr(installer, "ASYNC_BUNDLES", {key: spec})
     assert release.published_bundle(target)["archive_sha256"] == "a" * 64

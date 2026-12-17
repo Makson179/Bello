@@ -32,7 +32,7 @@ from scripts.prepare_native_codex_candidate import VERSION  # noqa: E402
 # The installer's current BUNDLES/ASYNC_BUNDLES name this published helper.
 # Pin promotion changes it together with those pins; until then the HTTPS
 # proof keeps qualifying the helper users actually download.
-PUBLISHED_VERSION = "0.161.0"
+PUBLISHED_VERSION = "0.177.4"
 SCHEMA = "bello.native-codex-release-package.v1"
 INSTALL_SCHEMA = "bello.native-codex-local-install.v1"
 TARGETS = {

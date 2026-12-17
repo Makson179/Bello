@@ -1,5 +1,6 @@
-"""The 0.177.4 helper ledger stays an explicit placeholder until a real release exists."""
+"""The promoted 0.177.4 helper ledger names exactly the published release that the installer pins."""
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -11,6 +12,8 @@ from supervisor.runtime import native_codex_install as installer
 
 ROOT = Path(__file__).resolve().parents[1]
 LEDGER = ROOT / "scripts" / f"native-codex-{candidate.VERSION}-qualified-release.json"
+RELEASE = "https://github.com/Makson179/Bello/releases/download/native-codex-0.177.4-20261217/"
+HELPER_SOURCE = "6ccedaa0f7bdd009e9bf6dae3d6c8f959423bb7b"
 
 
 def _values(value):
@@ -21,39 +24,46 @@ def _values(value):
         yield value
 
 
-def test_candidate_ledger_is_marked_and_has_no_real_looking_pin():
-    ledger = json.loads(LEDGER.read_text(encoding="utf-8"))
+def test_promoted_ledger_names_the_published_release_without_placeholders():
+    text = LEDGER.read_text(encoding="utf-8")
+    ledger = json.loads(text)
+    assert "PLACEHOLDER" not in text
+    assert set(ledger) == {"schema", "helper_source_sha", "targets"}
     assert ledger["schema"] == "bello.qualified-helper-release.v1"
-    assert ledger["status"].startswith("PLACEHOLDER:")
+    assert ledger["helper_source_sha"] == HELPER_SOURCE
     assert set(ledger["targets"]) == set(release.TARGETS)
-    pins = [ledger["helper_source_sha"]]
     for target, entry in ledger["targets"].items():
         system, _, rust_target = release.profile(target)
-        assert entry["bundle"]["url"].endswith(f"/bello-native-codex-{candidate.VERSION}-{rust_target}.tar.gz")
-        # The template names exactly the payload the installer accepts.
+        assert entry["bundle"]["url"] == f"{RELEASE}bello-native-codex-{candidate.VERSION}-{rust_target}.tar.gz"
+        # The ledger names exactly the payload the installer accepts.
         assert set(entry["files"]) == installer._bundle_files(system) - {"selection-manifest.json"}
-        pins.extend(_values(entry))
-    assert pins and all("PLACEHOLDER" in str(value) for value in pins)
+        assert set(entry["release_provenance"]) == {"build_receipt_sha256", "qualification_sha256", "worker_sha256"}
+        hashes = [value for value in _values(entry) if value != entry["bundle"]["url"]]
+        assert hashes and all(re.fullmatch(r"[0-9a-f]{64}", value) for value in hashes)
 
 
 @pytest.mark.parametrize("target", release.TARGETS)
-def test_installed_wheel_gate_rejects_the_placeholder_ledger(target):
-    entry = json.loads(LEDGER.read_text(encoding="utf-8"))["targets"][target]
+def test_installed_wheel_gate_accepts_the_promoted_ledger(target):
+    published = json.loads(LEDGER.read_text(encoding="utf-8"))
+    entry = published["targets"][target]
     ledger = {"schema": "bello.installed-wheel-delivery-ledger.v1", "target": target,
               "product_source_sha": "0" * 40, "wheel_sha256": "0" * 64,
-              "helper_source_sha": "a" * 40, "bundle": entry["bundle"], "files": entry["files"]}
-    # Even with every other identity valid, placeholder pins fail closed.
+              "helper_source_sha": published["helper_source_sha"], "bundle": entry["bundle"], "files": entry["files"]}
+    verifier().validate_ledger(ledger)
+    # Placeholder pins still fail closed.
+    ledger["bundle"] = {**entry["bundle"], "archive_sha256": "PLACEHOLDER-sha256"}
     with pytest.raises(ValueError, match="Invalid bundle hash"):
         verifier().validate_ledger(ledger)
-    ledger["bundle"] = {**entry["bundle"], "archive_sha256": "1" * 64, "manifest_sha256": "2" * 64}
+    ledger["bundle"], ledger["files"] = entry["bundle"], {**entry["files"], "BUILD-INFO": "PLACEHOLDER-sha256"}
     with pytest.raises(ValueError, match="Invalid helper file identity"):
         verifier().validate_ledger(ledger)
 
 
 @pytest.mark.parametrize("table", ["BUNDLES", "ASYNC_BUNDLES"])
-def test_installer_keeps_published_pins_until_promotion(table):
+def test_installer_pins_the_promoted_release(table):
     bundles = getattr(installer, table)
-    assert release.PUBLISHED_VERSION == "0.161.0" != candidate.VERSION
-    for bundle in bundles.values():
-        assert "PLACEHOLDER" not in json.dumps(bundle.__dict__)
-        assert f"/bello-native-codex-{release.PUBLISHED_VERSION}-" in bundle.url
+    ledger = json.loads(LEDGER.read_text(encoding="utf-8"))
+    assert release.PUBLISHED_VERSION == candidate.VERSION == "0.177.4"
+    assert set(bundles) == {release.profile(target)[:2] for target in release.TARGETS}
+    for target in release.TARGETS:
+        assert bundles[release.profile(target)[:2]].__dict__ == ledger["targets"][target]["bundle"]

@@ -1,72 +1,71 @@
 {
   "schema": "bello.qualified-helper-release.v1",
-  "status": "PLACEHOLDER: no 0.177.4 helper archive is built, qualified or published. Replace every PLACEHOLDER value from the green native-codex-candidate.yml and native-codex-macos-candidate.yml artifacts only after an approved GitHub-only release exists; the installer keeps the 0.161.0 pins until then.",
-  "helper_source_sha": "PLACEHOLDER-40-hex-commit-that-built-and-qualified-the-archives",
+  "helper_source_sha": "6ccedaa0f7bdd009e9bf6dae3d6c8f959423bb7b",
   "targets": {
     "linux-x64": {
       "bundle": {
-        "url": "https://github.com/Makson179/Bello/releases/download/PLACEHOLDER-native-codex-0.177.4-release-tag/bello-native-codex-0.177.4-x86_64-unknown-linux-gnu.tar.gz",
-        "archive_sha256": "PLACEHOLDER-archive_sha256-from-checksums.json",
-        "manifest_sha256": "PLACEHOLDER-manifest_sha256-from-checksums.json"
+        "url": "https://github.com/Makson179/Bello/releases/download/native-codex-0.177.4-20261217/bello-native-codex-0.177.4-x86_64-unknown-linux-gnu.tar.gz",
+        "archive_sha256": "95501b0f4c7735861b6c86e97c8edd2ed593cddb0a586a3d20a71e02ada3848c",
+        "manifest_sha256": "10bb2a9e328fccf1e30e3f79687a4e536bd8738ba567751cac99f48fc86bbbff"
       },
       "files": {
-        "BUILD-INFO": "PLACEHOLDER-sha256",
-        "LICENSE": "PLACEHOLDER-sha256",
-        "NOTICE": "PLACEHOLDER-sha256",
-        "THIRD-PARTY-NOTICES": "PLACEHOLDER-sha256",
-        "bin/codex": "PLACEHOLDER-sha256",
-        "bin/codex-code-mode-host": "PLACEHOLDER-sha256",
-        "bin/codex-resources/bwrap": "PLACEHOLDER-sha256",
-        "native-codex-selection.patch": "PLACEHOLDER-sha256"
+        "BUILD-INFO": "8fa1000f7189062fb530e5af838202f1a7b8f3f446cae03a98331040f42fd12b",
+        "LICENSE": "d17f227e4df5da1600391338865ce0f3055211760a36688f816941d58232d8dc",
+        "NOTICE": "9d71575ecfd9a843fc1677b0efb08053c6ba9fd686a0de1a6f5382fd3c220915",
+        "THIRD-PARTY-NOTICES": "8ce2c716812fe1cd2952434aad9959283ac08050612ff74010137145366928ab",
+        "bin/codex": "e345ac8bba8760bd6662a3f31d931dbcd3a0f06d2d89f10df92ae32cb7e009ab",
+        "bin/codex-code-mode-host": "c3948f6e78895559824807facb195504305e468c318645f168e149431c129324",
+        "bin/codex-resources/bwrap": "388f22c03f895d73e83c86468233ddf5d7eaec76b665c3b0b82f4e2fedb1013f",
+        "native-codex-selection.patch": "393c14f95903f0aa5580e1f439a7cffb1a6cd33f67b094c520824d65231cbf61"
       },
       "release_provenance": {
-        "build_receipt_sha256": "PLACEHOLDER-sha256",
-        "qualification_sha256": "PLACEHOLDER-sha256",
-        "worker_sha256": "PLACEHOLDER-sha256"
+        "build_receipt_sha256": "90f48cec6295f208abfd427279d787db5bd24a70575c979bdf1a2d0e7ae9e315",
+        "qualification_sha256": "ebd2bb217fa4d7466af10ba07f39517a43b4f9a027069e3137276eb38f3f523f",
+        "worker_sha256": "ab6a653b3c1da4abef23bb08f58b4c21130f254b7248cee44816c97648df7a81"
       }
     },
     "darwin-arm64": {
       "bundle": {
-        "url": "https://github.com/Makson179/Bello/releases/download/PLACEHOLDER-native-codex-0.177.4-release-tag/bello-native-codex-0.177.4-aarch64-apple-darwin.tar.gz",
-        "archive_sha256": "PLACEHOLDER-archive_sha256-from-checksums.json",
-        "manifest_sha256": "PLACEHOLDER-manifest_sha256-from-checksums.json"
+        "url": "https://github.com/Makson179/Bello/releases/download/native-codex-0.177.4-20261217/bello-native-codex-0.177.4-aarch64-apple-darwin.tar.gz",
+        "archive_sha256": "a43d0ac6b9faa1878bb2f3297e13064382b1d208f74b0c654fff54539d860b9e",
+        "manifest_sha256": "71f82c335fe08db9d9547876c162c2b5724510e4552f130078dd276fb217a68f"
       },
       "files": {
-        "BUILD-INFO": "PLACEHOLDER-sha256",
-        "LICENSE": "PLACEHOLDER-sha256",
-        "NOTICE": "PLACEHOLDER-sha256",
-        "THIRD-PARTY-NOTICES": "PLACEHOLDER-sha256",
-        "bin/codex": "PLACEHOLDER-sha256",
-        "bin/codex-code-mode-host": "PLACEHOLDER-sha256",
-        "native-codex-selection.patch": "PLACEHOLDER-sha256"
+        "BUILD-INFO": "9092b1223ba95c437f8960f7a1b4e0ce6e798b86401ea644d74d88ac627d0363",
+        "LICENSE": "d17f227e4df5da1600391338865ce0f3055211760a36688f816941d58232d8dc",
+        "NOTICE": "9d71575ecfd9a843fc1677b0efb08053c6ba9fd686a0de1a6f5382fd3c220915",
+        "THIRD-PARTY-NOTICES": "59981a301d05e0d41bbcaa5b6800e045e3d2d95f03c9390f971310db53ac8a0c",
+        "bin/codex": "66a9c20eee289f88dc37918654d13ffa673014b4ec07d2184754e75e35c3d6c2",
+        "bin/codex-code-mode-host": "4a7b93166d0c01a1616e6f46a9b386d36f9bb87c5eab7ae53d6235ad9d2beb65",
+        "native-codex-selection.patch": "393c14f95903f0aa5580e1f439a7cffb1a6cd33f67b094c520824d65231cbf61"
       },
       "release_provenance": {
-        "build_receipt_sha256": "PLACEHOLDER-sha256",
-        "qualification_sha256": "PLACEHOLDER-sha256",
-        "worker_sha256": "PLACEHOLDER-sha256"
+        "build_receipt_sha256": "cf3a6ecbd40d9ab4a08920ec65f1cc736d69e1558b0e7a8cf45016b1edf2648e",
+        "qualification_sha256": "36a42cf9ee2b9a42bb382a5a881729905d94d8daf0bebf869ab7565d507c3ec3",
+        "worker_sha256": "bc55031dfb3dd068f354d8a596179706b6b400efcf67eb9ef077c11cda1d48b0"
       }
     },
     "windows-x64": {
       "bundle": {
-        "url": "https://github.com/Makson179/Bello/releases/download/PLACEHOLDER-native-codex-0.177.4-release-tag/bello-native-codex-0.177.4-x86_64-pc-windows-msvc.tar.gz",
-        "archive_sha256": "PLACEHOLDER-archive_sha256-from-checksums.json",
-        "manifest_sha256": "PLACEHOLDER-manifest_sha256-from-checksums.json"
+        "url": "https://github.com/Makson179/Bello/releases/download/native-codex-0.177.4-20261217/bello-native-codex-0.177.4-x86_64-pc-windows-msvc.tar.gz",
+        "archive_sha256": "0c6d3ecefa88fe03a0aa73067c6d4c178a2177d72532be3d6a0fe66759873055",
+        "manifest_sha256": "4ee6d2b2b236a0ef132f0e0c7e9b7feb3b21d94e91642d7efa1892b8f7ae1b2e"
       },
       "files": {
-        "BUILD-INFO": "PLACEHOLDER-sha256",
-        "LICENSE": "PLACEHOLDER-sha256",
-        "NOTICE": "PLACEHOLDER-sha256",
-        "THIRD-PARTY-NOTICES": "PLACEHOLDER-sha256",
-        "bin/codex-code-mode-host.exe": "PLACEHOLDER-sha256",
-        "bin/codex-command-runner.exe": "PLACEHOLDER-sha256",
-        "bin/codex-windows-sandbox-setup.exe": "PLACEHOLDER-sha256",
-        "bin/codex.exe": "PLACEHOLDER-sha256",
-        "native-codex-selection.patch": "PLACEHOLDER-sha256"
+        "BUILD-INFO": "4709e0df3321087698235a0dcdc94689b88bae6440f17949d8acf8a98f100b7a",
+        "LICENSE": "aa5e89edcbbd01fc3fb188a527d8bdc0da5812305cab220c84348c14ea427288",
+        "NOTICE": "3c505dc54be731583470ef3584e5cb96d60df7add3e7e36294cf4dea8316a5cb",
+        "THIRD-PARTY-NOTICES": "4c2edd014fa3005c931fcf4d55e4602816c672734ef3d28893b55f19434250c8",
+        "bin/codex-code-mode-host.exe": "81834db079b0024f88995b0aac2c33449c374158ed1df4aa55908209231552db",
+        "bin/codex-command-runner.exe": "30a7006205d8d5b734c0e197b22b14ef7a53a9dfd759421c8a6ee263f2f61b62",
+        "bin/codex-windows-sandbox-setup.exe": "1bf87c8afaf77386321e65368c197739a0058de63ea193dff99231adc4b06960",
+        "bin/codex.exe": "801f2c0499e976f21bc7972f3a1ef109954605c7711af09db8b550d70d6d7c6e",
+        "native-codex-selection.patch": "d2b1609e9b50536f3fff3c38aa239360bb995560e0ba68f4b8baabcd52691a8d"
       },
       "release_provenance": {
-        "build_receipt_sha256": "PLACEHOLDER-sha256",
-        "qualification_sha256": "PLACEHOLDER-sha256",
-        "worker_sha256": "PLACEHOLDER-sha256"
+        "build_receipt_sha256": "ddb2fd9875bba6f4f22d892cd4b04d34bc2958fc801569e9a721ebd79e42d375",
+        "qualification_sha256": "8f680939bce624cbdb08dd28334c5b577f4c5fa3f42776d8a8f9eba3164ad9e3",
+        "worker_sha256": "29efbb8fe01780186b77f7c9c52ce73dacef51b020f1c3071495b708a2b509ca"
       }
     }
   }
