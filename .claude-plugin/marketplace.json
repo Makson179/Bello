@@ -1,0 +1,17 @@
+{
+  "name": "bello-marketplace",
+  "description": "Bello for Claude Code: choose a Bello configuration, then launch and monitor a supervised coding task.",
+  "owner": {
+    "name": "Maxim Bocharov",
+    "url": "https://github.com/Makson179"
+  },
+  "plugins": [
+    {
+      "name": "bello",
+      "source": "./plugins/bello",
+      "description": "Choose a Bello configuration, then launch and monitor a supervised coding task from Claude Code.",
+      "category": "productivity",
+      "tags": ["bello", "coding-agent", "supervisor"]
+    }
+  ]
+}

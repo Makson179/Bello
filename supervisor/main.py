@@ -614,6 +614,30 @@ def _register_ui_command() -> None:
 _register_ui_command()
 
 
+@cli.group("plugin")
+def plugin_group() -> None:
+    """Add the Bello plugin to your coding agents (Codex, Claude Code)."""
+
+
+@plugin_group.command("install")
+@click.option("--dry-run", is_flag=True, help="Only show the commands each agent found on PATH would run.")
+def plugin_install_command(dry_run: bool) -> None:
+    """Install the Bello plugin into every coding agent found on PATH.
+
+    Codex: codex plugin marketplace add AlexeyKulaev/Bello-codex-marketplace --ref main,
+    then codex plugin add bello@bello-marketplace. Claude Code: claude plugin marketplace
+    add Makson179/Bello, then claude plugin install bello@bello-marketplace. An agent that
+    is missing is skipped and one that fails never stops the others; the exit code is 1
+    when one failed or none was found.
+    """
+    from supervisor.plugin_install import exit_code, install_plugins, report_lines
+
+    results = install_plugins(dry_run=dry_run)
+    for line in report_lines(results):
+        click.echo(line)
+    raise click.exceptions.Exit(exit_code(results))
+
+
 @cli.command("doctor")
 def doctor_command() -> None:
     raise click.exceptions.Exit(doctor.run_doctor())
