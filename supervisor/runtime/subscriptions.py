@@ -24,7 +24,10 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
+
+if TYPE_CHECKING:
+    from supervisor.runtime.acp_harness import HarnessSpec
 
 CODEX = "openai-codex"
 CLAUDE_CODE = "claude-code"
@@ -213,24 +216,33 @@ def claude_code_status(*, timeout: float = CHECK_TIMEOUT_SECONDS) -> Subscriptio
 
 def acp_statuses(*, timeout: float = CHECK_TIMEOUT_SECONDS,
                  run: Callable[..., subprocess.CompletedProcess] = subprocess.run) -> list[SubscriptionStatus]:
-    """Every ACP harness's sign-in through its own status command; not-installed ones are named, not run."""
-    from supervisor.runtime.acp_harness import HARNESSES, check_sign_in, find_executable, harness_environment
-    statuses = []
-    for spec in HARNESSES.values():
+    """Every ACP harness's sign-in through its own status command; not-installed ones are named, not run.
+
+    The harnesses are asked side by side, so several slow ones take about one ``timeout``, not their sum.
+    """
+    from supervisor.runtime.acp_harness import HARNESSES
+    specs = list(HARNESSES.values())
+    with ThreadPoolExecutor(max_workers=len(specs), thread_name_prefix="bello-sign-in") as pool:
+        return list(pool.map(lambda spec: _acp_status(spec, timeout, run), specs))
+
+
+def _acp_status(spec: HarnessSpec, timeout: float,
+                run: Callable[..., subprocess.CompletedProcess]) -> SubscriptionStatus:
+    from supervisor.runtime.acp_harness import check_sign_in, find_executable, harness_environment
+    try:
         env, _removed = harness_environment(spec, os.environ, compaction_off=False)
         executable = find_executable(spec.executable, env)
         if executable is None:
-            statuses.append(SubscriptionStatus(spec.provider, "not-installed",
-                                               detail=f"install it with: {spec.install_hint}"))
-            continue
+            return SubscriptionStatus(spec.provider, "not-installed", detail=f"install it with: {spec.install_hint}")
         status = check_sign_in(spec, env, timeout=timeout, run=run)
-        if not status.known:
-            state: State = "unknown"
-        else:
-            state = "signed-in" if status.signed_in else "not-signed-in"
-        statuses.append(SubscriptionStatus(spec.provider, state, plan=status.subscription if status.signed_in else None,
-                                           detail="" if status.signed_in else status.detail, source=executable))
-    return statuses
+    except Exception as exc:  # noqa: BLE001 - a broken check is "unknown", never a stop
+        return SubscriptionStatus(spec.provider, "unknown", detail=_unknown_detail(exc))
+    if not status.known:
+        state: State = "unknown"
+    else:
+        state = "signed-in" if status.signed_in else "not-signed-in"
+    return SubscriptionStatus(spec.provider, state, plan=status.subscription if status.signed_in else None,
+                              detail="" if status.signed_in else status.detail, source=executable)
 
 
 # --- all at once ---

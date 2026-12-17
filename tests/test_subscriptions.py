@@ -280,6 +280,30 @@ def test_acp_statuses_read_each_installed_harness(monkeypatch, tmp_path):
     assert "install it with:" in statuses["acp-antigravity"].detail
 
 
+def test_acp_harnesses_are_asked_side_by_side_and_a_broken_check_is_unknown(monkeypatch, tmp_path):
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    monkeypatch.setenv("PATH", str(bin_dir))
+    for name in ("claude-agent-acp", "opencode", "agy"):
+        _script(bin_dir / name, "")
+
+    def run(command, **_kwargs):
+        if Path(command[0]).name == "agy":
+            raise RuntimeError("boom")
+        time.sleep(0.6)
+        return subprocess.CompletedProcess([], 0, stdout=SIGNED_IN, stderr="")
+
+    started = time.monotonic()
+    statuses = {status.provider: status for status in subscriptions.acp_statuses(timeout=5, run=run)}
+
+    assert time.monotonic() - started < 1.1  # about one check's time, not the sum
+    assert [status.provider for status in subscriptions.acp_statuses(timeout=5, run=run)] == [
+        spec.provider for spec in HARNESSES.values()]
+    assert statuses["acp-claude"].signed_in
+    assert statuses["acp-antigravity"] == SubscriptionStatus("acp-antigravity", "unknown",
+                                                             detail="the status check failed (RuntimeError)")
+
+
 def test_detect_runs_checks_side_by_side_and_a_broken_check_is_unknown(monkeypatch):
     def slow(**_kwargs):
         time.sleep(0.5)
