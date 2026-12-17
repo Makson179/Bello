@@ -46,13 +46,18 @@ def _install_sh(tmp_path: Path, *args: str, system: str = "Darwin", stubs: dict[
 
 
 @posix
-def test_install_sh_is_valid_posix_shell_and_shellcheck_clean():
+def test_install_sh_is_valid_posix_shell():
     assert subprocess.run(["/bin/sh", "-n", str(INSTALL_SH)], check=False).returncode == 0
     assert os.access(INSTALL_SH, os.X_OK)
-    shellcheck = shutil.which("shellcheck")
-    if shellcheck:
-        result = subprocess.run([shellcheck, str(INSTALL_SH)], capture_output=True, text=True, check=False)
-        assert result.returncode == 0, result.stdout
+
+
+@posix
+@pytest.mark.skipif(shutil.which("shellcheck") is None, reason="shellcheck is not installed")
+def test_install_sh_is_shellcheck_clean():
+    # --norc: the same checks on every machine, whatever .shellcheckrc it has.
+    result = subprocess.run([shutil.which("shellcheck"), "--norc", str(INSTALL_SH)], capture_output=True, text=True,
+                            check=False)
+    assert result.returncode == 0, result.stdout
 
 
 @posix
