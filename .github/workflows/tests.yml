@@ -92,7 +92,7 @@ jobs:
     name: ${{ matrix.name }} / Python ${{ matrix.python-version }}
     runs-on: ${{ matrix.os }}
     # Windows runs the full suite several times slower than macOS (process start, the native sandbox).
-    timeout-minutes: ${{ startsWith(matrix.os, 'windows') && 60 || 45 }}
+    timeout-minutes: ${{ startsWith(matrix.os, 'windows') && 90 || 45 }}
     strategy:
       fail-fast: false
       matrix:
