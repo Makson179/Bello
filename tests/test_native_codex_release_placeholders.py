@@ -12,7 +12,7 @@ from supervisor.runtime import native_codex_install as installer
 
 ROOT = Path(__file__).resolve().parents[1]
 LEDGER = ROOT / "scripts" / f"native-codex-{candidate.VERSION}-qualified-release.json"
-RELEASE = "https://github.com/Makson179/Bello/releases/download/native-codex-0.177.4-20261217/"
+RELEASE = "https://github.com/Makson179/Bello/releases/download/native-codex-0.177.4-20261217-xz/"
 HELPER_SOURCE = "6ccedaa0f7bdd009e9bf6dae3d6c8f959423bb7b"
 
 
@@ -34,7 +34,7 @@ def test_promoted_ledger_names_the_published_release_without_placeholders():
     assert set(ledger["targets"]) == set(release.TARGETS)
     for target, entry in ledger["targets"].items():
         system, _, rust_target = release.profile(target)
-        assert entry["bundle"]["url"] == f"{RELEASE}bello-native-codex-{candidate.VERSION}-{rust_target}.tar.gz"
+        assert entry["bundle"]["url"] == f"{RELEASE}bello-native-codex-{candidate.VERSION}-{rust_target}.tar.xz"
         # The ledger names exactly the payload the installer accepts.
         assert set(entry["files"]) == installer._bundle_files(system) - {"selection-manifest.json"}
         assert set(entry["release_provenance"]) == {"build_receipt_sha256", "qualification_sha256", "worker_sha256"}

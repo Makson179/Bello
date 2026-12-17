@@ -751,29 +751,29 @@ def test_linux_x64_bundle_pins_verified_native_artifact():
     assert {machine for system, machine in install.BUNDLES if system == "Linux"} == {"x86_64"}
     assert install.BUNDLES[("Linux", "x86_64")] == install.NativeBundle(
         url=("https://github.com/Makson179/Bello/releases/download/"
-             "native-codex-0.177.4-20261217/"
-             "bello-native-codex-0.177.4-x86_64-unknown-linux-gnu.tar.gz"),
-        archive_sha256="95501b0f4c7735861b6c86e97c8edd2ed593cddb0a586a3d20a71e02ada3848c",
+             "native-codex-0.177.4-20261217-xz/"
+             "bello-native-codex-0.177.4-x86_64-unknown-linux-gnu.tar.xz"),
+        archive_sha256="187cc54cfcd175444594b9efa0bfebad2a391ad8c9ba07f2246a5ff6cb22931d",
         manifest_sha256="10bb2a9e328fccf1e30e3f79687a4e536bd8738ba567751cac99f48fc86bbbff",
     )
 
 
 @pytest.mark.parametrize("key,filename,archive_sha,manifest_sha", [
     (("Linux", "x86_64"), "x86_64-unknown-linux-gnu",
-     "95501b0f4c7735861b6c86e97c8edd2ed593cddb0a586a3d20a71e02ada3848c",
+     "187cc54cfcd175444594b9efa0bfebad2a391ad8c9ba07f2246a5ff6cb22931d",
      "10bb2a9e328fccf1e30e3f79687a4e536bd8738ba567751cac99f48fc86bbbff"),
     (("Darwin", "arm64"), "aarch64-apple-darwin",
-     "a43d0ac6b9faa1878bb2f3297e13064382b1d208f74b0c654fff54539d860b9e",
+     "64a2f8031580fe0c0dc78d7171e0116c63a72af5e4971106fe52e2c621ac5142",
      "71f82c335fe08db9d9547876c162c2b5724510e4552f130078dd276fb217a68f"),
     (("Windows", "x86_64"), "x86_64-pc-windows-msvc",
-     "0c6d3ecefa88fe03a0aa73067c6d4c178a2177d72532be3d6a0fe66759873055",
+     "530a54abb3b903a03497bae59296ec5e2530377757efe87bde5c564c6d80bc39",
      "4ee6d2b2b236a0ef132f0e0c7e9b7feb3b21d94e91642d7efa1892b8f7ae1b2e"),
 ])
 def test_async_bundle_pins_qualified_complete_artifact(key, filename, archive_sha, manifest_sha):
     assert install.ASYNC_BUNDLES[key] == install.NativeBundle(
         url=("https://github.com/Makson179/Bello/releases/download/"
-             "native-codex-0.177.4-20261217/"
-             f"bello-native-codex-0.177.4-{filename}.tar.gz"),
+             "native-codex-0.177.4-20261217-xz/"
+             f"bello-native-codex-0.177.4-{filename}.tar.xz"),
         archive_sha256=archive_sha, manifest_sha256=manifest_sha,
     )
     assert install.ASYNC_BUNDLES[key] == install.BUNDLES[key]
@@ -788,9 +788,9 @@ def test_windows_x64_bundle_pins_verified_native_artifact():
     assert {machine for system, machine in install.BUNDLES if system == "Windows"} == {"x86_64"}
     assert install.BUNDLES[("Windows", "x86_64")] == install.NativeBundle(
         url=("https://github.com/Makson179/Bello/releases/download/"
-             "native-codex-0.177.4-20261217/"
-             "bello-native-codex-0.177.4-x86_64-pc-windows-msvc.tar.gz"),
-        archive_sha256="0c6d3ecefa88fe03a0aa73067c6d4c178a2177d72532be3d6a0fe66759873055",
+             "native-codex-0.177.4-20261217-xz/"
+             "bello-native-codex-0.177.4-x86_64-pc-windows-msvc.tar.xz"),
+        archive_sha256="530a54abb3b903a03497bae59296ec5e2530377757efe87bde5c564c6d80bc39",
         manifest_sha256="4ee6d2b2b236a0ef132f0e0c7e9b7feb3b21d94e91642d7efa1892b8f7ae1b2e",
     )
 
@@ -875,7 +875,7 @@ def test_published_selection_and_async_pins_are_intact_and_not_disabled():
     for key in platforms:
         assert install.ASYNC_BUNDLES[key] == install.BUNDLES[key]
         assert install.ASYNC_BUNDLES[key].url.startswith(
-            "https://github.com/Makson179/Bello/releases/download/native-codex-0.177.4-20261217/")
+            "https://github.com/Makson179/Bello/releases/download/native-codex-0.177.4-20261217-xz/")
 
 
 @pytest.mark.parametrize("distiller", [False, True])
