@@ -38,6 +38,7 @@ from jsonschema import Draft202012Validator
 from jsonschema.exceptions import SchemaError, ValidationError
 
 from supervisor.appserver import AppServerError, AppServerTimeoutError
+from supervisor.executables import ExecutableResolutionError, windows_system_executable
 from supervisor.process_fence import create_subprocess_exec
 from supervisor.runtime.bello_plugin import is_bello_plugin_id, is_bello_skill
 from supervisor.runtime.context_policy import context_policies_match
@@ -176,6 +177,22 @@ class ClaudeCliError(AppServerError):
     bello_full_text = True
 
 
+async def _kill_windows_process_tree(pid: int) -> None:
+    """Windows: the process and everything it started killed the way Bello kills a tree there, by the system's own
+    taskkill at its full path (never one found through PATH or the working directory). When that fails, the caller
+    still kills the process itself."""
+    try:
+        killer = await create_subprocess_exec(
+            windows_system_executable("taskkill.exe"), "/PID", str(pid), "/T", "/F",
+            stdin=asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.DEVNULL,
+            stderr=asyncio.subprocess.DEVNULL,
+        )
+        await asyncio.wait_for(killer.wait(), 5)
+    except (ExecutableResolutionError, OSError, asyncio.TimeoutError):
+        pass
+
+
 async def official_auth_status(cli: Path | str, environment: Mapping[str, str] | None, *, timeout: float = 15,
                                on_stderr: Callable[[str], None] | None = None) -> dict[str, Any]:
     """The official CLI's own `auth status --json` answer, whole (callers keep only the fields they need).
@@ -194,7 +211,12 @@ async def official_auth_status(cli: Path | str, environment: Mapping[str, str] |
     try:
         stdout, stderr = await asyncio.wait_for(process.communicate(), timeout)
     except asyncio.TimeoutError:
-        process.kill()
+        if os.name == "nt" and process.returncode is None:
+            # A claude.cmd (an npm install) runs the CLI as a child of cmd.exe. Killing cmd.exe alone leaves the CLI
+            # holding the output pipes, and the wait below would last as long as the CLI runs.
+            await _kill_windows_process_tree(process.pid)
+        if process.returncode is None:
+            process.kill()
         await process.wait()
         raise ClaudeCliError("official Claude Code auth status timed out")
     error_text = stderr.decode("utf-8", errors="replace").strip()
