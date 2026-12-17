@@ -209,16 +209,34 @@ def test_official_claude_is_detected_without_path(monkeypatch: pytest.MonkeyPatc
     assert "runtime login" not in result.detail
 
 
-def test_standalone_claude_does_not_replace_missing_sdk(monkeypatch: pytest.MonkeyPatch, isolated_dependencies) -> None:
+def test_missing_sdk_is_fetched_automatically_on_first_use(monkeypatch: pytest.MonkeyPatch, isolated_dependencies) -> None:
+    from supervisor.runtime import dependency_install
     monkeypatch.setattr(doctor, "_doctor_executable", lambda _name: "/standalone/claude")
+    monkeypatch.setattr(dependency_install, "install_refusal", lambda _extra: None)
+    monkeypatch.setattr(dependency_install, "claude_sdk_plan",
+                        lambda: "claude-agent-sdk 0.2.193 (source package 0.4 MB plus about 6 MB of dependencies)")
+    isolated_dependencies.error = claude_cli.ClaudeCliError(
+        "Claude Code support requires the pinned claude-agent-sdk package", kind="missing-sdk")
+    result = claude_result()
+    assert result.level == "ok"
+    assert result.message == ("Claude Code support (claude-agent-sdk 0.2.193 (source package 0.4 MB plus about 6 MB "
+                              "of dependencies)) will be fetched automatically on first use")
+    assert "runtime login" not in result.message
+
+
+def test_missing_sdk_this_python_cannot_install_names_the_command(monkeypatch: pytest.MonkeyPatch,
+                                                                  isolated_dependencies) -> None:
+    from supervisor.runtime import dependency_install
+    monkeypatch.setattr(dependency_install, "install_refusal",
+                        lambda _extra: "claude-agent-sdk 0.2.193 for Claude Code is not installed, and Bello cannot "
+                                       "install it itself: its environment has neither pip nor uv. Run: "
+                                       "uv tool install 'bello[claude]' --force")
     isolated_dependencies.error = claude_cli.ClaudeCliError(
         "Claude Code support requires the pinned claude-agent-sdk package", kind="missing-sdk")
     result = claude_result()
     assert result.level == "warn"
-    assert "pinned claude-agent-sdk" in result.detail
-    assert "standalone claude on PATH does not replace" in result.detail
+    assert "Run: uv tool install 'bello[claude]' --force" in result.detail
     assert "Not required for Pi/API providers" in result.detail
-    assert "runtime login" not in result.detail
 
 
 @pytest.mark.parametrize("platform_key", [("Darwin", "arm64"), ("Linux", "x86_64"), ("Windows", "x86_64")])

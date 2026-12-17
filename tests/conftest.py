@@ -22,6 +22,17 @@ def _sign_in_checks_read_unknown(monkeypatch):
     monkeypatch.delenv("BELLO_SUBSCRIPTION_DEFAULTS", raising=False)
 
 
+@pytest.fixture(autouse=True)
+def no_dependency_install(monkeypatch):
+    """Runs install a missing optional package on first use; a test must never start that installer."""
+    from supervisor.runtime import dependency_install
+
+    def refuse(command, plan):
+        raise AssertionError(f"a test started an installer for {plan.label}: {command}")
+
+    monkeypatch.setattr(dependency_install, "_run_installer", refuse)
+
+
 @pytest.fixture
 def workspace(tmp_path: Path) -> Path:
     (tmp_path / "TASK.md").write_text("# Task\n\nDo the work.\n", encoding="utf-8")

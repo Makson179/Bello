@@ -354,7 +354,7 @@ def _bello_failure_messages():
         ("claude-code", "installed claude-agent-sdk 0.2.162 (bundled-CLI version 2.1.285) is not the release Bello "
          "pairs with its verified Claude Code CLI 2.1.284", "dependency", "bello update"),
         ("claude-code", "Claude Code support requires the pinned claude-agent-sdk package", "dependency",
-         "pipx install 'bello[claude]' --force"),
+         "bello runtime install claude-code, or the first run that uses Claude Code installs it"),
         ("claude-code", "Claude Code is signed in, but no paid Claude subscription was reported by the official CLI",
          "login", "sign in with a paid Claude account: bello runtime login claude-code"),
         ("pi", "Pi dependencies are not installed. Run `bello runtime install`.", "dependency",

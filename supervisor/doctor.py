@@ -267,12 +267,18 @@ def _claude_dependency_result(backend: type, error_type: type[Exception]) -> Doc
 
 
 def _claude_sdk_missing_result(error: Exception) -> DoctorResult:
-    """Claude Code's claude-agent-sdk is not installed (one place, so the text can follow how it gets installed)."""
+    """Claude Code's claude-agent-sdk is not installed: the first use installs it, unless this Python cannot."""
+    from supervisor.runtime import dependency_install
+
+    refusal = dependency_install.install_refusal(dependency_install.CLAUDE_EXTRA)
+    if refusal:
+        return DoctorResult("warn", "Claude Code dependency not installed: claude-agent-sdk",
+                            f"{refusal}. Not required for Pi/API providers.")
+    plan = dependency_install.claude_sdk_plan() or dependency_install.SDK_DISTRIBUTION
     return DoctorResult(
-        "warn", "Claude Code dependency not installed: claude-agent-sdk",
-        f"{error}. Install Bello with the optional `claude` extra to use Claude Code "
-        "(pipx install 'bello[claude]' --force). A standalone claude on PATH does not replace the SDK bundle. "
-        "Not required for Pi/API providers.",
+        "ok", f"Claude Code support ({plan}) will be fetched automatically on first use",
+        "A run that uses Claude Code, `bello runtime login claude-code` or `bello runtime install claude-code` "
+        "installs it into Bello's environment. Optional subscription backend.",
     )
 
 

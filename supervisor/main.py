@@ -497,6 +497,7 @@ def _run_cli_body(ctx: click.Context, *, is_watchdog_worker: bool, recover: bool
         )
         for notice in run_settings.goal_notices:
             click.echo(notice, err=True)
+        _ensure_run_dependencies(run_settings, project_config)
         _run_async_cleanly(_run_bello(run_settings))
     except ProjectConfigError as exc:
         raise click.ClickException(str(exc)) from exc
@@ -572,6 +573,64 @@ def _with_subscription_defaults(config: ProjectConfig, decision: Any, *, models:
     if line:
         click.echo(f"[SYSTEM] {line}")
     return chosen
+
+
+def _ensure_run_dependencies(settings: RunSettings, project_config: ProjectConfig) -> None:
+    """Install the run's missing optional packages before the controller starts.
+
+    Crash recovery refuses a run whose installed distributions changed after it began
+    (controller_recovery.implementation_fingerprint), so this never happens during a run.
+    """
+    from supervisor.runtime import dependency_install
+
+    def echo(message: str) -> None:
+        click.echo(message, err=True)
+
+    def claude_code(models: list[str | None]) -> bool:
+        return any(isinstance(model, str) and model.startswith("claude-code/") for model in models)
+
+    roles, helpers = _run_models(settings, project_config)
+    if claude_code(roles):
+        try:
+            dependency_install.ensure_claude_sdk(echo)
+        except dependency_install.DependencyInstallError as exc:
+            raise StoppedBeforeRun(str(exc)) from exc
+    elif claude_code(helpers):
+        # Cheap triage and the map's describer never stop a run; without the SDK they are unavailable.
+        try:
+            dependency_install.ensure_claude_sdk(echo)
+        except dependency_install.DependencyInstallError as exc:
+            echo(f"{exc}\nThe run continues; cheap triage and the run map's describer cannot use Claude Code.")
+
+
+def _run_models(settings: RunSettings, project_config: ProjectConfig) -> tuple[list[str | None], list[str | None]]:
+    """The models this run may start: (its roles and their sub-agent pools, cheap triage and the map's describer)."""
+    from supervisor.approval_triage import runtime_triage_config_from_env
+
+    roles: list[str | None] = [settings.coder_model]
+    helpers: list[str | None] = []
+    pools = [project_config.multi_agent]
+    if settings.runtime_enabled:
+        roles.append(settings.runtime_model)
+    if settings.completion_review:
+        roles.append(settings.completion_model)
+        pools.append(project_config.completion_multi_agent)
+    if settings.adversary:
+        roles.append(settings.adversary_model)
+        pools.append(project_config.adversary_multi_agent)
+    if project_config.revision_coder_enabled and (settings.completion_review or settings.adversary):
+        roles.append(project_config.revision_coder_mod)
+    for pool in pools:
+        if pool.enabled:
+            roles.extend((pool.default.model, *pool.allowed))
+    if settings.runtime_enabled and project_config.cheap_runtime:
+        helpers.append(runtime_triage_config_from_env(runtime_model=settings.runtime_model, run_models=roles).model)
+    # The describer runs next to the run map and follows the runtime model unless it has its own.
+    describer = project_config.describer
+    describer_on = describer.enabled if settings.describer is None else settings.describer
+    if describer_on:
+        helpers.append(describer.effective_model(settings.runtime_model))
+    return roles, helpers
 
 
 @cli.command("update")
@@ -670,16 +729,22 @@ def runtime_group() -> None:
 def runtime_install_command(component: str) -> None:
     """Install the exact execution dependencies pinned by this Bello version.
 
-    `pi` installs the pinned Pi worker (needs Node.js). `claude-code` prepares the
-    official Claude Code CLI: the SDK bundle, or on native Windows Bello's verified
-    download of the same official build. `all` (default) does both, preparing
-    Claude Code only when the optional `claude` extra is installed. `codex` installs
+    `pi` installs the pinned Pi worker (needs Node.js). `claude-code` installs the
+    pinned claude-agent-sdk into Bello's environment when it is missing (a run that
+    uses Claude Code does too) and prepares the official Claude Code CLI: the SDK
+    bundle, or Bello's verified download of the same official build. `all` (default)
+    does both, preparing Claude Code only when its SDK is installed. `codex` installs
     Bello's pinned Codex helper, which a run with Smart Execution, No Need For
     Context or the log distiller otherwise installs first.
     """
     if component == "codex":
         _install_codex_helper()
         return
+    if component == "claude-code":
+        try:
+            _ensure_claude_sdk()
+        except RuntimeError as exc:
+            raise click.ClickException(str(exc)) from exc
     failures: list[str] = []
     if component in {"all", "claude-code"}:
         from supervisor.update_check import _claude_is_installed
@@ -767,6 +832,12 @@ def _prepare_claude_cli():
     """Download only through the shared official-CLI readiness contract."""
     from supervisor.runtime.claude import ClaudeBackend
     return ClaudeBackend._official_cli(prepare=True)
+
+
+def _ensure_claude_sdk() -> None:
+    """Install the pinned claude-agent-sdk into Bello's environment when it is missing."""
+    from supervisor.runtime.dependency_install import ensure_claude_sdk
+    ensure_claude_sdk(click.echo)
 
 
 @runtime_group.group("windows-sandbox")
@@ -967,6 +1038,7 @@ def runtime_login_command(provider: str) -> None:
         elif provider == "claude-code":
             # Login uses the same verified official CLI as every Bello run.
             from supervisor.runtime.claude_cli import managed_release
+            _ensure_claude_sdk()
             if managed_release() is not None:
                 click.echo(_prepare_claude_cli_message())
             command = [str(_prepare_claude_cli().path), "auth", "login"]
