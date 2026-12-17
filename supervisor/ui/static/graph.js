@@ -462,8 +462,17 @@ export class GraphView {
       const head = event.target.closest ? event.target.closest('.gHead') : null;
       if (head && head.dataset.agent) this.handlers.onAgent(head.dataset.agent);
     });
-    // A new size: the browser may clamp the scroll (not a pan), and Follow puts now (or the end) back in view.
-    if (typeof ResizeObserver === 'function') new ResizeObserver(() => { this.resized = true; this.schedule(true); }).observe(box);
+    // A new size: the browser may clamp the scroll (not a pan), and Follow puts now (or the end) back in view. A
+    // scrollbar that comes or goes (where scrollbars take room) is no new size: what is drawn is laid out again for
+    // the room it leaves, and goes there as any change does.
+    let area = '';
+    if (typeof ResizeObserver === 'function') {
+      new ResizeObserver(() => {
+        const size = box.offsetWidth + 'x' + box.offsetHeight;
+        if (size !== area) { area = size; this.resized = true; }
+        this.schedule(true);
+      }).observe(box);
+    }
     this.ctl.follow.addEventListener('click', () => this.setFollow(!this.follow, { scroll: true, glide: true }));
     this.ctl.fit.addEventListener('click', () => this.setFit(!this.fit));
     if (this.caps) {
@@ -690,8 +699,9 @@ export class GraphView {
     if (!force && key === this.key && this.geo) return false;
     this.key = key;
     // another view of the run (its size, its captions, its clock) or another moment of it is shown at once:
-    // only what happens while somebody watches is worth showing as it happens
-    const view = [this.captions(), this.fit, box.clientWidth, box.clientHeight, this.phone(), model.timeMode, model.showNarr, lifts].join('|');
+    // only what happens while somebody watches is worth showing as it happens (the size with the scrollbars: where
+    // they take room, the drawing brings them and takes them away, and that is no other view)
+    const view = [this.captions(), this.fit, box.offsetWidth, box.offsetHeight, this.phone(), model.timeMode, model.showNarr, lifts].join('|');
     if (view !== this.viewKey) this.instant = true;
     this.leapt();
     this.viewKey = view;
@@ -1650,7 +1660,7 @@ export class GraphView {
       const size = nv ? (geo.nameSize + nv).toFixed(2) + 'px' : geo.nameSize.toFixed(1) + 'px';
       if (size !== this.nameSize) { this.heads.style.setProperty('--name-size', size); this.nameSize = size; }
       this.size(this.heads, 'headsW', 'width', Math.round(this.headWidth() + hv) + 'px');
-      if (gliding !== this.gliding) { this.heads.classList.toggle('gliding', gliding); this.gliding = gliding; }
+      if (gliding !== this.gliding) { this.heads.classList.toggle('gliding', gliding); this.row.classList.toggle('gliding', gliding); this.gliding = gliding; }
       this.sized = this.nameOff.on || gliding;
     }
 

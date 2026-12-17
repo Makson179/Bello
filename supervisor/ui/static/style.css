@@ -128,6 +128,10 @@ button { font: inherit; color: inherit; }
    and the column cuts what it has not yet made room for. A head as it was stays laid out for the width it had. */
 .gHeads.gliding { overflow: clip; }
 .gHeads.gliding .gHead, .gHeads .gHeadWas { right: auto; width: calc(var(--heads-w) - 1px); }
+/* The graph goes along with the column, so while the column is wider than it will be the graph reaches past the row's
+   end: the row cuts that off. Room to scroll to it would bring a scrollbar for those frames where scrollbars take room
+   (Linux, Windows), and the graph would lose that room meanwhile. */
+.gRow.gliding { overflow-x: clip; }
 .gHeadWas { pointer-events: none; }
 .gHeadWas:not(.all) .gHeadDot, .gHeadWas:not(.all) .gHeadState { visibility: hidden; }
 .gCanvas { position: relative; flex: none; }
