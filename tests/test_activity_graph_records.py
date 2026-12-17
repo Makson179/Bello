@@ -277,8 +277,13 @@ async def test_distilled_output_of_a_polled_command_names_the_command(tmp_path):
     async def distill(text, focus, command):
         return "kept: " + focus
 
+    emitted: list[dict] = []
+
+    async def emit(event):
+        emitted.append(event)
+
     host = ToolHost(journal, lambda *_: ToolScope(root, "workspace-write", async_tools=False, distiller_enabled=True),
-                    allow, allow, allow, runner_factory=lambda _policy: runner, distill=distill)
+                    allow, emit, allow, runner_factory=lambda _policy: runner, distill=distill)
     host.observer = log.client_event
     try:
         started = await host.call({"threadId": THREAD, "turnId": TURN, "callId": "run", "name": "exec_command",
@@ -286,7 +291,9 @@ async def test_distilled_output_of_a_polled_command_names_the_command(tmp_path):
         session = started["details"]["sessionId"]
         runner.emit("x" * 4000 + "\nFAILED test_dates\n")
         runner.finish(1)
-        await asyncio.sleep(0.01)
+        # Poll once the command has ended. A short sleep is no wait on Windows before Python 3.13: asyncio runs a
+        # timer due within the 15.6 ms resolution of its clock at once, before the command's output is taken.
+        await _until(lambda: any(event["method"] == "item/completed" for event in emitted))
         polled = await host.call({"threadId": THREAD, "turnId": TURN, "callId": "poll", "name": "poll_command",
                                   "arguments": {"session_id": session, "focus": "the failing test"}})
         assert polled["details"]["output"] == "kept: the failing test"

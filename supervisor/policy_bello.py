@@ -6,12 +6,16 @@ task. ``fixed_bello_denial`` checks an approval request for either before every
 other approval check and any model call. It only reads: it splits the shell
 text, resolves paths and lists the configuration's plugin and skill folders.
 Paths inside the run's workspace never match (the project may be Bello itself).
-A request the check cannot finish (an internal error, or more than a second of
-work) is judged by its spelling alone; otherwise the ordinary approval path decides.
+Text from a Windows shell is read as PowerShell or cmd: their quoting, escapes,
+variables (%USERPROFILE%, $env:USERPROFILE) and wrappers, and listings and walks
+that enter dot-folders. A request the check cannot finish (an internal error, or
+more than a second of work) is judged by its spelling alone; otherwise the
+ordinary approval path decides.
 """
 from __future__ import annotations
 
 import ast
+import base64
 from dataclasses import dataclass, field
 from fnmatch import fnmatchcase
 import json
@@ -24,7 +28,6 @@ import time
 from typing import Iterable
 
 from supervisor.policy_parsing import _executable_basename
-from supervisor.policy_rules import windows_command_may_invoke_bello
 from supervisor.runtime.bello_plugin import BELLO_PLUGIN_NAME, _directories, _names_bello, find_bello_plugin
 
 
@@ -44,10 +47,11 @@ _MAX_TEXT = 100_000
 _MAX_COMMANDS = 500
 _MAX_PATHS = 2_000
 _MAX_SECONDS = 1.0  # beyond this, the spelling alone is judged
+_SHELL_KINDS = {"posix", "powershell", "cmd"}
 _CASELESS = sys.platform in {"darwin", "win32"}
 
 _BELLO_COMMANDS = {"bello", "supervisor"}
-_PYTHON = re.compile(r"(?:python|pythonw|pypy)(?:\d+(?:\.\d+)*)?[tdm]?(?:-dbg)?|py")
+_PYTHON = re.compile(r"(?:python|pythonw|pypy)(?:\d+(?:\.\d+)*)?[tdm]?(?:-dbg)?|pyw?")
 _SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "mksh", "ash", "yash", "fish", "tcsh", "csh", "posh"}
 _RESERVED = {"!", "{", "}", "if", "then", "else", "elif", "fi", "do", "done", "while", "until", "esac", "coproc"}
 _HEADERS = {"for", "select", "case"}  # the rest of such a command names no program
@@ -151,20 +155,38 @@ _COPIES = {  # values, recursive flags (None: always walks), recursive long opti
                          "--rsync-path", "-B", "--block-size", "-M", "--remote-option"}), None, ()),
     "ditto": (frozenset(), None, ()),
 }
+# powershell and pwsh options that take a value, and Start-Process parameters that take one
+_POWERSHELL_VALUES = frozenset({
+    "-ex", "-ep", "-executionpolicy", "-w", "-windowstyle", "-wd", "-workingdirectory", "-v", "-version", "-inp",
+    "-if", "-inputformat", "-o", "-of", "-outputformat", "-config", "-configurationname", "-configurationfile",
+    "-settings", "-settingsfile", "-custompipename", "-psconsolefile", "-ea", "-encodedarguments",
+})
+_START_VALUES = ("-workingdirectory", "-credential", "-redirectstandardinput", "-redirectstandardoutput",
+                 "-redirectstandarderror", "-verb", "-windowstyle", "-environment")
+# Every cmdlet's common parameters that take a value, and their aliases.
+_COMMON_VALUES = ("-erroraction", "-warningaction", "-informationaction", "-progressaction", "-errorvariable",
+                  "-warningvariable", "-informationvariable", "-outvariable", "-outbuffer", "-pipelinevariable")
+_COMMON_ALIASES = frozenset({"-ea", "-wa", "-infa", "-proga", "-ev", "-wv", "-iv", "-ov", "-ob", "-pv"})
+# Windows walks whose path may name a file or wildcard to look for below its folder
+_WINDOWS_SEARCHES = frozenset({"get-childitem", "gci", "ls", "dir", "xcopy"})
 _TAR_VALUES = frozenset({"-C", "--directory", "-T", "--files-from", "-X", "--exclude-from", "-b",
                          "--blocking-factor", "-I", "--use-compress-program", "-H", "--format", "--exclude", "-f",
                          "--file"})
 
 _OPERATORS = (";;&", "&>>", "<<<", "<<-", "&&", "||", ";;", ";&", "|&", "&>", ">>", "<<", "<>", ">|", "<&", ">&",
-              ";", "&", "|", "(", ")", "<", ">", "\n")
+              ";", "&", "|", "(", ")", "<", ">", "\n", "{", "}")  # braces: PowerShell script blocks only
 _REDIRECT_ROLES = {"<<": "heredoc", "<<-": "heredoc", "<<<": "here", "<&": "dup", ">&": "dup"}
-_VARIABLE = re.compile(r"\$\{(\w+)\}|\$(\w+)|%(\w+)%|\$env:(\w+)", re.IGNORECASE)
+# $NAME, ${NAME}, cmd's %NAME% and PowerShell's $env:NAME and ${env:NAME}
+_VARIABLE = re.compile(r"\$\{env:(\w+)\}|\$env:(\w+)|\$\{(\w+)\}|\$(\w+)|%(\w+)%", re.IGNORECASE)
+_HOME_VARIABLES = r"(?:USERPROFILE|HOME|HOMEDRIVE|CODEX_HOME|CLAUDE_CONFIG_DIR)"
 _ASSIGNMENT = re.compile(r"[A-Za-z_]\w*\+?=.*", re.DOTALL)
 _GLOB = re.compile(r"[*?\[]")
 _URL = re.compile(r"[A-Za-z][\w+.-]*://")
-# A path written inside a program, e.g. python -c "open('~/.codex/...')".
+# A path written inside a program, e.g. python -c "open('~/.codex/...')" or open(r'C:\Users\me\.codex\...').
 _EMBEDDED_PATH = re.compile(
-    r"""(?:^|(?<=[\s'"`=(,:\[{]))((?:~|\$\{?(?:HOME|CODEX_HOME|CLAUDE_CONFIG_DIR)\b\}?|/)[^\s'"`;|&()<>,\]}]*)"""
+    r"""(?:^|(?<=[\s'"`=(,:\[{]))((?:~|\$\{?(?:HOME|CODEX_HOME|CLAUDE_CONFIG_DIR)\b\}?|/|[A-Za-z]:[\\/]"""
+    rf"""|%{_HOME_VARIABLES}%|\$\{{?env:{_HOME_VARIABLES}\b\}}?)[^\s'"`;|&()<>,\]}}]*)""",
+    re.IGNORECASE,
 )
 _CONFIG_HOME_MARK = re.compile(r"(?<![\w-])\.(?:codex|claude[\w-]*)(?![\w-])|\bCODEX_HOME\b|\bCLAUDE_CONFIG_DIR\b",
                                re.IGNORECASE)
@@ -176,7 +198,7 @@ _PYTHON_IMPORTS_BELLO = re.compile(
 _INLINE_RUN = re.compile(
     r"""(?:\b(?:system|popen\w*|spawn\w*|exec\w*|run|call|check_call|check_output|Popen|getoutput|getstatusoutput"""
     r"""|create_subprocess_\w+|startfile)\s*\(\s*\[?\s*[rbuf]{0,2}["']|`|\bdo\s+shell\s+script\s+")"""
-    r"""\s*(?:[^\s"'`]*/)?(?:bello|supervisor)(?:\.exe)?(?=$|[\s"'`;)])""",
+    r"""\s*(?:[^\s"'`]*[\\/])?(?:bello|supervisor)(?:\.(?:exe|cmd|bat|com|ps1))?(?=$|[\s"'`;)])""",
     re.IGNORECASE,
 )
 _SPAWNERS = {"system", "popen", "run", "call", "check_call", "check_output", "Popen", "getoutput",
@@ -189,6 +211,18 @@ _LEXICAL_RUN = re.compile(
     r"""|\b(?:python|pypy|py)[\d.]*["']?\s+(?:-\S+\s+)*-m\s*["']?supervisor\b""",
     re.IGNORECASE,
 )
+# The same in PowerShell or cmd text: their launchers, backslash paths, and .exe, .cmd, .bat, .com and .ps1.
+_WINDOWS_LEXICAL_RUN = re.compile(
+    r"""(?:^|[;&|(){}\n!@]|\$\(|(?:^|\s)(?:do|uvx|run|call|start|start-process|saps|iex|invoke-expression"""
+    r"""|-c|-command|/c|/k|\.)(?=\s))"""
+    r"""\s*["']?(?:[^\s;&|(){}"'`!]*[\\/])?(?:bello|supervisor)(?:\.(?:exe|cmd|bat|com|ps1))?["']?"""
+    r"""(?=$|[\s;&|(){}"'`,])"""
+    r"""|\b(?:python|pythonw|pypy|pyw?)[\d.]*(?:\.exe)?["']?\s+(?:-\S+\s+)*-m\s*["']?supervisor\b""",
+    re.IGNORECASE,
+)
+# PowerShell reads typographic quotes and dashes as plain ones.
+_POWERSHELL_PUNCTUATION = str.maketrans({"\u2018": "'", "\u2019": "'", "\u201a": "'", "\u201b": "'", "\u201c": '"',
+                                         "\u201d": '"', "\u201e": '"', "\u2013": "-", "\u2014": "-", "\u2015": "-"})
 
 
 def fixed_bello_denial(
@@ -199,20 +233,24 @@ def fixed_bello_denial(
     paths: Iterable[str] = (),
     grant_root: str | None = None,
     windows: bool = False,
+    shell: str | None = None,
 ) -> str | None:
     """The reason Bello's fixed rule denies this escalated request, or None.
 
-    ``command`` is a command approval's shell text; ``paths`` and ``grant_root``
-    are a file change's paths. Never raises: a request it cannot finish is judged
-    by its spelling alone.
+    ``command`` is a command approval's shell text, in ``shell`` ("posix",
+    "powershell" or "cmd"; ``windows`` alone means PowerShell); ``paths`` and
+    ``grant_root`` are a file change's paths. Never raises: a request it cannot
+    finish is judged by its spelling alone.
     """
+    if shell not in _SHELL_KINDS:
+        shell = "powershell" if windows else "posix"
     try:
         root = workspace.resolve()
-        start = os.path.realpath(os.path.join(root, os.path.expanduser(cwd))) if cwd else str(root)
-        check = _Check(root, start, windows=windows)
+        start = os.path.join(root, os.path.expanduser(cwd)) if cwd else str(root)
+        if os.name != "nt" or _windows_local(start, posix_shell=False) is not None:  # never open a network folder
+            start = os.path.realpath(start)
+        check = _Check(root, start, shell=shell)
         if command:
-            if windows and windows_command_may_invoke_bello(command):
-                return BELLO_RUN_DENIAL
             check.text(command)
             if check.runs_bello:
                 return BELLO_RUN_DENIAL
@@ -226,13 +264,14 @@ def fixed_bello_denial(
     except Exception:
         # A request the check cannot finish (an internal error, or too slow)
         # is judged by its spelling alone, so it cannot bypass the rule.
-        return _lexical_denial(workspace, command, [*paths, *([grant_root] if grant_root else [])])
+        return _lexical_denial(workspace, command, [*paths, *([grant_root] if grant_root else [])], shell)
 
 
-def _lexical_denial(workspace: Path, command: str | None, paths: list[str]) -> str | None:
+def _lexical_denial(workspace: Path, command: str | None, paths: list[str], shell: str = "posix") -> str | None:
     try:
         texts = [_without_workspace(text, workspace) for text in (command or "", *paths) if text]
-        if command and (_LEXICAL_RUN.search(texts[0]) or _LEXICAL_RUN.search(re.sub(r"[\"'\\]", " ", texts[0]))):
+        running = _LEXICAL_RUN if shell == "posix" else _WINDOWS_LEXICAL_RUN
+        if command and (running.search(texts[0]) or running.search(re.sub(r"[\"'\\]", " ", texts[0]))):
             return BELLO_RUN_DENIAL
         if any(_PLUGIN_SHAPE.search(text.replace("\\", "/")) or _mentions_plugin(text) for text in texts):
             return BELLO_PLUGIN_DENIAL
@@ -260,22 +299,30 @@ class _Unparsable(ValueError):
 @dataclass
 class _Command:
     words: list[str] = field(default_factory=list)
+    quoted: list[bool] = field(default_factory=list)  # per word: whether any of it was quoted or escaped
     targets: list[str] = field(default_factory=list)  # file redirections
     stdin: list[str] = field(default_factory=list)  # here-documents and here-strings
     piped: bool = False  # reads the previous command's output
+    called: bool = False  # follows "&" (in PowerShell, its call operator)
     end: str = ""  # the control operator that ends it
 
 
 class _Scanner:
-    """Split POSIX shell text into simple commands.
+    """Split shell text into simple commands.
 
     Quotes and escapes are removed. Command substitutions stay in their word as
     written and their bodies are collected in ``nested``, to be checked as
     commands themselves. Operators split commands, here-documents are read.
+    ``shell`` is "posix", "powershell" or "cmd". In PowerShell and cmd a
+    backslash separates path names. PowerShell escapes with a backquote, reads
+    (...) like $(...), has <# #> comments and splits commands at script-block
+    braces; cmd escapes with a caret and has no single quotes, $ or comments.
     """
 
-    def __init__(self, text: str, nested: list[str], *, windows: bool) -> None:
-        self.text, self.nested, self.windows = text, nested, windows
+    def __init__(self, text: str, nested: list[str], *, shell: str) -> None:
+        if shell == "powershell":
+            text = text.translate(_POWERSHELL_PUNCTUATION)
+        self.text, self.nested, self.shell = text, nested, shell
         self.commands: list[_Command] = []
         self.command = _Command()
         self.heredocs: list[tuple[str, bool, bool, _Command]] = []
@@ -286,39 +333,69 @@ class _Scanner:
 
     def scan(self) -> list[_Command]:
         text, i = self.text, 0
+        posix, powershell, cmd = self.shell == "posix", self.shell == "powershell", self.shell == "cmd"
         while i < len(text):
             char = text[i]
             if char in " \t\r":
                 self._finish_word()
                 i += 1
-            elif char == "#" and self.word is None:
+            elif powershell and text.startswith("<#", i):
+                end = text.find("#>", i + 2)
+                i = len(text) if end < 0 else end + 2
+            elif char == "#" and self.word is None and not cmd:
                 end = text.find("\n", i)
                 i = len(text) if end < 0 else end
-            elif char == "\\" and not self.windows:
+            elif char == "\\" and posix:
                 if not text.startswith("\\\n", i):
                     self._add(text[i + 1 : i + 2] or "\\")
                     self.quoted = True
                 i += 2
-            elif char == "'":
+            elif (char == "`" and powershell) or (char == "^" and cmd):
+                if text.startswith("\r\n", i + 1):  # a line continuation
+                    i += 3
+                    continue
+                if not text.startswith("\n", i + 1):
+                    self._add(text[i + 1 : i + 2])
+                    self.quoted = True
+                i += 2
+            elif powershell and text.startswith(("@'", '@"'), i) and re.match(r"[ \t]*\r?\n", text[i + 2 :]):
+                i = self._here_string(i)  # @'...'@: a here-string, e.g. a commit message
+            elif char == "'" and not cmd:
                 end = _quote_end(text, i + 1)
                 self._add(text[i + 1 : end])
                 self.quoted = True
                 i = end + 1
             elif char == '"':
                 i = self._double(i + 1)
-            elif char == "$":
+            elif char == "$" and not cmd:
                 i = self._dollar(i)
-            elif char == "`" and not self.windows:
+            elif char == "`" and posix:
                 end = _backtick_end(text, i + 1)
                 self._substitution(text[i + 1 : end].replace("\\`", "`"), text[i : end + 1])
                 i = end + 1
-            elif char in ";&|()<>\n":
+            elif char == "(" and powershell:  # an expression, read like $(...)
+                end = _powershell_paren_end(text, i + 1)
+                self._substitution(text[i + 1 : end], "$" + text[i : end + 1])
+                i = end + 1
+            elif char in ";&|()<>\n" or (char in "{}" and powershell):
                 i = self._operator(next(op for op in _OPERATORS if text.startswith(op, i)), i)
             else:
                 self._add(char)
                 i += 1
         self._finish_command("")
         return self.commands
+
+    def _here_string(self, i: int) -> int:
+        quote, start = self.text[i + 1], self.text.index("\n", i) + 1
+        end = self.text.find("\n" + quote + "@", start - 1)
+        if end < 0:
+            raise _Unparsable("unterminated here-string")
+        body = self.text[start:end].removesuffix("\r") if end >= start else ""
+        if quote == '"':
+            self.nested.extend(_substitutions(body))
+        self._add(body)
+        self.quoted = True
+        return end + 3
 
     def _add(self, text: str) -> None:
         if self.word is None:
@@ -340,17 +417,20 @@ class _Scanner:
             char = text[i]
             if char == '"':
                 return i + 1
-            if char == "\\" and not self.windows and i + 1 < len(text):
+            if char == "\\" and self.shell == "posix" and i + 1 < len(text):
                 following = text[i + 1]
                 if following != "\n":
                     self._add(following if following in '$`"\\' else "\\" + following)
                 i += 2
-            elif char == "$":
+            elif char == "$" and self.shell != "cmd":
                 i = self._dollar(i)
-            elif char == "`" and not self.windows:
+            elif char == "`" and self.shell == "posix":
                 end = _backtick_end(text, i + 1)
                 self._substitution(text[i + 1 : end].replace("\\`", "`"), text[i : end + 1])
                 i = end + 1
+            elif char == "`" and self.shell == "powershell" and i + 1 < len(text):
+                self._add(text[i + 1])
+                i += 2
             else:
                 self._add(char)
                 i += 1
@@ -358,13 +438,13 @@ class _Scanner:
 
     def _dollar(self, i: int) -> int:
         text = self.text
-        if text.startswith("$((", i):
+        if text.startswith("$((", i) and self.shell == "posix":
             end = _matching_paren(text, i + 2)
             self.nested.extend(_substitutions(text[i + 3 : end]))
             self._add(text[i : end + 1])
             return end + 1
         if text.startswith("$(", i):
-            end = _matching_paren(text, i + 2)
+            end = _matching_paren(text, i + 2) if self.shell == "posix" else _powershell_paren_end(text, i + 2)
             self._substitution(text[i + 2 : end], text[i : end + 1])
             return end + 1
         if text.startswith("${", i):
@@ -372,7 +452,7 @@ class _Scanner:
             self.nested.extend(_substitutions(text[i + 2 : end]))
             self._add(text[i : end + 1])
             return end + 1
-        if text.startswith("$'", i) and not self.windows:
+        if text.startswith("$'", i) and self.shell == "posix":
             end = i + 2
             while end < len(text) and text[end] != "'":
                 end += 2 if text[end] == "\\" else 1
@@ -413,6 +493,7 @@ class _Scanner:
         self.word, self.role = None, "word"
         if role == "word":
             self.command.words.append(value)
+            self.command.quoted.append(self.quoted)
         elif role == "heredoc":
             self.heredocs.append((value, self.strip_tabs, self.quoted, self.command))
         elif role == "here":
@@ -429,7 +510,7 @@ class _Scanner:
         if command.words or command.targets or command.stdin or any(item[3] is command for item in self.heredocs):
             command.end = op
             self.commands.append(command)
-        self.command = _Command(piped=op in {"|", "|&"})
+        self.command = _Command(piped=op in {"|", "|&"}, called=op == "&")
 
     def _read_heredocs(self, i: int) -> int:
         text = self.text
@@ -509,6 +590,59 @@ def _matching_paren(text: str, i: int) -> int:
             continue
         if char == "`":
             i = _backtick_end(text, i + 1) + 1
+            continue
+        if char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+            if depth == 0:
+                return i
+        i += 1
+    raise _Unparsable("unbalanced parenthesis")
+
+
+def _powershell_words(text: str) -> list[str]:
+    """The words of a short PowerShell expression, e.g. a method's arguments ("a", 'b'); [] if it cannot be read."""
+    try:
+        commands = _Scanner(text, [], shell="powershell").scan()
+    except _Unparsable:
+        return []
+    return [part for command in commands for word in command.words for part in word.split(",") if part]
+
+
+def _powershell_value(body: str) -> str | None:
+    """What a PowerShell $(body) makes, when it only names a value or joins a path; else None."""
+    try:
+        commands = _Scanner(body, [], shell="powershell").scan()
+    except _Unparsable:
+        return None
+    words = commands[0].words if len(commands) == 1 else []
+    if len(words) == 1:
+        return words[0]
+    if words and words[0].casefold() == "join-path":
+        parts = [part for word in words[1:] if not word.startswith("-") for part in word.split(",") if part]
+        return os.path.join(*parts) if parts else None
+    return None
+
+
+def _powershell_paren_end(text: str, i: int) -> int:
+    """Index of the ")" closing the PowerShell "(" just before ``i`` (quotes and backquote escapes skipped)."""
+    depth = 1
+    while i < len(text):
+        char = text[i]
+        if char == "`":
+            i += 2
+            continue
+        if char == "'":
+            i = _quote_end(text, i + 1) + 1
+            continue
+        if char == '"':
+            i += 1
+            while i < len(text) and text[i] != '"':
+                i += 2 if text[i] == "`" else 1
+            if i >= len(text):
+                raise _Unparsable("unterminated double quote")
+            i += 1
             continue
         if char == "(":
             depth += 1
@@ -614,13 +748,13 @@ def _substitutions(text: str) -> list[str]:
 class _Check:
     """One request's findings: does it run Bello, or reach Bello's plugin files."""
 
-    def __init__(self, workspace: Path, cwd: str, *, windows: bool) -> None:
+    def __init__(self, workspace: Path, cwd: str, *, shell: str) -> None:
         self.workspace = _fold(workspace.parts)
         self.workspace_path = workspace
         self.deadline = time.monotonic() + _MAX_SECONDS
         self.workspace_identity = _identity(str(workspace))
         self.cwds = [cwd]  # the request's directory, then the one a `cd` moved to
-        self.windows = windows
+        self.shell = shell  # "posix", "powershell" or "cmd": how the text at hand is read
         self.variables: dict[str, str] = {}
         self.runs_bello = False
         self.reads_plugin = False
@@ -633,11 +767,23 @@ class _Check:
     def found(self) -> bool:
         return self.runs_bello or self.reads_plugin
 
+    @property
+    def windows(self) -> bool:
+        return self.shell != "posix"
+
     def _in_time(self) -> None:
         if time.monotonic() > self.deadline:
             raise _OverBudget
 
-    def text(self, text: str, depth: int = 0) -> None:
+    def text(self, text: str, depth: int = 0, *, shell: str | None = None) -> None:
+        """Check shell text in ``shell`` ("posix", "powershell" or "cmd"; by default the text at hand's)."""
+        if shell is not None and shell != self.shell:
+            outer, self.shell = self.shell, shell
+            try:
+                self.text(text, depth)
+            finally:
+                self.shell = outer
+            return
         if self.found or not text.strip():
             return
         self._in_time()
@@ -645,7 +791,7 @@ class _Check:
         try:
             if depth > _MAX_DEPTH or len(text) > _MAX_TEXT:
                 raise _Unparsable("command text is too deep or too long")
-            commands = _Scanner(text, nested, windows=self.windows).scan()
+            commands = _Scanner(text, nested, shell=self.shell).scan()
         except _Unparsable:
             self._lexical(text)
             return
@@ -673,12 +819,13 @@ class _Check:
         for body in nested:
             self.text(body, depth + 1)
 
-    def path(self, word: str, depth: int | None = 0, *, hidden: bool = True) -> None:
+    def path(self, word: str, depth: int | None = 0, *, hidden: bool = True, search: bool = False) -> None:
         """Note whether ``word`` names a path that reaches Bello's plugin or skill files.
 
         ``depth`` is how far below the path a command reads: 0 for the path
         itself, 1 for a listing, None for a recursive walk without a limit.
         ``hidden`` is False for a walk that does not enter dot-folders.
+        ``search``: a path that is not a folder names what to look for in the folder above it.
         """
         if self.found or not word:
             return
@@ -689,6 +836,8 @@ class _Check:
         self.paths += 1
         if word.startswith("-"):
             value = word.partition("=")[2]
+            if not value and self.windows:  # PowerShell's -Name:value
+                value = word.partition(":")[2]
             if not value:
                 start = next((index for index, char in enumerate(word) if char in "/~"), None)
                 value = word[start:] if start is not None else ""
@@ -698,11 +847,14 @@ class _Check:
         if not word:
             return
         candidates = self._candidates(word)
-        if candidates is None:  # an unknown variable or a substitution (checked as commands itself)
+        if candidates is None:  # an unknown variable, a substitution (checked as commands itself) or a network path
             self._spelling(_without_substitutions(word))
             return
         for candidate in candidates:
-            if self._reaches(_PathInfo(candidate), depth, hidden=hidden):
+            if search and not os.path.isdir(candidate):
+                candidate = os.path.dirname(candidate)
+            # PowerShell's and cmd's wildcards match a leading dot, unlike a POSIX shell's
+            if self._reaches(_PathInfo(candidate, dot_globs=self.windows), depth, hidden=hidden):
                 self.reads_plugin = True
                 return
 
@@ -762,18 +914,27 @@ class _Check:
             return None
         if not text or len(text) > 4096 or "\x00" in text or "\n" in text or _URL.match(text):
             return []
+        if self.windows:  # PowerShell's provider-qualified path
+            text = re.sub(r"^(?:Microsoft\.PowerShell\.Core\\)?FileSystem::", "", text, flags=re.IGNORECASE)
+        if os.name == "nt":
+            text = _windows_local(text, posix_shell=not self.windows)
+            if text is None:  # a network path, never opened here
+                return None
         results = []
         for item in _braces(text):
             self._in_time()
-            for base in [item] if os.path.isabs(item) else [os.path.join(cwd, item) for cwd in self.cwds]:
+            # Joined to the request's directory: on Windows a rooted path ("\\x", "/") keeps that drive.
+            for base in dict.fromkeys(os.path.join(cwd, item) for cwd in self.cwds):
+                if os.name == "nt" and _windows_local(base, posix_shell=False) is None:
+                    continue  # below a network folder
                 try:
                     results.append(os.path.realpath(base))
                 except (OSError, ValueError):
                     continue
-        return results
+        return results if results or os.name != "nt" else None
 
     def _expand(self, word: str) -> str | None:
-        text = word
+        text = self._evaluated(word)
         for _ in range(4):
             if not _VARIABLE.search(text):
                 break
@@ -781,36 +942,72 @@ class _Check:
                 text = _VARIABLE.sub(self._variable_value, text)
             except LookupError:
                 return None
+            self._in_time()
+            if len(text) > 4096:  # variables naming variables: judged by the spelling
+                return None
         if "$" in text or "`" in text:
             return None
         return os.path.expanduser(text) if text.startswith("~") else text
 
+    def _evaluated(self, text: str) -> str:
+        """PowerShell text with each $(...) that only names a value or joins a path replaced by what it makes."""
+        if self.shell != "powershell" or "$(" not in text:
+            return text
+        parts, start, i = [], 0, text.find("$(")
+        while i >= 0:
+            try:
+                end = _powershell_paren_end(text, i + 2)
+            except _Unparsable:
+                break
+            value = _powershell_value(text[i + 2 : end])
+            if value is not None:
+                parts.append(text[start:i] + value)
+                start = end + 1
+            i = text.find("$(", end + 1)
+        return "".join(parts) + text[start:]
+
     def _variable_value(self, match: re.Match[str]) -> str:
         name = next(group for group in match.groups() if group)
-        if name in self.variables:
-            return self.variables[name]
+        value = self._declared(name)
+        if value is not None:
+            return value
         home = os.path.expanduser("~")
+        drive, rest = os.path.splitdrive(home)
         known = {
             "HOME": home,
             "USERPROFILE": home,
+            "HOMEDRIVE": drive,  # cmd's %HOMEDRIVE%%HOMEPATH% is the home too
+            "HOMEPATH": rest,
             "CODEX_HOME": os.environ.get("CODEX_HOME") or os.path.join(home, ".codex"),
             "CLAUDE_CONFIG_DIR": os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(home, ".claude"),
             "PWD": self.cwds[0],
         }
-        value = known.get(name.upper()) or (os.environ.get(name) if name in {"USER", "LOGNAME"} else None)
+        if name.upper() in known:
+            return known[name.upper()]
+        value = os.environ.get(name) if name.upper() in {"USER", "LOGNAME", "USERNAME"} else None
         if value is None:
             raise LookupError(name)
         return value
 
+    def _declared(self, name: str) -> str | None:
+        """A variable the request set itself; PowerShell's and cmd's names ignore case."""
+        if name in self.variables:
+            return self.variables[name]
+        return self.variables.get(name.casefold()) if self.windows else None
+
     def _substitute(self, word: str) -> str:
-        if not self.variables or "$" not in word:
+        if not self.variables or ("$" not in word and "%" not in word):
             return word
-        return _VARIABLE.sub(
-            lambda match: self.variables.get(next(group for group in match.groups() if group), match.group(0)), word
-        )
+
+        def value(match: re.Match[str]) -> str:
+            declared = self._declared(next(group for group in match.groups() if group))
+            return match.group(0) if declared is None else declared
+
+        return _VARIABLE.sub(value, word)
 
     def _lexical(self, text: str) -> None:
-        if _LEXICAL_RUN.search(text) or _LEXICAL_RUN.search(re.sub(r"[\"'\\]", " ", text)):
+        running = _WINDOWS_LEXICAL_RUN if self.windows else _LEXICAL_RUN
+        if running.search(text) or running.search(re.sub(r"[\"'\\]", " ", text)):
             self.runs_bello = True
             return
         for match in _EMBEDDED_PATH.finditer(text):
@@ -820,26 +1017,70 @@ class _Check:
 
     def _command(self, command: _Command, source: _Command | None, depth: int) -> None:
         words = [self._substitute(word) for word in command.words]
+        if self.shell == "powershell":
+            words = [word for word in words if word != "--%"]  # stop-parsing: the rest are plain arguments
         for word in (*words, *command.targets):
             self.path(word)
+            if self.windows and "," in word:  # a PowerShell array: a,b
+                for part in word.split(","):
+                    self.path(part)
+            if self.windows and re.fullmatch(r"/[A-Za-z]+:.+", word):  # a switch's value, e.g. findstr /g:file
+                self.path(word.partition(":")[2])
+            call = re.fullmatch(r"\[[\w.]+\]::\w+\$\((.*)\)", word, re.DOTALL) if self.shell == "powershell" else None
+            if call:  # a .NET method's paths, e.g. [IO.Directory]::GetFiles("..."), read like inline code's
+                for argument in _powershell_words(call.group(1)):
+                    self.path(argument, depth=1)
         if self.found:
             return
         if words and all(_ASSIGNMENT.fullmatch(word) for word in words):
             self._declare(words)
             return
+        if self.shell == "powershell" and self._assignment(command, depth):
+            return
+        if self.shell == "powershell" and command.quoted[:1] == [True] and not command.called:
+            return  # "text" | ...: a quoted first word is a string; PowerShell runs one only after &
         self._invoke(words, command, source, depth)
+
+    def _assignment(self, command: _Command, depth: int) -> bool:
+        """PowerShell's ``$name = value`` and a hashtable's ``key = value``: the name is never a program; a quoted
+        value or a variable is noted, and a program on the right runs."""
+        words, quoted = command.words, command.quoted
+        if not words or len(quoted) != len(words):
+            return False
+        match = re.fullmatch(r"\$\{?(?:env:)?(\w+)\}?(=(.*))?", words[0], re.DOTALL | re.IGNORECASE)
+        if match is not None and match.group(2) is not None:  # $name=value
+            values = ([match.group(3)] if match.group(3) else []) + words[1:]
+            literal = ([quoted[0]] if match.group(3) else []) + quoted[1:]
+        elif len(words) > 1 and words[1].startswith("=") and not words[1].startswith("=="):
+            values = ([words[1][1:]] if words[1][1:] else []) + words[2:]
+            literal = ([quoted[1]] if words[1][1:] else []) + quoted[2:]
+        else:
+            return False
+        if values and not literal[0] and values[0][:1] not in {"$", "@", "[", "-"} and not values[0][:1].isdigit():
+            self._invoke([self._substitute(word) for word in values], command, None, depth)
+        elif match is not None and len(values) == 1 and len(self.variables) < 64:
+            self.variables[match.group(1).casefold()] = self._substitute(values[0])
+        return True
 
     def _invoke(self, words: list[str], command: _Command, source: _Command | None, depth: int) -> None:
         """Follow wrappers to the program a command runs, then check that program."""
         for _ in range(16 if depth <= _MAX_DEPTH else 0):
-            while words and (words[0] in _RESERVED or _ASSIGNMENT.fullmatch(words[0])):
-                words = words[1:]
+            skip = 0
+            while skip < len(words) and (words[skip] in _RESERVED or _ASSIGNMENT.fullmatch(words[skip])):
+                skip += 1
+            words = words[skip:]
             if not words or self.found:
                 return
             head = words[0]
+            if self.windows:  # an array element ('bello', ...) and cmd's @ (do not echo) are not the name
+                head = head.rstrip(",").lstrip("@" if self.shell == "cmd" else "")
+                words = [head, *words[1:]]
             name = _executable_basename(head)
             if _runs_bello_head(head):
                 self.runs_bello = True
+                return
+            if name == "for" and self.shell == "cmd":
+                self._cmd_for(words)
                 return
             if name in _HEADERS:
                 return
@@ -858,11 +1099,36 @@ class _Check:
         """Check one program; return the command it wraps, if any."""
         if name in _DECLARATIONS:
             self._declare(words[1:])
-        elif name in {"cd", "pushd"}:
+        elif name in {"cd", "pushd", "chdir"} and not self.windows:
             operands = [word for word in words[1:] if not word.startswith("-")]
             self._chdir(operands[0] if operands else "~")
+        elif name in {"cd", "pushd", "chdir", "cd..", "set-location", "sl", "push-location"} and self.windows:
+            # -Path:x names the folder, cmd's cd /d changes the drive too; with no folder nothing moves
+            operands = [word.partition(":")[2] if word.startswith("-") else word for word in words[1:]
+                        if (not word.startswith("-") or ":" in word) and word.casefold() != "/d"]
+            if name == "cd.." or operands:
+                self._chdir(".." if name == "cd.." else operands[0])
         elif name in _SHELLS:
             self._shell(name, words, command, source, depth)
+        elif name in {"powershell", "pwsh"}:
+            self._powershell(name, words, command, source, depth)
+        elif name == "cmd":
+            self._cmd(words, depth)
+        elif name in {"start-process", "saps"} or (name == "start" and self.windows):
+            return self._start(name, words, command)
+        elif (name == "call" and self.windows) or (name == "." and self.shell == "powershell"):
+            return words[1:]  # cmd's call and PowerShell's dot-sourcing run the next word
+        elif name in {"iex", "invoke-expression"}:
+            self.text(" ".join(word for word in words[1:] if not _parameter(word, "-command", 2)), depth + 1,
+                      shell="powershell")
+        elif name == "set" and self.shell == "cmd":
+            self._declare(words[1:])
+        elif name == "join-path":  # the path it makes, like echo's argument in $(echo ~/x)
+            parts = [part for word in words[1:] if not word.startswith("-") for part in word.split(",") if part]
+            if parts:
+                self.path(os.path.join(*parts))
+        elif name == "forfiles" and self.windows:
+            self._forfiles(words, depth)
         elif name == "busybox":
             return words[1:]
         elif name == "eval":
@@ -899,23 +1165,36 @@ class _Check:
         elif name in _INLINE_OPTIONS or name in _AWKS:
             self._inline(name, words, depth)
         else:
-            reach = _walk_reach(name, words[1:])
+            reach = _walk_reach(name, words[1:], windows=self.windows)
+            # dir /s and gci -Recurse search a file name or wildcard in the folder above it
+            search = self.windows and reach is not None and reach[1] is None and name in _WINDOWS_SEARCHES
             for target in reach[0] if reach else ():
-                self.path(target, reach[1], hidden=reach[2])
+                self.path(target, reach[1], hidden=reach[2], search=search)
         return None
 
     def _declare(self, words: list[str]) -> None:
         for word in words:
             if _ASSIGNMENT.fullmatch(word) and len(self.variables) < 64:
                 name, _, value = word.partition("=")
-                self.variables[name.rstrip("+")] = value
+                name = name.rstrip("+")
+                self.variables[name.casefold() if self.windows else name] = value
 
     def _chdir(self, target: str) -> None:
         # Relative paths resolve against the request's directory and the
         # directory the latest `cd` moved to: either may be in effect.
         text = self._expand(target)
-        if text:
-            self.cwds = [self.cwds[0], os.path.realpath(os.path.join(self.cwds[-1], text))]
+        if text and os.name == "nt":
+            text = _windows_local(text, posix_shell=not self.windows)
+        if not text:
+            return
+        folder = os.path.join(self.cwds[-1], text)
+        if os.name == "nt" and _windows_local(folder, posix_shell=False) is None:
+            return  # a network folder is never opened
+        try:
+            folder = os.path.realpath(folder)
+        except (OSError, ValueError):
+            pass
+        self.cwds = [self.cwds[0], folder]
 
     def _env(self, words: list[str], depth: int) -> list[str] | None:
         i = 1
@@ -961,7 +1240,7 @@ class _Check:
                                    or word.startswith(("--command=", "--init-command="))):
                 inline = "=" in word
                 if inline or i + 1 < len(words):
-                    self.text(word.partition("=")[2] if inline else words[i + 1], depth + 1)
+                    self.text(word.partition("=")[2] if inline else words[i + 1], depth + 1, shell="posix")
                 payload = True
                 i += 1 if inline else 2
                 continue
@@ -978,12 +1257,138 @@ class _Check:
         operands = words[i:]
         if payload:
             if name != "fish" and operands:
-                self.text(operands[0], depth + 1)
+                self.text(operands[0], depth + 1, shell="posix")
             return
         if operands and not stdin:
             return  # the shell runs a script file
         for text in self._stdin(command, source):
-            self.text(text, depth + 1)
+            self.text(text, depth + 1, shell="posix")
+
+    def _powershell(
+        self, name: str, words: list[str], command: _Command, source: _Command | None, depth: int,
+    ) -> None:
+        """powershell and pwsh: check their -Command, -CommandWithArgs or -EncodedCommand text as PowerShell."""
+        args, i = words[1:], 0
+        while i < len(args):
+            option, colon, inline = args[i].partition(":")
+            key = option.casefold()
+            if key.startswith("/") and len(key) > 1:  # -c may be written /c or --c
+                key = "-" + key[1:]
+            elif key.startswith("--") and len(key) > 2:
+                key = key[1:]
+            if not key.startswith("-") or key == "-":
+                if name == "powershell":  # Windows PowerShell runs its remaining arguments as a command
+                    self.text(" ".join(args[i:]), depth + 1, shell="powershell")
+                return  # pwsh runs a script file
+            value = inline if colon else (args[i + 1] if i + 1 < len(args) else "")
+            if key == "-c" or _parameter(key, "-command", 4):
+                text = " ".join([inline, *args[i + 1 :]] if colon else args[i + 1 :])
+                for payload in self._stdin(command, source) if text.strip() == "-" else [text]:
+                    self.text(payload, depth + 1, shell="powershell")
+                return
+            if key in {"-cwa", "-commandwithargs"}:
+                self.text(value, depth + 1, shell="powershell")
+                return
+            if key in {"-e", "-ec"} or _parameter(key, "-encodedcommand", 3):
+                try:
+                    self.text(base64.b64decode(value).decode("utf-16-le"), depth + 1, shell="powershell")
+                except (ValueError, UnicodeDecodeError):  # not base64 of UTF-16 text: PowerShell refuses it too
+                    pass
+                return
+            if key == "-f" or _parameter(key, "-file", 3):
+                return  # a script file
+            if key == "-wd" or _parameter(key, "-workingdirectory", 3):
+                self._chdir(value)
+            takes_value = key in _POWERSHELL_VALUES or any(_parameter(key, full, 4) for full in _POWERSHELL_VALUES)
+            i += 1 if colon or not takes_value else 2
+
+    def _cmd(self, words: list[str], depth: int) -> None:
+        """cmd /c, /k or /r: the rest of the line is cmd text."""
+        for index, word in enumerate(words[1:], start=1):
+            switch = word.casefold()
+            if switch.startswith(("/c", "/k", "/r")):
+                rest = ([word[2:]] if word[2:] else []) + words[index + 1 :]
+                if len(rest) == 1 and _runs_bello_head(rest[0]):  # cmd /c "C:\Program Files\...\bello.exe"
+                    self.runs_bello = True
+                    return
+                # One quoted argument is the whole command line; of several, the quoted ones stay quoted.
+                payload = rest[0] if len(rest) == 1 else " ".join(
+                    f'"{part}"' if not part or re.search(r"[\s&|<>()^]", part) else part for part in rest)
+                self.text(payload, depth + 1, shell="cmd")
+                return
+            if not switch.startswith("/"):
+                return
+
+    def _start(self, name: str, words: list[str], command: _Command) -> list[str] | None:
+        """cmd's start and Start-Process (saps, PowerShell's start): the program they start, then its arguments."""
+        program: str | None = None
+        arguments: list[str] = []
+        if self.shell == "cmd" and name == "start":
+            quoted = command.quoted[len(command.quoted) - len(words) :] if len(command.quoted) >= len(words) else []
+            i, titled = 1, False
+            while i < len(words):
+                key = words[i].casefold()
+                if key.startswith("/") and len(key) > 1:
+                    i += 2 if key in {"/d", "/node", "/affinity"} else 1
+                elif quoted[i : i + 1] == [True] and not titled:  # its first quoted argument is the window's title
+                    titled, i = True, i + 1
+                else:
+                    program, arguments = words[i], words[i + 1 :]
+                    break
+        else:
+            quoted = command.quoted[len(command.quoted) - len(words) :] if len(command.quoted) >= len(words) else []
+            positional: list[str] = []
+            i = 1
+            while i < len(words):
+                option, colon, inline = words[i].partition(":")
+                key = option.casefold()
+                if not key.startswith("-") or len(key) < 2 or quoted[i : i + 1] == [True]:  # '-m x' is an argument
+                    positional.append(words[i])
+                    i += 1
+                    continue
+                value = inline if colon else (words[i + 1] if i + 1 < len(words) else "")
+                step = 1 if colon else 2
+                if key in {"-path", "-pspath", "-lp"} or _parameter(key, "-filepath", 2):
+                    program = value
+                elif key == "-args" or _parameter(key, "-argumentlist", 2):
+                    while value.endswith(",") and i + step < len(words):  # an array: '-a', 'b'
+                        value += words[i + step]
+                        step += 1
+                    arguments.extend(part for part in re.split(r"[\s,]+", value) if part)
+                elif not any(_parameter(key, full, 3) for full in _START_VALUES):
+                    step = 1  # a switch such as -Wait or -NoNewWindow
+                i += step
+            if program is None and positional:
+                program, positional = positional[0], positional[1:]
+            arguments.extend(part for value in positional for part in re.split(r"[\s,]+", value) if part)
+        if program is None or _URL.match(program) or program.casefold().startswith(("www.", "mailto:")):
+            return None  # a web page opens in the browser
+        return [program, *arguments]
+
+    def _forfiles(self, words: list[str], depth: int) -> None:
+        """forfiles lists its /p folder (walks it with /s) and runs its /c command as cmd text."""
+        folder, recursive, run = ".", False, None
+        i = 1
+        while i < len(words):
+            key = words[i].casefold()
+            if key in {"/p", "/m", "/c", "/d"} and i + 1 < len(words):
+                folder = words[i + 1] if key == "/p" else folder
+                run = words[i + 1] if key == "/c" else run
+                i += 2
+                continue
+            recursive = recursive or key == "/s"
+            i += 1
+        self.path(folder, None if recursive else 1)
+        if run:
+            self.text(run, depth + 1, shell="cmd")
+
+    def _cmd_for(self, words: list[str]) -> None:
+        """cmd's for /r [folder] %v in (...): walks the folder, or the current one."""
+        for index, word in enumerate(words[:-1]):
+            if word.casefold() == "/r":
+                following = words[index + 1]
+                self.path("." if re.fullmatch(r"%%?[A-Za-z]", following) else following, None)  # %f is the variable
+                return
 
     def _stdin(self, command: _Command, source: _Command | None) -> list[str]:
         """Text a command reads as its program: here-documents and an echoed pipe."""
@@ -1171,7 +1576,9 @@ class _Check:
 
 
 def _runs_bello_head(head: str) -> bool:
-    if _executable_basename(head) in _BELLO_COMMANDS or _executable_basename(head) == "bello_delegate.py":
+    name = _executable_basename(head)
+    name = name[:-4] if name.endswith(".ps1") else name
+    if name in _BELLO_COMMANDS or name == "bello_delegate.py":
         return True
     # "$(which bello)", "$(command -v bello)" and the like name Bello's executable
     return ("$(" in head or "`" in head) and re.search(r"(?<![\w.-])bello(?![\w.-])", head, re.I) is not None
@@ -1286,9 +1693,41 @@ def _depth(options: list[str], *names: str) -> int | None:
     return limit
 
 
-def _walk_reach(name: str, args: list[str]) -> tuple[list[str], int | None, bool] | None:
+def _walk_reach(name: str, args: list[str], *, windows: bool = False) -> tuple[list[str], int | None, bool] | None:
     """What a listing or recursive command reads: its directories, how deep (None: no limit) and
-    whether it enters dot-folders on the way."""
+    whether it enters dot-folders on the way. With ``windows`` ls, dir, cp and tree are PowerShell's or cmd's,
+    which enter dot-folders."""
+    if name in {"get-childitem", "gci"} or (windows and name in {"ls", "dir"}):
+        return _child_items(args)
+    if name in {"copy-item", "cpi"} or (windows and name in {"cp", "copy"}):
+        return _copy_items(args)
+    if name == "compress-archive":
+        sources, positional = _powershell_paths(args, ("-destinationpath", "-compressionlevel"))
+        return sources or positional[:1], None, True
+    if windows and name == "tree":
+        return [arg for arg in args if not arg.startswith("/")] or ["."], None, True
+    if windows and name == "findstr":
+        switches = [arg.casefold() for arg in args if arg.startswith("/")]
+        operands = [arg for arg in args if not arg.startswith("/")]
+        if not any(switch.startswith(("/c:", "/g:")) for switch in switches):
+            operands = operands[1:]  # the first operand is the search string
+        if not any(re.fullmatch(r"/[a-z]+", switch) and "s" in switch for switch in switches):  # /s, /spin
+            return None
+        return [os.path.dirname(spec) or "." for spec in operands] or ["."], None, True
+    if windows and name == "where":
+        folders = [args[index + 1] for index, arg in enumerate(args[:-1]) if arg.casefold() == "/r"]
+        return (folders, None, True) if folders else None
+    if windows and name == "xcopy":
+        switches = {part for arg in args for part in _cmd_switches(arg) or ()}
+        source = [arg for arg in args if _cmd_switches(arg) is None][:1]
+        return source, None if switches & {"s", "e"} else 1, True
+    if windows and name == "robocopy":
+        switches = {arg.casefold() for arg in args if arg.startswith("/")}
+        source = [arg for arg in args if not arg.startswith("/")][:1]
+        if not switches & {"/s", "/e", "/mir"}:
+            return source, 1, True
+        levels = [switch[5:] for switch in switches if switch.startswith("/lev:") and switch[5:].isdecimal()]
+        return source, min(map(int, levels)) if levels else None, True
     if name in {"ls", "gls", "dir", "vdir"}:
         operands, options = _operands(args, _LS_VALUES)
         hidden = _flag(options, "aA", "--all", "--almost-all")
@@ -1332,7 +1771,7 @@ def _walk_reach(name: str, args: list[str]) -> tuple[list[str], int | None, bool
         directories = [option.partition("=")[2] for option in options
                        if option.partition("=")[0] in {"-C", "--directory"}]
         if directories:  # operands are read from the -C folder
-            operands = [operand if os.path.isabs(operand) or operand.startswith(("~", "$"))
+            operands = [operand if os.path.isabs(operand) or operand.startswith(("~", "$", "%"))
                         else os.path.join(directories[-1], operand) for operand in operands]
         return operands, None, True
     if name == "zip":
@@ -1346,6 +1785,86 @@ def _walk_reach(name: str, args: list[str]) -> tuple[list[str], int | None, bool
                                                        "-C", "-F", "--label", "-W", "--width"}))
         return (operands, None, True) if _flag(options, "r", "--recursive") else None
     return None
+
+
+def _parameter(word: str, full: str, minimum: int) -> bool:
+    """Whether ``word`` names PowerShell parameter ``full``: any case, ``minimum`` or more of its letters."""
+    key = word.casefold().partition(":")[0]
+    return len(key) >= minimum and full.startswith(key)
+
+
+def _powershell_paths(args: list[str], values: tuple[str, ...], minimum: int = 2) -> tuple[list[str], list[str]]:
+    """A cmdlet's -Path and -LiteralPath values and its positional arguments (arrays split at commas);
+    ``values`` are the other parameters that take a value, named by ``minimum`` or more letters."""
+    paths: list[str] = []
+    positional: list[str] = []
+    i = 0
+    while i < len(args):
+        option, colon, inline = args[i].partition(":")
+        key = option.casefold()
+        if not key.startswith("-") or len(key) < 2:
+            positional.extend(part for part in args[i].split(",") if part)
+            i += 1
+            continue
+        value = inline if colon else (args[i + 1] if i + 1 < len(args) else "")
+        if key in {"-lp", "-pspath"} or _parameter(key, "-path", 2) or _parameter(key, "-literalpath", 2):
+            paths.extend(part for part in value.split(",") if part)
+        elif not (key in _COMMON_ALIASES or any(_parameter(key, full, minimum) for full in (*values, *_COMMON_VALUES))):
+            i += 1  # a switch
+            continue
+        i += 1 if colon else 2
+    return paths, positional
+
+
+def _cmd_switches(word: str) -> list[str] | None:
+    """cmd switches written in one word, e.g. "/s/b" -> ["s", "b"]; None for a path such as /Users."""
+    parts = word[1:].casefold().split("/") if word.startswith("/") and len(word) > 1 else []
+    if parts and all(re.fullmatch(r"[a-z0-9?](?:-?[a-z0-9])?(?::\S*)?", part) for part in parts):
+        return parts
+    return None
+
+
+def _child_items(args: list[str]) -> tuple[list[str], int | None, bool]:
+    """Get-ChildItem (gci, and ls and dir in PowerShell) and cmd's dir: what they list, how deep."""
+    kept = [arg for arg in args if _cmd_switches(arg) is None]
+    recursive = "s" in {part for arg in args for part in _cmd_switches(arg) or ()}  # dir /s, /s/b
+    depth: int | None = None
+    for index, arg in enumerate(kept):
+        option, colon, inline = arg.partition(":")
+        if _parameter(option, "-recurse", 2):  # -r; -s is -System
+            recursive = True
+        elif _parameter(option, "-depth", 3):  # -Depth n lists n folders below the path's own entries
+            value = inline if colon else (kept[index + 1] if index + 1 < len(kept) else "")
+            recursive, depth = True, int(value) + 1 if value.isdecimal() else None
+    paths, positional = _powershell_paths(kept, ("-depth", "-filter", "-include", "-exclude", "-attributes"), 3)
+    targets = paths + positional or ["."]
+    return (targets, depth, True) if recursive else (targets, 1, True)
+
+
+def _copy_items(args: list[str]) -> tuple[list[str], int | None, bool] | None:
+    """Copy-Item (cpi, and cp and copy in PowerShell): with -Recurse, the sources it walks."""
+    if not any(_parameter(arg, "-recurse", 2) for arg in args):
+        return None  # without -Recurse a folder is copied without what it holds
+    paths, positional = _powershell_paths(
+        args, ("-destination", "-filter", "-include", "-exclude", "-credential", "-tosession", "-fromsession"))
+    return paths or (positional[:-1] if len(positional) > 1 else positional), None, True
+
+
+def _windows_local(text: str, *, posix_shell: bool) -> str | None:
+    r"""A Windows path as the file system names it; None for a network path, which this check never opens.
+
+    \\?\C:\x and \\.\C:\x name C:\x, and so do a POSIX shell's /c/x, /cygdrive/c/x and /mnt/c/x.
+    """
+    if len(text) >= 2 and text[0] in "\\/" and text[1] in "\\/":
+        if text[2:3] in {"?", "."} and text[3:4] in {"\\", "/"}:
+            rest = text[4:]
+            return None if rest[:4].casefold() in {"unc\\", "unc/"} else rest
+        return None
+    if posix_shell:
+        match = re.match(r"/(?:cygdrive/|mnt/)?([A-Za-z])(?=/|$)", text)
+        if match:
+            return match.group(1) + ":\\" + text[match.end() :].lstrip("/")
+    return text
 
 
 def _braces(text: str, limit: int = 64) -> list[str]:
@@ -1375,8 +1894,9 @@ def _identity(path: str) -> tuple[int, int] | None:
 class _PathInfo:
     """A resolved candidate path, or a glob pattern whose literal prefix is resolved."""
 
-    def __init__(self, path: str) -> None:
+    def __init__(self, path: str, *, dot_globs: bool = False) -> None:
         self.path = path
+        self.dot_globs = dot_globs  # its wildcards match a leading dot (PowerShell, cmd)
         self.parts = _fold(Path(path).parts)
         self.pattern = bool(_GLOB.search(path))
         literal = next((index for index, part in enumerate(self.parts) if _GLOB.search(part)), len(self.parts))
@@ -1417,8 +1937,8 @@ class _Root:
                 if part == "**" or index >= len(self.parts):
                     return 0
                 name = self.parts[index]
-                if name.startswith(".") and not part.startswith(".") and _GLOB.search(part):
-                    return None  # a shell glob does not match a leading dot
+                if name.startswith(".") and not part.startswith(".") and _GLOB.search(part) and not info.dot_globs:
+                    return None  # a POSIX shell's glob does not match a leading dot
                 if not fnmatchcase(name, part):
                     return None
             return len(self.parts) - len(info.parts)

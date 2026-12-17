@@ -415,16 +415,24 @@ def _start_git(
 
 
 def _stop_git(process: subprocess.Popen[bytes], errors: _StderrTail) -> None:
-    if process.poll() is None:
-        process.kill()
-    process.wait()
-    errors.join()
-    for stream in (process.stdin, process.stdout, process.stderr):
+    # Close our ends of its pipes first. On Windows `git` is usually Git for
+    # Windows' launcher, and kill() ends only the launcher: the real git it
+    # started keeps stderr open until its input ends or its output breaks.
+    for stream in (process.stdin, process.stdout):
         if stream is not None:
             try:
                 stream.close()
             except OSError:
                 pass
+    if process.poll() is None:
+        process.kill()
+    process.wait()
+    errors.join()
+    if process.stderr is not None:
+        try:
+            process.stderr.close()
+        except OSError:
+            pass
 
 
 def _ref_lines(refs: list[str]) -> bytes:

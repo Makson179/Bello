@@ -109,7 +109,8 @@ def test_steps_wait_for_fifteen_seconds_or_eight_steps_then_a_final_flush_takes_
         assert record["v"] == 1 and record["kind"] == "describe" and record["run"] == _run_id(project)
         assert record["by"] == {"model": "claude-code/claude-haiku-5-5", "effort": "low", "prompt": D.PROMPT_VERSION}
         assert record["usage"] == {"input": 1000, "output": 100, "cached_input": 500, "cache_write": 20} and record["ms"] == 900
-    assert oct((project / ".supervisor" / "narration.jsonl").stat().st_mode & 0o777) == "0o600"
+    if os.name != "nt":  # Windows files have no POSIX permission bits
+        assert oct((project / ".supervisor" / "narration.jsonl").stat().st_mode & 0o777) == "0o600"
 
 
 def _run_id(project: Path) -> str:
@@ -491,15 +492,24 @@ def test_the_final_flush_and_a_stop_bound_the_describer_s_lifetime(tmp_path, mon
     assert model.started == 1 and model.timeouts
 
 
+@pytest.mark.skipif(os.name == "nt", reason="named pipes (os.mkfifo) do not exist on Windows")
+def test_the_writer_never_blocks_on_a_named_pipe(tmp_path):
+    project = _story(tmp_path)
+    writer = D.NarrationWriter(RunFiles.for_project(project))
+    os.mkfifo(project / ".supervisor" / "narration.jsonl")
+    with pytest.raises((D.DescriberError, OSError)):
+        writer.append({"v": 1})  # a FIFO never blocks it
+
+
 def test_the_writer_appends_only_to_a_plain_file(tmp_path):
     project = _story(tmp_path)
     files = RunFiles.for_project(project)
     writer = D.NarrationWriter(files)
     target = project / ".supervisor" / "narration.jsonl"
-    os.mkfifo(target)
-    with pytest.raises((D.DescriberError, OSError)):
-        writer.append({"v": 1})  # a FIFO never blocks it
-    target.unlink()
+    target.mkdir()
+    with pytest.raises(D.DescriberError):
+        writer.append({"v": 1})
+    target.rmdir()
     other = tmp_path / "elsewhere.txt"
     other.write_text("")
     os.link(other, target)
@@ -507,8 +517,11 @@ def test_the_writer_appends_only_to_a_plain_file(tmp_path):
         writer.append({"v": 1})
     assert other.read_text() == ""
     target.unlink()
-    os.symlink(other, target)
-    with pytest.raises((OSError, D.DescriberError, Exception)):
+    try:
+        os.symlink(other, target)
+    except OSError as exc:  # Windows without the symlink privilege
+        pytest.skip(f"could not create a symlink: {exc}")
+    with pytest.raises(D.DescriberError):  # also on Windows, which has no O_NOFOLLOW
         writer.append({"v": 1})
     assert other.read_text() == ""
 

@@ -241,6 +241,7 @@ async def test_fixed_bello_rule_denial_is_steered_to_coder_without_model_call(
     skill.mkdir(parents=True)
     (skill / "SKILL.md").write_text("name: bello-delegate\n", encoding="utf-8")
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))  # the home on Windows
     monkeypatch.delenv("CODEX_HOME", raising=False)
     monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
     workspace = tmp_path / "workspace"

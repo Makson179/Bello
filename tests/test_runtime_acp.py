@@ -2,7 +2,8 @@
 
 The fake agent (tests/support/fake_acp_agent.py) starts Bello's real stdio MCP
 server from ``session/new``, so tool calls travel the whole way: harness ->
-MCP shim -> private socket -> RuntimeClient -> ToolHost -> sandbox.
+MCP shim -> private socket -> RuntimeClient -> ToolHost -> sandbox (on Windows
+the tool host runs them outside the OS sandbox; see Harness.start).
 """
 
 from __future__ import annotations
@@ -10,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import json
 from pathlib import Path
+import shlex
 import sys
 
 import pytest
@@ -50,6 +52,13 @@ class Harness:
         client = RuntimeClient(cwd=self.root, notification_handler=note, state_dir=self.root / ".bello-state")
         client.configure_run(windows_native_root_read=True, **({"no_need_for_context": nnc} if nnc else {}))
         await client.start()
+        if sys.platform == "win32":
+            # Windows' OS sandbox grants each command ACLs on every toolchain it may read (here the machine-wide
+            # Python and SDKs); its own tests use a staged runtime. The tools still run Bello's file worker through
+            # the tool host.
+            from dataclasses import replace
+            from supervisor.runtime.sandbox import SandboxRunner
+            client._host.runner_factory = lambda policy: SandboxRunner(replace(policy, mode="danger-full-access"))
         import os
         environment = {**os.environ, "FAKE_ACP_LOG": str(self.log), "FAKE_ACP_SCRIPT": str(self.script),
                        **self.env_overrides}
@@ -283,6 +292,7 @@ async def test_opencode_never_opens_a_directory_inside_the_users_project(acp, tm
 
 
 def test_opencode_sign_in_check_and_login_run_outside_the_current_project(tmp_path, monkeypatch):
+    import os
     from click.testing import CliRunner
     from supervisor.main import cli
     from supervisor.runtime.acp_harness import check_sign_in
@@ -300,11 +310,17 @@ def test_opencode_sign_in_check_and_login_run_outside_the_current_project(tmp_pa
     tools = tmp_path / "bin"
     tools.mkdir()
     recorded = tmp_path / "login-cwd.txt"
-    fake = tools / "opencode"
-    fake.write_text(f"#!/bin/sh\npwd > '{recorded}'\nexit 0\n")
-    fake.chmod(0o755)
+    if sys.platform == "win32":
+        # Windows finds a command through PATHEXT (npm installs opencode.cmd); cmd's cd prints its directory.
+        (tools / "opencode.cmd").write_text(f'@echo off\ncd > "{recorded}"\nexit /b 0\n')
+        system = [os.path.join(os.environ["SystemRoot"], "System32")]
+    else:
+        fake = tools / "opencode"
+        fake.write_text(f"#!/bin/sh\npwd > '{recorded}'\nexit 0\n")
+        fake.chmod(0o755)
+        system = ["/usr/bin", "/bin"]
     assert check_sign_in(HARNESSES["opencode"], {"PATH": str(tools)}, run=run).signed_in
-    monkeypatch.setenv("PATH", f"{tools}:/usr/bin:/bin")
+    monkeypatch.setenv("PATH", os.pathsep.join([str(tools), *system]))
     result = CliRunner().invoke(cli, ["runtime", "login", "acp-opencode"])
     assert result.exit_code == 0, result.output
     for cwd in [*seen, recorded.read_text().strip()]:
@@ -771,7 +787,8 @@ async def test_antigravity_starts_with_bellos_permission_settings_and_workspace_
     hooks = json.loads((workspace / ".agents" / "hooks.json").read_text())
     [entry] = hooks["bello-tools-only"]["PreToolUse"]
     assert entry["matcher"] == "*" and entry["hooks"][0]["type"] == "command"
-    assert entry["hooks"][0]["command"].endswith(f"-I {AGY_HOOK_SCRIPT}")
+    # A shell-quoted command line: a Windows path (backslashes) comes out quoted, so compare its words.
+    assert shlex.split(entry["hooks"][0]["command"]) == [sys.executable, "-I", str(AGY_HOOK_SCRIPT)]
     new = acp.traffic("session/new")[0]["params"]
     assert Path(new["cwd"]).resolve() == workspace
     assert new["_meta"] == {"antigravity": {"eagerMcpServers": ["bello"]}}
@@ -827,14 +844,17 @@ def test_a_harness_warning_goes_to_the_terminal_progress_and_log():
 
 
 def test_the_production_antigravity_command_is_agy_acp_with_bellos_settings_file(tmp_path):
+    import os
     from supervisor.runtime.acp_harness import HARNESSES, prepare_antigravity
-    binary = tmp_path / "bin" / "agy"
+    # Never run. Windows finds a command only by a PATHEXT extension and spells it as PATHEXT does (agy.EXE).
+    binary = tmp_path / "bin" / ("agy.exe" if sys.platform == "win32" else "agy")
     binary.parent.mkdir()
     binary.write_text("#!/bin/sh\nexit 0\n")
     binary.chmod(0o755)
     spec = HARNESSES["antigravity"]
     base = spec.command({"PATH": str(binary.parent)})
     workspace, extra = prepare_antigravity(tmp_path / "home", "/made/up/python")
-    assert [*base, *extra] == [str(binary), "acp", "--settings", str(tmp_path / "home" / "bello-settings.json")]
+    assert [os.path.normcase(base[0]), *base[1:], *extra] == [
+        os.path.normcase(binary), "acp", "--settings", str(tmp_path / "home" / "bello-settings.json")]
     assert workspace == tmp_path / "home" / "workspace"
     assert (spec.mcp_per_session, spec.private_workspace) == (False, True)
