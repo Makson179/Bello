@@ -211,7 +211,8 @@ def test_decision_survives_the_trip_to_the_watchdog_worker():
 # --- cheap triage ---
 
 def test_cheap_triage_follows_a_claude_code_runtime_only_without_codex_roles(monkeypatch):
-    monkeypatch.delenv("BELLO_RUNTIME_TRIAGE_MODEL", raising=False)
+    for name in ("BELLO_RUNTIME_TRIAGE_MODEL", "BELLO_RUNTIME_TRIAGE_EFFORT"):
+        monkeypatch.delenv(name, raising=False)
 
     assert default_triage_model(HAIKU, (SONNET, HAIKU)) == CLAUDE_CODE_TRIAGE_MODEL
     assert default_triage_model(HAIKU, (DEFAULT_MODEL, HAIKU)) == DEFAULT_TRIAGE_MODEL

@@ -312,7 +312,8 @@ def test_enabled_distiller_without_its_packages_installs_them_on_first_use(disco
         assert report.errors[0].message.endswith("Run: pipx install 'bello[log-distiller]' --force")
 
 
-def test_cheap_runtime_route_is_a_visible_warning_not_an_error(discover):
+def test_cheap_runtime_route_is_a_visible_warning_not_an_error(discover, monkeypatch):
+    monkeypatch.delenv("BELLO_RUNTIME_TRIAGE_MODEL", raising=False)
     choices = discover(AUTHENTICATED)
     config = claude_only(cheap_runtime=True)
     report = validate_project_config(config, choices.catalog)

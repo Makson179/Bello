@@ -31,6 +31,7 @@ SONNET, HAIKU = defaults.CLAUDE_SONNET, defaults.CLAUDE_HAIKU
 def first_run(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("BELLO_UI")  # on by default; tests/conftest.py turns it off for the other tests
+    monkeypatch.delenv("BELLO_RUNTIME_TRIAGE_MODEL", raising=False)  # cheap triage follows the runtime supervisor
     monkeypatch.setattr("supervisor.main._startup_update_gate", lambda: None)
     answers = {"openai-codex": SubscriptionStatus("openai-codex", "not-signed-in"),
                "claude-code": SubscriptionStatus("claude-code", "signed-in", plan="max")}

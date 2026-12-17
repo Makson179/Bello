@@ -479,6 +479,7 @@ def test_a_distiller_install_failure_stops_the_run_before_it_starts(run, monkeyp
 def test_a_run_with_the_distiller_on_installs_its_missing_packages_first(env, monkeypatch, tmp_path):
     env.platform = ("Linux", "x86_64")
     monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("BELLO_RUNTIME_TRIAGE_MODEL", raising=False)
     monkeypatch.setattr("supervisor.main._startup_update_gate", lambda: None)
     started_with = []
 
