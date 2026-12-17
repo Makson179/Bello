@@ -10,7 +10,7 @@ from __future__ import annotations
 import argparse
 import ast
 import asyncio
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 import gzip
 import hashlib
 import json
@@ -44,6 +44,12 @@ METADATA = {"LICENSE", "NOTICE", "THIRD-PARTY-NOTICES", "native-codex-selection.
 MAX_ARCHIVE = 1024 ** 3
 MAX_UNPACKED = 2 * MAX_ARCHIVE
 MAX_JSON = 8 * 1024 ** 2
+# Release archives: packaged as .tar.gz; a published release may carry the same tar stream as .tar.xz.
+ARCHIVE_SUFFIXES = (".tar.gz", ".tar.xz")
+
+
+def archive_names(target: str, version: str) -> set[str]:
+    return {f"bello-native-codex-{version}-{profile(target)[2]}{suffix}" for suffix in ARCHIVE_SUFFIXES}
 
 
 def profile(target: str) -> tuple[str, str, str]:
@@ -401,10 +407,12 @@ def package(target: str, candidate: Path, qualification: Path, output: Path) -> 
 def verify_artifact(target: str, artifact: Path) -> tuple[dict, Path]:
     artifact = _root(artifact)
     checks = read_json(_file(artifact, "checksums.json"))
-    name = f"bello-native-codex-{VERSION}-{profile(target)[2]}.tar.gz"
+    name = checks.get("archive")
+    if name not in archive_names(target, VERSION):
+        raise ValueError("Artifact identity, source, or archive checksum mismatch")
     archive = _file(artifact, name)
     if (checks.get("schema") != SCHEMA or checks.get("target") != target or checks.get("version") != VERSION
-            or checks.get("archive") != name or checks.get("published") is not False
+            or checks.get("published") is not False
             or type(checks.get("archive_size")) is not int or checks["archive_size"] != archive.stat().st_size
             or not 0 < archive.stat().st_size <= MAX_ARCHIVE or checks.get("archive_sha256") != sha256(archive)
             or checks.get("packaging_inputs") != packaging_inputs(target)):
@@ -412,7 +420,7 @@ def verify_artifact(target: str, artifact: Path) -> tuple[dict, Path]:
     build, proof, common = _modules(target)
     manifest, info = None, None
     hashes, total = {}, 0
-    with tarfile.open(archive, "r:gz") as stream:
+    with tarfile.open(archive, "r:xz" if name.endswith(".tar.xz") else "r:gz") as stream:
         for member in stream:
             if (member.name not in payload(target) or member.name in hashes or not member.isfile()
                     or member.size < 1 or member.size > MAX_UNPACKED
@@ -517,12 +525,33 @@ def published_bundle(target: str) -> dict:
     bundle = installer.BUNDLES.get(key)
     if bundle is None or installer.ASYNC_BUNDLES.get(key) != bundle:
         raise ValueError("Selection and async must pin the same published release")
-    expected = f"bello-native-codex-{PUBLISHED_VERSION}-{profile(target)[2]}.tar.gz"
     if (not bundle.url.startswith("https://github.com/Makson179/Bello/releases/download/")
-            or bundle.url.rsplit("/", 1)[-1] != expected
+            or bundle.url.rsplit("/", 1)[-1] not in archive_names(target, PUBLISHED_VERSION)
             or not all(re.fullmatch(r"[0-9a-f]{64}", value) for value in (bundle.archive_sha256, bundle.manifest_sha256))):
         raise ValueError(f"Published proof requires real pinned {PUBLISHED_VERSION} archive hashes")
     return {"archive_sha256": bundle.archive_sha256, "manifest_sha256": bundle.manifest_sha256, "url": bundle.url}
+
+
+@contextmanager
+def _observed_downloads(installer, downloads: list):
+    """Record which URLs the production downloader fetched and which one delivered; it is not changed."""
+    original = installer._fetch
+    def fetch(url, *args, **kwargs):
+        try:
+            original(url, *args, **kwargs)
+        except BaseException:
+            downloads.append({"url": url, "delivered": False})
+            raise
+        downloads.append({"url": url, "delivered": True})
+    installer._fetch = fetch
+    try:
+        yield downloads
+    finally:
+        installer._fetch = original
+
+
+def _delivered(downloads) -> list:
+    return [item.get("url") for item in downloads if isinstance(item, dict) and item.get("delivered") is True]
 
 
 @contextmanager
@@ -560,10 +589,17 @@ async def _install_worker(target: str, artifact: Path | None, runtime_root: Path
             os.environ["BELLO_RUNTIME_DIR"] = str(runtime_root)
             from supervisor.runtime import native_codex_install as installer
             from supervisor.runtime.codex_distiller import validate_native_selection
-            with _distribution(installer, target, checks, archive) as (bundle, transfers):
+            downloads = []
+            with (_distribution(installer, target, checks, archive) as (bundle, transfers),
+                  nullcontext() if artifact else _observed_downloads(installer, downloads)):
                 command, manifest = installer.ensure_native_selection()
                 if manifest is None:
                     raise ValueError("Installed manifest missing")
+                if not artifact:
+                    # The pinned archive itself, not a same-content fallback, must arrive over HTTPS.
+                    result["https_downloads"] = downloads
+                    if _delivered(downloads) != [checks["url"]]:
+                        raise ValueError("Published archive did not arrive from its pinned URL")
                 binary = Path(command[0])
                 before = _cache(manifest.parent, target)
                 def unchanged():
@@ -572,6 +608,8 @@ async def _install_worker(target: str, artifact: Path | None, runtime_root: Path
                             or len(transfers) != (1 if artifact else 0) or _cache(manifest.parent, target) != before):
                         raise ValueError("Private installed cache changed or was not reused")
                 unchanged()
+                if not artifact and _delivered(downloads) != [checks["url"]]:
+                    raise ValueError("Installed cache reuse downloaded again")
                 await validate_native_selection(command, manifest)
                 result.update(cold_cache=True, cache_hit=True, local_archive_transfers=1 if artifact else 0,
                     distribution_source="local-archive" if artifact else "production-https",
@@ -653,6 +691,7 @@ def install_release(target: str, artifact: Path | None, runtime_root: Path, outp
                 or type(child.get("local_archive_transfers")) is not int
                 or child["local_archive_transfers"] != (1 if artifact else 0)
                 or child.get("distribution_source") != ("local-archive" if artifact else "production-https")
+                or (not artifact and _delivered(child.get("https_downloads") or []) != [checks["url"]])
                 or child.get("installer_source_sha256") != installer_source
                 or any(child.get(name) is not True for name in ("cold_cache", "cache_hit", "cache_unchanged", "post_proof_cache_reusable",
                     "private_cache_validation", "offline_feature_validation"))):
