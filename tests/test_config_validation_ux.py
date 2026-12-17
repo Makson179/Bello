@@ -70,6 +70,8 @@ def isolated_effort_catalog(monkeypatch):
 @pytest.fixture
 def discover(monkeypatch, tmp_path):
     """Run the editor's real discovery against the Claude engine; other engines fail."""
+    # No ACP harness is installed, whatever this machine has: discovery never asks a real one for its models.
+    monkeypatch.setattr("supervisor.runtime.acp_harness.find_executable", lambda *_args, **_kwargs: None)
 
     def install(models, *, codex="native Codex requires a ChatGPT subscription login; API-key fallback is forbidden",
                 pi="Pi dependencies are not installed", claude_engine=None):
