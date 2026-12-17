@@ -921,7 +921,11 @@ def _prepare_claude_cli():
 
 
 @runtime_group.command("clean")
-def runtime_clean_command() -> None:
+@click.option("--now", "at_once", is_flag=True,
+              help="Also remove at once the versions no Bello has recorded a use of (left by older Bello "
+                   "releases), instead of 7 days after they were first seen; never while a running program "
+                   "uses one, or while a Bello that may start one runs (a task, bello config, bello describe).")
+def runtime_clean_command(at_once: bool) -> None:
     """Remove old Codex helper, Claude Code and Pi versions that no Bello can be using.
 
     A version stays while a Bello process uses it, while it is being installed, and
@@ -929,7 +933,7 @@ def runtime_clean_command() -> None:
     does this by itself after it installs a new version.
     """
     from supervisor.runtime.runtime_versions import megabytes, remove_unused_versions
-    outcomes = remove_unused_versions()
+    outcomes = remove_unused_versions(at_once=at_once)
     freed = sum(outcome.size for outcome in outcomes if outcome.removed)
     if not outcomes:
         click.echo("Nothing to remove; freed 0.0 MB.")

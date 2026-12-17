@@ -18,6 +18,13 @@ directory is removed only when none of these says it may still be needed:
    does not write it) counts as used when cleanup first sees it.
 3. Installing: the version's install lock is free.
 
+``bello runtime clean --now`` skips rule 2's wait for versions no Bello has
+recorded a use of (those an older release left): such a version is removed at
+once only when no running program's command line names its folder and no
+Bello that may start one is running at all (an older Bello uses a version
+without taking its lock), and when the running programs can be listed;
+otherwise the wait stays.
+
 Versions this Bello pins are never removed. Only directories with the exact
 name pattern directly inside the three component folders of the runtime
 folder are considered, never through a link; each is renamed aside first, so
@@ -33,8 +40,10 @@ from pathlib import Path
 import re
 import secrets
 import stat
+import subprocess
+import sys
 import time
-from typing import Iterable
+from typing import Iterable, Sequence
 
 from supervisor.filesystem_safety import is_link_or_reparse, remove_path_tree
 
@@ -59,6 +68,13 @@ _LEFTOVER = re.compile(r"\.(?:download|trash)-[A-Za-z0-9_-]+")
 _WINDOWS_RANGE = 0x7FFFFFFF  # every per-process byte below; locked at once by cleanup
 FIRST_SEEN = b"first seen by cleanup, no use recorded\n"
 _held: dict[str, int] = {}
+# Bello commands that start no runtime version, or only for a moment (while its folder is in their command
+# line); any other Bello may start one at any time: a run, its watchdog worker, `bello config`, `bello describe`.
+_NO_VERSION_COMMANDS = frozenset({"ui", "doctor", "update", "runtime", "plugin", "--version", "--help", "-h"})
+_LIST_SECONDS = 30
+_BELLO_COMMAND = re.compile(r"""[/\\](?:bin|Scripts)[/\\]bello(?:\.exe|-script\.pyw?)?["']?(?=\s|$)(?P<rest>.*)""",
+                            re.IGNORECASE)
+_BELLO_MODULE = re.compile(r"(?:^|\s)-m\s+supervisor\.(?P<module>main|process_fence)(?=\s|$)(?P<rest>.*)")
 
 
 @dataclass(frozen=True)
@@ -230,11 +246,17 @@ def _real_directory(path: Path, metadata: os.stat_result) -> bool:
     return os.name == "nt" or metadata.st_uid == os.getuid()
 
 
-def remove_unused_versions(components: Iterable[str] | None = None, *, now: float | None = None) -> list[Outcome]:
-    """Remove what no Bello can be using; report every version seen, removed or kept."""
+def remove_unused_versions(components: Iterable[str] | None = None, *, now: float | None = None,
+                           at_once: bool = False) -> list[Outcome]:
+    """Remove what no Bello can be using; report every version seen, removed or kept.
+
+    ``at_once`` (``bello runtime clean --now``): no wait for versions with no recorded use, as long as
+    nothing running may be using them (:func:`possible_use`).
+    """
     now = time.time() if now is None else now
     root = runtime_root()
     outcomes: list[Outcome] = []
+    programs = _Programs() if at_once else None
     for component in components or COMPONENTS:
         folder = root / component
         try:
@@ -255,7 +277,7 @@ def remove_unused_versions(components: Iterable[str] | None = None, *, now: floa
                 if now - metadata.st_mtime > LEFTOVER_HOURS * 3600:
                     outcomes.append(_remove_leftover(component, path))
             elif COMPONENTS[component].fullmatch(path.name):
-                outcomes.append(_consider(component, path, current, now))
+                outcomes.append(_consider(component, path, current, now, programs))
     return outcomes
 
 
@@ -268,12 +290,17 @@ def _remove_leftover(component: str, path: Path) -> Outcome:
     return Outcome(component, path.name, "unfinished download", size, True)
 
 
-def _consider(component: str, path: Path, current: set[str], now: float) -> Outcome:
+def _consider(component: str, path: Path, current: set[str], now: float,
+              programs: _Programs | None = None) -> Outcome:
     label = _label(component, path)
     size = _size(path)
 
     def kept(reason: str) -> Outcome:
         return Outcome(component, path.name, label, size, False, reason)
+
+    def why_in_use() -> str | None:
+        # Why a version with no recorded use may still be in use; None (only with --now) when nothing can be.
+        return "--now was not given" if programs is None else programs.why_in_use(path)
 
     if path.name in current:
         return kept("this Bello's version")
@@ -293,14 +320,18 @@ def _consider(component: str, path: Path, current: set[str], now: float) -> Outc
                 os.close(fd)
         except OSError as error:
             return kept(f"could not record when it was last used ({error})")
-        return kept("no use recorded yet (an older Bello may still use it); removable from "
-                    f"{_date(now + KEEP_UNUSED_DAYS * 86400)} if unused")
-    if is_link_or_reparse(marker, stat_result=metadata) or not stat.S_ISREG(metadata.st_mode):
+        if (why := why_in_use()) is not None:
+            return kept(_waiting("no use recorded yet (an older Bello may still use it)",
+                                 now + KEEP_UNUSED_DAYS * 86400, why, programs))
+    elif is_link_or_reparse(marker, stat_result=metadata) or not stat.S_ISREG(metadata.st_mode):
         return kept("its last-used file is not a regular file")
-    if now - metadata.st_mtime < KEEP_UNUSED_DAYS * 86400:
-        since = (f"no use recorded since {_date(metadata.st_mtime)} (an older Bello may still use it)"
-                 if metadata.st_size else f"last used {_date(metadata.st_mtime)}")
-        return kept(f"{since}; removable from {_date(metadata.st_mtime + KEEP_UNUSED_DAYS * 86400)} if unused")
+    elif now - metadata.st_mtime < KEEP_UNUSED_DAYS * 86400:
+        removable = metadata.st_mtime + KEEP_UNUSED_DAYS * 86400
+        if not metadata.st_size:
+            return kept(f"last used {_date(metadata.st_mtime)}; removable from {_date(removable)} if unused")
+        if (why := why_in_use()) is not None:
+            return kept(_waiting(f"no use recorded since {_date(metadata.st_mtime)} (an older Bello may still use "
+                                 "it)", removable, why, programs))
     try:
         install_lock = _try_exclusive(_install_lock(path), whole_range=False)
     except OSError as error:
@@ -334,6 +365,128 @@ def _consider(component: str, path: Path, current: set[str], now: float) -> Outc
 
 def _date(timestamp: float) -> str:
     return time.strftime("%Y-%m-%d", time.localtime(timestamp))
+
+
+def _waiting(since: str, removable: float, why: str, programs: _Programs | None) -> str:
+    """Why a version with no recorded use stays: the wait, and with --now what may be using it."""
+    wait = f"removable from {_date(removable)} if unused"
+    return f"{since}; {wait}" if programs is None else f"{since}; kept despite --now, {why}; {wait}"
+
+
+class _Programs:
+    """What runs on this computer, listed once per cleanup and only when --now needs it."""
+
+    def __init__(self) -> None:
+        self._listed = False
+        self._programs: list[tuple[int, str]] | None = None
+
+    def why_in_use(self, directory: Path) -> str | None:
+        """Why a version no Bello marked may still be in use; None when nothing running can be using it."""
+        if not self._listed:
+            self._programs = running_programs()
+            self._listed = True
+        if self._programs is None:
+            return "since the running programs could not be listed to check that none uses it"
+        return possible_use(directory, self._programs)
+
+
+def possible_use(directory: Path, programs: Sequence[tuple[int, str]]) -> str | None:
+    """Why ``directory`` may be in use by a program that took no lock: its command line names the
+    folder, or a Bello that may start a version is running (an older Bello uses one without marking it);
+    else None."""
+    folder = f"{directory.parent.name}/{directory.name}"
+    for pid, command in programs:
+        if folder in command.replace("\\", "/"):
+            return f"since a running program uses it (process {pid})"
+    for pid, command in programs:
+        if may_start_versions(command):
+            return (f"since Bello is running (process {pid}) and a Bello older than this one uses a version "
+                    "without marking it")
+    return None
+
+
+def may_start_versions(command: str) -> bool:
+    """Whether a command line is a Bello that may start a runtime version: a run (or its watchdog worker
+    or guardian), ``bello config`` or ``bello describe``; not ``bello ui``, ``bello doctor`` and the like.
+
+    Bello's command is ``.../bin/bello`` or ``...\\Scripts\\bello.exe``; its worker and guardian run as
+    ``python -m supervisor.main`` and ``python -m supervisor.process_fence``.
+    """
+    for pattern in (_BELLO_COMMAND, _BELLO_MODULE):
+        for found in pattern.finditer(command):
+            if found.groupdict().get("module") == "process_fence":
+                return True
+            following = found.group("rest").split()
+            if (following[0].strip("\"'") if following else None) not in _NO_VERSION_COMMANDS:
+                return True
+    return False
+
+
+def running_programs() -> list[tuple[int, str]] | None:
+    """(process id, command line) of every running program this user can see, except this process;
+    None when they cannot be listed."""
+    try:
+        if sys.platform == "win32":
+            listed = _windows_programs()
+        elif sys.platform.startswith("linux") and Path("/proc").is_dir():
+            listed = _proc_programs()
+        else:
+            listed = _ps_programs()
+    except Exception:  # noqa: BLE001 - any failure means "cannot tell": the caller keeps the version
+        return None
+    return None if listed is None else [(pid, command) for pid, command in listed if pid != os.getpid()]
+
+
+def _proc_programs() -> list[tuple[int, str]]:
+    programs = []
+    for entry in Path("/proc").iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            raw = (entry / "cmdline").read_bytes()
+        except OSError:
+            continue  # gone meanwhile, or another user's
+        programs.append((int(entry.name), raw.replace(b"\0", b" ").decode("utf-8", errors="replace").strip()))
+    return programs
+
+
+def _ps_programs() -> list[tuple[int, str]] | None:
+    ps = next((path for path in ("/bin/ps", "/usr/bin/ps") if os.path.isfile(path)), None)
+    if ps is None:
+        return None
+    result = subprocess.run([ps, "-A", "-ww", "-o", "pid=", "-o", "args="], stdin=subprocess.DEVNULL,
+                            capture_output=True, encoding="utf-8", errors="replace", timeout=_LIST_SECONDS,
+                            check=False)
+    if result.returncode != 0:
+        return None
+    return _numbered_lines(result.stdout.splitlines(), separator=None)
+
+
+def _windows_programs() -> list[tuple[int, str]] | None:
+    root = os.environ.get("SystemRoot") or r"C:\Windows"
+    shell = Path(root) / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
+    if not shell.is_file():
+        return None
+    script = ("Get-CimInstance Win32_Process | ForEach-Object { "
+              "[string]$_.ProcessId + [char]9 + [string]$_.CommandLine }")
+    result = subprocess.run([str(shell), "-NoProfile", "-NonInteractive", "-Command", script],
+                            stdin=subprocess.DEVNULL, capture_output=True, encoding="utf-8", errors="replace",
+                            timeout=_LIST_SECONDS, check=False)
+    if result.returncode != 0:
+        return None
+    return _numbered_lines(result.stdout.splitlines(), separator="\t")
+
+
+def _numbered_lines(lines: Iterable[str], *, separator: str | None) -> list[tuple[int, str]] | None:
+    programs = []
+    for line in lines:
+        number, _, command = line.strip().partition(" " if separator is None else separator)
+        if not number:
+            continue
+        if not number.isdigit():
+            return None  # not the listing that was asked for
+        programs.append((int(number), command.strip()))
+    return programs or None
 
 
 def after_install(component: str, installed: Path) -> None:

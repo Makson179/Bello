@@ -274,3 +274,118 @@ def test_runtime_clean_prints_what_it_removed_kept_and_freed(runtime):
 def test_runtime_clean_with_nothing_to_remove(runtime):
     result = CliRunner().invoke(cli, ["runtime", "clean"])
     assert result.exit_code == 0 and result.output.strip() == "Nothing to remove; freed 0.0 MB."
+
+
+def _programs(monkeypatch, listed):
+    """What `bello runtime clean --now` sees running (made-up command lines; None: cannot be listed)."""
+    calls = []
+    monkeypatch.setattr(versions, "running_programs", lambda: calls.append(1) or listed)
+    return calls
+
+
+def test_now_removes_versions_with_no_recorded_use_at_once(runtime, monkeypatch):
+    calls = _programs(monkeypatch, [(4242, "/usr/bin/python3 -m http.server")])
+    never_marked = _version(runtime, "native-codex", OLD, used_days_ago=None)
+    first_seen = _version(runtime, "pi", "a" * 20, used_days_ago=None)
+    versions.remove_unused_versions(["pi"])  # first sight: no use recorded since today
+    outcomes = _by_name(versions.remove_unused_versions(at_once=True))
+    assert outcomes[OLD].removed and outcomes["a" * 20].removed
+    assert not never_marked.exists() and not first_seen.exists()
+    assert calls == [1]  # listed once per cleanup
+
+
+def test_now_keeps_the_wait_for_a_recent_recorded_use(runtime, monkeypatch):
+    _programs(monkeypatch, [])
+    directory = _version(runtime, "claude-code", OLD, used_days_ago=2)
+    outcome, = versions.remove_unused_versions(["claude-code"], at_once=True)
+    assert not outcome.removed and outcome.reason.startswith("last used ") and directory.is_dir()
+
+
+def test_without_now_the_running_programs_are_never_listed(runtime, monkeypatch):
+    calls = _programs(monkeypatch, [])
+    _version(runtime, "native-codex", OLD, used_days_ago=None)
+    outcome, = versions.remove_unused_versions(["native-codex"])
+    assert not outcome.removed and outcome.reason.startswith("no use recorded yet") and calls == []
+
+
+@pytest.mark.parametrize(("listed", "reason"), [
+    ([(4242, f"/home/someone/.bello/runtime/native-codex/{OLD}/bin/codex app-server --listen stdio://")],
+     "since a running program uses it (process 4242)"),
+    ([(4243, f"C:\\Users\\someone\\.bello\\runtime\\native-codex\\{OLD}\\bin\\codex.exe app-server")],
+     "since a running program uses it (process 4243)"),
+    ([(4244, "/opt/venv/bin/python /opt/venv/bin/bello --task TASK.md")],
+     "since Bello is running (process 4244)"),
+    ([(4245, "/opt/venv/bin/python -m supervisor.process_fence")], "since Bello is running (process 4245)"),
+    ([(4246, "/opt/venv/bin/python /opt/venv/bin/bello config")], "since Bello is running (process 4246)"),
+    (None, "since the running programs could not be listed"),
+])
+def test_now_never_removes_what_may_still_be_in_use(runtime, monkeypatch, listed, reason):
+    _programs(monkeypatch, listed)
+    directory = _version(runtime, "native-codex", OLD, used_days_ago=None)
+    outcome, = versions.remove_unused_versions(["native-codex"], at_once=True)
+    assert not outcome.removed and directory.is_dir()
+    assert outcome.reason.startswith("no use recorded yet (an older Bello may still use it); kept despite --now, ")
+    assert reason in outcome.reason and "removable from " in outcome.reason
+
+
+def test_now_still_keeps_a_version_a_running_bello_marks_or_installs(runtime, monkeypatch):
+    _programs(monkeypatch, [])
+    if versions.fcntl is not None:  # a mark that keeps the first-seen note, as a mark racing the note would
+        marked = _version(runtime, "native-codex", OLD, used_days_ago=None)
+        versions.remove_unused_versions(["native-codex"])  # first sight
+        held = os.open(runtime / "native-codex" / f".{OLD}.last-used", os.O_RDWR)
+        try:
+            versions.fcntl.flock(held, versions.fcntl.LOCK_SH)
+            outcome, = versions.remove_unused_versions(["native-codex"], at_once=True)
+        finally:
+            os.close(held)
+        assert not outcome.removed and outcome.reason == "in use by a running Bello" and marked.is_dir()
+    installing = _version(runtime, "claude-code", OTHER, used_days_ago=None)
+    with FileLock(runtime / "claude-code" / f".{OTHER}.lock"):
+        outcome, = versions.remove_unused_versions(["claude-code"], at_once=True)
+    assert not outcome.removed and outcome.reason == "being installed or checked right now" and installing.is_dir()
+
+
+def test_runtime_clean_now_removes_and_reports(runtime, monkeypatch):
+    _programs(monkeypatch, [])
+    _version(runtime, "native-codex", OLD, used_days_ago=None, payload=2_000_000)
+    result = CliRunner().invoke(cli, ["runtime", "clean", "--now"])
+    assert result.exit_code == 0, result.output
+    lines = result.output.splitlines()
+    assert any(line.startswith(f"Removed native-codex {OLD[:12]}") for line in lines)
+    assert lines[-1].startswith("Freed ") and lines[-1] != "Freed 0.0 MB."
+    assert "--now" in CliRunner().invoke(cli, ["runtime", "clean", "--help"]).output
+
+
+@pytest.mark.parametrize(("command", "run"), [
+    ("/usr/bin/python3 /home/someone/.local/bin/bello --task TASK.md", True),
+    ("/Users/Some One/venv/bin/python /Users/Some One/venv/bin/bello", True),
+    ('C:\\Users\\someone\\venv\\Scripts\\bello.exe "fix the login"', True),
+    ("/opt/venv/bin/python -m supervisor.main --task TASK.md", True),
+    ("/opt/venv/bin/python -m supervisor.process_fence", True),
+    ("/opt/venv/bin/python /opt/venv/bin/bello describe /tmp/project", True),
+    ("/opt/venv/bin/python /opt/venv/bin/bello ui /tmp/project --no-open", False),
+    ("/opt/venv/bin/python /opt/venv/bin/bello runtime clean --now", False),
+    ("/opt/venv/bin/python -m supervisor.main doctor", False),
+    ("/opt/venv/bin/python -P -m supervisor.describer follow /tmp/project", False),
+    ("vim notes-about-bello.md", False),
+    ("echo Bello, the supervisor", False),
+])
+def test_a_bello_that_may_start_a_version_is_told_by_its_program_not_by_a_word(command, run):
+    assert versions.may_start_versions(command) is run
+
+
+def test_listed_programs_are_read_by_number_and_never_guessed():
+    assert versions._numbered_lines([" 12 /bin/zsh", "345 /usr/bin/python3 -m x", ""], separator=None) == [
+        (12, "/bin/zsh"), (345, "/usr/bin/python3 -m x")]
+    assert versions._numbered_lines(["12\tC:\\Windows\\explorer.exe"], separator="\t") == [
+        (12, "C:\\Windows\\explorer.exe")]
+    assert versions._numbered_lines(["PID COMMAND", "12 /bin/zsh"], separator=None) is None
+    assert versions._numbered_lines([], separator=None) is None
+
+
+def test_this_computer_s_programs_can_be_listed_without_this_process():
+    listed = versions.running_programs()
+    if listed is None:
+        pytest.skip("no process listing here")
+    assert listed and all(isinstance(pid, int) and pid != os.getpid() for pid, _command in listed)
