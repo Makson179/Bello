@@ -612,20 +612,49 @@ def runtime_install_command(component: str) -> None:
 
 
 def _install_codex_helper() -> None:
+    """`bello runtime install codex`."""
+    try:
+        executables = _prepare_codex_helpers()
+    except Exception as exc:
+        raise click.ClickException(str(exc)) from exc
+    if not executables:
+        click.echo("Bello pins no Codex helper for this platform: runs start BELLO_CODEX_BINARY or the codex on PATH.")
+        return
+    for executable in executables:
+        click.echo(f"Codex: {executable}")
+
+
+def _prepare_codex_helpers() -> list[str]:
     """The pinned helpers a run installs before its first Codex start, through the same installer."""
     from supervisor.runtime.native_codex_install import install_pinned_helpers
     click.echo("Preparing Bello's pinned Codex helper (downloaded once if needed)...", nl=False)
     try:
         executables = install_pinned_helpers()
-    except Exception as exc:
+    except Exception:
         click.echo("")
-        raise click.ClickException(str(exc)) from exc
+        raise
+    click.echo(" ready." if executables else "")
+    return executables
+
+
+def _codex_for_login() -> str:
+    """The Codex whose own sign-in `bello runtime login openai-codex` opens.
+
+    BELLO_CODEX_BINARY, else the codex on PATH, else Bello's pinned helper, prepared as a run prepares it.
+    The login runs with the person's environment unchanged, so it lands in their usual Codex home.
+    """
+    override = os.environ.get("BELLO_CODEX_BINARY", "").strip()
+    if override:
+        return override
+    from supervisor.runtime.subscriptions import _which, codex_helper_pinned
+    found = _which("codex")
+    if found is not None:
+        return found
+    executables = _prepare_codex_helpers() if codex_helper_pinned() else []
     if not executables:
-        click.echo("\nBello pins no Codex helper for this platform: runs start BELLO_CODEX_BINARY or the codex on PATH.")
-        return
-    click.echo(" ready.")
-    for executable in executables:
-        click.echo(f"Codex: {executable}")
+        raise RuntimeError("No Codex CLI was found and Bello pins no Codex helper for this platform: install the "
+                           "Codex CLI, then sign in with: bello runtime login openai-codex")
+    return executables[0]
 
 
 def _prepare_claude_cli_message() -> str:
@@ -837,7 +866,7 @@ def runtime_login_command(provider: str) -> None:
     folder: contextlib.AbstractContextManager[str | None] = contextlib.nullcontext()
     try:
         if provider == "openai-codex":
-            command = [os.environ.get("BELLO_CODEX_BINARY", "codex"), "login"]
+            command = [_codex_for_login(), "login"]
         elif provider == "claude-code":
             # Login uses the same verified official CLI as every Bello run.
             from supervisor.runtime.claude_cli import managed_release

@@ -207,7 +207,9 @@ def _not_installed_text(status: SubscriptionStatus) -> str:
 
     if status.provider == subscriptions.CODEX:
         if status.fetched_on_first_use:
-            return "Bello fetches its pinned Codex helper automatically on first use"
+            # `bello runtime login openai-codex` prepares that helper to sign in with, as a run would.
+            return ("Bello fetches its pinned Codex helper automatically on first use; "
+                    f"sign in with: {status.login_command}")
         return "install the Codex CLI"
     if status.provider == subscriptions.CLAUDE_CODE:
         if status.fetched_on_first_use:

@@ -357,7 +357,8 @@ def test_claude_code_alone_is_enough_and_a_missing_codex_is_fetched_on_first_use
                           SubscriptionStatus("claude-code", "signed-in"), *ACP_NOT_INSTALLED)
 
     assert lines[:2] == [
-        DoctorResult("info", "Codex: not installed, Bello fetches its pinned Codex helper automatically on first use"),
+        DoctorResult("info", "Codex: not installed, Bello fetches its pinned Codex helper automatically on first use; "
+                             "sign in with: bello runtime login openai-codex"),
         DoctorResult("ok", "Claude Code: signed in"),
     ]
     assert not any(line.level in {"warn", "fail"} for line in lines)
