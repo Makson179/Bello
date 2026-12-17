@@ -64,7 +64,7 @@ def test_new_configurations_default_smart_execution_on(tmp_path):
 
 
 @pytest.mark.parametrize("payload", [
-    {}, {"coder_mod": "gpt-5.6-sol"}, {"runtime_enabled": False}, {"goal": True}, {"cheap_runtime": False},
+    {}, {"coder_mod": "gpt-6.2-sol"}, {"runtime_enabled": False}, {"goal": True}, {"cheap_runtime": False},
 ])
 def test_a_config_without_the_key_means_on(tmp_path, payload):
     path = _write(tmp_path, payload)

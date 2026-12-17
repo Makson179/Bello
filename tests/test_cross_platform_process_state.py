@@ -794,8 +794,7 @@ while True:
 
     await client.start()
     try:
-        await _wait_for_path(child_marker)
-        child_pid = int(child_marker.read_text(encoding="utf-8"))
+        child_pid = await _wait_for_pid(child_marker)
         assert _process_is_running(child_pid)
     finally:
         await client.stop()
@@ -804,11 +803,15 @@ while True:
     await _wait_for_process_exit(child_pid)
 
 
-async def _wait_for_path(path: Path, timeout: float = 5.0) -> None:
+async def _wait_for_pid(path: Path, timeout: float = 5.0) -> int:
+    # The child creates the file before it writes its pid there.
     deadline = asyncio.get_running_loop().time() + timeout
-    while not path.exists():
-        if asyncio.get_running_loop().time() >= deadline:
-            raise AssertionError(f"timed out waiting for {path}")
+    while True:
+        try:
+            return int(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            if asyncio.get_running_loop().time() >= deadline:
+                raise AssertionError(f"timed out waiting for a pid in {path}")
         await asyncio.sleep(0.02)
 
 

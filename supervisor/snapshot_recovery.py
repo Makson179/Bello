@@ -26,6 +26,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from supervisor.filesystem_safety import is_link_or_reparse
+from supervisor.task_text import is_task_text_relative
 
 if TYPE_CHECKING:
     from supervisor.workspace_snapshot import WorkspaceSnapshot, SnapshotPatchResult
@@ -68,6 +69,8 @@ class _Authority(_StrictRecord):
     task_relative_path: str
     task_bytes: str
     task_sha256: str
+    # A task given as text: its file in Bello's state folder (the workspace holds a copy).
+    task_source_relative_path: str | None = None
     baseline_commit: str
     baseline_objects: dict[str, str]
     baseline_tree_sha256: str
@@ -85,6 +88,8 @@ class _Authority(_StrictRecord):
     declared_grading_roots: list[str]
     rewritten_symlinks: list[_Rewrite]
     excluded_external_symlink_paths: list[str]
+    # Absent from records written before protected-path history removal.
+    history_rewritten: bool = False
     runtime_exposure_mode: Literal["copy", "symlink"]
     runtime_copy_manifests: dict[str, list[_ManifestEntry]]
     runtime_integrity_issues: list[str]
@@ -427,6 +432,7 @@ _IMMUTABLE_AUTHORITY_FIELDS = (
     "task_relative_path",
     "task_bytes",
     "task_sha256",
+    "task_source_relative_path",
     "baseline_commit",
     "git_config_bytes",
     "git_config_mode",
@@ -441,6 +447,7 @@ _IMMUTABLE_AUTHORITY_FIELDS = (
     "declared_grading_roots",
     "rewritten_symlinks",
     "excluded_external_symlink_paths",
+    "history_rewritten",
     "runtime_exposure_mode",
 )
 
@@ -499,6 +506,7 @@ def _capture(
         "task_relative_path": snapshot.task_relative_path,
         "task_bytes": _encode(snapshot.task_bytes),
         "task_sha256": snapshot.task_sha256,
+        "task_source_relative_path": snapshot.task_source_relative_path,
         "baseline_commit": snapshot.baseline_commit,
         "git_config_bytes": _encode(snapshot.git_config_bytes),
         "git_config_mode": snapshot.git_config_mode,
@@ -523,6 +531,7 @@ def _capture(
         "excluded_external_symlink_paths": list(
             snapshot.excluded_external_symlink_paths
         ),
+        "history_rewritten": snapshot.history_rewritten,
         "runtime_exposure_mode": snapshot.runtime_exposure_mode,
         "runtime_copy_manifests": {
             label: [{"path": name, "state": asdict(state)} for name, state in entries]
@@ -596,6 +605,13 @@ def _restore_record(
         if _identity(path) != expected:
             raise _error("saved directory identity changed")
     task_relative = _relative(record.task_relative_path)
+    task_source_relative = (
+        None
+        if record.task_source_relative_path is None
+        else _relative(record.task_source_relative_path)
+    )
+    if task_source_relative is not None and not is_task_text_relative(task_source_relative):
+        raise _error("saved task text authority is not a task text")
     for value in [
         task_relative,
         *record.readonly_dependency_paths,
@@ -606,7 +622,7 @@ def _restore_record(
     task_bytes = _decode(record.task_bytes)
     if _digest(task_bytes) != record.task_sha256:
         raise _error("saved task bytes do not match their identity")
-    task_source = original / task_relative
+    task_source = original / (task_relative if task_source_relative is None else task_source_relative)
     _regular_chain(task_source, directory=False)
     if not ops._regular_file_matches(task_source, task_bytes):
         raise _error("original task changed")
@@ -676,6 +692,7 @@ def _restore_record(
         task_relative_path=task_relative,
         task_bytes=task_bytes,
         task_sha256=record.task_sha256,
+        task_source_relative_path=task_source_relative,
         baseline_commit=record.baseline_commit,
         git_config_bytes=_decode(record.git_config_bytes),
         git_config_mode=record.git_config_mode,
@@ -697,6 +714,7 @@ def _restore_record(
             for item in record.rewritten_symlinks
         ),
         excluded_external_symlink_paths=tuple(record.excluded_external_symlink_paths),
+        history_rewritten=record.history_rewritten,
         runtime_exposure_mode=record.runtime_exposure_mode,
         runtime_copy_manifests=manifests,
         recovery_identity={

@@ -27,6 +27,7 @@ from supervisor.executables import (
     windows_system_executable,
 )
 from supervisor.runtime_errors import sanitize_error_text
+from supervisor.runtime.bello_plugin import find_bello_plugin
 from supervisor.process_fence import create_subprocess_exec, process_group_id, signal_process_group
 
 CODEX_NO_WEB_SEARCH_CONFIG_FLAGS = ["-c", 'web_search="disabled"']
@@ -453,9 +454,10 @@ class AppServerClient:
         """Replace a failed transport while preserving persisted Codex threads.
 
         The isolated CODEX_HOME contains links (or Windows copies) of the user's
-        persistent Codex state. Removing that temporary directory does not remove
-        thread rollouts from the source CODEX_HOME, so a subsequent app-server can
-        rejoin them with ``thread/resume``.
+        persistent Codex state, and its own copy of the user's config.toml.
+        Removing that temporary directory does not remove thread rollouts from
+        the source CODEX_HOME, so a subsequent app-server can rejoin them with
+        ``thread/resume``.
         """
 
         # Codex persists the rollout path with the isolated CODEX_HOME prefix.
@@ -594,7 +596,7 @@ class AppServerClient:
         result = await self.request(
             "initialize",
             {
-                "clientInfo": {"name": "bello", "title": "Bello", "version": "0.8.1"},
+                "clientInfo": {"name": "bello", "title": "Bello", "version": "0.9.0"},
                 "capabilities": {"experimentalApi": True, "requestAttestation": False},
             },
             timeout=timeout,
@@ -994,6 +996,12 @@ def _create_isolated_codex_home(source: Path, *, scratch_parent: Path | None = N
     isolated = Path(tempfile.mkdtemp(prefix="bello-codex-home-", dir=scratch_parent)).resolve()
     try:
         children = list(source.iterdir())
+        # Bello's own plugin, if the user installed it, must stay out of reach
+        # of Bello's roles; the user's other plugins remain available.
+        hidden = frozenset(find_bello_plugin(source).directories)
+        hidden_parts = frozenset(
+            tuple(part.casefold() for part in path.relative_to(source).parts) for path in hidden
+        )
         if _IS_WINDOWS:
             _validate_windows_codex_home_names(source, [child.name for child in children])
         for child in children:
@@ -1007,7 +1015,12 @@ def _create_isolated_codex_home(source: Path, *, scratch_parent: Path | None = N
                     child,
                     destination,
                     codex_home_root=source,
+                    hidden=hidden_parts,
                 )
+            elif child.name.casefold() == _CODEX_CONFIG_NAME:
+                _copy_codex_config(child, destination)
+            elif any(path.is_relative_to(child) for path in hidden):
+                _link_codex_home_view(child, destination, hidden)
             else:
                 os.symlink(str(child), destination, target_is_directory=child.is_dir())
         (isolated / "rules").mkdir(mode=0o700)
@@ -1018,6 +1031,118 @@ def _create_isolated_codex_home(source: Path, *, scratch_parent: Path | None = N
         except OSError:
             pass
         raise
+
+
+_CODEX_CONFIG_NAME = "config.toml"
+_CODEX_CONFIG_MAX_BYTES = 16 * 1024 * 1024
+
+
+def _copy_codex_config(source: Path, destination: Path) -> bool:
+    """Give an isolated home its own copy of the user's ``config.toml``.
+
+    Codex writes into its config (a trust entry for every project it starts
+    in); through a link those writes would land in the user's file. The copy
+    keeps the user's settings byte for byte and is private to this user. A
+    missing or dangling file is skipped, as Codex runs without one; anything
+    else that cannot be copied stops the start instead of linking the file.
+    Returns whether a copy was written.
+    """
+    flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_CLOEXEC", 0)
+    try:
+        descriptor = os.open(source, flags)
+    except FileNotFoundError:
+        return False
+    except OSError as exc:
+        raise AppServerError(f"cannot read the Codex config {source}: {exc.strerror or exc}") from exc
+    try:
+        if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+            raise AppServerError(f"Codex config is not a regular file: {source}")
+        with os.fdopen(os.dup(descriptor), "rb") as stream:
+            content = stream.read(_CODEX_CONFIG_MAX_BYTES + 1)
+    except OSError as exc:
+        raise AppServerError(f"cannot read the Codex config {source}: {exc.strerror or exc}") from exc
+    finally:
+        os.close(descriptor)
+    if len(content) > _CODEX_CONFIG_MAX_BYTES:
+        raise AppServerError(f"Codex config is larger than {_CODEX_CONFIG_MAX_BYTES} bytes: {source}")
+    descriptor, temporary = tempfile.mkstemp(prefix=".config.toml.", dir=destination.parent)
+    try:
+        with os.fdopen(descriptor, "wb") as stream:
+            stream.write(content)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, destination)
+    except BaseException:
+        try:
+            os.unlink(temporary)
+        except FileNotFoundError:
+            pass
+        raise
+    return True
+
+
+def _copy_linked_codex_config_in_reused_home(source: Path, home: Path) -> None:
+    """A reused POSIX home made before configs were copied links the user's
+    ``config.toml``: replace the link with a copy. A copy is kept as it is; it
+    holds what Codex wrote during this run."""
+    config = home / _CODEX_CONFIG_NAME
+    if _IS_WINDOWS or not is_link_or_reparse(config):
+        return
+    try:
+        source = source.resolve(strict=True)
+    except (OSError, RuntimeError):
+        copied = False
+    else:
+        copied = _copy_codex_config(source / _CODEX_CONFIG_NAME, config)
+    if not copied:
+        config.unlink()
+
+
+def _link_codex_home_view(source: Path, view: Path, hidden: frozenset[Path]) -> None:
+    """Make ``view`` a private directory linking every child of ``source`` but
+    the hidden ones; a child that holds a hidden entry becomes such a view too.
+
+    Links already correct are kept, so an app-server sharing a persistent home
+    sees no gap; anything else in ``view`` is replaced or removed. Only entries
+    of ``view`` change: no link is followed or written through.
+    """
+    if is_link_or_reparse(view) or view.exists() and not view.is_dir():
+        _remove_codex_home_tree(view)
+    view.mkdir(mode=0o700, exist_ok=True)
+    wanted = {child.name: child for child in source.iterdir() if child not in hidden}
+    for entry in list(view.iterdir()):
+        if entry.name not in wanted:
+            _remove_codex_home_tree(entry)
+    for name, child in wanted.items():
+        destination = view / name
+        if any(path.is_relative_to(child) for path in hidden):
+            _link_codex_home_view(child, destination, hidden)
+            continue
+        try:
+            if os.readlink(destination) == str(child):
+                continue
+        except OSError:
+            pass
+        _remove_codex_home_tree(destination)
+        os.symlink(str(child), destination, target_is_directory=child.is_dir())
+
+
+def _hide_bello_plugin_in_reused_home(source: Path, home: Path) -> None:
+    """A reused home may predate Bello's plugin or this filtering (it linked all
+    of ``plugins``). Rebuild the POSIX view; drop the plugin from a Windows copy.
+    Nothing is written under ``source``."""
+    if _IS_WINDOWS:
+        # The copy is Bello's own; the plugin may also have been reinstalled into it.
+        for directory in find_bello_plugin(home).directories:
+            _remove_codex_home_tree(directory)
+        return
+    try:
+        source = source.resolve(strict=True)
+    except (OSError, RuntimeError):
+        return
+    hidden = frozenset(find_bello_plugin(source).directories)
+    if hidden:
+        _link_codex_home_view(source / "plugins", home / "plugins", hidden)
 
 
 _PERSISTENT_HOME_MARKER = ".bello-native-home-v1"
@@ -1063,6 +1188,8 @@ def _prepare_persistent_codex_home(source: Path, destination: Path) -> Path:
     target = parent / destination.name
     if target.exists() or is_link_or_reparse(target):
         _validate_persistent_codex_home(target)
+        _hide_bello_plugin_in_reused_home(source, target)
+        _copy_linked_codex_config_in_reused_home(source, target)
         return target
     scratch = None
     try:
@@ -1110,12 +1237,19 @@ def _validate_windows_codex_home_names(directory: Path, names: list[str]) -> Non
         seen[key] = name
 
 
-def _is_skipped_windows_codex_home_entry(codex_home_root: Path, path: Path) -> bool:
+def _is_skipped_windows_codex_home_entry(
+    codex_home_root: Path,
+    path: Path,
+    hidden: frozenset[tuple[str, ...]] = frozenset(),
+) -> bool:
     try:
         relative_parts = path.relative_to(codex_home_root).parts
     except ValueError:
         return False
     folded_parts = tuple(part.casefold() for part in relative_parts)
+    if folded_parts in hidden:
+        # Bello's own plugin (casefolded relative parts): never copied.
+        return True
     if len(folded_parts) == 1:
         return folded_parts[0] in _WINDOWS_CODEX_HOME_SKIPPED_TOP_LEVEL
     is_plugin_latest = (
@@ -1134,8 +1268,9 @@ def _copy_windows_codex_home_entry(
     destination: Path,
     *,
     codex_home_root: Path | None = None,
+    hidden: frozenset[tuple[str, ...]] = frozenset(),
 ) -> None:
-    _validate_windows_codex_home_entry(source, codex_home_root=codex_home_root)
+    _validate_windows_codex_home_entry(source, codex_home_root=codex_home_root, hidden=hidden)
     metadata = source.lstat()
     metadata = _assert_stable_codex_entry(
         source, metadata, require_directory=stat.S_ISDIR(metadata.st_mode)
@@ -1152,7 +1287,7 @@ def _copy_windows_codex_home_entry(
             return [
                 name
                 for name in names
-                if _is_skipped_windows_codex_home_entry(codex_home_root, parent / name)
+                if _is_skipped_windows_codex_home_entry(codex_home_root, parent / name, hidden)
             ]
 
         shutil.copytree(
@@ -1179,6 +1314,7 @@ def _validate_windows_codex_home_entry(
     source: Path,
     *,
     codex_home_root: Path | None = None,
+    hidden: frozenset[tuple[str, ...]] = frozenset(),
 ) -> None:
     metadata = source.lstat()
     if is_link_or_reparse(source, stat_result=metadata):
@@ -1200,9 +1336,10 @@ def _validate_windows_codex_home_entry(
         if codex_home_root is not None and _is_skipped_windows_codex_home_entry(
             codex_home_root,
             child,
+            hidden,
         ):
             continue
-        _validate_windows_codex_home_entry(child, codex_home_root=codex_home_root)
+        _validate_windows_codex_home_entry(child, codex_home_root=codex_home_root, hidden=hidden)
     _assert_stable_codex_entry(source, metadata, require_directory=True)
 
 

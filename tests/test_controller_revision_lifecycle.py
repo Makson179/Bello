@@ -9,7 +9,7 @@ import pytest
 from supervisor.controller import BelloController, _selected_model_availability
 from supervisor.appserver import AppServerError
 from supervisor.coder import CODEX_FAST_SERVICE_TIER, CoderSession
-from supervisor.project_config import MODEL_GPT_5_6_LUNA, MODEL_GPT_5_6_SOL, MultiAgentConfig, ProjectConfig
+from supervisor.project_config import MODEL_GPT_5_6_LUNA, MODEL_GPT_6_2_SOL, MultiAgentConfig, ProjectConfig
 from supervisor.schemas import CoderMessage, CompletionReviewDecision, BelloConfig, BelloStatus, ValidationRun
 from supervisor.state import EVENTS, HANDOFF, LOG, StateStore
 from supervisor.workspace_snapshot import create_workspace_snapshot
@@ -72,7 +72,7 @@ async def test_review_returns_switch_once_and_reuse_revision_coder_thread(
 
     multi_agent = MultiAgentConfig(enabled=True)
     project_config = ProjectConfig(
-        coder_mod=MODEL_GPT_5_6_SOL,
+        coder_mod=MODEL_GPT_6_2_SOL,
         coder_intelligence="ultra",
         revision_coder_enabled=True,
         revision_coder_mod=MODEL_GPT_5_6_LUNA,
@@ -86,7 +86,7 @@ async def test_review_returns_switch_once_and_reuse_revision_coder_thread(
         store,
         snapshot.snapshot_root,
         snapshot.task_path,
-        model=MODEL_GPT_5_6_SOL,
+        model=MODEL_GPT_6_2_SOL,
         intelligence="ultra",
         thread_id="initial-thread",
         multi_agent=multi_agent,
@@ -392,10 +392,10 @@ async def test_revision_switch_waits_for_pending_initial_coder_delivery(tmp_path
 
 def test_selected_model_availability_includes_revision_coder_role() -> None:
     result = _selected_model_availability(
-        {"data": [{"id": MODEL_GPT_5_6_SOL}]},
-        coder_model=MODEL_GPT_5_6_SOL,
-        runtime_model=MODEL_GPT_5_6_SOL,
-        completion_model=MODEL_GPT_5_6_SOL,
+        {"data": [{"id": MODEL_GPT_6_2_SOL}]},
+        coder_model=MODEL_GPT_6_2_SOL,
+        runtime_model=MODEL_GPT_6_2_SOL,
+        completion_model=MODEL_GPT_6_2_SOL,
         revision_coder_model=MODEL_GPT_5_6_LUNA,
     )
 

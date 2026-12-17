@@ -17,6 +17,7 @@ class CoderLifecycleState:
     """Unset fields intentionally remain absent for legacy __new__ construction."""
     _active_provider_phase: str
     _coder_activity_mutex: compat.asyncio.Lock | None
+    _coder_instruction_count: int
     _coder_snapshot: compat.WorkspaceSnapshot | None
     _coder_started: bool
     _coder_watch: compat._ActiveCoderWatch
@@ -43,6 +44,7 @@ class CoderLifecyclePort(CoordinatorPort):
     __slots__ = ()
     reads = frozenset({
         '_abandon_dead_completion_review',
+        '_activity_event',
         '_active_adversary_thread_id',
         '_active_adversary_workspace_root',
         '_active_coder_intelligence',
@@ -51,6 +53,7 @@ class CoderLifecyclePort(CoordinatorPort):
         '_active_coder_subagents',
         '_active_coder_watch',
         '_active_dependency_roots',
+        '_active_history_rewritten',
         '_active_supervisor_check',
         '_active_task_path',
         '_active_workspace_root',
@@ -75,6 +78,7 @@ class CoderLifecyclePort(CoordinatorPort):
         '_handle_coder_turn_completed',
         '_handle_no_marker_idle',
         '_resume_goal_auto_next',
+        '_resume_no_marker_nudge',
         '_arm_goal_auto_next',
         '_interrupt_stale_revision_turn',
         '_last_completion_marker_sequence',
@@ -123,7 +127,6 @@ class CoderLifecyclePort(CoordinatorPort):
         '_sync_legacy_supervisor_queue_fields',
         '_terminal_cleanup_started',
         '_transport_recovery_mutex',
-        '_uses_coder_snapshot',
         '_wait_for_coder_activity',
         '_wait_for_revision_switch',
         '_write_run_checkpoint',
@@ -189,6 +192,10 @@ class CoderLifecycle:
     def _active_dependency_roots(self) -> tuple[compat.Path, ...]:
         snapshot = getattr(self.state, "_coder_snapshot", None)
         return getattr(snapshot, "readonly_dependency_roots", ())
+
+    def _active_history_rewritten(self) -> bool:
+        snapshot = getattr(self.state, "_coder_snapshot", None)
+        return bool(getattr(snapshot, "history_rewritten", False))
 
     def _active_task_path(self) -> compat.Path:
         return compat.Path(getattr(self.state, "workspace_task_path", self.ports.task_path)).resolve()
@@ -286,20 +293,7 @@ class CoderLifecycle:
         self.ports.tui.render("INTEGRITY", message)
         return tuple(repaired)
 
-    def _uses_coder_snapshot(self) -> bool:
-        return compat.coder_sandbox_mode() == compat.CODER_SANDBOX_WORKSPACE_WRITE
-
     def _prepare_coder_workspace(self) -> None:
-        if not self.ports._uses_coder_snapshot():
-            if self.ports.plan_path is not None:
-                raise compat.WorkspaceSnapshotError(
-                    "--plan requires the default workspace-write coder snapshot so independent reviewers can remain plan-blind"
-                )
-            self.state.workspace_root = self.ports.project_root
-            self.state.workspace_task_path = self.ports.task_path
-            self.state.workspace_plan_path = None
-            self.state._coder_snapshot = None
-            return
         snapshot = compat.create_workspace_snapshot(
             self.ports.project_root,
             self.ports.task_path,
@@ -318,6 +312,9 @@ class CoderLifecycle:
                 "original_root": str(snapshot.original_root),
                 "rewritten_symlinks": [rewrite.path for rewrite in snapshot.rewritten_symlinks],
                 "excluded_external_symlinks": list(snapshot.excluded_external_symlink_paths),
+                "history_rewritten": snapshot.history_rewritten,
+                # Tags of trees and refs naming a blob cannot pass through the rewrite.
+                "history_skipped_tags": list(snapshot.history_skipped_tags),
             }
         )
 
@@ -373,6 +370,9 @@ class CoderLifecycle:
             if message_at_send is not None:
                 message = message_at_send()
             self.ports._reset_no_marker_idle()
+            if message not in (compat.NO_MARKER_IDLE_NUDGE, compat.NO_MARKER_TURN_END_NUDGE):
+                # A new instruction starts a new idle episode; readiness reminders keep the current one.
+                self.state._coder_instruction_count = getattr(self.state, "_coder_instruction_count", 0) + 1
             if force_new_turn:
                 result = await target.start_turn(message)
             else:
@@ -383,6 +383,11 @@ class CoderLifecycle:
                 and target is getattr(self.state, "coder", None)
                 and getattr(target, "thread_id", current.coder_thread_id) == current.coder_thread_id
             )
+            if delivered_to_current_lifecycle:
+                self.ports._activity_event(
+                    "mark", what="deliver", thread=getattr(target, "thread_id", current.coder_thread_id),
+                    text=message, chars=len(message) if isinstance(message, str) else 0,
+                    new_turn=bool(force_new_turn))
             return delivered_to_current_lifecycle, result
 
     def _mark_controller_activity(self) -> None:
@@ -433,6 +438,8 @@ class CoderLifecycle:
             return
         task = getattr(self.ports, "_supervisor_task", None)
         if task is not None and not task.done():
+            return
+        if await self.ports._resume_no_marker_nudge():
             return
         if not self.ports._no_marker_idle_ready(now=now):
             return
@@ -850,6 +857,7 @@ class CoderLifecycle:
         if active_turn_id:
             self.ports._clear_persisted_coder_turn(cfg.coder_thread_id, active_turn_id)
         if start_continuation:
+            self.state._coder_instruction_count = getattr(self.state, "_coder_instruction_count", 0) + 1
             await coder.start_turn(self._transport_recovery_prompt())
 
     def _transport_recovery_prompt(self) -> str:
@@ -877,6 +885,7 @@ class CoderLifecycle:
             plan_path=self.ports._active_coder_plan_path(),
             readonly_roots=previous.readonly_roots,
             goal=self.ports._goal_enabled(),
+            history_rewritten=self.ports._active_history_rewritten(),
         )
         self.state.coder = replacement
         new_thread_id = await replacement.start_thread()
@@ -1046,6 +1055,8 @@ class CoderLifecycle:
         if before_restart is None:
             self.ports._append_event(compat.AppEventSource.SUPERVISOR, "controller/restart", reason=reason)
             self.ports.store.update_bello_config(lambda current: current.model_copy(update={"status": compat.BelloStatus.RESTARTING}))
+            self.ports._activity_event("mark", what="restart", reason=reason, generation=cfg.generation,
+                                       restarts=cfg.restart_count)
         await self.ports._wait_for_revision_switch()
         restart_cap_reached = False
         try:
@@ -1057,6 +1068,8 @@ class CoderLifecycle:
                         return
                     self.ports._append_event(compat.AppEventSource.SUPERVISOR, "controller/restart", reason=reason)
                     self.ports.store.update_bello_config(lambda current: current.model_copy(update={"status": compat.BelloStatus.RESTARTING}))
+                    self.ports._activity_event("mark", what="restart", reason=reason, generation=cfg.generation,
+                                               restarts=cfg.restart_count)
                 current = self.ports.store.get_bello_config()
                 if not self.ports._restart_transition_is_current(
                     transition_token,
@@ -1191,8 +1204,12 @@ class CoderLifecycle:
             plan_path=self.ports._active_coder_plan_path(),
             readonly_roots=self.ports._active_dependency_roots(),
             goal=self.ports._goal_enabled(),
+            history_rewritten=self.ports._active_history_rewritten(),
         )
         await self.state.coder.start_thread()
+        restarted = self.ports.store.get_bello_config()
+        self.ports._activity_event("bind", role="coder", thread=restarted.coder_thread_id,
+                                   generation=restarted.generation)
         if (
             self.state._restart_transition_token is not transition_token
             or not self.ports._coder_lifecycle_accepts_activity()
@@ -1352,6 +1369,7 @@ class CoderLifecycle:
             plan_path=None,
             readonly_roots=self.ports._active_dependency_roots(),
             goal=self.ports._goal_enabled(),
+            history_rewritten=self.ports._active_history_rewritten(),
         )
         try:
             new_thread_id = await revision_coder.start_thread(persist_state=False)
@@ -1406,6 +1424,9 @@ class CoderLifecycle:
         self.ports._deferred_completion_check = None
         self.ports._subagent_policy_notified = set()
         self.state._generation_has_coder_turn = False
+        self.ports._activity_event("bind", role="revision_coder", thread=new_thread_id,
+                                   model=self.ports._revision_coder_model(),
+                                   effort=self.ports._revision_coder_intelligence())
         self.ports._append_event(
             compat.AppEventSource.SUPERVISOR,
             "coder/profile_switch",

@@ -43,8 +43,6 @@ def validate_windows_native_scope(params: Mapping[str, Any]) -> None:
     if type(opt_in) is not bool:
         raise AppServerError("windowsNativeRootRead must be a boolean")
     permissions = native_permission_params(params, windows_root_read=opt_in)
-    if "permissions" not in permissions:  # Explicit danger-full-access.
-        return
     cwd = Path(_absolute_path(params.get("cwd"), "cwd"))
     root = Path(cwd.anchor)
     if opt_in or any(Path(path) == root for path in permissions["runtimeWorkspaceRoots"]):
@@ -80,8 +78,8 @@ def native_permission_params(
     ``temp_dir`` must be the backend-owned per-run scratch directory, separate
     from its Codex home/auth directory. The backend creates it and sets its
     child's TMPDIR/TMP/TEMP to the same path. This helper does no filesystem IO.
-    Read-only threads do not acquire writable scratch space. Explicit
-    danger-full-access keeps native legacy behavior without a custom profile.
+    Read-only threads do not acquire writable scratch space; no other scope
+    (such as native danger-full-access) is mapped.
     ``runtime_read_paths`` are exact executables and narrow toolchain roots
     resolved by the host, never tool/model arguments. Native ``:minimal`` does
     not cover every installed interpreter, SDK or launcher symlink target.
@@ -89,8 +87,6 @@ def native_permission_params(
     mode = params.get("sandbox", "workspace-write")
     if type(windows_root_read) is not bool:
         raise AppServerError("windows root-read consent must be a boolean")
-    if mode == "danger-full-access":
-        return {"sandbox": mode}
     if not isinstance(mode, str) or mode not in {"read-only", "workspace-write"}:
         raise AppServerError("unsupported native Codex filesystem scope")
 

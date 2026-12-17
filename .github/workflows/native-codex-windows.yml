@@ -57,13 +57,13 @@ jobs:
       run:
         shell: pwsh
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.13'
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: ${{ needs.native-build.outputs.artifact-name }}
           path: native-candidate
@@ -107,7 +107,7 @@ jobs:
           python scripts/verify_native_codex_download.py --runtime-root "$downloadRoot" --report native-https-installed.json
           exit $LASTEXITCODE
       - name: Upload verified unsigned bundle (no release publication)
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: bello-native-codex-windows-x64-${{ github.sha }}-${{ github.run_attempt }}
           path: |
@@ -122,7 +122,7 @@ jobs:
           if-no-files-found: error
       - name: Upload synthetic diagnostics even on failure
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: native-codex-windows-proof-${{ github.sha }}-${{ github.run_attempt }}
           path: |

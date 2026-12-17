@@ -3,12 +3,14 @@ from __future__ import annotations
 import importlib.util
 from importlib import metadata
 import json
+import ntpath
 import os
 from pathlib import Path
 import re
 import stat
 import sys
 import time
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
@@ -17,6 +19,8 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 PLUGIN = ROOT / "plugins" / "bello"
 SCRIPT = PLUGIN / "skills" / "bello-delegate" / "scripts" / "bello_delegate.py"
+RUN_DIRECTORY = Path(".supervisor") / "controller" / "launcher"
+LEGACY_RUN_DIRECTORY = Path(".codex") / "bello-run"
 
 
 def _load_launcher():
@@ -101,6 +105,16 @@ def test_skill_uses_saved_configuration_without_frontend_model_inference() -> No
     assert "--super-mod" not in skill
 
 
+def test_skills_save_approved_settings_only_through_bello_config_apply() -> None:
+    for name in ("bello-config-advisor", "bello-delegate"):
+        skill = " ".join((PLUGIN / "skills" / name / "SKILL.md").read_text(encoding="utf-8").split())
+
+        assert "bello config --apply" in skill and "--check" in skill
+        assert "temporary file outside the repository" in skill
+        assert "Never write `.supervisor/config.json` directly" in skill
+        assert "interactive `bello config` editor" in skill
+
+
 def test_default_command_is_only_bello_and_explicit_files_add_only_task_and_plan(
     tmp_path: Path,
 ) -> None:
@@ -155,9 +169,10 @@ def test_status_is_read_only_without_a_launch_and_marks_dead_process_stale(
 
     missing = launcher.status(project)
     assert missing["launcher"]["status"] == "not_launched"
-    assert not (project / ".codex").exists()
+    assert missing["runDirectory"] == str(project / RUN_DIRECTORY) and missing["legacyRunDirectory"] is False
+    assert not (project / ".codex").exists() and not (project / ".supervisor").exists()
 
-    run_dir = project / ".codex" / "bello-run"
+    run_dir = project / RUN_DIRECTORY
     run_dir.mkdir(parents=True)
     (run_dir / "state.json").write_text(
         json.dumps({"status": "running", "pid": 2_147_483_647}),
@@ -178,7 +193,7 @@ def test_status_does_not_report_dead_run_when_process_probe_is_forbidden(
 ) -> None:
     launcher = _load_launcher()
     project = tmp_path / "project"
-    run_dir = project / ".codex" / "bello-run"
+    run_dir = project / RUN_DIRECTORY
     run_dir.mkdir(parents=True)
     state = json.dumps({"status": recorded_status, "launcherPid": 1234, "pid": 5678})
     state_path = run_dir / "state.json"
@@ -241,12 +256,13 @@ def test_windows_liveness_closes_handle_when_query_fails(monkeypatch: pytest.Mon
     kernel32.CloseHandle.assert_called_once_with(456)
 
 
+@pytest.mark.parametrize("location", [RUN_DIRECTORY, LEGACY_RUN_DIRECTORY], ids=["launcher", "legacy"])
 @pytest.mark.parametrize("recorded_status", ["launching", "running"])
 def test_unknown_liveness_keeps_active_lock_duplicate_guard(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, recorded_status: str,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, recorded_status: str, location: Path,
 ) -> None:
     launcher = _load_launcher()
-    run_dir = tmp_path / ".codex" / "bello-run"
+    run_dir = tmp_path / location
     run_dir.mkdir(parents=True)
     state = json.dumps({"status": recorded_status, "launcherPid": 1234, "pid": 5678})
     (run_dir / "state.json").write_text(state, encoding="utf-8")
@@ -258,8 +274,148 @@ def test_unknown_liveness_keeps_active_lock_duplicate_guard(
     observed = launcher.start(tmp_path)
     assert observed["duplicateRejected"] is True
     assert observed["launcher"]["status"] == recorded_status
+    assert observed["runDirectory"] == str(run_dir)
+    assert observed["legacyRunDirectory"] is (location == LEGACY_RUN_DIRECTORY)
     assert (run_dir / "state.json").read_text(encoding="utf-8") == state
     assert (run_dir / "active.lock").read_text(encoding="utf-8") == "existing lock"
+    assert {path.name for path in tmp_path.iterdir()} == {location.parts[0]}
+
+
+@pytest.mark.parametrize("location", [RUN_DIRECTORY, LEGACY_RUN_DIRECTORY], ids=["launcher", "legacy"])
+def test_stale_lock_names_its_own_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, location: Path) -> None:
+    launcher = _load_launcher()
+    run_dir = tmp_path / location
+    run_dir.mkdir(parents=True)
+    (run_dir / "state.json").write_text(json.dumps({"status": "exited", "exitCode": 0}), encoding="utf-8")
+    (run_dir / "active.lock").write_text("old lock", encoding="utf-8")
+    monkeypatch.setattr(launcher, "_git_status", lambda project: "")
+
+    with pytest.raises(launcher.LauncherError, match="stale Bello launcher lock") as error:
+        launcher.start(tmp_path)
+    assert str(run_dir / "active.lock") in str(error.value)
+    assert (run_dir / "active.lock").read_text(encoding="utf-8") == "old lock"
+
+
+def test_status_reads_a_launch_by_an_earlier_helper_and_says_so(tmp_path: Path) -> None:
+    launcher = _load_launcher()
+    legacy = tmp_path / LEGACY_RUN_DIRECTORY
+    legacy.mkdir(parents=True)
+    (legacy / "state.json").write_text(json.dumps({"status": "exited", "exitCode": 0}), encoding="utf-8")
+    (legacy / "bello.log").write_text("earlier helper output\n", encoding="utf-8")
+
+    observed = launcher.status(tmp_path)
+    assert (observed["runDirectory"], observed["legacyRunDirectory"]) == (str(legacy), True)
+    assert observed["launcher"]["status"] == "exited"
+    assert "earlier helper output" in observed["artifacts"]["stdout"]
+    assert not (tmp_path / ".supervisor").exists()
+
+    # The helper's own launch is reported first; the earlier directory is left as it is.
+    run_dir = launcher._run_directory(tmp_path, create=True)
+    (run_dir / "state.json").write_text(json.dumps({"status": "exited", "exitCode": 3}), encoding="utf-8")
+    observed = launcher.status(tmp_path)
+    assert (observed["runDirectory"], observed["legacyRunDirectory"]) == (str(run_dir), False)
+    assert observed["launcher"]["exitCode"] == 3
+    assert sorted(path.name for path in legacy.iterdir()) == ["bello.log", "state.json"]
+
+
+def test_start_resolves_bello_task_and_plan_before_creating_anything(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    launcher = _load_launcher()
+    project = tmp_path / "project"
+    project.mkdir()
+    monkeypatch.setenv("PATH", str(tmp_path / "no-bello-here"))
+
+    with pytest.raises(launcher.LauncherError, match="bello is not installed"):
+        launcher.start(project)
+    monkeypatch.setattr(launcher, "_find_bello", lambda project: tmp_path / "bello")
+    for options in ({"task": "MISSING.md"}, {"plan": "../outside.md"}):
+        with pytest.raises(launcher.LauncherError):
+            launcher.start(project, **options)
+    assert list(project.iterdir()) == []
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX modes and symbolic links")
+def test_launcher_directory_levels_are_private_and_never_links(tmp_path: Path) -> None:
+    launcher = _load_launcher()
+    project = tmp_path / "project"
+    project.mkdir()
+    run_dir = launcher._run_directory(project, create=True)
+    assert run_dir == project / RUN_DIRECTORY
+    for level in (project / ".supervisor", project / ".supervisor" / "controller", run_dir):
+        assert stat.S_IMODE(level.stat().st_mode) == 0o700
+
+    for depth in range(1, len(RUN_DIRECTORY.parts) + 1):
+        linked = tmp_path / f"linked-{depth}"
+        linked.mkdir()
+        level = linked / Path(*RUN_DIRECTORY.parts[:depth])
+        level.parent.mkdir(parents=True, exist_ok=True)
+        elsewhere = tmp_path / f"elsewhere-{depth}"
+        elsewhere.mkdir()
+        level.symlink_to(elsewhere, target_is_directory=True)
+        with pytest.raises(launcher.LauncherError, match="cannot be a symbolic link or reparse point"):
+            launcher._run_directory(linked, create=True)
+        with pytest.raises(launcher.LauncherError, match="cannot be a symbolic link or reparse point"):
+            launcher.status(linked)
+        assert list(elsewhere.iterdir()) == []
+
+
+@pytest.mark.parametrize("mode", ["fresh", "resume", "clean"])
+def test_launcher_state_survives_every_run_start(tmp_path: Path, mode: str) -> None:
+    from supervisor.schemas import BelloConfig
+    from supervisor.state import StateStore
+    from supervisor.workspace_clean import clean_workspace_except_task
+
+    launcher = _load_launcher()
+    project = tmp_path / "project"
+    project.mkdir()
+    task = project / "TASK.md"
+    task.write_text("task", encoding="utf-8")
+    (project / "src.py").write_text("work", encoding="utf-8")
+    run_dir = launcher._run_directory(project, create=True)
+    assert run_dir == project / RUN_DIRECTORY
+    files = {name: name for name in ("state.json", "launch.json", "active.lock", "bello.log", "bello.err.log")}
+    for name, content in files.items():
+        (run_dir / name).write_text(content, encoding="utf-8")
+
+    store = StateStore(project)
+    if mode == "clean":
+        # What a --clean start keeps (controller.initialize_state): the task, protected paths and .supervisor.
+        clean_workspace_except_task(project, task, protected_paths=(store.state_dir,))
+        assert not (project / "src.py").exists()
+    store.initialize_bello(BelloConfig(project_root=str(project), task_path=str(task)),
+                           mode="fresh" if mode == "clean" else mode)
+
+    assert {path.name: path.read_text(encoding="utf-8") for path in run_dir.iterdir()} == files
+
+
+def test_launcher_state_stays_out_of_the_windows_state_copy_and_sandboxes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from supervisor import policy_paths, workspace_snapshot as snapshots
+    from supervisor.runtime import sandbox
+
+    launcher = _load_launcher()
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / "TASK.md").write_text("Implement a local synthetic task.\n", encoding="utf-8")
+    run_dir = launcher._run_directory(project, create=True)
+    (run_dir / "state.json").write_text('{"status": "running"}', encoding="utf-8")
+    (project / ".supervisor" / "HANDOFF.md").write_text("public handoff\n", encoding="utf-8")
+    monkeypatch.setattr(snapshots, "_is_windows_platform", lambda: True)
+    monkeypatch.setattr(snapshots, "_native_windows_runtime_controls_enabled", lambda: False)
+
+    snapshot = snapshots.create_workspace_snapshot(project, project / "TASK.md")
+    try:
+        exposed = snapshot.snapshot_root / ".supervisor"
+        assert (exposed / "HANDOFF.md").read_text(encoding="utf-8") == "public handoff\n"
+        assert not (exposed / "controller").exists()
+        assert all(not name.startswith("controller") for name, _ in snapshot.runtime_copy_manifests["supervisor_state"])
+    finally:
+        snapshot.cleanup()
+    # Every sandbox denies .supervisor as a whole; tool policy treats it as Bello's control path.
+    assert project / ".supervisor" in sandbox._private_candidates((project,))
+    assert policy_paths.is_workspace_control_path(project, run_dir / "state.json")
 
 
 @pytest.mark.skipif(os.name != "nt", reason="actual Windows process-handle semantics")
@@ -384,14 +540,7 @@ def test_launcher_reads_only_published_supervisor_config(
     assert launcher._supervisor_summary(tmp_path) == {"status": "complete"}
 
 
-@pytest.mark.skipif(os.name == "nt", reason="the test fixture uses a POSIX shebang")
-def test_start_runs_pipx_bello_symlink_in_background_and_reports_durable_result(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    launcher = _load_launcher()
-    project = tmp_path / "project"
-    project.mkdir()
+def _install_pipx_fake_bello(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     bin_dir = tmp_path / "home" / ".local" / "bin"
     bin_dir.mkdir(parents=True)
     executable = tmp_path / "home" / ".local" / "share" / "pipx" / "venvs" / "bello" / "bin" / "bello"
@@ -401,7 +550,7 @@ def test_start_runs_pipx_bello_symlink_in_background_and_reports_durable_result(
         "import json\n"
         "from pathlib import Path\n"
         "state = Path.cwd() / '.supervisor'\n"
-        "state.mkdir()\n"
+        "state.mkdir(exist_ok=True)\n"
         # Match StateStore's atomic publication while the launcher polls status.
         "config_tmp = state / '.config.json.tmp'\n"
         "config_tmp.write_text(json.dumps({'status': 'complete'}), encoding='utf-8')\n"
@@ -413,7 +562,10 @@ def test_start_runs_pipx_bello_symlink_in_background_and_reports_durable_result(
     executable.chmod(0o755)
     (bin_dir / "bello").symlink_to(executable)
     monkeypatch.setenv("PATH", os.pathsep.join([str(bin_dir), os.environ.get("PATH", "")]))
+    return executable
 
+
+def _start_and_wait(launcher, project: Path) -> dict:
     initial = launcher.start(project)
     assert initial["launcher"]["status"] in {"launching", "running", "exited"}
 
@@ -421,10 +573,23 @@ def test_start_runs_pipx_bello_symlink_in_background_and_reports_durable_result(
     while True:
         observed = launcher.status(project)
         if observed["launcher"]["status"] in launcher.TERMINAL_STATES:
-            break
+            return observed
         if time.monotonic() >= deadline:
             pytest.fail(f"fake Bello did not exit: {observed}")
         time.sleep(0.05)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the test fixture uses a POSIX shebang")
+def test_start_runs_pipx_bello_symlink_in_background_and_reports_durable_result(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    launcher = _load_launcher()
+    project = tmp_path / "project"
+    project.mkdir()
+    executable = _install_pipx_fake_bello(tmp_path, monkeypatch)
+
+    observed = _start_and_wait(launcher, project)
 
     assert observed["launcher"]["status"] == "exited"
     assert observed["launcher"]["exitCode"] == 0
@@ -432,8 +597,27 @@ def test_start_runs_pipx_bello_symlink_in_background_and_reports_durable_result(
     assert observed["supervisor"]["status"] == "complete"
     assert "fake Bello completed" in observed["artifacts"]["stdout"]
     assert "Status: complete" in observed["artifacts"]["finalReport"]
-    assert not (project / ".codex" / "bello-run" / "active.lock").exists()
+    assert observed["runDirectory"] == str(project / RUN_DIRECTORY)
+    assert not (project / RUN_DIRECTORY / "active.lock").exists()
+    assert not (project / ".codex").exists()
     assert sys.executable not in observed["launcher"]["command"]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the test fixture uses a POSIX shebang")
+def test_start_in_a_git_repository_leaves_git_status_clean(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import subprocess
+
+    launcher = _load_launcher()
+    project = tmp_path / "project"
+    project.mkdir()
+    subprocess.run(["git", "init", "-q", str(project)], check=True, stdin=subprocess.DEVNULL)
+    _install_pipx_fake_bello(tmp_path, monkeypatch)
+
+    observed = _start_and_wait(launcher, project)
+
+    assert observed["launcher"]["status"] == "exited"
+    assert observed["gitStatus"] == "" and launcher._git_status(project) == ""
+    assert ".supervisor/" in (project / ".git" / "info" / "exclude").read_text(encoding="utf-8").splitlines()
 
 
 @pytest.mark.parametrize("absolute_command", [False, True], ids=["path-lookup", "absolute-command"])
@@ -581,3 +765,149 @@ def test_git_status_does_not_launch_project_path_executable(
 
     assert launcher._git_status(project) == ""
     assert not marker.exists()
+
+
+def _install_task_text_fake_bello(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, supports_text: bool) -> Path:
+    """A fake Bello that records each command line it gets; an old one refuses --task-text as click would."""
+    executable = _install_pipx_fake_bello(tmp_path, monkeypatch)
+    body = executable.read_text(encoding="utf-8")
+    executable.write_text(
+        body.replace(
+            "import json\n",
+            "import json, sys\n"
+            "from pathlib import Path as _P\n"
+            f"with open({str(tmp_path / 'calls.jsonl')!r}, 'a', encoding='utf-8') as _log:\n"
+            "    _log.write(json.dumps(sys.argv[1:]) + '\\n')\n"
+            + ("" if supports_text else
+               "if '--task-text' in sys.argv:\n"
+               "    print(\"Error: No such option: --task-text\", file=sys.stderr)\n"
+               "    raise SystemExit(2)\n")
+            + "if '--help' in sys.argv:\n"
+            "    print('Usage: bello [OPTIONS]')\n"
+            "    raise SystemExit(0)\n",
+            1,
+        ),
+        encoding="utf-8",
+    )
+    return executable
+
+
+def _calls(tmp_path: Path) -> list[list[str]]:
+    path = tmp_path / "calls.jsonl"
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()] if path.exists() else []
+
+
+def test_task_text_is_handed_to_bello_as_its_task_text_form(tmp_path: Path) -> None:
+    launcher = _load_launcher()
+    project = tmp_path / "project"
+    project.mkdir()
+    executable = tmp_path / "bello"
+    executable.write_text("placeholder", encoding="utf-8")
+    executable = executable.resolve()
+    (project / "fix").write_text("a file named like the text", encoding="utf-8")
+
+    for text in ("fix the login", "fix", 'say "hi" twice\nthen stop'):
+        assert launcher._build_bello_command(project, task_text=text, executable=executable) == [
+            str(executable), "--task-text", text]
+    command = launcher._build_bello_command(project, task_text="fix the login", executable=executable)
+    assert launcher._validate_saved_command(project, {"command": command, "executable": command[0]}) == command
+
+
+@pytest.mark.parametrize(("arguments", "message"), [
+    ({"task_text": "  \n"}, "the task text is empty"),
+    ({"task_text": "fix\x00it"}, "NUL"),
+    ({"task_text": "x" * 16_001}, "longer than 16000 characters"),
+    ({"task_text": "fix the login", "task": "TASK.md"}, "not both"),
+])
+def test_a_task_text_bello_cannot_take_is_refused_before_anything_starts(tmp_path: Path, arguments, message) -> None:
+    launcher = _load_launcher()
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / "TASK.md").write_text("task", encoding="utf-8")
+    with pytest.raises(launcher.LauncherError, match=message):
+        launcher._build_bello_command(project, executable=tmp_path / "bello", **arguments)
+
+
+@pytest.mark.parametrize(("command_tail", "message"), [
+    (["--task-text", "fix the login", "--task-text", "again"], "contains unsupported options"),
+    (["--task-text", "fix the login", "--task", "TASK.md"], "contains unsupported options"),
+    (["--task-text", ""], "launch command is invalid"),
+    (["--task-text"], "contains unsupported options"),
+])
+def test_a_saved_launch_with_a_changed_task_text_is_refused(tmp_path: Path, command_tail, message) -> None:
+    launcher = _load_launcher()
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / "TASK.md").write_text("task", encoding="utf-8")
+    executable = tmp_path / "bello"
+    executable.write_text("placeholder", encoding="utf-8")
+    command = [str(executable.resolve()), *command_tail]
+    with pytest.raises(launcher.LauncherError, match=message):
+        launcher._validate_saved_command(project, {"command": command, "executable": command[0]})
+
+
+@pytest.mark.parametrize(("executable", "folder", "blocked"), [
+    (r"C:\Users\me\.local\bin\bello.exe", r"D:\a\project", False),
+    (r"D:\tools\bello.exe", r"C:\work", False),
+    (r"\\server\tools\bello.exe", r"\\server\work\project", False),
+    (r"D:\a\project\bello.exe", r"D:\a\project", True),
+    (r"d:\A\PROJECT\bello.exe", r"D:\a\project", True),
+    (r"D:\a\project-sibling\bello.exe", r"D:\a\project", False),
+])
+def test_a_saved_bello_on_another_drive_is_not_inside_the_project_or_the_current_folder(
+    monkeypatch: pytest.MonkeyPatch, executable: str, folder: str, blocked: bool,
+) -> None:
+    # Windows path rules on every host; these stand for paths already resolved.
+    launcher = _load_launcher()
+
+    class Resolved(str):
+        def resolve(self, strict: bool = False) -> str:
+            return str(self)
+
+    monkeypatch.setattr(launcher, "os", SimpleNamespace(path=ntpath))
+    assert launcher._path_is_blocked(Resolved(executable), [Resolved(folder)]) is blocked
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the test fixture uses a POSIX shebang")
+def test_start_with_task_text_runs_bello_with_it_and_writes_no_task_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    launcher = _load_launcher()
+    project = tmp_path / "project"
+    project.mkdir()
+    executable = _install_task_text_fake_bello(tmp_path, monkeypatch, supports_text=True)
+
+    initial = launcher.start(project, task_text="fix the login")
+    assert initial["launcher"]["status"] in {"launching", "running", "exited"}
+    deadline = time.monotonic() + 5
+    while (observed := launcher.status(project))["launcher"]["status"] not in launcher.TERMINAL_STATES:
+        assert time.monotonic() < deadline, observed
+        time.sleep(0.05)
+
+    assert observed["launcher"]["exitCode"] == 0
+    assert observed["launcher"]["command"] == [str(executable.resolve()), "--task-text", "fix the login"]
+    assert _calls(tmp_path) == [["--task-text", "check", "--help"], ["--task-text", "fix the login"]]
+    assert not any(path.suffix == ".md" for path in project.iterdir())
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the test fixture uses a POSIX shebang")
+def test_start_with_task_text_and_an_older_bello_says_so_and_creates_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    launcher = _load_launcher()
+    project = tmp_path / "project"
+    project.mkdir()
+    _install_task_text_fake_bello(tmp_path, monkeypatch, supports_text=False)
+
+    with pytest.raises(launcher.LauncherError, match="needs Bello 0.9.0 or later"):
+        launcher.start(project, task_text="fix the login")
+    assert _calls(tmp_path) == [["--task-text", "check", "--help"]]
+    assert list(project.iterdir()) == []
+
+
+def test_the_start_command_line_takes_task_text(monkeypatch: pytest.MonkeyPatch, capsys) -> None:
+    launcher = _load_launcher()
+    seen = {}
+    monkeypatch.setattr(launcher, "start", lambda project, **kwargs: seen.update(kwargs) or {"ok": True})
+    assert launcher.main(["start", "--project", ".", "--task-text", "fix the login"]) == 0
+    assert seen == {"task": None, "task_text": "fix the login", "plan": None}

@@ -19,8 +19,9 @@ from supervisor.config_editor import (
 from supervisor.project_config import (
     MODEL_GPT_5_5,
     MODEL_GPT_5_6_LUNA,
-    MODEL_GPT_5_6_SOL,
-    MODEL_GPT_5_6_TERRA,
+    MODEL_GPT_6_2_SOL,
+    MODEL_GPT_6_1_TERRA,
+    MODEL_GPT_6_LUNA,
     MultiAgentConfig,
     ProjectConfig,
 )
@@ -195,7 +196,6 @@ def test_config_editor_hides_completion_dependencies_when_review_is_disabled() -
     assert next(param for param in params if param.key == "completion_review").value == "false"
     assert {
         "completion_mod",
-        "completion_mod_variant",
         "completion_intelligence",
         "completion_returns_before_adversary",
         "completion_returns_after_adversary",
@@ -254,7 +254,6 @@ def test_config_editor_hides_revision_profile_until_enabled() -> None:
     enabled_keys = {parameter.key for parameter in enabled_parameters}
 
     assert "revision_coder_mod" in enabled_keys
-    assert "revision_coder_mod_variant" in enabled_keys
     assert "revision_coder_intelligence" in enabled_keys
     assert next(
         parameter.value
@@ -264,20 +263,18 @@ def test_config_editor_hides_revision_profile_until_enabled() -> None:
 
 
 def test_config_editor_hides_only_adversary_dependencies_when_adversary_is_disabled() -> None:
-    config = ProjectConfig(completion_review=True, adversary=False, adversary_runs=2, completion_mod=MODEL_GPT_5_6_SOL)
+    config = ProjectConfig(completion_review=True, adversary=False, adversary_runs=2, completion_mod=MODEL_GPT_6_2_SOL)
     params = parameter_defs(config)
     keys = {param.key for param in params}
 
     assert {
         "completion_mod",
-        "completion_mod_variant",
         "completion_intelligence",
         "adversary",
         "completion_returns_before_adversary",
     }.issubset(keys)
     assert {
         "adversary_mod",
-        "adversary_mod_variant",
         "adversary_intelligence",
         "adversary_runs",
         "completion_returns_after_adversary",
@@ -285,7 +282,8 @@ def test_config_editor_hides_only_adversary_dependencies_when_adversary_is_disab
 
     before_index = [parameter.key for parameter in params].index("completion_returns_before_adversary")
     assert params[before_index].label == "max-reviews"
-    output = _render(config, EditorState(parameter_index=before_index), width=160, height=40)
+    # Tall enough for the rows above it (the describer's rows come after the reviews).
+    output = _render(config, EditorState(parameter_index=before_index), width=160, height=48)
     assert "completion-mod" in output
     assert "max-reviews" in output
     assert "max-reviews-before-adversary" not in output
@@ -309,14 +307,14 @@ def test_config_editor_render_shows_inline_edit_value_cursor() -> None:
     assert "TASK.md▏" in output
 
 
-def test_config_editor_render_uses_family_and_variant_model_options() -> None:
+def test_config_editor_render_lists_each_model_by_its_openai_name() -> None:
     config = ProjectConfig(
-        coder_mod=MODEL_GPT_5_6_TERRA,
-        runtime_mod=MODEL_GPT_5_6_SOL,
+        coder_mod=MODEL_GPT_6_1_TERRA,
+        runtime_mod=MODEL_GPT_6_2_SOL,
         completion_mod=MODEL_GPT_5_6_LUNA,
         adversary_mod=MODEL_GPT_5_5,
     )
-    model_choices = (MODEL_GPT_5_6_SOL, MODEL_GPT_5_6_TERRA, MODEL_GPT_5_6_LUNA, MODEL_GPT_5_5)
+    model_choices = (MODEL_GPT_6_2_SOL, MODEL_GPT_6_1_TERRA, MODEL_GPT_5_6_LUNA, MODEL_GPT_5_5)
     params = parameter_defs(config, model_choices=model_choices)
     coder_index = [param.key for param in params].index("coder_mod")
 
@@ -328,15 +326,14 @@ def test_config_editor_render_uses_family_and_variant_model_options() -> None:
         height=22,
     )
 
-    assert "GPT-5.6" in output
-    assert "GPT-5.5" in output
-    assert "coder-5.6-variant" in output
-    assert "Terra" in output
+    for label in ("GPT-6.2 Sol", "GPT-6.1 Terra", "GPT-5.6 Luna", "GPT-5.5"):
+        assert label in output
+    assert "variant" not in output
 
 
 def test_config_editor_render_has_independent_rows_for_all_agent_roles() -> None:
     for role in ("coder", "runtime", "completion", "adversary"):
-        config = ProjectConfig(completion_review=True, adversary=True, **{f"{role}_mod": MODEL_GPT_5_6_SOL})
+        config = ProjectConfig(completion_review=True, adversary=True, **{f"{role}_mod": MODEL_GPT_6_2_SOL})
         params = parameter_defs(config)
         effort_index = [param.key for param in params].index(f"{role}_intelligence")
         output = _render(
@@ -346,7 +343,6 @@ def test_config_editor_render_has_independent_rows_for_all_agent_roles() -> None
             height=20,
         )
         assert f"{role}-mod" in output
-        assert f"{role}-5.6-variant" in output
         assert f"{role}-intelligence" in output
 
 
@@ -364,16 +360,15 @@ def test_config_editor_hides_multi_agent_details_until_enabled() -> None:
 
     assert "multi_agent_max_concurrent" in enabled_keys
     assert "multi_agent_default_model" in enabled_keys
-    assert "multi_agent_default_model_variant" in enabled_keys
     assert "multi_agent_default_intelligence" in enabled_keys
-    assert f"multi_agent_allowed:{MODEL_GPT_5_6_LUNA}" in enabled_keys
-    assert f"multi_agent_allowed:{MODEL_GPT_5_6_TERRA}" in enabled_keys
+    assert f"multi_agent_allowed:{MODEL_GPT_6_LUNA}" in enabled_keys
+    assert f"multi_agent_allowed:{MODEL_GPT_6_1_TERRA}" in enabled_keys
 
 
 def test_config_editor_multi_agent_allowed_row_is_a_model_to_efforts_toggle() -> None:
     config = ProjectConfig(multi_agent=MultiAgentConfig(enabled=True))
     parameters = parameter_defs(config)
-    allowed_key = f"multi_agent_allowed:{MODEL_GPT_5_6_LUNA}"
+    allowed_key = f"multi_agent_allowed:{MODEL_GPT_6_LUNA}"
     allowed_index = [parameter.key for parameter in parameters].index(allowed_key)
     output = _render(
         config,
@@ -382,7 +377,7 @@ def test_config_editor_multi_agent_allowed_row_is_a_model_to_efforts_toggle() ->
         height=24,
     )
 
-    assert "subagent-allowed-Luna" in output
+    assert "subagent-allowed-gpt-6-luna" in output
     assert "medium, high, xhigh" in output
     assert "low" in output
     assert "max" in output
@@ -421,9 +416,8 @@ def test_config_editor_reviewer_multi_agent_details_are_independent() -> None:
 
     assert "completion_multi_agent_max_concurrent" in completion_keys
     assert "completion_multi_agent_default_model" in completion_keys
-    assert "completion_multi_agent_default_model_variant" in completion_keys
     assert "completion_multi_agent_default_intelligence" in completion_keys
-    assert f"completion_multi_agent_allowed:{MODEL_GPT_5_6_LUNA}" in completion_keys
+    assert f"completion_multi_agent_allowed:{MODEL_GPT_6_LUNA}" in completion_keys
     assert "adversary_multi_agent_enabled" in completion_keys
     assert "adversary_multi_agent_max_concurrent" not in completion_keys
     assert "multi_agent_max_concurrent" not in completion_keys
@@ -439,9 +433,8 @@ def test_config_editor_reviewer_multi_agent_details_are_independent() -> None:
     assert "completion_multi_agent_max_concurrent" not in adversary_keys
     assert "adversary_multi_agent_max_concurrent" in adversary_keys
     assert "adversary_multi_agent_default_model" in adversary_keys
-    assert "adversary_multi_agent_default_model_variant" in adversary_keys
     assert "adversary_multi_agent_default_intelligence" in adversary_keys
-    assert f"adversary_multi_agent_allowed:{MODEL_GPT_5_6_TERRA}" in adversary_keys
+    assert f"adversary_multi_agent_allowed:{MODEL_GPT_6_1_TERRA}" in adversary_keys
     assert "multi_agent_max_concurrent" not in adversary_keys
 
 
@@ -483,7 +476,7 @@ def test_config_editor_reviewer_allowed_profiles_do_not_mutate_coder_policy() ->
         completion_multi_agent=MultiAgentConfig(enabled=True),
     )
     parameters = parameter_defs(config)
-    allowed_key = f"completion_multi_agent_allowed:{MODEL_GPT_5_6_LUNA}"
+    allowed_key = f"completion_multi_agent_allowed:{MODEL_GPT_6_LUNA}"
     allowed_index = [parameter.key for parameter in parameters].index(allowed_key)
     low_index = [option.label for option in parameters[allowed_index].options].index("low")
 
@@ -497,8 +490,8 @@ def test_config_editor_reviewer_allowed_profiles_do_not_mutate_coder_policy() ->
     )
 
     assert action is None
-    assert "low" in updated.completion_multi_agent.allowed[MODEL_GPT_5_6_LUNA]
-    assert "low" not in updated.multi_agent.allowed[MODEL_GPT_5_6_LUNA]
+    assert "low" in updated.completion_multi_agent.allowed[MODEL_GPT_6_LUNA]
+    assert "low" not in updated.multi_agent.allowed[MODEL_GPT_6_LUNA]
     assert state.expanded_index == state.parameter_index
 
 
@@ -547,9 +540,9 @@ def test_config_editor_renders_role_specific_reviewer_subagent_labels() -> None:
         adversary_multi_agent=MultiAgentConfig(enabled=True),
     )
     parameters = parameter_defs(config)
-    completion_allowed_key = f"completion_multi_agent_allowed:{MODEL_GPT_5_6_LUNA}"
+    completion_allowed_key = f"completion_multi_agent_allowed:{MODEL_GPT_6_LUNA}"
     completion_allowed_index = [parameter.key for parameter in parameters].index(completion_allowed_key)
-    adversary_allowed_key = f"adversary_multi_agent_allowed:{MODEL_GPT_5_6_LUNA}"
+    adversary_allowed_key = f"adversary_multi_agent_allowed:{MODEL_GPT_6_LUNA}"
     adversary_allowed_index = [parameter.key for parameter in parameters].index(adversary_allowed_key)
 
     completion_output = _render(
@@ -559,7 +552,7 @@ def test_config_editor_renders_role_specific_reviewer_subagent_labels() -> None:
             expanded_index=completion_allowed_index,
         ),
         width=160,
-        height=48,
+        height=60,
     )
     adversary_output = _render(
         config,
@@ -568,30 +561,13 @@ def test_config_editor_renders_role_specific_reviewer_subagent_labels() -> None:
             expanded_index=adversary_allowed_index,
         ),
         width=160,
-        height=48,
+        height=60,
     )
 
     assert "completion-multi-agent" in completion_output
-    assert "completion-subagent-allowed-Luna" in completion_output
+    assert "completion-subagent-allowed-gpt-6-luna" in completion_output
     assert "adversary-multi-agent" in adversary_output
-    assert "adversary-subagent-allowed-Luna" in adversary_output
-
-
-def test_config_editor_render_variant_row_has_sol_terra_luna_options() -> None:
-    config = ProjectConfig(coder_mod=MODEL_GPT_5_6_SOL)
-    params = parameter_defs(config)
-    variant_index = [param.key for param in params].index("coder_mod_variant")
-
-    output = _render(
-        config,
-        EditorState(parameter_index=variant_index, expanded_index=variant_index),
-        width=100,
-        height=22,
-    )
-
-    assert "Sol" in output
-    assert "Terra" in output
-    assert "Luna" in output
+    assert "adversary-subagent-allowed-gpt-6-luna" in adversary_output
 
 
 def test_config_editor_render_middle_truncates_long_paths() -> None:

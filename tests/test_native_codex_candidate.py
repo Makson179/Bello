@@ -26,8 +26,8 @@ def input_root(tmp_path):
 def test_candidate_identity_is_source_only_and_preserves_legacy_version(input_root):
     report = candidate.identity(input_root)
     assert report["schema"] == "bello.native-codex-source-candidate.v1"
-    assert report["version"] == "0.161.0"
-    assert report["upstream_revision"] == "979011409de0a60b52f179721948e65531d26144"
+    assert report["version"] == "0.177.4"
+    assert report["upstream_revision"] == "50c90d2e9294930c2a5ee77eb106498f1e2a096e"
     assert report["published"] is False
     assert report["qualification"] == "source-only; native build and proofs required"
     assert "binary_sha256" not in report
@@ -91,7 +91,7 @@ def test_lock_normalization_candidate_and_legacy_are_distinct():
                 '\n[[package]]\nname = "already-versioned"\nversion = "9.8.7"\n')
     updated = legacy.normalize_workspace_versions(original, version=candidate.VERSION)
     packages = tomllib.loads(updated)["package"]
-    assert packages[0]["version"] == "0.161.0"
+    assert packages[0]["version"] == "0.177.4"
     assert packages[1:] == tomllib.loads(original)["package"][1:]
     assert legacy.normalize_workspace_versions(updated, version=candidate.VERSION) == updated
     assert tomllib.loads(legacy.normalize_workspace_versions(original))["package"][0]["version"] == "0.155.1"
@@ -151,10 +151,10 @@ def test_candidate_preparation_with_real_git_preserves_patch_and_external_depend
     patch.write_bytes(payload)
     report = candidate.prepare(source, root=input_root)
     assert report == candidate.identity(input_root)
-    assert report["version"] == "0.161.0"
+    assert report["version"] == "0.177.4"
     assert (source / "file.txt").read_text() == "after\n\ncontext\n"
     packages = tomllib.loads(lock.read_text())["package"]
-    assert packages[0]["version"] == "0.161.0"
+    assert packages[0]["version"] == "0.177.4"
     assert packages[0]["dependencies"] == ["external"]
     assert packages[1]["version"] == "0.0.0"
     assert patch.read_bytes() == payload
@@ -234,3 +234,24 @@ def test_candidate_context_source_rejects_linked_source(tmp_path):
     path.symlink_to(target)
     with pytest.raises(ValueError, match="regular file"):
         candidate.verify_context_source(tmp_path)
+
+
+def test_candidate_v8_pins_cover_each_target_and_reject_other_bytes(tmp_path, monkeypatch):
+    assert candidate.V8_RELEASE == "rusty-v8-v152.2.0"
+    assert set(candidate.V8_ARTIFACT_SHA256) == {"linux-x64", "windows-x64", "darwin-arm64"}
+    for files in candidate.V8_ARTIFACT_SHA256.values():
+        assert len(files) == 2
+        assert all(len(digest) == 64 and int(digest, 16) >= 0 for digest in files.values())
+    # The 0.155.1 recipe keeps its own v150.4.0 pins.
+    assert legacy.V8_HASHES != candidate.V8_ARTIFACT_SHA256["windows-x64"]
+    directory = tmp_path / "v8"
+    directory.mkdir()
+    for name in candidate.V8_ARTIFACT_SHA256["darwin-arm64"]:
+        (directory / name).write_bytes(b"synthetic, not the pinned artifact\n")
+    with pytest.raises(ValueError, match="checksum mismatch"):
+        candidate.verify_v8("darwin-arm64", directory)
+    with pytest.raises(ValueError, match="target"):
+        candidate.verify_v8("linux-arm64", directory)
+    pins = {name: legacy.sha256(directory / name) for name in candidate.V8_ARTIFACT_SHA256["darwin-arm64"]}
+    monkeypatch.setitem(candidate.V8_ARTIFACT_SHA256, "darwin-arm64", pins)
+    candidate.verify_v8("darwin-arm64", directory)

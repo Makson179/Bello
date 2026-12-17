@@ -1322,7 +1322,7 @@ class SandboxRunner:
             else:
                 raise SandboxUnavailableError(
                     f"restricted execution is not implemented safely on {sys.platform}; "
-                    "select danger-full-access explicitly or use a supported sandbox host"
+                    "run Bello on a supported sandbox host (macOS, Linux with bubblewrap, or Windows)"
                 )
 
             creation_flags = 0

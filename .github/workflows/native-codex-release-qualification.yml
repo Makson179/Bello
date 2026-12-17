@@ -60,14 +60,14 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python }}
       - name: Bind immutable artifact IDs to the successful exact source run
-        uses: actions/github-script@v7
+        uses: actions/github-script@v9
         env:
           BINARY_ID: ${{ matrix.binary-id }}
           BINARY_SIZE: ${{ matrix.binary-size }}
@@ -108,7 +108,7 @@ jobs:
               schema: 'bello.native-release-source-artifacts.v1', source_run_id: run_id,
               source_head: head, source_attempt: 1, packaging_head: context.sha, artifacts,
             }, null, 2) + '\n');
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           repository: Makson179/Bello
           run-id: '37769628940'
@@ -116,7 +116,7 @@ jobs:
           github-token: ${{ github.token }}
           merge-multiple: true
           path: native-candidate
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           repository: Makson179/Bello
           run-id: '37769628940'
@@ -128,7 +128,7 @@ jobs:
         run: python scripts/build_native_codex_candidate.py verify-build --target ${{ matrix.target }} --candidate native-candidate --restore-executable-modes
       - name: Install CPU inference and credential-free proof dependencies
         run: |
-          python -m pip install 'torch>=2.6,<3' --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install 'torch>=2.15.0,<3' --index-url https://download.pytorch.org/whl/cpu
           python -m pip install -e '.[log-distiller,test]'
       - name: Test release packaging and fail-closed artifact contracts
         run: python -m pytest -q tests/test_release_native_codex_candidate.py tests/test_native_codex_release_workflow.py --junitxml="$RUNNER_TEMP/release-receipts/release-contracts.xml"
@@ -146,7 +146,7 @@ jobs:
             --runtime-root "$runtime_parent/bello-0161-release-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" \
             --output "$RUNNER_TEMP/release-receipts/installed" --modernbert
       - name: Preserve qualified archive without publishing it
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: native-codex-0161-release-${{ matrix.os }}-py${{ matrix.python }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
@@ -159,7 +159,7 @@ jobs:
           retention-days: 14
       - name: Preserve bounded public receipts even on failure
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: native-codex-0161-installed-proof-${{ matrix.os }}-py${{ matrix.python }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: |

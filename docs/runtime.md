@@ -21,10 +21,25 @@ approvals or completion gates.
 
 Existing unqualified `gpt-*` selections keep the `openai-codex` subscription
 route. They do not become API calls. Bello never changes the provider or billing
-route to work around a missing login or unavailable model. Provider-specific
+route on its own to work around a missing login or an unavailable model. The one
+exception is one you set: a role that runs on an ACP harness subscription
+(`acp-*` models) may name an explicit API fallback (`api_fallback` in
+`.supervisor/config.json`). Only when that harness reports a sign-in problem or
+a subscription limit does the role continue on the fallback. Every such switch
+is written to the terminal, `PROGRESS.md`, `log.jsonl` (`billing_route_switch`),
+`events.jsonl` and the activity log, and is shown on the run map as a key step
+("Moves to its API fallback, billed to the API"). Without a fallback the role
+stops with the harness's sign-in or limit message, as before. Provider-specific
 limits and billing rules still apply.
 
-Pi 1.0.4 also offers ChatGPT OAuth under its `openai` provider. Bello deliberately
+An API fallback applies only to roles on ACP harnesses. A subscription limit
+includes Antigravity's quota notice ("Individual quota reached ..."). A
+configured fallback leaves no trace while the subscription route works. When it
+is used, the terminal and `PROGRESS.md` say
+`<role>: billing switch, ... -> API fallback ... (billed to the API provider)`,
+the run log records `billing_route_switch` and the run map shows a billing step.
+
+Pi 1.10.0 also offers ChatGPT OAuth under its `openai` provider. Bello deliberately
 does not use that method for `openai/*`: these selections retain API-key billing.
 A stored OpenAI OAuth credential is reported as a route conflict, even if an API
 key is also present in the environment. Bello does not renew, overwrite, or fall
@@ -57,8 +72,9 @@ conversation, including Code Mode. Stock Codex is supported with distillation
 off. With distillation on, missing native selection support fails before a
 model turn; Bello never silently falls back to Pi or pretends to compress.
 On macOS Apple Silicon, Windows x86-64, and Linux x86-64 with glibc 2.35+,
-Bello automatically downloads and verifies a pinned Codex 0.153.4 helper before
-the first distilled native run. An alternate build selected with
+Bello automatically downloads and verifies the pinned Bello-patched Codex
+0.161.0 helper (`native-codex-0.161.0-nnc-tokens-20261105`) before the first
+distilled native run. An alternate build selected with
 `BELLO_CODEX_BINARY` requires an explicitly trusted local
 `BELLO_CODEX_SELECTION_MANIFEST`. Bello verifies the hash, selection protocol
 and bridge deadline before use. The bridge allows at least 315 seconds around
@@ -85,7 +101,30 @@ limitation, not something log distillation fixes.
 
 The native Codex home is retained under private run state so persisted rollout
 paths remain valid after stopping and restarting Bello. It is outside the tool
-read/write roots and is not the system Codex configuration directory.
+read/write roots and is not the system Codex configuration directory. It links
+the entries of the user's Codex home, except Bello's own plugin and the user's
+rules, and holds its own copy of the user's `config.toml` (mode 0600): the
+user's settings apply to the run, and what Codex writes into its configuration
+during the run, such as the trust entry for each workspace it starts in, stays
+in that copy. Edits to the user's `config.toml` made during a run do not reach
+that run. The copy is removed with the run's engine state when the next run
+starts.
+
+If you installed Bello's own plugin for Codex, Bello's roles never see it: the
+native Codex home links your other plugins and skills but not the Bello
+plugin's files, and the app-server and every thread turn the plugin and its
+skills (`bello:bello-delegate`, `bello:bello-config-advisor`) off. Your own
+Codex configuration and plugin cache are not changed. Claude Code, Pi and ACP
+roles load no plugins or skills at all; a Claude Code role that reports Bello's
+plugin fails before it can use it.
+
+Reviewer decisions are JSON checked against a schema. Native Codex and Pi
+receive it with every field required, as OpenAI strict mode needs; Claude Code
+and ACP receive it with fields that may be null left optional, and Bello reads
+a left-out nullable field as null for every engine. A missing required field
+that cannot be null still fails the review after one repair attempt, and a
+failed required review (completion review, adversary report controller) ends
+the run with status `provider_failure`.
 
 ## Development installation
 
@@ -98,20 +137,23 @@ bello doctor
 ```
 
 The Claude extra pins the official Agent SDK. It can be omitted when no role
-uses `claude-code`. This source tree pairs `claude-agent-sdk==0.2.164` (whose
-bundled CLI is 2.1.292) with the official Claude Code **2.1.293** release needed
-for Haiku 5.5. `bello runtime install claude-code` (also run by `bello update`
+uses `claude-code`. This source tree pairs `claude-agent-sdk==0.2.193` (whose
+bundled CLI is 2.1.346) with the official Claude Code **2.1.347** release.
+`bello runtime install claude-code` (also run by `bello update`
 and before a Claude run) downloads that exact build from `downloads.claude.ai`
 on supported macOS, Linux (glibc) and Windows platforms, checks the platform's pinned
 size and SHA-256, and keeps it in Bello's private runtime cache. It takes
 precedence over the SDK's older bundle; both the installed SDK version and its
 declared bundled-CLI version must match the explicit pairing. No arbitrary
 CLI path or automatic fallback is accepted. See
-[Windows](windows.md#claude-code-subscription-on-native-windows). Pi's exact dependency versions
+[Windows](windows.md#claude-code-subscription-on-native-windows). ACP harnesses
+are the user's own installations found on `PATH`, and Bello does not pin their
+version. Antigravity updates itself; Bello sets `AGY_CLI_DISABLE_AUTO_UPDATE=true`
+for its own processes. Pi's exact dependency versions
 are installed from the bundled npm lockfile; the Node dependency tree is not
 copied into the Python wheel. `BELLO_NODE` can select an existing compatible
 Node executable. `BELLO_RUNTIME_DIR` can select the private Pi installation
-cache. The worker pins Pi SDK 1.0.4 and verifies the installed version before use.
+cache. The worker pins Pi SDK 1.10.0 and verifies the installed version before use.
 Login, catalog discovery and execution resolve the Pi authentication/config
 directory in this order: nonempty `BELLO_PI_AGENT_DIR`, nonempty
 `PI_CODING_AGENT_DIR`, then `~/.pi/agent`. Relative overrides resolve from the
@@ -222,6 +264,109 @@ their permissions. These do not allow listing or access to sibling files and
 are removed during cleanup.
 Unsupported locations are rejected rather than triggering automatic elevation.
 
+## ACP harnesses
+
+**ACP harnesses (Agent Client Protocol).** A role can run on an external
+coding-agent harness that speaks ACP (JSON-RPC over stdio, protocol version 1),
+through your own subscription in that harness. Model ids are
+`acp-<harness>/<the harness's model id>`:
+
+| Harness | Model id example | Start in ACP mode | Sign-in (Bello runs it for you) | Sign-in check |
+| --- | --- | --- | --- | --- |
+| Claude Agent (Zed's open-source Claude Code adapter) | `acp-claude/sonnet` | `claude-agent-acp` | `bello runtime login acp-claude` (`claude-agent-acp --cli auth login --claudeai`) | `claude-agent-acp --cli auth status --json`: a paid claude.ai subscription |
+| OpenCode | `acp-opencode/openai/gpt-5.5` (OpenCode's `provider/model`) | `opencode acp` | `bello runtime login acp-opencode` (`opencode auth login`) | `opencode auth list`: the model's provider must have a subscription login (OAuth, or OpenCode Go) |
+| Google Antigravity CLI | `acp-antigravity/<model id>` | `agy acp` | `bello runtime login acp-antigravity` (`agy login`) | `agy login --status` |
+
+The `acp-` prefix belongs to this engine. Such an id never reaches a Pi API
+provider, even misspelled: the ACP engine then refuses it. Pi's own `opencode/…`
+and `opencode-go/…` ids still mean API-key billing through Pi.
+`bello runtime models --engine acp` and `bello config` list the models of each
+installed, signed-in harness, as the harness reports them over ACP. No prompt is
+sent. Bello never reads, copies or stores a harness's credentials. It removes
+from the harness's environment the variables that would switch it to API-key or
+cloud billing, and keeps only their names for diagnostics.
+
+**Tools.** As with Claude Code, the harness gets only Bello's tools, as one MCP
+server (`bello`) in each session. The sandbox, approvals, budgets, the log
+distiller and Smart Execution are therefore Bello's. Each harness's built-in
+tools are switched off wherever it allows that:
+
+- **Claude Agent:** `tools: []` per session, so no built-in tool is declared to
+  the model. Permission requests for anything but Bello's tools are rejected.
+  The adapter's "auto" permission mode is not used.
+- **OpenCode:** a Bello primary agent whose permissions deny every tool except
+  `bello_*`. Denied tools are removed from the model's tool list. For these
+  processes, Bello's own OpenCode configuration replaces your global and project
+  OpenCode configuration; your sign-in is kept. Plugins, project instructions
+  and external skills are off, and only the model's provider is enabled.
+- **Antigravity:** the harness runs unmodified and keeps its own system prompt;
+  Bello appends its instructions. Its built-in tools stay declared to the model,
+  because Antigravity documents no way to hide them. Bello denies them with
+  Antigravity's documented mechanisms and never touches your own Antigravity
+  settings:
+  - `agy acp` starts with `--settings <Bello's file>`, for that process only and
+    never saved.
+  - Those permission rules deny every built-in action (`read_file(*)`,
+    `write_file(*)`, `read_url(*)`, `execute_url(*)`, `command(*)`,
+    `unsandboxed(*)`) and allow only `mcp(bello/*)`. Deny takes precedence over
+    allow, so your own allow rules cannot let a built-in through.
+  - `toolPermission: request-review` keeps prompting on, and Bello refuses every
+    prompt that is not for its own tools.
+  - Sessions run in a private Bello directory. Its `.agents/hooks.json`
+    PreToolUse hook denies every tool but Bello's, including the built-ins that
+    no permission action governs (`search_web`, `generate_image`,
+    `invoke_subagent`, ...).
+  - If an `agy acp` release does not accept `--settings`, Bello starts it
+    without them, keeps the hook, and the run log says so. With current `agy`
+    this warning ("did not accept Bello's per-process permission settings;
+    Bello's workspace hook still denies every tool but Bello's") appears for
+    every role and is expected.
+
+On every harness, a harness tool that still runs is written to the run log
+(terminal, `PROGRESS.md`, `log.jsonl` `harness_warning`) as having run outside
+Bello. Such a tool had no Bello sandbox, approval, log distiller, Smart
+Execution or evidence.
+
+**Roles and processes.** Every role gets exactly the tools it has on the Claude
+Code engine, all from Bello:
+
+- The coder, completion reviewer, adversary and their subagents get all of
+  Bello's tools.
+- The runtime supervisor, its cheap triage and approval judgment get the same
+  tools in a read-only sandbox.
+- Ask-the-mascot gets the read tools (`read_file`, `search`, `list_directory`),
+  at most 8 reads per question.
+- The map's describer and No Need For Context summaries get none.
+
+Long threads (coder, reviewers, adversary, subagents) get their own harness
+process. Short calls (runtime supervisor, triage, approval judgment, describer,
+Ask-the-mascot) and NNC summaries share one warm process per harness and open a
+new session per call. The exception is a short call with tools on a harness
+whose MCP servers are not private to a session. OpenCode registers them per
+directory, and Antigravity is treated the same way. Such a call gets a process
+of its own, so no thread can reach another thread's tools. ACP has no
+structured output: Bello asks for JSON, validates it against the schema, asks
+once more, then fails clearly.
+
+Bello starts every OpenCode process (its warm process, each thread's process,
+the sign-in check and `bello runtime login acp-opencode`) in a private temporary
+folder outside your project, which it removes when the run's engine stops. Ask
+(the run map's mascot) reads your project through Bello's tools; on OpenCode its
+session runs in that private folder and is told where the project is.
+
+**Usage.** Bello records only what the harness reports.
+
+- Claude Agent reports each prompt's tokens. If some prompt in a turn reported
+  nothing (for example a prompt Bello stopped for a context checkpoint), the
+  turn keeps the reported sum as a lower bound (`usageIncomplete`), as on Claude
+  Code.
+- OpenCode and Antigravity report only the context size and a cost estimate.
+  Their turns are recorded as *usage unknown*, and the stats page says how many
+  turns it could not count. Its message that the engine "reported no token
+  usage" is therefore expected.
+
+Nothing is estimated.
+
 ## Sign in and choose models
 
 ```sh
@@ -235,6 +380,34 @@ These login commands open each engine's normal sign-in flow. Bello does not
 extract a token from another installed coding agent. Pi API providers can be
 configured with their supported Pi login method or provider credentials; inspect
 the configured catalog with `bello runtime models --engine pi`.
+
+An OpenAI-compatible gateway in front of several providers can be configured as
+a Pi provider in `models.json` in the Pi authentication/config directory, for
+example:
+
+```json
+{"providers": {"mygw": {
+  "baseUrl": "https://gateway.example/v1", "api": "openai-completions",
+  "apiKey": "!/path/to/print-key.sh",
+  "compat": {"supportsStore": false},
+  "models": [
+    {"id": "gpt-6-luna", "api": "openai-responses", "baseUrl": "https://gateway.example/openai/v1",
+     "reasoning": true, "contextWindow": 272000, "maxTokens": 32000,
+     "cost": {"input": 0.1, "output": 0.5, "cacheRead": 0.01, "cacheWrite": 0.125}},
+    {"id": "claude-haiku-5-5", "reasoning": false, "contextWindow": 100000, "maxTokens": 32000,
+     "cost": {"input": 0.1, "output": 0.5, "cacheRead": 0.01, "cacheWrite": 0.125}}]}}}
+```
+
+- `compat.supportsStore: false` when the gateway rejects `store`
+  ("Parameter 'store' is not supported").
+- Reasoning models with tools may need the Responses API
+  (`"api": "openai-responses"`) when the gateway refuses `reasoning_effort` with
+  function tools on chat completions; the gateway may serve it under another
+  base path.
+- A `!command` key keeps the secret out of Bello's environment (coder commands
+  cannot print it).
+- `cost` makes the run map's stats show dollars for Pi roles (per-turn
+  `cost_usd`).
 
 Pi discovery reads local metadata without refreshing OAuth credentials,
 executing credential commands, writing model caches or making provider
@@ -251,12 +424,11 @@ Session creation checks that model configuration still matches the catalog;
 changed endpoints or capabilities require refresh, and an existing session
 whose model metadata changed requires a fresh session.
 
-New configurations default the four primary roles to GPT-6 Astra at `xhigh`
-through the existing Codex subscription route. Saved selections, including
-GPT-5.6 variants, remain unchanged; omitted model fields in older saved files
-retain the historical GPT-5.6 Sol default. Children and command triage retain
-their existing defaults. A newer model is selectable only through its actual
-discovered provider identity and capabilities.
+New configurations default the four primary roles to GPT-6.3 Astra at `xhigh`
+through the existing Codex subscription route. Saved selections remain
+unchanged; omitted model fields in older saved files use GPT-6.2 Sol. Children
+and command triage default to GPT-6 Luna. A newer model is selectable only
+through its actual discovered provider identity and capabilities.
 
 As checked October 6, 2026, [OpenAI announces GPT-5.5 retirement from Codex with
 ChatGPT sign-in on October 14, 2026](https://developers.openai.com/codex/models#gpt-55-retirement).
@@ -266,7 +438,11 @@ retirement does not apply to the OpenAI API model.
 The Claude subscription route rejects environment variables that redirect it to
 an API key, alternative endpoint or cloud provider. It does not silently clear
 those variables or fall back to pay-per-token API usage. Use an explicitly
-selected Pi API provider when API billing is intended.
+selected Pi API provider when API billing is intended. The ACP engine is
+different on purpose: it removes these variables from the harness's environment
+instead of failing the run. Otherwise a harness such as OpenCode would silently
+prefer an API key that is set for other tools. Removing the variables can only
+keep the subscription route.
 
 The editor shows models and reasoning efforts reported by the authenticated
 engines. Preflight validates every active role and allowed child profile before
@@ -317,7 +493,16 @@ completion review, adversary and the distiller default to off. Turning completio
 review off preserves the adversary setting. A revision coder can handle feedback
 when either completion review or adversary is enabled.
 
-Outside Goal, without an explicit readiness marker, automatic final review waits
+Outside Goal, when a coder turn ends without the readiness marker and the coder
+is idle, Bello sends one short reminder: if the work is done, reply with a
+summary and the marker; otherwise continue. With runtime supervision on, it
+follows the runtime check of that turn and is skipped when the runtime sends the
+coder its own message. It waits while a review, approval, subagent or pause is
+pending, and is sent once per idle episode: until Bello or you give the coder a
+new instruction, the coder submits the marker, or the coder restarts. If the
+coder again ends a turn without the marker, the rules below apply.
+
+After that reminder, without an explicit readiness marker, automatic final review waits
 for **40 minutes of continuous coder inactivity**. Coder activity, a new turn, pending
 approval, pause, or a changed coder lifecycle resets that window; routine status
 notifications and watchdog polls do not. Active turns and subagents prevent this
@@ -354,7 +539,9 @@ continued this way. Completion review starts only after the exact readiness
 marker, never because the coder was idle.
 
 `/pause` interrupts the coder and cancels a review in progress; `/resume` continues
-the coder at once. If a Goal coder is idle with nothing pending (no approval,
+the coder at once. `/quit` ends the run, and `/status` prints the task,
+generation, active coder turn, pending approvals and restarts. If a Goal coder
+is idle with nothing pending (no approval,
 subagent, supervisor check or queued review) for the 40-minute idle window, for
 example after a recovered connection, Bello sends one continuation message. Goal
 still never starts a completion review because of idle time; only the readiness
@@ -452,10 +639,26 @@ Outside-sandbox escalation is unavailable in this mode. The final patch skips
 the name-based guesses for secret-like files and grading/hidden-looking paths;
 declared protected paths and controller/Git state stay protected.
 
-Cheap triage uses `gpt-5.6-luna` at `medium` effort through the Codex login by
+A declared protected path (`protected_path`, `--protected-path`) is hidden
+grading material, not a read-only marker: it is left out of the coder's
+workspace, and any coder command that names it stops the whole run. A task
+whose own tests read a protected file cannot pass, and a coder that restores
+the missing file ends the run. Declared protected paths are also removed from
+the coder's copy of the Git history: if they occur in it, every commit is
+rewritten without them (other files, history, authors, dates, messages, the
+branch and tags are kept), each commit message ends with
+`Bello-original-commit: <original id>`, and no object of the protected files is
+left in the copy. The coder is told that its commit ids differ from the
+project's. Bello's result still reaches the project only as a file patch;
+rewritten commits never enter your repository.
+
+Cheap triage uses `gpt-6-luna` at `medium` effort through the Codex login by
 default. `BELLO_RUNTIME_TRIAGE_MODEL` overrides the model and
 `BELLO_RUNTIME_TRIAGE_EFFORT` its effort; the selected backend validates an
-explicit effort against the model's advertised capabilities.
+explicit effort against the model's advertised capabilities. The model and
+effort can be set only through these environment variables. Without a Codex
+login, as in a setup with only Claude Code, Pi or ACP roles, the default
+`gpt-6-luna` is unavailable.
 
 Runtime reviews label earlier inspections as historical, stale (a matching file
 was edited later) or unknown instead of treating old reads as current; a
@@ -481,6 +684,23 @@ Contained operations execute inside the role's OS sandbox. An explicit
 escalation request passes through Bello's existing approval handler; read-only
 roles with approvals disabled cannot escalate. An accepted escalation applies
 to that command, not subsequent commands or child agents.
+
+Before any other approval check or model call, a fixed rule denies two kinds of
+escalation, whoever would approve them: a command that runs Bello itself
+(`bello` in any spelling or path, `python -m supervisor`, or a launcher such as
+`uvx`, `uv run` or `pipx run`, also behind wrappers such as `env`, `sudo`,
+`xargs`, `find -exec` or `sh -c`), and a command or file change that reads,
+lists or walks Bello's own plugin and skill files in the user's Codex or Claude
+configuration (`$CODEX_HOME`, `~/.codex`, `$CLAUDE_CONFIG_DIR` and `~/.claude*`,
+and Codex's user skills in `~/.agents`). Paths inside the run's workspace are
+exempt, so a checkout of Bello can be worked on. A request the check cannot
+finish within a second is judged by its spelling alone. The agent receives the
+reason and the run continues.
+
+The coder always works in its own sandboxed copy of the project
+(workspace-write); a command that needs more access asks for approval.
+`BELLO_CODER_SANDBOX` accepts only `workspace-write`; the former `read-only` and
+`danger-full-access` values stop Bello at start.
 
 Long commands can yield a managed session handle, then be polled or stopped
 without starting another process. Sessions are owned by the originating thread
@@ -597,8 +817,22 @@ shell reads and literal Python file/help calls, not arbitrary dynamically
 constructed programs or semantic importance. There is no extra model call or
 prompt instruction. Normal capture, size limits and file pagination still apply.
 
+A file the coder has already read in the same thread is returned undistilled,
+whether it is read with `read_file` or printed by one simple command (`cat`,
+`head`, `tail`, `nl`, `sed -n …p`, `less`, `more`, `Get-Content`, also inside
+`bash -lc '…'` or `pwsh -Command …`; no pipes, lists, other redirections, globs
+or variables). The record is kept per thread in the runtime journal, so a
+resumed coder keeps it; a revision coder or a child agent starts its own. On
+native Codex the bridge does this best effort for the whole run (no thread or
+working directory reaches it).
+
 The selector receives output **after the ordinary output budget**. It keeps
-original excerpts from that bounded text and cannot recover text already omitted
+whole original lines from that bounded text: a line stays when the model keeps
+any of its non-blank characters, Bello's own `[bello: …]` notices and the
+budget's `[… N bytes omitted …]` line always stay, and each run of left-out
+lines becomes one line `[bello: log distiller cut N lines here]` (for a file
+read: `…; read the file again for the full text`). The result is used only when
+it is smaller than the input. The selector cannot recover text already omitted
 by capture, buffering or truncation. Command status, exit code and session handle
 remain intact; controller evidence is unchanged. ModernBERT processes the received
 text in 8192-token windows, including focus/command conditioning, with 256-token

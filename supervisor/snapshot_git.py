@@ -145,6 +145,10 @@ def _init_snapshot_git(ops: SnapshotServices, /, snapshot_root: Path) -> str:
         snapshot_root,
         [
             *identity,
+            # Append to existing reflogs only: a clone purged of protected history
+            # has none, and refs/bello/baseline already names this commit.
+            "-c",
+            "core.logAllRefUpdates=false",
             "commit",
             "-q",
             "--no-verify",

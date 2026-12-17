@@ -70,9 +70,11 @@ def isolated_effort_catalog(monkeypatch):
 @pytest.fixture
 def discover(monkeypatch, tmp_path):
     """Run the editor's real discovery against the Claude engine; other engines fail."""
+    # No ACP harness is installed, whatever this machine has: discovery never asks a real one for its models.
+    monkeypatch.setattr("supervisor.runtime.acp_harness.find_executable", lambda *_args, **_kwargs: None)
 
-    def install(models, *, codex="native Codex login required", pi="Pi dependencies are not installed",
-                claude_engine=None):
+    def install(models, *, codex="native Codex requires a ChatGPT subscription login; API-key fallback is forbidden",
+                pi="Pi dependencies are not installed", claude_engine=None):
         def make_client(*, cwd, **kwargs):
             engine = claude_engine or claude(tmp_path / "engine", models)[0]
             return RuntimeClient(cwd=cwd, backends={
@@ -133,7 +135,7 @@ def test_fast_with_claude_roles_is_never_ready_and_explains_at_speed(discover):
 @pytest.mark.parametrize("where", ["subagent", "adversary"])
 def test_fast_checks_every_active_profile_including_children(discover, where):
     choices = discover(AUTHENTICATED)
-    codex = "openai-codex/gpt-5.6-sol"
+    codex = "openai-codex/gpt-6.2-sol"
     catalog = ModelCatalog(models={**choices.catalog.models, codex: catalog_entry({
         "qualifiedId": codex, "provider": "openai-codex", "supportedEfforts": ["high"]})}, discovered=True)
     base = dict(coder_mod=codex, coder_intelligence="high", runtime_enabled=False, speed="fast")
@@ -155,7 +157,7 @@ def test_fast_checks_every_active_profile_including_children(discover, where):
     ({"supportsServiceTier": False, "supportedServiceTiers": []}, False),
 ])
 def test_fast_respects_the_advertised_service_tier(tiers, supported):
-    model = "openai/gpt-5.6-sol"
+    model = "openai/gpt-6.2-sol"
     catalog = ModelCatalog(models={model: catalog_entry({
         "qualifiedId": model, "provider": "openai", "supportedEfforts": ["high"], **tiers})}, discovered=True)
     config = ProjectConfig(coder_mod=model, coder_intelligence="high", runtime_enabled=False, speed="fast")
@@ -266,32 +268,60 @@ def test_ready_means_only_offline_checks(discover):
     assert "Codex: not signed in" in output  # other engines' reasons stay visible
 
 
-@pytest.mark.parametrize("installed", [False, True])
-def test_enabled_distiller_without_its_packages_is_not_ready(discover, monkeypatch, installed):
-    from supervisor.project_config import LogDistillerConfig
-    from supervisor.runtime import distiller
+@pytest.mark.parametrize("installed,installer", [(True, True), (False, True), (False, False)])
+def test_enabled_distiller_without_its_packages_installs_them_on_first_use(discover, monkeypatch, installed,
+                                                                          installer):
+    import importlib.util
 
-    monkeypatch.setattr(distiller.importlib.util, "find_spec",
-                        lambda name: object() if installed else None)
+    from supervisor.project_config import LogDistillerConfig
+    from supervisor.runtime import dependency_install
+
+    real_find_spec, real_resolve = importlib.util.find_spec, dependency_install.resolve_trusted_executable
+
+    def find_spec(name, *args):
+        if name == "pip":
+            return object() if installer else None
+        if name in {"torch", "transformers", "safetensors", "huggingface_hub"}:
+            return object() if installed else None
+        return real_find_spec(name, *args)
+
+    monkeypatch.setattr(importlib.util, "find_spec", find_spec)
+    # No uv, by Bello's own lookup (on Windows it reads PATH itself, not through shutil.which).
+    monkeypatch.setattr(dependency_install, "resolve_trusted_executable", lambda name, *args, **kwargs: (
+        None if name == "uv" else real_resolve(name, *args, **kwargs)))
+    monkeypatch.setattr("supervisor.update_check.detect_install_mode", lambda: "pipx")
+    monkeypatch.setattr("supervisor.runtime.native_codex_install._platform_key", lambda: ("Darwin", "arm64"))
     choices = discover(AUTHENTICATED)
     config = claude_only(log_distiller=LogDistillerConfig(enabled=True))
-    errors = validate_project_config(config, choices.catalog).errors
+    report = validate_project_config(config, choices.catalog)
+    issues = [issue for issue in report.issues if "log_distiller_enabled" in issue.settings]
     if installed:
-        assert errors == ()
+        assert issues == []
+    elif installer:
+        # Not a blocker: `bello config --apply` saves it, and the first run installs the packages.
+        assert report.errors == ()
+        assert [(issue.level, issue.title) for issue in issues] == [
+            ("warning", "Distiller packages install on first use")]
+        assert issues[0].message == (
+            "The first run with the log distiller installs torch, transformers, safetensors and huggingface-hub "
+            "(about 182 MB, of which torch is about 139 MB) into Bello's environment.")
+        assert params(config, choices)["log_distiller_enabled"].issue_level == "warning"
     else:
-        assert [issue.title for issue in errors] == ["Distiller dependencies missing"]
+        assert [issue.title for issue in report.errors] == ["Distiller dependencies missing"]
         assert params(config, choices)["log_distiller_enabled"].issue_level == "error"
-        assert "Bello[log-distiller]" in errors[0].message
+        assert report.errors[0].message.endswith("Run: pipx install 'bello[log-distiller]' --force")
 
 
-def test_cheap_runtime_route_is_a_visible_warning_not_an_error(discover):
+def test_cheap_runtime_route_is_a_visible_warning_not_an_error(discover, monkeypatch):
+    monkeypatch.delenv("BELLO_RUNTIME_TRIAGE_MODEL", raising=False)
     choices = discover(AUTHENTICATED)
     config = claude_only(cheap_runtime=True)
     report = validate_project_config(config, choices.catalog)
     assert report.errors == ()
     assert [issue.title for issue in report.warnings] == ["Cheap triage route not connected"]
     assert params(config, choices)["cheap_runtime"].issue_level == "warning"
-    assert "gpt-5.6-luna" in params(config, choices)["cheap_runtime"].issue
+    # A runtime on Claude Code with no Codex role triages on Claude Code, which this catalog lacks.
+    assert "claude-code/claude-haiku-5-5" in params(config, choices)["cheap_runtime"].issue
 
 
 # --- Discovery failures are shown, sanitized -----------------------------------------------
@@ -306,10 +336,11 @@ def test_discovery_failures_are_visible_but_never_echo_external_text(discover):
     )
     failures = choices.catalog.failures
     assert set(failures) == {"codex", "pi"}
-    assert failures["codex"].kind == "login" and failures["codex"].action == "bello runtime login openai-codex"
+    # A failed login is no verdict on the sign-in: doctor asks Codex itself.
+    assert failures["codex"].kind == "unavailable" and failures["codex"].action == "bello doctor"
     assert failures["pi"].kind == "dependency"
     output = rendered(claude_only(), choices)
-    assert "Codex: not signed in" in output
+    assert "Codex: an authentication" in output and "Codex: not signed in" not in output
     assert secret not in output and "upstream" not in output and "html" not in output
     assert SONNET_55 in choices  # one failed engine does not drop the others' models
 
@@ -352,7 +383,7 @@ def _bello_failure_messages():
         ("claude-code", "installed claude-agent-sdk 0.2.162 (bundled-CLI version 2.1.285) is not the release Bello "
          "pairs with its verified Claude Code CLI 2.1.284", "dependency", "bello update"),
         ("claude-code", "Claude Code support requires the pinned claude-agent-sdk package", "dependency",
-         "pipx install 'bello[claude]' --force"),
+         "bello runtime install claude-code, or the first run that uses Claude Code installs it"),
         ("claude-code", "Claude Code is signed in, but no paid Claude subscription was reported by the official CLI",
          "login", "sign in with a paid Claude account: bello runtime login claude-code"),
         ("pi", "Pi dependencies are not installed. Run `bello runtime install`.", "dependency",
@@ -655,3 +686,48 @@ def test_cli_accepts_no_effort_for_qualified_models(monkeypatch, tmp_path):
                                       NO_EFFORT, "--no-runtime"])
     assert result.exit_code == 0, result.output
     assert (captured[0].coder_model, captured[0].coder_intelligence) == (HAIKU, NO_EFFORT)
+
+
+# --- No Need For Context: a threshold below what a fresh session of a role's engine holds ----------------------
+
+
+def test_a_context_threshold_below_the_engines_minimum_is_an_error_naming_it():
+    from supervisor.config_validation import CONTEXT_THRESHOLD_MINIMUM
+    from supervisor.project_config import NoNeedForContextConfig
+
+    def context_issues(config):
+        return [issue for issue in validate_project_config(config, None).issues if issue.category == "context"]
+
+    # The 2026-12-16 loop: a Claude Code coder at 6,000 tokens.
+    low = NoNeedForContextConfig(enabled=True, threshold_tokens=6000, retain_tokens=1000)
+    [issue] = context_issues(claude_only(coder_mod=HAIKU, no_need_for_context=low))
+    assert issue.level == "error" and issue.settings == ("no_need_for_context_threshold_tokens",)
+    assert "6,000" in issue.message and "minimum of 40,000 tokens" in issue.message
+    assert f"Claude Code needs at least 40,000 tokens for the coder ({HAIKU})" in issue.message
+    # Every role with No Need For Context counts, with its own engine's minimum; the runtime supervisor never does.
+    codex = NoNeedForContextConfig(enabled=True, threshold_tokens=50_000, retain_tokens=12_000)
+    [issue] = context_issues(claude_only(no_need_for_context=codex, completion_review=True,
+                                         completion_mod="openai-codex/gpt-6-luna", completion_intelligence="medium"))
+    assert "minimum of 55,000 tokens" in issue.message
+    assert "completion review (openai-codex/gpt-6-luna)" in issue.message
+    assert not context_issues(claude_only(no_need_for_context=codex, runtime_mod="openai-codex/gpt-6-luna"))
+    assert not context_issues(claude_only(coder_mod=HAIKU, no_need_for_context=NoNeedForContextConfig(
+        enabled=True, threshold_tokens=40_000, retain_tokens=12_000)))
+    assert not context_issues(claude_only(coder_mod=HAIKU, no_need_for_context=NoNeedForContextConfig(
+        enabled=False, threshold_tokens=6000, retain_tokens=1000)))
+    assert CONTEXT_THRESHOLD_MINIMUM == {"claude-code": 40_000, "codex": 55_000, "pi": 20_000, "acp": 45_000}
+
+
+def test_a_run_refuses_a_context_threshold_below_the_engines_minimum(tmp_path):
+    from supervisor.project_config import NoNeedForContextConfig
+    saved = claude_only(coder_mod=HAIKU, no_need_for_context=NoNeedForContextConfig(
+        enabled=True, threshold_tokens=60_000, retain_tokens=12_000))
+    assert _resolve_run_settings(project_config=saved).no_need_for_context.threshold_tokens == 60_000
+    # A one-run override is checked the same way as the saved value.
+    with pytest.raises(RuntimeError, match=r"6,000, below the minimum of 40,000 tokens"):
+        _resolve_run_settings(project_config=saved, no_need_for_context_threshold_tokens=6000,
+                              no_need_for_context_retain_tokens=1000)
+    pi = claude_only(coder_mod="neon/gpt-6-luna", no_need_for_context=NoNeedForContextConfig(
+        enabled=True, threshold_tokens=9000, retain_tokens=1000))
+    with pytest.raises(RuntimeError, match=r"Pi needs at least 20,000 tokens for the coder \(neon/gpt-6-luna\)"):
+        _resolve_run_settings(project_config=pi)

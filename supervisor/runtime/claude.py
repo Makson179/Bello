@@ -38,12 +38,15 @@ from jsonschema import Draft202012Validator
 from jsonschema.exceptions import SchemaError, ValidationError
 
 from supervisor.appserver import AppServerError, AppServerTimeoutError
+from supervisor.executables import ExecutableResolutionError, windows_system_executable
 from supervisor.process_fence import create_subprocess_exec
+from supervisor.runtime.bello_plugin import is_bello_plugin_id, is_bello_skill
 from supervisor.runtime.context_policy import context_policies_match
 from supervisor.runtime.models import validate_effort
 from supervisor.runtime.claude_async import BATCH_GUIDANCE, BATCH_TOOL_NAME, ClaudeAsyncBatches
 from supervisor.runtime.claude_cli import OfficialCli, resolve_official_cli, sdk_bundled_cli
 from supervisor.runtime import claude_context
+from supervisor.schemas.models import fill_omitted_nullable, nullable_properties_optional
 
 
 SUPPORTED_EFFORTS = ("low", "medium", "high", "xhigh", "max")
@@ -108,6 +111,10 @@ _MCP_REQUEST_CONTEXT: ContextVar[Any | None] = ContextVar(
 )
 
 
+_LOOP_PAUSE_MESSAGE = ("Context compaction paused: the last compaction did not make the context meaningfully "
+                       "smaller, so another would only repeat it.")
+
+
 class _CaptureMcpRequestContext:
     """Expose the MCP 2.x request context to the SDK's args-only tool handler."""
 
@@ -153,10 +160,89 @@ def _observe_outcome(future: asyncio.Future[Any]) -> None:
         future.exception()
 
 
+def subscription_environment_blocks(environment: Mapping[str, str]) -> set[str]:
+    """Names of the set environment variables that would move Claude Code off the subscription login."""
+    blocked = {name for name in _DIRECT_CREDENTIAL_ENV if str(environment.get(name, "")).strip()}
+    blocked.update(
+        name
+        for name in _PROVIDER_SWITCH_ENV
+        if str(environment.get(name, "")).strip().lower() not in _FALSE_ENV_VALUES
+    )
+    return blocked
+
+
 class ClaudeCliError(AppServerError):
     """Claude Code CLI output carried in full: never truncated or redacted."""
 
     bello_full_text = True
+
+
+async def _kill_windows_process_tree(pid: int) -> None:
+    """Windows: the process and everything it started killed the way Bello kills a tree there, by the system's own
+    taskkill at its full path (never one found through PATH or the working directory). When that fails, the caller
+    still kills the process itself."""
+    try:
+        killer = await create_subprocess_exec(
+            windows_system_executable("taskkill.exe"), "/PID", str(pid), "/T", "/F",
+            stdin=asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.DEVNULL,
+            stderr=asyncio.subprocess.DEVNULL,
+        )
+        await asyncio.wait_for(killer.wait(), 5)
+    except (ExecutableResolutionError, OSError, asyncio.TimeoutError):
+        pass
+
+
+async def official_auth_status(cli: Path | str, environment: Mapping[str, str] | None, *, timeout: float = 15,
+                               on_stderr: Callable[[str], None] | None = None) -> dict[str, Any]:
+    """The official CLI's own `auth status --json` answer, whole (callers keep only the fields they need).
+
+    Runs no model request and reads no credential: the CLI reports its own login state.
+    """
+    process = await create_subprocess_exec(
+        str(cli),
+        "auth",
+        "status",
+        "--json",
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+        env=None if environment is None else dict(environment),
+    )
+    try:
+        stdout, stderr = await asyncio.wait_for(process.communicate(), timeout)
+    except asyncio.TimeoutError:
+        if os.name == "nt" and process.returncode is None:
+            # A claude.cmd (an npm install) runs the CLI as a child of cmd.exe. Killing cmd.exe alone leaves the CLI
+            # holding the output pipes, and the wait below would last as long as the CLI runs.
+            await _kill_windows_process_tree(process.pid)
+        if process.returncode is None:
+            process.kill()
+        await process.wait()
+        raise ClaudeCliError("official Claude Code auth status timed out")
+    error_text = stderr.decode("utf-8", errors="replace").strip()
+    if on_stderr is not None:
+        for line in error_text.splitlines():
+            on_stderr(line)
+
+    def failure(reason: str) -> ClaudeCliError:
+        # The CLI's own output, whole: auth problems are usually explained there.
+        output = stdout.decode("utf-8", errors="replace").strip()
+        parts = [f"official Claude Code auth status {reason} (exit code {process.returncode})"]
+        if error_text:
+            parts.append("Claude Code CLI stderr:\n" + error_text)
+        if output:
+            parts.append("Claude Code CLI stdout:\n" + output)
+        return ClaudeCliError("\n".join(parts))
+
+    if len(stdout) > 1024 * 1024:
+        raise ClaudeCliError("official Claude Code auth status response was unexpectedly large")
+    try:
+        data = json.loads(stdout)
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise failure("returned invalid JSON") from exc
+    if not isinstance(data, dict):
+        raise failure("returned invalid JSON")
+    return data
 
 
 class _ContextCancelled(Exception):
@@ -229,6 +315,10 @@ class ClaudeBackend:
         self._cli_stderr: dict[str, list[str]] = {}
         self._state_persistence_uncertain = False
         self._closing = False
+        # UI-only observer set by RuntimeClient (supervisor/activity.py): context sizes and
+        # compaction starts for the run map. Never part of any model input or state.
+        self.activity_observer: Callable[[str, dict[str, Any]], None] | None = None
+        self._context_seen: dict[tuple[str, str], Any] = {}
         self._state_file = self.state_dir / "threads.json"
         if environment is not None and client_factory is None:
             raise AppServerError(
@@ -327,8 +417,8 @@ class ClaudeBackend:
         raw = await self._run_auth_probe()
         if raw.get("loggedIn") is not True:
             raise AppServerError(
-                "Claude Code is not signed in. Run `claude` interactively and sign in with the "
-                "Claude subscription account before starting Bello. `claude -p` cannot perform login."
+                "Claude Code is not signed in. Sign in with: bello runtime login claude-code (Claude Code's own "
+                "sign-in, with your Claude subscription account; Bello never signs in for you)."
             )
         if raw.get("apiProvider") != "firstParty" or raw.get("authMethod") != "claude.ai":
             raise AppServerError(
@@ -472,6 +562,9 @@ class ClaudeBackend:
                 Draft202012Validator.check_schema(schema)
             except SchemaError as exc:
                 raise AppServerError("outputSchema is not a valid Draft 2020-12 JSON Schema") from exc
+            # The CLI checks the answer against this schema (--json-schema) and so does
+            # Bello: a field that would be null may be left out; it is filled in below.
+            schema = nullable_properties_optional(schema)
         turn = {"id": turn_id, "status": "inProgress", "items": []}
         record["turns"].append(turn)
         record["activeTurnId"] = turn_id
@@ -978,6 +1071,8 @@ class ClaudeBackend:
             # The configured threshold is authoritative. The owned PreCompact
             # hook blocks the SDK's independent automatic-compaction policy;
             # its advertised trigger must not silently lower Bello's setting.
+            # After a checkpoint, this is the new session's first measured size.
+            claude_context.observe_size(state, total)
             batches = self._async_batches.get((record["id"], record.get("activeTurnId")))
             older, retained = claude_context.partition_rounds(state, policy)
             projected = total + (claude_context.estimate_tokens(state["pending"]) if state["pending"] else 0)
@@ -995,8 +1090,28 @@ class ClaudeBackend:
             required = projected >= effective_limit - 4096
             if not claude_context.checkpoint_due(state, threshold, projected, required=required):
                 return client, None
+            loop = None if required else claude_context.pause_after_loop(state)
+            if loop is not None:
+                self._persist_schedule()
+                try:
+                    await self.emit({"method": "thread/contextCompactionFailed", "params": {
+                        "threadId": record["id"], "message": _LOOP_PAUSE_MESSAGE,
+                        "generation": state["generation"], "trigger": "threshold", "stage": "schedule",
+                        "attempts": [], "previousTokens": total, "projectedTokens": projected,
+                        "configuredThresholdTokens": threshold, **loop, "originalContextContinues": True,
+                    }})
+                except Exception:
+                    pass  # Telemetry is best effort; the original context continues.
+                return client, None
             trigger = "inputLimit" if required else "threshold"
             prior_failures = claude_context.failed_checkpoints(state)
+            # UI-only: the checkpoint starts now; its receipt (contextCompacted/...Failed) ends it.
+            self._observe_activity("compaction.start", {
+                "engine": "claude-code", "thread": record["id"], "turn": record.get("activeTurnId"),
+                "before": total, "projected": projected, "threshold": threshold, "trigger": trigger,
+                "summarized_rounds": len(older), "retained_rounds": len(retained),
+                "generation": state.get("generation"),
+            })
             fresh = None
             original_disconnected = False
             stage = "summary"
@@ -1050,7 +1165,7 @@ class ClaudeBackend:
                     # an immediate compaction loop. Keep the original instead.
                     raise _CheckpointFailure("not_reducing", attempts)
                 self._check_context_cancel(command_task, record)
-                claude_context.note_checkpoint_commit(candidate, threshold, projected_fresh)
+                claude_context.note_checkpoint_commit(candidate, threshold, projected_fresh, before_tokens=projected)
                 stage = "archive"
                 self._archive_context(record)
                 stage = "commit"
@@ -1560,6 +1675,9 @@ class ClaudeBackend:
         from claude_agent_sdk import AssistantMessage, ResultMessage, SystemMessage, TextBlock
 
         if isinstance(message, SystemMessage):
+            if message.subtype == "init":
+                self._validate_init_boundary(message.data)
+            self._observe_system(record, turn_id, message)
             session_id = message.data.get("session_id")
             if isinstance(session_id, str) and self._valid_uuid(session_id):
                 record["claudeSessionId"] = session_id
@@ -1567,6 +1685,7 @@ class ClaudeBackend:
                 self._persist()
             return False
         if isinstance(message, AssistantMessage):
+            self._observe_context(record, turn_id, message)
             text = "".join(block.text for block in message.content if isinstance(block, TextBlock))
             if text:
                 await self._append_agent_item(record, turn_id, text)
@@ -1597,6 +1716,7 @@ class ClaudeBackend:
                 error = "Claude Code returned output that did not satisfy outputSchema"
                 output_schema_failure = True
             else:
+                structured = fill_omitted_nullable(structured, schema)
                 canonical = json.dumps(structured, ensure_ascii=False, separators=(",", ":"))
                 turn = self._turn(record, turn_id)
                 if not turn["items"] or turn["items"][-1].get("text") != canonical:
@@ -1614,6 +1734,61 @@ class ClaudeBackend:
             output_schema_failure=output_schema_failure,
         )
         return True
+
+    def _observe_activity(self, kind: str, payload: dict[str, Any]) -> None:
+        observer = self.activity_observer
+        if observer is None:
+            return
+        try:
+            observer(kind, payload)
+        except Exception:
+            pass
+
+    def _observe_context(self, record: dict[str, Any], turn_id: str, message: Any) -> None:
+        """UI-only: the size of the prompt of this model request (the agent's context), once per request.
+
+        The usage of an assistant message is that of its model request: input plus the cached
+        prompt read and written. Streamed content blocks of one request repeat it; a
+        subagent's own messages (with a parent tool use) are not this thread's context.
+        """
+
+        if self.activity_observer is None or getattr(message, "parent_tool_use_id", None) is not None:
+            return
+        usage = getattr(message, "usage", None)
+        if not isinstance(usage, dict):
+            return
+
+        def count(key: str) -> int:
+            value = usage.get(key)
+            return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else 0
+
+        parts = {"input": count("input_tokens"), "cache_read": count("cache_read_input_tokens"),
+                 "cache_write": count("cache_creation_input_tokens")}
+        prompt = sum(parts.values())
+        key = (record["id"], turn_id)
+        request = getattr(message, "message_id", None) or prompt
+        if not prompt or self._context_seen.get(key) == request:
+            return
+        if len(self._context_seen) > 512:
+            self._context_seen.clear()
+        self._context_seen[key] = request
+        self._observe_activity("context", {"engine": "claude-code", "thread": record["id"], "turn": turn_id,
+                                           "prompt": prompt, **parts})
+
+    def _observe_system(self, record: dict[str, Any], turn_id: str, message: Any) -> None:
+        """UI-only: Claude Code's own context compaction (No Need For Context off), its start and its end."""
+
+        if self.activity_observer is None:
+            return
+        data = message.data if isinstance(getattr(message, "data", None), dict) else {}
+        subtype = getattr(message, "subtype", None)
+        if subtype == "status" and data.get("status") == "compacting":
+            self._observe_activity("compaction.start", {"engine": "claude-code", "own": True, "thread": record["id"],
+                                                        "turn": turn_id})
+        elif subtype == "compact_boundary":
+            meta = data.get("compact_metadata") if isinstance(data.get("compact_metadata"), dict) else {}
+            self._observe_activity("compaction.own", {"engine": "claude-code", "thread": record["id"], "turn": turn_id,
+                                                      "before": meta.get("pre_tokens"), "trigger": meta.get("trigger")})
 
     @staticmethod
     async def _wait_async_delivery(batches: ClaudeAsyncBatches) -> _AsyncDelivery:
@@ -1751,7 +1926,7 @@ class ClaudeBackend:
             ),
             "env": {
                 "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1",
-                "CLAUDE_AGENT_SDK_CLIENT_APP": "bello/0.8.1",
+                "CLAUDE_AGENT_SDK_CLIENT_APP": "bello/0.9.0",
             },
             "extra_args": {"disable-slash-commands": None, "no-chrome": None},
             "effort": params.get("effort"),
@@ -1804,7 +1979,7 @@ class ClaudeBackend:
             ),
             env={
                 "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1",
-                "CLAUDE_AGENT_SDK_CLIENT_APP": "bello/0.8.1",
+                "CLAUDE_AGENT_SDK_CLIENT_APP": "bello/0.9.0",
             },
             extra_args={"disable-slash-commands": None, "no-chrome": None},
         )
@@ -1922,7 +2097,7 @@ class ClaudeBackend:
         server_ref: dict[str, Any] = {}
         config = create_sdk_mcp_server(
             _MCP_SERVER,
-            version="0.8.1",
+            version="0.9.0",
             tools=self._sdk_tools(record, server_ref),
         )
         server = config["instance"]
@@ -2220,6 +2395,25 @@ class ClaudeBackend:
                 "the single ToolHost boundary (servers: " + ", ".join(foreign) + ")"
             )
 
+    @staticmethod
+    def _validate_init_boundary(data: Any) -> None:
+        """Fail closed if the CLI loaded Bello's own plugin or skills after all.
+
+        Roles load no plugins or skills; one that could reach Bello's skills
+        could start Bello inside Bello.
+        """
+        data = data if isinstance(data, dict) else {}
+        plugins = [plugin.get("name") for plugin in data.get("plugins") or () if isinstance(plugin, dict)]
+        exposed = sorted({
+            *(name for name in plugins if isinstance(name, str) and is_bello_plugin_id(name)),
+            *(name for name in data.get("skills") or () if isinstance(name, str) and is_bello_skill(name)),
+        })
+        if exposed:
+            raise AppServerError(
+                "Claude Code loaded Bello's own plugin or skills; refusing to let a Bello role "
+                "start Bello (" + ", ".join(exposed) + ")"
+            )
+
     def _validate_connected_account(self, info: Any) -> None:
         if not isinstance(info, dict):
             return
@@ -2349,45 +2543,8 @@ class ClaudeBackend:
         }
 
     async def _official_auth_status(self) -> dict[str, Any]:
-        cli = self._cli_path or self._official_cli_path()
-        process = await create_subprocess_exec(
-            str(cli),
-            "auth",
-            "status",
-            "--json",
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-            env=self._environment,
-        )
-        try:
-            stdout, stderr = await asyncio.wait_for(process.communicate(), 15)
-        except asyncio.TimeoutError:
-            process.kill()
-            await process.wait()
-            raise ClaudeCliError("official Claude Code auth status timed out")
-        error_text = stderr.decode("utf-8", errors="replace").strip()
-        for line in error_text.splitlines():
-            self._log_cli_stderr(None, line)
-
-        def failure(reason: str) -> ClaudeCliError:
-            # The CLI's own output, whole: auth problems are usually explained there.
-            output = stdout.decode("utf-8", errors="replace").strip()
-            parts = [f"official Claude Code auth status {reason} (exit code {process.returncode})"]
-            if error_text:
-                parts.append("Claude Code CLI stderr:\n" + error_text)
-            if output:
-                parts.append("Claude Code CLI stdout:\n" + output)
-            return ClaudeCliError("\n".join(parts))
-
-        if len(stdout) > 1024 * 1024:
-            raise ClaudeCliError("official Claude Code auth status response was unexpectedly large")
-        try:
-            data = json.loads(stdout)
-        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-            raise failure("returned invalid JSON") from exc
-        if not isinstance(data, dict):
-            raise failure("returned invalid JSON")
-        return data
+        return await official_auth_status(self._cli_path or self._official_cli_path(), self._environment,
+                                          on_stderr=lambda line: self._log_cli_stderr(None, line))
 
     @staticmethod
     def _bundled_cli_path() -> Path:
@@ -2409,16 +2566,7 @@ class ClaudeBackend:
         return ClaudeBackend._official_cli().path
 
     def _assert_subscription_environment(self) -> None:
-        blocked = {
-            name
-            for name in _DIRECT_CREDENTIAL_ENV
-            if str(self._environment.get(name, "")).strip()
-        }
-        blocked.update(
-            name
-            for name in _PROVIDER_SWITCH_ENV
-            if str(self._environment.get(name, "")).strip().lower() not in _FALSE_ENV_VALUES
-        )
+        blocked = subscription_environment_blocks(self._environment)
         if blocked:
             raise AppServerError(
                 "claude-code subscription mode refuses environment-based API/provider auth; "

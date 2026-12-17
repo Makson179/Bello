@@ -19,10 +19,10 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.13'
       - name: Install host and test dependencies without optional models
@@ -36,7 +36,7 @@ jobs:
             --output-dir linux-published-proof
       - name: Upload synthetic receipts and provider evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: native-codex-linux-published-${{ github.sha }}-${{ github.run_attempt }}
           path: |

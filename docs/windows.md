@@ -61,10 +61,10 @@ refuse to start if their network blocking rules cannot be established.
 
 ### Claude Code subscription on native Windows
 
-This source tree pins `claude-agent-sdk==0.2.164` and pairs it with the official
-Claude Code **2.1.293** release, which adds Haiku 5.5 metadata. The SDK's wheel
-bundles CLI 2.1.292; Bello uses its verified 2.1.293 download instead, including
-when that older bundled executable exists. Both the SDK version and its
+This source tree pins `claude-agent-sdk==0.2.193` and pairs it with the official
+Claude Code **2.1.347** release. The SDK's wheel bundles CLI 2.1.346; Bello uses
+its verified 2.1.347 download instead, including when that older bundled
+executable exists. Both the SDK version and its
 declared bundled-CLI version are checked against the explicit pairing:
 
 ```powershell
@@ -75,7 +75,7 @@ bello doctor
 ```
 
 `bello runtime install claude-code` downloads `claude.exe` once from
-`https://downloads.claude.ai/claude-code-releases/2.1.293/win32-x64/`, checks the
+`https://downloads.claude.ai/claude-code-releases/2.1.347/win32-x64/`, checks the
 exact size and SHA-256 pinned in Bello, and keeps it in a private,
 ACL-checked cache under `%USERPROFILE%\.bello\runtime\claude-code` (or
 `BELLO_RUNTIME_DIR`, which must be private to you, SYSTEM and Administrators
@@ -90,6 +90,9 @@ or tampered download stops with an actionable message; nothing is replaced
 automatically. The download needs network access to `downloads.claude.ai`
 (unavailable in some regions); no login or model request is involved.
 
+The ACP engine's MCP bridge listens on a loopback TCP port with a per-session
+token on Windows, and on a private Unix socket elsewhere.
+
 ## Native use
 
 Open PowerShell or Command Prompt in a project on local NTFS, then run:
@@ -99,7 +102,8 @@ bello doctor
 bello --task .\TASK.md
 ```
 
-The interactive configuration editor is available through `bello config`.
+The interactive configuration editor is available through `bello config`;
+without a terminal, `bello config --apply FILE` saves settings from JSON.
 Commands proposed by the coder may use PowerShell or `cmd.exe`; ambiguous shell
 syntax is reviewed or denied rather than auto-approved.
 

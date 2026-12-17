@@ -29,6 +29,7 @@ class Harness:
     output: str = "--output FORMAT\n--errors-only\n--timeout SECONDS\n"
     exit_code: int = 0
     executions: list = field(default_factory=list)
+    selector_options: list = field(default_factory=list)
 
     async def call(self, name, arguments, call_id="call"):
         return await self.host.call({
@@ -54,8 +55,9 @@ def harness(tmp_path):
     async def delegate(*_args):
         raise AssertionError("unexpected delegation")
 
-    async def distill(text, focus, command):
+    async def distill(text, focus, command, **options):
         selector_calls.append((text, focus, command))
+        fixture.selector_options.append(options)
         return "short\n"
 
     class Runner:
@@ -337,7 +339,7 @@ async def test_configured_task_scope_survives_coder_repair_resume_and_child(tmp_
     await client.start()
     try:
         request = {"cwd": str(workspace), "runtimeWorkspaceRoots": [str(workspace)],
-                   "runtimeTaskPath": str(task), "model": "gpt-5.6-sol",
+                   "runtimeTaskPath": str(task), "model": "gpt-6.2-sol",
                    "sandbox": "workspace-write", "belloRole": "coder"}
         parent = (await client.thread_start({**request, "config": {"agents": {
             "enabled": True, "max_concurrent_threads_per_session": 1,

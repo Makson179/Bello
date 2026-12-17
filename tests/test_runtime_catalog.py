@@ -20,6 +20,9 @@ def runtime_catalog(monkeypatch):
             def __init__(self, **kwargs):
                 pass
 
+            def configure_discovery(self, config):
+                pass
+
             async def start(self):
                 pass
 
@@ -48,6 +51,9 @@ def test_editor_uses_both_engines_and_exact_advertised_efforts(monkeypatch, tmp_
         def __init__(self, **kwargs):
             pass
 
+        def configure_discovery(self, config):
+            pass
+
         async def start(self):
             pass
 
@@ -62,26 +68,26 @@ def test_editor_uses_both_engines_and_exact_advertised_efforts(monkeypatch, tmp_
             return {"data": [
                 {"id": "sonnet", "qualifiedId": "claude-code/sonnet", "provider": "claude-code",
                  "supportedEfforts": ["low", "medium", "high", "max"]},
-                {"id": "gpt-5.6-sol", "qualifiedId": "openai/gpt-5.6-sol", "provider": "openai",
+                {"id": "gpt-6.2-sol", "qualifiedId": "openai/gpt-6.2-sol", "provider": "openai",
                  "supportedEfforts": ["low", "high"]},
-                {"id": "gpt-5.6-sol", "qualifiedId": "openai-codex/gpt-5.6-sol", "provider": "openai-codex",
+                {"id": "gpt-6.2-sol", "qualifiedId": "openai-codex/gpt-6.2-sol", "provider": "openai-codex",
                  "supportedEfforts": ["low", "medium", "high", "xhigh", "max", "ultra"]},
             ]}
 
     monkeypatch.setattr(config_editor, "RuntimeClient", Client)
     choices = config_editor.available_model_choices(tmp_path)
     assert "claude-code/sonnet" in choices
-    assert "openai/gpt-5.6-sol" in choices
+    assert "openai/gpt-6.2-sol" in choices
     assert config_editor.intelligence_choices_for_model("claude-code/sonnet") == ("low", "medium", "high", "max")
-    assert config_editor.intelligence_choices_for_model("openai/gpt-5.6-sol") == ("low", "high")
-    assert "ultra" in config_editor.intelligence_choices_for_model("gpt-5.6-sol")
-    assert calls == [("model/list", {"engines": ["codex", "pi", "claude-code"], "optionalEngines": True}), "stop"]
+    assert config_editor.intelligence_choices_for_model("openai/gpt-6.2-sol") == ("low", "high")
+    assert "ultra" in config_editor.intelligence_choices_for_model("gpt-6.2-sol")
+    assert calls == [("model/list", {"engines": ["codex", "pi", "claude-code", "acp"], "optionalEngines": True}), "stop"]
 
 
 def test_api_catalog_never_creates_subscription_alias():
-    ids = config_editor._extract_model_ids({"id": "gpt-5.6-sol", "name": "A display label",
-        "qualifiedId": "openai/gpt-5.6-sol", "provider": "openai"})
-    assert ids == {"openai/gpt-5.6-sol"}
+    ids = config_editor._extract_model_ids({"id": "gpt-6.2-sol", "name": "A display label",
+        "qualifiedId": "openai/gpt-6.2-sol", "provider": "openai"})
+    assert ids == {"openai/gpt-6.2-sol"}
 
 
 @pytest.mark.parametrize("models", [
@@ -117,7 +123,7 @@ def test_empty_or_failed_live_catalog_does_not_offer_cached_or_default_models(
 
     assert config_editor.available_model_choices(tmp_path) == ()
     assert cache_reads == []
-    assert calls == [("model/list", {"engines": ["codex", "pi", "claude-code"], "optionalEngines": True}), "stop"]
+    assert calls == [("model/list", {"engines": ["codex", "pi", "claude-code", "acp"], "optionalEngines": True}), "stop"]
 
 
 @pytest.mark.parametrize("unavailable", [
@@ -128,7 +134,7 @@ def test_empty_or_failed_live_catalog_does_not_offer_cached_or_default_models(
 ])
 def test_unavailable_descriptors_cannot_supply_choices_or_efforts(tmp_path, runtime_catalog, unavailable):
     disconnected = {
-        "id": "gpt-5.6-sol", "qualifiedId": "openai-codex/gpt-5.6-sol", "provider": "openai-codex",
+        "id": "gpt-6.2-sol", "qualifiedId": "openai-codex/gpt-6.2-sol", "provider": "openai-codex",
         "supportedEfforts": ["low"], **unavailable,
     }
     connected = {"id": "sonnet", "qualifiedId": "claude-code/sonnet", "provider": "claude-code"}
@@ -136,8 +142,8 @@ def test_unavailable_descriptors_cannot_supply_choices_or_efforts(tmp_path, runt
 
     assert config_editor._extract_model_ids(disconnected) == set()
     assert config_editor.available_model_choices(tmp_path) == ("claude-code/sonnet",)
-    assert "gpt-5.6-sol" not in config_editor._model_effort_catalog
-    assert "openai-codex/gpt-5.6-sol" not in config_editor._model_effort_catalog
+    assert "gpt-6.2-sol" not in config_editor._model_effort_catalog
+    assert "openai-codex/gpt-6.2-sol" not in config_editor._model_effort_catalog
 
 
 @pytest.mark.parametrize("connected", [
@@ -149,7 +155,7 @@ def test_saved_disconnected_role_models_are_preserved_but_never_offered(connecte
     config = ProjectConfig(
         coder_mod="gpt-6-astra",
         revision_coder_enabled=True,
-        revision_coder_mod="gpt-5.6-sol",
+        revision_coder_mod="gpt-6.2-sol",
         runtime_mod="gpt-5.5",
         completion_review=True,
         completion_mod="openai/gpt-4.1",
@@ -284,21 +290,21 @@ def test_editor_status_warns_when_saved_model_is_unavailable(tmp_path, connected
 
 
 def test_disconnected_selected_gpt_variant_cannot_reenter_connected_family_options():
-    config = ProjectConfig(coder_mod="gpt-5.6-sol")
+    config = ProjectConfig(coder_mod="gpt-6.2-sol")
     parameters = config_editor.parameter_defs(config, ("gpt-5.6-luna",))
     options = [option for parameter in parameters for option in parameter.options if option.field == "coder_mod"]
 
     assert options
     assert {option.value for option in options} == {"gpt-5.6-luna"}
-    assert config.coder_mod == "gpt-5.6-sol"
+    assert config.coder_mod == "gpt-6.2-sol"
 
 
 def test_refresh_discards_previous_accounts_capabilities(monkeypatch, tmp_path):
-    config_editor._model_effort_catalog["gpt-5.6-sol"] = ("low",)
+    config_editor._model_effort_catalog["gpt-6.2-sol"] = ("low",)
     monkeypatch.setattr(config_editor, "_available_models_from_app_server", lambda root: ())
     monkeypatch.setattr(config_editor, "_available_models_from_cache", lambda: ())
     config_editor.available_model_choices(tmp_path)
-    assert "xhigh" in config_editor.intelligence_choices_for_model("gpt-5.6-sol")
+    assert "xhigh" in config_editor.intelligence_choices_for_model("gpt-6.2-sol")
 
 
 @pytest.mark.parametrize("model", ["openai/gpt-4.1", "openai-codex/nonreasoning-model", "openrouter/qwen/coder"])

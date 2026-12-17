@@ -1,22 +1,33 @@
-# Managed Codex 0.161.0 runtime and qualification
+# Managed Codex runtime and qualification
 
-The separate [`native-codex-0.161.0.patch`](../scripts/native-codex-0.161.0.patch)
-targets upstream commit `979011409de0a60b52f179721948e65531d26144`
-(`rust-v0.161.0`). The managed selection and Smart Execution pins now select the
-same published 0.161.0 archive for each supported platform: Linux x64, Windows
-x64 and macOS Apple Silicon. The native assets use the GitHub-only release
-`native-codex-0.161.0-nnc-tokens-20261105`, separate from Bello package publication.
-The existing `native-codex-selection.patch` and 0.155.1 build workflows are retained
-as historical recipes, not relabelled as 0.161.0 builds.
+The candidate [`native-codex-0.177.4.patch`](../scripts/native-codex-0.177.4.patch)
+targets upstream commit `50c90d2e9294930c2a5ee77eb106498f1e2a096e`
+(`rust-v0.177.4`). It carries every capability of the 0.161.0 patch:
 
-Use a fresh, isolated checkout of that exact official Git commit, with no account
-credentials. The source preparation helper is stdlib-only and makes no network
-requests:
+- native output selection (direct commands, polling and Code Mode);
+- Smart Execution (native async tools);
+- No Need For Context (`bello_context_compaction`, `bello_context_retain_tokens`,
+  `bello_context_retain_percent`);
+- the Windows sandbox setup transaction and request correlation;
+- lossless Windows drive-root permission paths;
+- selector secret isolation.
+
+The managed selection and Smart Execution pins still select the published
+0.161.0 helper `native-codex-0.161.0-nnc-tokens-20261105` for Linux x64, Windows
+x64 and macOS Apple Silicon. Its patch
+[`native-codex-0.161.0.patch`](../scripts/native-codex-0.161.0.patch), commit
+`979011409de0a60b52f179721948e65531d26144` and
+[qualified release ledger](../scripts/native-codex-0.161.0-qualified-release.json)
+are kept unchanged as the published helper's provenance.
+
+Use a fresh, isolated checkout of the exact official 0.177.4 Git commit
+(`50c90d2e…`), with no account credentials. The source preparation helper is
+stdlib-only and makes no network requests:
 
 ```sh
 python /absolute/path/to/Bello/scripts/prepare_native_codex_candidate.py identity
 python /absolute/path/to/Bello/scripts/prepare_native_codex_candidate.py prepare \
-  --source /absolute/path/to/fresh-codex-0.161.0-checkout
+  --source /absolute/path/to/fresh-codex-0.177.4-checkout
 ```
 
 Preparation refuses another Git revision, a dirty checkout, or linked/missing
@@ -24,13 +35,17 @@ patch inputs. A local Git commit made from an extracted source archive is **not*
 the official upstream commit and is intentionally refused; archive-based
 experiments need their own source/archive provenance receipt. Preparation applies
 the named versioned patch and updates only source-less `0.0.0` workspace versions
-in `Cargo.lock` to `0.161.0`. Registry and Git dependency versions remain locked.
+in `Cargo.lock` to `0.177.4`. Registry and Git dependency versions remain locked.
 
 The JSON output hashes the candidate patch and preparation helpers. This is a
 **source-input identity**, not a binary capability manifest or proof of a
-successful build. Use Rust 1.95.0, upstream V8 release `rusty-v8-v150.4.0`, and
-`--locked` when building. Verify the correct platform's V8 archive and binding
-against upstream checksums. Keep the compiled `codex` and `codex-code-mode-host`
+successful build. Use Rust 1.99.1, upstream V8 release `rusty-v8-v152.2.0`, and
+`--locked`.
+`prepare_native_codex_candidate.py verify-v8 --target <target> --directory <dir>`
+checks the platform's V8 archive and binding against the pins. The pins equal
+upstream's `third_party/v8/rusty_v8_152_2_0.sha256`, and the release's
+per-target `.sha256` manifests list the same values. The 0.177.4 `codex` binary
+reports `codex-cli 0.177.4`. Keep the compiled `codex` and `codex-code-mode-host`
 together; Linux additionally needs its digest-bound bundled `bwrap`, while Windows
 needs both sandbox helper executables. Retain upstream licenses and notices.
 
@@ -39,14 +54,74 @@ its capabilities and exact executable hash, and run the selection, asynchronous
 execution, cancellation, history, and context proofs against that **same** binary.
 Native proofs use a synthetic local provider; they are not live model quality tests.
 macOS results do not qualify Windows ACLs or Linux sandboxing. Do not feed a
-0.161.0 candidate into the older 0.155.1 packaging/receipt helpers or overwrite
+0.177.4 candidate into the older 0.155.1 packaging/receipt helpers or overwrite
 the working global Codex/Bello installation. New published URLs or download pins
 must only be added after real platform artifacts and their proofs exist.
+
+## Port notes (0.161.0 → 0.177.4)
+
+- Upstream moved the permission tests to
+  `codex-rs/protocol/src/permissions_tests.rs`. The
+  `bello_permission_path_roundtrip_*` regressions moved with them.
+- The No Need For Context checkpoint, cold-resume validation and summary
+  accounting now live in `codex-rs/core/src/session/bello_checkpoint.rs`.
+  Summary usage uses upstream's spending-only accounting: it is billed, never
+  the live context measurement.
+- A dedicated lock orders in-flight history writes and a checkpoint. Recorders
+  hold it shared from their in-memory append until their rollout write returns;
+  the checkpoint takes it exclusively before the settings lock. (0.161 held the
+  session state lock across persistence. That would deadlock on 0.177.4, whose
+  recorders re-enter the state lock while persisting.)
+- A summary never retires incremental tool declarations (`additional_tools`
+  history items, on by default for Responses Lite models), and the summary
+  request does not declare tools.
+- Upstream's background (async) compaction is disabled while No Need For Context
+  is on. Upstream checkpoint installs drop Bello's journal marker.
+- Upstream 0.177 changed steering. A `turn/steer` that arrives while a model
+  response is still streaming preempts that response, whose tool calls never
+  run, and the model is asked again with the steer. The context proof's
+  scripted provider now re-emits such an abandoned round instead of counting it.
+- Known limitation: with both realtime voice and No Need For Context on, a
+  checkpoint can in theory wait on a realtime transcript write that waits on a
+  thread-settings change. Bello never enables realtime voice.
+
+On an Apple Silicon Mac (macOS 27.2.1), the build used the helper-prepared
+source of `50c90d2e…` plus `native-codex-0.177.4.patch`, with Rust 1.99.1 and
+the pinned V8 152.2.0 archive.
+
+- `snapshot-build` and `verify-build` passed: codesign strict verification,
+  Mach-O checks, prepared-source equality, and the V8 and toolchain pins.
+- `codex --version` is `codex-cli 0.177.4`, and `codex features list` lists the
+  four Bello features.
+- The synthetic-provider proofs passed against that binary: selection 9/9,
+  async 15/15, persistent history, context 8/8.
+- Bello's own proof functions and validators were used, with one local
+  deviation: child processes kept the real `HOME` (only `CODEX_HOME`, XDG and
+  TMPDIR were private), because this machine forbids starting programs with a
+  substituted `HOME`.
+- The guarded qualification wrapper, `install-local` and the ModernBERT cases
+  were left to CI.
+- Rust (release, `--locked`): `codex-utils-path-uri` 86/86;
+  `codex-protocol bello_permission_path_roundtrip` 3/3 (the fourth is
+  Windows-only); `codex-protocol shell_environment` 4/4; `codex-features` 51/51;
+  the `codex-core` filter
+  (`bello native_async native_selection native_steer_generation`) 86/86.
+- Windows-only code was cross type-checked for `x86_64-pc-windows-msvc`,
+  without linking. That found and fixed three `windows-sys` 0.61 handle-type
+  errors. It was not run on Windows.
+
+The local macOS build embeds the patch of commit `b93f402`. Commit `f4c5ab2`
+later changed only one `cfg(test)` Rust test, so the binary is the same, but the
+build receipt's recipe identity no longer equals the branch's patch file.
+`verify-build` or `install-local` on that local build therefore refuses it. CI
+builds from the branch and is not affected.
 
 ## Candidate-only build and qualification
 
 The separate `native-codex-candidate.yml` workflow is limited to
-`ci/0.8.1-rc`. The build helper preserves a strict
+`ci/0.8.1-rc`. The candidate workflows (`native-codex-candidate.yml`,
+`native-codex-macos-candidate.yml`) build the 0.177.4 recipe, with artifact and
+cache names `…-0177-…`. The build helper preserves a strict
 `native-build-receipt.json` with the exact target, source/toolchain recipe,
 normalized lockfile, licenses and every executable hash. Its `proof_status`
 remains `not-run`: reusable compiled binaries are not a passing qualification.
@@ -77,7 +152,7 @@ python scripts/verify_native_codex_candidate.py --candidate native-candidate \
 ```
 
 Use `--target windows-x64` on Windows. The supplied executable must report exactly
-`codex-cli 0.161.0`. The wrapper does not use the published native installer or
+`codex-cli 0.177.4`. The wrapper does not use the published native installer or
 change download pins. It checks the full build receipt before and after each
 proof, binds proof-script hashes, and requires nine selection cases, fifteen
 async cases (including three cold concurrency attempts and per-batch completion
@@ -193,6 +268,29 @@ helper is selected for native Smart Execution, log distillation or No Need For
 Context; ordinary Codex
 execution without those features continues to use the user's host Codex. No global
 Codex installation is replaced by this release path.
+
+Publishing the 0.177.4 helper takes these steps, all manual and all separately
+authorized:
+
+1. Take green `native-codex-candidate.yml` (Linux and both Windows legs) and
+   `native-codex-macos-candidate.yml` runs on the same commit. Download their
+   `native-codex-release-0177-…` artifacts (archive, `checksums.json`,
+   `selection-manifest.json`, `BUILD-INFO`).
+2. Create a GitHub-only release `native-codex-0.177.4-<label>` and upload the
+   three `bello-native-codex-0.177.4-<rust-target>.tar.gz` archives.
+3. Make one pin-promotion commit:
+   - set `BUNDLES` and `ASYNC_BUNDLES` in
+     `supervisor/runtime/native_codex_install.py` from each `checksums.json`;
+   - set `PUBLISHED_VERSION = "0.177.4"` in
+     `scripts/release_native_codex_candidate.py`;
+   - replace every `PLACEHOLDER` in
+     `scripts/native-codex-0.177.4-qualified-release.json`;
+   - update `tests/test_native_codex_install.py` and
+     `tests/test_native_codex_release_placeholders.py`.
+4. Dispatch `native-codex-release-download.yml` with
+   `helper_release_ledger=scripts/native-codex-0.177.4-qualified-release.json`.
+   Its runtime-root and artifact names still say `0161`. Rename them in the
+   promotion commit if wanted; its tests pin those names.
 
 After separately authorized helper publication and the exact installer pin update,
 manually dispatch `native-codex-release-download.yml` on the candidate branch for

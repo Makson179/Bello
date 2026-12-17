@@ -1,0 +1,48 @@
+run status=complete generation=0 restarts=0 activity=False notes=1
+agent coder role=coder name='Coder' short='Coder' lane=1 state=done model=openrouter/mistralai/devstral-small-2507 effort=off ctxLimit=None nodes=18 doing='Done: checks pass'
+agent runtime role=runtime name='Runtime' short='Runtime' lane=0 state=closed model=openrouter/mistralai/devstral-small-2507 effort=off ctxLimit=None nodes=2 doing='Watched until the end; woke 1 time'
+agent completion role=completion name='Completion' short='Completion' lane=0 state=closed model=openrouter/mistralai/devstral-small-2507 effort=off ctxLimit=None nodes=1 doing='Sent the work back (attempt 1)'
+agent adversary role=adversary name='Adversary' short='Adversary' lane=0 state=done model=openrouter/mistralai/devstral-small-2507 effort=off ctxLimit=None nodes=1 doing='Wrote its report (run 1 of 1)'
+agent checker role=checker name='Findings checker' short='Checker' lane=0 state=done model=openrouter/mistralai/devstral-small-2507 effort=off ctxLimit=None nodes=1 doing='Sent nothing to the coder'
+   0 00:00 L1 task         task    task    ok K    Task: TASK.md <template:task-file>
+   1 ---- ph: Coding
+   2 00:28 L0 runtime      alert   watch   ok M    Runtime self-test: ready <template:runtime-self-test> [no action|muted]
+   3 00:32 L1 coder        read    read    ok      Read a file <template:read>
+   4 00:35 L1 coder        read    read    ok      Read a file <template:read>
+   5 00:38 L1 coder        read    read    ok      Read a file <template:read>
+   6 00:41 L1 coder        read    read    ok      Read a file <template:read>
+   7 01:11 L1 coder        write   write   ok      Edit files <template:write-unknown>
+   8 01:29 L1 coder        write   write   ok      Edit files <template:write-unknown>
+   9 01:35 L1 coder        exec    exec    ok K    Run python demo_wrap.py <command> [checks pass|ok]
+  10 03:46 L1 coder        exec    exec    fail K    Run a python snippet <command> [exit 1|fail]
+  11 04:06 L1 coder        write   write   ok      Edit files <template:write-unknown>
+  12 04:14 L1 coder        exec    exec    ok K    Run python tools/smoke_wrap.py <command> [checks pass|ok]
+  13 04:22 L1 coder        exec    exec    ok K    Rerun a python snippet <command> [checks pass|ok]
+  14 04:28 L1 coder        exec    exec    ok K    Rerun python demo_wrap.py <command> [checks pass|ok]
+  15 06:40 L1 coder        ready   ready   ok KW   Declare ready <template:ready>
+  16 ---- ph: Completion review
+  17 12:51 L0 completion   review  review  ok K    Completion review: send back, attempt 1 <template:completion-return> [send back|warn]
+  18 ---- ph: Fixes
+  19 13:10 L1 coder        exec    exec    ok K    Rerun a python snippet <command> [checks pass|ok]
+  20 13:48 L1 coder        write   write   ok      Edit files <template:write-unknown> [woke the runtime|runtime]
+  21 13:52 L1 coder        exec    exec    ok K    Run python test_wrap_extra.py <command> [checks pass|ok]
+  22 14:03 L1 coder        exec    exec    ok K    Rerun python tools/smoke_wrap.py <command> [checks pass|ok]
+  23 14:08 L1 coder        exec    exec    ok K    Rerun python demo_wrap.py <command> [checks pass|ok]
+  24 15:51 L0 runtime      alert   alert   ok K    Runtime steps in (wake #96) <template:runtime-intervene> [sent to the coder|runtime]
+  25 ---- ph: Adversary
+  26 22:45 L0 adversary    attack  attack  ok K    Adversary: report ready <template:adversary-report> [possible findings|adversary]
+  27 22:45 L0 checker      check   funnel  ok K    Findings checked: nothing for the coder <template:checker> [nothing sent|muted]
+  28 23:01 L1 bello        finish  done    ok K    Nothing for the coder and no review left: Bello finishes <template:finalize-budget>
+  29 23:01 L1 bello        patch   done    ok K    Patch applied to the workspace <template:patch-applied>
+  30 23:01 L1 bello        end     done    ok K    Done: review budget used up <template:end-budget>
+edge 15 -> 17 signal completion
+edge 17 -> 19 signal completion
+edge 20 -> 24 trigger runtime
+edge 26 -> 27 join adversary
+edge 27 -> 28 signal muted
+edge 28 -> 30 signal muted
+now bello -> 30 waiting=False
+savings total=0
+savings distiller tokens=0 recorded=False estimate=False formula=None
+savings nnfc tokens=0 recorded=True estimate=False formula=None
+savings triage tokens=0 recorded=True estimate=False formula=None

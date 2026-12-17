@@ -1,6 +1,6 @@
 """Non-mutating queue checks used by read-only execution-status probes."""
 from collections import deque
-from typing import Any
+from typing import Any, Callable
 
 
 def _unthreaded_deprecation_notice(value: Any) -> bool:
@@ -19,12 +19,13 @@ def _unthreaded_deprecation_notice(value: Any) -> bool:
     )
 
 
-def execution_queue_clear(queue: Any) -> bool:
+def execution_queue_clear(queue: Any, *, ignore: Callable[[Any], bool] | None = None) -> bool:
     """Ignore only identity-free deprecation notices, never consume events.
 
     asyncio.Queue has no public peek API. Its same-loop deque is inspected
     synchronously, with no await or mutation; unknown queue implementations and
     oversized inventories fail closed. All notices remain queued for auditing.
+    A caller may also ignore rows its ``ignore`` predicate knows to be unrelated.
     """
     if queue is None:
         return True
@@ -36,4 +37,4 @@ def execution_queue_clear(queue: Any) -> bool:
     pending = getattr(queue, "_queue", None)
     if not isinstance(pending, deque) or len(pending) > 256:
         return False
-    return all(_unthreaded_deprecation_notice(row) for row in tuple(pending))
+    return all(_unthreaded_deprecation_notice(row) or (ignore is not None and ignore(row)) for row in tuple(pending))

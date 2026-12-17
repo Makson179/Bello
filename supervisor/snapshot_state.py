@@ -201,6 +201,9 @@ def _verification_git_control_manifest(
                 "COMMIT_EDITMSG",
                 "info/exclude",
                 "info/sparse-checkout",
+                # OpenCode (an ACP harness) records its project id in the Git directory whenever a
+                # session opens the repository; Git never reads this file.
+                "opencode",
             }:
                 continue
             state = ops._snapshot_path_state(path)

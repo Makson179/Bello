@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Capture and verify unpublished 0.161.0 builds, using only the standard library.
+"""Capture and verify unpublished 0.177.4 builds, using only the standard library.
 
 These receipts describe compiled inputs, not proof success or an installable
 release. They never change the legacy build profiles or published runtime pins.
@@ -24,7 +24,6 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 from scripts import prepare_native_codex_candidate as source_candidate
-from scripts import prepare_native_codex_linux as linux_inputs
 from scripts import prepare_native_codex_windows as windows_inputs
 from scripts.build_native_codex_linux import _embedded_digest, validate_elf
 from scripts.build_native_codex_windows import dependency_notices, validate_pe
@@ -147,11 +146,7 @@ def identity(target: str, root: Path = ROOT) -> dict:
         "runner": profile["runner"],
         "rust_version": source_candidate.RUST_VERSION,
         "v8_release": source_candidate.V8_RELEASE,
-        "v8_artifact_sha256": dict(
-            linux_inputs.V8_HASHES
-            if target == "linux-x64"
-            else windows_inputs.V8_HASHES
-        ),
+        "v8_artifact_sha256": dict(source_candidate.V8_ARTIFACT_SHA256[target]),
         "profile": {
             "release": True,
             "lto": False,

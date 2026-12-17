@@ -27,10 +27,10 @@ jobs:
       CARGO_NET_GIT_FETCH_WITH_CLI: 'true'
       LIBSQLITE3_FLAGS: SQLITE_DISABLE_INTRINSIC
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.13'
       - name: Identify native inputs independently of Python checks
@@ -41,7 +41,7 @@ jobs:
           "key=$key" >> $env:GITHUB_OUTPUT
           "artifact-name=bello-native-windows-candidate-${{ github.run_id }}-${{ github.run_attempt }}" >> $env:GITHUB_OUTPUT
       # Exact match only: a candidate from different native inputs is not usable.
-      - uses: actions/cache/restore@v4
+      - uses: actions/cache/restore@v6
         id: candidate
         with:
           path: native-candidate
@@ -55,7 +55,7 @@ jobs:
           "CARGO_TARGET_DIR=$(Join-Path $env:RUNNER_TEMP 'bello-native-target')" >> $env:GITHUB_ENV
           "CARGO_HOME=$(Join-Path $env:RUNNER_TEMP 'bello-cargo')" >> $env:GITHUB_ENV
           git config --global core.longpaths true
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         if: steps.candidate.outputs.cache-hit != 'true'
         with:
           repository: openai/codex
@@ -70,7 +70,7 @@ jobs:
         if: steps.candidate.outputs.cache-hit != 'true'
         with:
           target: x86_64-pc-windows-msvc
-      - uses: actions/cache/restore@v4
+      - uses: actions/cache/restore@v6
         if: steps.candidate.outputs.cache-hit != 'true'
         id: cargo_cache
         with:
@@ -105,7 +105,7 @@ jobs:
       - name: Preserve successful Cargo build cache
         if: steps.candidate.outputs.cache-hit != 'true' && steps.cargo_cache.outputs.cache-hit != 'true'
         continue-on-error: true
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: |
             ${{ runner.temp }}/bello-cargo/registry
@@ -120,14 +120,14 @@ jobs:
       - name: Cache ready executables for Python-only changes
         if: steps.candidate.outputs.cache-hit != 'true'
         continue-on-error: true
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: native-candidate
           key: ${{ steps.candidate.outputs.cache-primary-key }}
       # Saved before proof starts, so failed tests can be rerun without building.
       # A candidate is never an automatic-download pin or a public release.
       - name: Upload CI-only build candidate
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ${{ steps.identity.outputs.artifact-name }}
           path: native-candidate/

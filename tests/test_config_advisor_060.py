@@ -38,7 +38,7 @@ def entry(identity, efforts, *, fast=False, **extra):
                 supportedServiceTiers=["priority"] if fast else [], configured=True, **extra)
 
 
-SOL = "openai-codex/gpt-5.6-sol"
+SOL = "openai-codex/gpt-6.2-sol"
 CLAUDE = "claude-code/sonnet"
 QWEN = "openrouter/qwen/Qwen3-Coder"
 CATALOG = {"models": [entry(SOL, ["high", "xhigh"], fast=True),
@@ -57,6 +57,7 @@ def config():
                   async_tools=False, windows_native_root_read=False,
                   no_need_for_context={"enabled": False, "threshold_tokens": 249000, "retain_percent": 10},
                   log_distiller={"enabled": False, "model_path": None}, start_over=False,
+                  describer={"enabled": True, "model": None, "effort": "low"},
                   completion_review=True, adversary=True, max_adversary_runs=1,
                   max_completion_returns_before_adversary=1,
                   max_completion_returns_after_adversary=1, clean=False, protected_path=[])
@@ -137,6 +138,30 @@ class CatalogTests(unittest.TestCase):
 
 
 class AdvisorValidationTests(unittest.TestCase):
+    def test_removed_gpt_56_sol_and_terra_fail_with_their_replacement(self):
+        for model, replacement in (("gpt-5.6-sol", "GPT-6.2 Sol"), ("gpt-5.6-terra", "GPT-6.1 Terra")):
+            with self.subTest(model=model):
+                self.assertNotIn(model, INSPECTOR.LEGACY_MODELS)
+                candidate = config()
+                candidate["coder_mod"] = f"openai-codex/{model}"
+                self.assertTrue(any("coder_mod" in error and replacement in error for error in validate(candidate)))
+                payload = config()
+                payload["coder_mod"] = model
+                payload["multi_agent"]["allowed"] = {model: ["high"]}
+                current = INSPECTOR._normalize(payload, config_exists=True)
+                errors = INSPECTOR._source_config_errors(payload, current, config_exists=True)
+                self.assertTrue(any(error.startswith("coder_mod names") and replacement in error for error in errors))
+                self.assertTrue(any(error.startswith("multi_agent.allowed names") for error in errors))
+
+    def test_newest_unqualified_codex_models_match_project_config_efforts(self):
+        from supervisor.project_config import LATEST_FAMILY_MODELS, intelligence_choices_for_model
+        for model in LATEST_FAMILY_MODELS:
+            with self.subTest(model=model):
+                self.assertIn(model, INSPECTOR.LEGACY_MODELS)
+                accepted = tuple(effort for effort in ("low", "medium", "high", "xhigh", "max", "ultra")
+                                 if INSPECTOR._valid_effort(model, effort))
+                self.assertEqual(accepted, intelligence_choices_for_model(model))
+
     def test_absolute_context_retention_roundtrip_and_invalid_modes(self):
         from supervisor.project_config import _config_from_payload
         candidate = config()
@@ -360,6 +385,31 @@ class AdvisorValidationTests(unittest.TestCase):
             self.assertEqual(inspected["current_project_config"], actual)
             self.assertEqual(validate(inspected["current_project_config"]), [])
 
+    def test_run_map_setting_roundtrips_and_is_checked(self):
+        from supervisor.project_config import _config_from_payload
+        for run_map in ("open", "link", "off"):
+            candidate = config()
+            candidate["run_map"] = run_map
+            actual = _config_from_payload(candidate, path=Path("synthetic.json")).to_json_data()
+            with tempfile.TemporaryDirectory() as name:
+                root = Path(name)
+                path = root / ".supervisor/config.json"
+                path.parent.mkdir()
+                path.write_text(json.dumps(actual))
+                inspected = INSPECTOR.inspect(root, include_bello_version=False, timeout_seconds=1)
+            self.assertTrue(inspected["source_config_valid"])
+            self.assertEqual(inspected["current_project_config"], actual)
+            self.assertEqual(validate(inspected["current_project_config"]), [])
+            # A run writes the default too (its state mirror): read as Bello reads it.
+            written = {**actual, "run_map": run_map}
+            self.assertEqual(INSPECTOR._normalize(written, config_exists=True).get("run_map", "open"), run_map)
+        candidate = config()
+        candidate["run_map"] = "sometimes"
+        self.assertIn("run_map: expected one of open, link, off", validate(candidate))
+        current = INSPECTOR._normalize(candidate, config_exists=True)
+        self.assertIn("run_map must be 'open', 'link' or 'off'",
+                      INSPECTOR._source_config_errors(candidate, current, config_exists=True))
+
     def test_mixed_c_a_and_children_pass(self):
         candidate = config()
         for field in ("multi_agent", "completion_multi_agent", "adversary_multi_agent"):
@@ -506,7 +556,7 @@ class AdvisorValidationTests(unittest.TestCase):
         self.assertTrue(validate(config(), catalog=None))
 
     def test_provider_identity_never_switched(self):
-        for identity in ("gpt-5.6-sol", "openai/gpt-5.6-sol", "openrouter/unknown/model"):
+        for identity in ("gpt-6.2-sol", "openai/gpt-6.2-sol", "openrouter/unknown/model"):
             candidate = config()
             candidate["coder_mod"] = identity
             self.assertTrue(validate(candidate))
@@ -775,13 +825,14 @@ class ConfigInspectionTests(unittest.TestCase):
             "max_completion_returns_before_adversary": 0, "max_completion_returns_after_adversary": 0}),
             ("unlimited", "unlimited"))
 
-    def test_version_target_recognizes_081_development(self):
-        self.assertEqual(INSPECTOR.TARGET_VERSION, "0.8.1")
-        for value in ("0.8.1", "0.8.1.dev0", "0.8.1.dev12"):
+    def test_version_target_recognizes_090_development(self):
+        self.assertEqual(INSPECTOR.TARGET_VERSION, "0.9.0")
+        for value in ("0.9.0", "0.9.0.dev0", "0.9.0.dev12"):
             self.assertEqual(INSPECTOR._version_compatibility(value), "verified")
         # The 0.8 schema adds `goal` and defaults Smart Execution on; 0.8.1 adds the Goal checkpoint,
-        # the Goal runtime switch and absolute context retention: older installs need an update.
-        for value in ("0.5.2", "0.7.0", "0.7.1", "0.7.2", "0.8.0"):
+        # the Goal runtime switch and absolute context retention; 0.9.0 adds `describer`, `run_map`
+        # and `api_fallback`: older installs need an update.
+        for value in ("0.5.2", "0.7.0", "0.7.1", "0.7.2", "0.8.0", "0.8.1"):
             self.assertEqual(INSPECTOR._version_compatibility(value), "update_required")
         self.assertEqual(INSPECTOR._version_compatibility("garbage"), "unverified")
 
@@ -808,9 +859,9 @@ class ConfigInspectionTests(unittest.TestCase):
             path = root / ".supervisor/config.json"
             path.parent.mkdir()
             path.write_text(json.dumps({"review_limit_format": "explicit", "status": "complete"}))
-            run_dir = root / ".codex/bello-run"
+            run_dir = root / ".supervisor/controller/launcher"
             run_dir.mkdir(parents=True)
-            (run_dir / "pid").write_text(str(os.getpid()))
+            (run_dir / "state.json").write_text(json.dumps({"status": "exited", "pid": os.getpid()}))
             with mock.patch.object(INSPECTOR, "_pid_identity", return_value="mismatch"):
                 recent = INSPECTOR.inspect(root, include_bello_version=False, timeout_seconds=1)
             old = time.time() - 10
@@ -821,6 +872,43 @@ class ConfigInspectionTests(unittest.TestCase):
         self.assertEqual(recent["process_observation"]["identity"], "mismatch")
         self.assertEqual(recent["apply_guard"], "uncertain")
         self.assertEqual(settled["apply_guard"], "clear")
+
+    def test_process_observation_reads_the_delegate_helper_state(self):
+        dead = 2_147_483_647
+        for location in (".supervisor/controller/launcher", ".codex/bello-run"):
+            for state, expected in (({"status": "running", "pid": os.getpid(), "launcherPid": dead}, os.getpid()),
+                                    ({"status": "launching", "launcherPid": os.getpid()}, os.getpid()),
+                                    ({"status": "exited", "pid": dead, "launcherPid": dead}, dead)):
+                with self.subTest(location=location, state=state), tempfile.TemporaryDirectory() as name:
+                    root = Path(name).resolve()
+                    (root / location).mkdir(parents=True)
+                    (root / location / "state.json").write_text(json.dumps(state))
+                    with mock.patch.object(INSPECTOR, "_pid_liveness",
+                                           side_effect=lambda pid: "alive" if pid == os.getpid() else "dead"), \
+                            mock.patch.object(INSPECTOR, "_pid_identity", return_value="confirmed"):
+                        observed = INSPECTOR._process_observation(root)
+                    self.assertEqual(observed["state_file"], str(root / location / "state.json"))
+                    self.assertEqual(observed["pid"], expected)
+                    self.assertEqual(observed["liveness"], "alive" if expected == os.getpid() else "dead")
+
+    def test_launcher_state_takes_precedence_over_the_earlier_location(self):
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name).resolve()
+            for location, pid in ((".supervisor/controller/launcher", 101), (".codex/bello-run", 202)):
+                (root / location).mkdir(parents=True)
+                (root / location / "state.json").write_text(json.dumps({"status": "exited", "pid": pid}))
+            with mock.patch.object(INSPECTOR, "_pid_liveness", return_value="dead"):
+                self.assertEqual(INSPECTOR._process_observation(root)["pid"], 101)
+            self.assertEqual(INSPECTOR._process_observation(Path(name) / "missing")["liveness"], "missing")
+
+    def test_helper_worker_counts_as_a_bello_launcher(self):
+        root = Path.cwd().resolve()
+        command = f"/usr/bin/python3 /plugins/bello/skills/bello-delegate/scripts/bello_delegate.py _run --project {root}"
+        with (
+            mock.patch.object(INSPECTOR, "_read_process_command", return_value=command),
+            mock.patch.object(INSPECTOR, "_read_process_cwd", return_value=root),
+        ):
+            self.assertEqual(INSPECTOR._pid_identity(123, root), "confirmed")
 
 
 if __name__ == "__main__":

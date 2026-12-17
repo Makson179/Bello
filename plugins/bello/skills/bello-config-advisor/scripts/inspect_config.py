@@ -20,20 +20,27 @@ from typing import Any
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from inspect_models import qualified_model
 
-TARGET_VERSION = "0.8.1"
+TARGET_VERSION = "0.9.0"
+# The bello-delegate helper's state (pid: Bello, launcherPid: the helper's worker), then earlier helpers' location.
+LAUNCHER_STATES = (Path(".supervisor/controller/launcher/state.json"), Path(".codex/bello-run/state.json"))
 ACTIVE_STATUSES = {"starting", "running", "paused", "restarting"}
 TERMINAL_STATUSES = {"complete", "escalated", "stuck", "provider_failure", "exited"}
-LEGACY_MODELS = {"gpt-6-astra", "gpt-5.6-luna", "gpt-5.6-terra", "gpt-5.6-sol", "gpt-5.5"}
+LEGACY_MODELS = {
+    "gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna",
+    "gpt-6-astra", "gpt-5.6-luna", "gpt-5.5",
+}
+# Retired from Codex on 2026-12-23 and removed from Bello: id -> OpenAI's replacement.
+REMOVED_MODELS = {"gpt-5.6-sol": "GPT-6.2 Sol (gpt-6.2-sol)", "gpt-5.6-terra": "GPT-6.1 Terra (gpt-6.1-terra)"}
 # `default` sends no effort (qualified models that advertise none, e.g. Claude Haiku).
 ALL_EFFORTS = {"off", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "default"}
 
 DEFAULT_MULTI_AGENT = {
     "enabled": False,
     "max_concurrent": 4,
-    "default": {"model": "gpt-5.6-luna", "intelligence": "high"},
+    "default": {"model": "gpt-6-luna", "intelligence": "high"},
     "allowed": {
-        "gpt-5.6-luna": ["medium", "high", "xhigh"],
-        "gpt-5.6-terra": ["medium", "high"],
+        "gpt-6-luna": ["medium", "high", "xhigh"],
+        "gpt-6.1-terra": ["medium", "high"],
     },
 }
 
@@ -105,7 +112,7 @@ def _normalize_multi_agent(value: Any) -> dict[str, Any]:
         "enabled": value.get("enabled", False),
         "max_concurrent": value.get("max_concurrent", 4),
         "default": {
-            "model": _stripped(raw_default.get("model", "gpt-5.6-luna")),
+            "model": _stripped(raw_default.get("model", "gpt-6-luna")),
             "intelligence": _normalized_choice(raw_default.get("intelligence", "high")),
         },
         "allowed": allowed,
@@ -113,7 +120,7 @@ def _normalize_multi_agent(value: Any) -> dict[str, Any]:
 
 
 def _normalize(payload: dict[str, Any], *, config_exists: bool) -> dict[str, Any]:
-    default_model = "gpt-5.6-sol" if config_exists else "gpt-6-astra"
+    default_model = "gpt-6.2-sol" if config_exists else "gpt-6.3-astra"
     legacy_super_model = _first(payload, ("super_mod", "supervisor_model", "model"), default_model, skip_none=True)
     legacy_super_effort = _first(
         payload,
@@ -176,6 +183,13 @@ def _normalize(payload: dict[str, Any], *, config_exists: bool) -> dict[str, Any
         {"enabled": raw_distiller.get("enabled", False), "model_path": raw_distiller.get("model_path")}
         if isinstance(raw_distiller, dict) else copy.deepcopy(raw_distiller)
     )
+    raw_describer = payload.get("describer", {})
+    describer = (
+        {"enabled": raw_describer.get("enabled", True),
+         "model": _stripped(raw_describer["model"]) if isinstance(raw_describer.get("model"), str) else raw_describer.get("model"),
+         "effort": _normalized_choice(raw_describer.get("effort", "low"))}
+        if isinstance(raw_describer, dict) else copy.deepcopy(raw_describer)
+    )
     raw_context = payload.get("no_need_for_context", {})
     if isinstance(raw_context, dict):
         # Preserve both explicit keys if invalid input supplied them, so source
@@ -187,6 +201,7 @@ def _normalize(payload: dict[str, Any], *, config_exists: bool) -> dict[str, Any
     else:
         no_need_for_context = copy.deepcopy(raw_context)
 
+    run_map = _normalized_choice(payload["run_map"]) if payload.get("run_map") is not None else "open"
     return {
         "review_limit_format": "explicit",
         "task": _optional_nonempty_string(_first(payload, ("task", "task_path"), None, skip_none=True)),
@@ -218,6 +233,7 @@ def _normalize(payload: dict[str, Any], *, config_exists: bool) -> dict[str, Any
         "windows_native_root_read": payload.get("windows_native_root_read", False),
         "cheap_runtime": _first(payload, ("cheap_runtime", "cheap_runtime_enabled"), True),
         "log_distiller": log_distiller,
+        "describer": describer,
         "start_over": payload.get("start_over", False),
         "completion_review": _first(
             payload,
@@ -233,6 +249,8 @@ def _normalize(payload: dict[str, Any], *, config_exists: bool) -> dict[str, Any
         "multi_agent": multi_agent,
         "completion_multi_agent": completion_multi_agent,
         "adversary_multi_agent": adversary_multi_agent,
+        # Bello writes the run map setting only when it is not the default (open).
+        **({"run_map": run_map} if run_map != "open" else {}),
     }
 
 
@@ -242,6 +260,14 @@ def _is_int(value: Any, *, minimum: int = 0) -> bool:
 
 def _valid_review_limit(value: Any) -> bool:
     return _is_int(value) or value == "unlimited"
+
+
+def _removed_model_error(field: str, model: Any) -> str | None:
+    name = model.strip().removeprefix("openai-codex/") if isinstance(model, str) else None
+    if name not in REMOVED_MODELS:
+        return None
+    return (f"{field} names {model.strip()}, which Codex retires on December 23, 2026 and Bello removed; "
+            f"choose {REMOVED_MODELS[name]} or another listed model")
 
 
 def _valid_effort(model: Any, effort: Any, *, subagent: bool = False) -> bool:
@@ -257,7 +283,7 @@ def _valid_effort(model: Any, effort: Any, *, subagent: bool = False) -> bool:
         return False
     if model == "gpt-5.5" and effort in {"max", "ultra"}:
         return False
-    return model != "gpt-5.6-luna" or effort != "ultra"
+    return model not in {"gpt-6-luna", "gpt-5.6-luna"} or effort != "ultra"
 
 
 def _validate_multi_agent(value: Any, *, field_name: str = "multi_agent") -> list[str]:
@@ -279,6 +305,9 @@ def _validate_multi_agent(value: Any, *, field_name: str = "multi_agent") -> lis
     normalized: dict[str, set[str]] = {}
     for raw_model, efforts in allowed.items():
         model = _stripped(raw_model)
+        if removed := _removed_model_error(f"{field_name}.allowed", model):
+            errors.append(removed)
+            continue
         if not isinstance(efforts, list) or not efforts:
             errors.append(f"{field_name}.allowed.{model} must be a non-empty list")
             continue
@@ -312,6 +341,8 @@ def _source_config_errors(payload: dict[str, Any], current: dict[str, Any], *, c
         effort = current[f"{role}_intelligence"]
         if not isinstance(model, str) or not model.strip():
             errors.append(f"{role}_mod must be a non-empty string")
+        elif removed := _removed_model_error(f"{role}_mod", model):
+            errors.append(removed)
         elif not _valid_effort(model, effort):
             errors.append(f"{role}_intelligence is invalid for {model}")
     if not isinstance(current["speed"], str) or current["speed"] not in {"usual", "fast"}:
@@ -354,6 +385,18 @@ def _source_config_errors(payload: dict[str, Any], current: dict[str, Any], *, c
             percent = context["retain_percent"]
             if type(percent) not in (int, float) or not 0 < percent <= 50 or not math.isfinite(percent):
                 errors.append("no_need_for_context.retain_percent must be a finite number greater than 0 and at most 50")
+    if current.get("run_map", "open") not in {"open", "link", "off"}:
+        errors.append("run_map must be 'open', 'link' or 'off'")
+    raw_describer = payload.get("describer", {})
+    if not isinstance(raw_describer, dict) or set(raw_describer) - {"enabled", "model", "effort"}:
+        errors.append("describer must contain only enabled, model and effort")
+    elif not isinstance(current["describer"]["enabled"], bool):
+        errors.append("describer.enabled must be boolean")
+    elif current["describer"]["model"] is not None and (
+            not isinstance(current["describer"]["model"], str) or not current["describer"]["model"].strip()):
+        errors.append("describer.model must be a model id or null")
+    elif not _valid_effort(current["describer"]["model"] or current["runtime_mod"], current["describer"]["effort"]):
+        errors.append("describer.effort is invalid for its model")
     raw_distiller = payload.get("log_distiller", {})
     if not isinstance(raw_distiller, dict) or set(raw_distiller) - {"enabled", "model_path"}:
         errors.append("log_distiller must contain only enabled and model_path")
@@ -550,7 +593,7 @@ def _pid_identity(pid: int, root: Path) -> str:
         return "unknown"
     if (
         re.search(
-            r"(?:^|[\\/\s\"'])bello(?:\.exe|\.cmd|\.bat)?(?=$|[\s\"'])",
+            r"(?:^|[\\/\s\"'])(?:bello(?:\.exe|\.cmd|\.bat)?|bello_delegate\.py)(?=$|[\s\"'])",
             command,
             flags=re.IGNORECASE,
         )
@@ -564,19 +607,23 @@ def _pid_identity(pid: int, root: Path) -> str:
 
 
 def _process_observation(root: Path) -> dict[str, Any]:
-    path = root / ".codex" / "bello-run" / "pid"
-    if not path.exists():
-        return {"pid_file": str(path), "pid": None, "liveness": "missing", "identity": "not_checked"}
+    path = next((root / state for state in LAUNCHER_STATES if (root / state).exists()), None)
+    if path is None:
+        return {"state_file": str(root / LAUNCHER_STATES[0]), "pid": None, "liveness": "missing",
+                "identity": "not_checked"}
     try:
-        raw = path.read_text(encoding="utf-8").strip()
-        pid = int(raw)
-        if pid <= 0:
-            raise ValueError
+        state = json.loads(path.read_text(encoding="utf-8"))
+        pids = [state[key] for key in ("pid", "launcherPid")
+                if type(state.get(key)) is int and state[key] > 0] if isinstance(state, dict) else []
     except (OSError, ValueError):
-        return {"pid_file": str(path), "pid": None, "liveness": "invalid", "identity": "not_checked"}
-    liveness = _pid_liveness(pid)
+        pids = []
+    if not pids:
+        return {"state_file": str(path), "pid": None, "liveness": "invalid", "identity": "not_checked"}
+    # Bello's own process first; a live launcher still counts while Bello is starting or exiting.
+    observed = [(pid, _pid_liveness(pid)) for pid in pids]
+    pid, liveness = min(observed, key=lambda item: ("alive", "unknown", "dead").index(item[1]))
     identity = _pid_identity(pid, root) if liveness == "alive" else "not_checked"
-    return {"pid_file": str(path), "pid": pid, "liveness": liveness, "identity": identity}
+    return {"state_file": str(path), "pid": pid, "liveness": liveness, "identity": identity}
 
 
 def _apply_guard(

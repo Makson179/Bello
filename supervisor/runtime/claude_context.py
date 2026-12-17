@@ -28,6 +28,7 @@ from dataclasses import asdict, is_dataclass
 import json
 import math
 import re
+import time
 from typing import Any
 
 from supervisor.appserver import AppServerError
@@ -338,7 +339,8 @@ def failed_checkpoints(state: dict[str, Any]) -> int:
     return _schedule_count(state, "failedCheckpoints")
 
 
-def checkpoint_due(state: dict[str, Any], threshold: int, projected: int, *, required: bool) -> bool:
+def checkpoint_due(state: dict[str, Any], threshold: int, projected: int, *, required: bool,
+                   now: float | None = None) -> bool:
     """Whether a checkpoint should be attempted at ``projected`` context tokens.
 
     A required checkpoint (the next request may no longer fit) is always due.
@@ -347,11 +349,14 @@ def checkpoint_due(state: dict[str, Any], threshold: int, projected: int, *, req
     of the threshold beyond the fresh session before the next one; after a failed
     one by a tenth of the threshold, doubling with each consecutive failure, and
     after CHECKPOINT_RETRY_LIMIT consecutive failures threshold-driven attempts
-    stop for this context generation.
+    stop for this context generation. While a compaction loop pause lasts
+    (pause_after_loop), threshold-driven attempts wait.
     """
     if required:
         return True
     if projected < threshold or failed_checkpoints(state) >= CHECKPOINT_RETRY_LIMIT:
+        return False
+    if compaction_paused(state, now=now):
         return False
     return projected >= _schedule_count(state, "nextCheckTokens")
 
@@ -366,10 +371,66 @@ def note_checkpoint_failure(state: dict[str, Any], threshold: int, projected: in
     return {"consecutiveFailures": failures, "retryAtTokens": retry_at, "thresholdRetriesExhausted": exhausted}
 
 
-def note_checkpoint_commit(candidate: dict[str, Any], threshold: int, fresh_tokens: int) -> None:
-    """Reset the schedule of a committed ``candidate`` state for its new generation."""
+def note_checkpoint_commit(candidate: dict[str, Any], threshold: int, fresh_tokens: int, *,
+                           before_tokens: int | None = None) -> None:
+    """Reset the schedule of a committed ``candidate`` state for its new generation.
+
+    ``before_tokens`` (the context the checkpoint started from) starts the loop watch; a later call that only
+    refines the fresh size (a measured first request) leaves it as it is.
+    """
     candidate["failedCheckpoints"] = 0
     candidate["nextCheckTokens"] = max(threshold, fresh_tokens + _growth_step(threshold))
+    if before_tokens is not None:
+        candidate["checkpointBeforeTokens"] = before_tokens
+        candidate["roundsSinceCheckpoint"] = 0
+        candidate.pop("checkpointAfterTokens", None)
+
+
+# --- Compaction loop guard ------------------------------------------------------
+#
+# A compaction must make room. When a thread is due for another one within a few
+# rounds of a committed compaction and the new session, as first measured after
+# its first request, held nearly as much as the compaction started from (the
+# engine's own prompt, the summary and the retained work), another compaction
+# would only repeat (2026-12-16, a Claude Code coder at a 6,000-token threshold
+# compacted 15 times in a row). Threshold-driven compaction then pauses for this
+# thread for a while; a required one (the next request may not fit) still runs.
+LOOP_ROUNDS = 3
+LOOP_SHRINK = 0.85
+LOOP_PAUSE_SECONDS = 600
+
+
+def compaction_paused(state: dict[str, Any], *, now: float | None = None) -> bool:
+    until = state.get("compactionPausedUntil")
+    if not isinstance(until, (int, float)) or isinstance(until, bool):
+        return False
+    return (time.time() if now is None else now) < until
+
+
+def observe_size(state: dict[str, Any], tokens: Any) -> None:
+    """Record the first context size measured in the new session after a committed checkpoint."""
+    if ("checkpointBeforeTokens" in state and "checkpointAfterTokens" not in state
+            and isinstance(tokens, int) and not isinstance(tokens, bool) and tokens >= 0):
+        state["checkpointAfterTokens"] = tokens
+
+
+def pause_after_loop(state: dict[str, Any], *, now: float | None = None) -> dict[str, Any] | None:
+    """Pause threshold-driven compaction when the previous one did not make the context meaningfully smaller.
+
+    Called when a threshold-driven checkpoint is due. Returns the content-free run log receipt of a new pause,
+    else None.
+    """
+    before = _schedule_count(state, "checkpointBeforeTokens")
+    after = _schedule_count(state, "checkpointAfterTokens")
+    rounds = _schedule_count(state, "roundsSinceCheckpoint")
+    if not before or not after or rounds > LOOP_ROUNDS or after < LOOP_SHRINK * before:
+        return None
+    now = time.time() if now is None else now
+    state["compactionPausedUntil"] = now + LOOP_PAUSE_SECONDS
+    for key in ("checkpointBeforeTokens", "checkpointAfterTokens", "roundsSinceCheckpoint"):
+        state.pop(key, None)
+    return {"category": "compaction_loop", "previousCheckpointTokens": before, "freshTokens": after,
+            "roundsSinceCheckpoint": rounds, "pausedSeconds": LOOP_PAUSE_SECONDS}
 
 
 def begin_request(state: dict[str, Any], prompt: str) -> None:
@@ -422,6 +483,8 @@ def finish_round(state: dict[str, Any], turn_id: str, *, async_pending: bool = F
         state["pending"] = []
     if not async_pending:
         state["openAsyncRoundStart"] = None
+    if "checkpointBeforeTokens" in state:
+        state["roundsSinceCheckpoint"] = _schedule_count(state, "roundsSinceCheckpoint") + 1
 
 
 def partition_rounds(state: dict[str, Any], policy: dict[str, Any]) -> tuple[list, list]:

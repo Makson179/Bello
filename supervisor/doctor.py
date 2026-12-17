@@ -1,6 +1,14 @@
+"""`bello doctor`: what is ready, and which subscriptions are signed in.
+
+The sign-in lines ask the official CLIs that are already installed for their own status
+(supervisor/runtime/subscriptions.py), side by side and each with a short timeout. Doctor downloads and
+installs nothing (the update check reads only PyPI's version number), never signs in and never sends a
+model request.
+"""
+
 from __future__ import annotations
 
-import asyncio
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 import platform
@@ -9,13 +17,15 @@ import struct
 import subprocess
 import sys
 import tempfile
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
-from supervisor.appserver import AppServerClient, CODEX_NO_WEB_SEARCH_CONFIG_FLAGS
 from supervisor.executables import resolve_trusted_executable
 from supervisor import update_check
+
+if TYPE_CHECKING:
+    from supervisor.runtime.subscriptions import SubscriptionStatus
 
 
 APP_SERVER_REQUIRED_SCHEMA_FILES = (
@@ -26,7 +36,8 @@ APP_SERVER_REQUIRED_SCHEMA_FILES = (
 )
 
 
-DoctorLevel = Literal["ok", "warn", "fail"]
+# "info": an optional route that is not set up, which is not a problem while another one Bello can use is.
+DoctorLevel = Literal["ok", "info", "warn", "fail"]
 
 
 @dataclass(frozen=True)
@@ -60,6 +71,8 @@ def collect_doctor_results() -> list[DoctorResult]:
     )
 
     results.extend(_runtime_dependency_results())
+    results.append(_run_map_result())
+    results.extend(_subscription_results())
 
     info = update_check.read_install_info()
     if not info.metadata_available:
@@ -106,11 +119,7 @@ def _runtime_dependency_results() -> list[DoctorResult]:
     from supervisor.runtime.claude import ClaudeBackend
     from supervisor.runtime.install import node_executable, worker_command
 
-    results: list[DoctorResult] = []
-    codex = _doctor_executable(os.environ.get("BELLO_CODEX_BINARY", "codex"))
-    results.append(DoctorResult("ok", f"Native Codex app-server executable found: {codex}") if codex else
-                   DoctorResult("warn", "Native Codex executable not found",
-                                "Required only for openai-codex subscription roles. Install Codex and run `bello runtime login openai-codex`."))
+    results: list[DoctorResult] = [_codex_executable_result()]
     try:
         node = node_executable()
         results.append(DoctorResult("ok", f"Node.js supported: {node}"))
@@ -118,22 +127,145 @@ def _runtime_dependency_results() -> list[DoctorResult]:
         results.append(DoctorResult("ok", "Pinned Pi runtime installed"))
     except Exception as exc:
         results.append(DoctorResult("warn", "Pi runtime dependency check failed",
-                                    f"{exc}. Required only for Pi providers; native Codex does not need Pi."))
+                                    f"{str(exc).rstrip('.')}. Required only for Pi providers; native Codex does "
+                                    "not need Pi."))
     results.append(_sandbox_dependency_result())
     results.append(_claude_dependency_result(ClaudeBackend, AppServerError))
+    results.append(_distiller_result())
     return results
+
+
+def _codex_executable_result() -> DoctorResult:
+    """The Codex a run starts, in the detector's order: BELLO_CODEX_BINARY, Bello's pinned helper, codex on PATH."""
+    from supervisor.runtime import subscriptions
+
+    override = os.environ.get("BELLO_CODEX_BINARY", "").strip()
+    if override:
+        found = _doctor_executable(override)
+        if found:
+            return DoctorResult("ok", f"Codex executable (BELLO_CODEX_BINARY): {found}")
+        return DoctorResult("warn", f"Codex executable named by BELLO_CODEX_BINARY not found: {override}",
+                            "It replaces Bello's pinned helper and the codex on PATH: point it at a Codex "
+                            "executable or unset it. Needed only for Codex (openai-codex) roles.")
+    helper = subscriptions.installed_codex_helper()
+    if helper is not None:
+        return DoctorResult("ok", f"Codex executable (Bello's pinned helper): {helper}")
+    codex = _doctor_executable("codex")
+    if subscriptions.codex_helper_pinned():
+        from supervisor.runtime.native_codex_archives import megabytes, pinned_helper_download
+        download = pinned_helper_download()
+        size = f" (about {megabytes(download[0])}, {download[1]})" if download else ""
+        return DoctorResult("ok", f"Codex executable: Bello's pinned helper will be fetched automatically on first use"
+                            f"{size}", f"Also found on PATH: {codex}" if codex else None)
+    if codex:
+        return DoctorResult("ok", f"Codex executable (on PATH): {codex}")
+    return DoctorResult("warn", "Codex executable not found", _missing_codex_detail())
+
+
+def _run_map_result() -> DoctorResult:
+    """Whether a run in this folder starts its map and opens it in the browser (nothing is started here)."""
+    from supervisor.ui.cli import browser_unavailable, run_map_switches, saved_run_map
+
+    start, open_map = run_map_switches(Path.cwd(), ui=None, no_open=False)
+    saved = saved_run_map(Path.cwd())
+    if not start:
+        why = "this folder's saved run_map is off" if saved == "off" else "BELLO_UI turns it off"
+        return DoctorResult("info", f"Run map: off ({why}); `bello ui` opens a run's map, --ui turns it on for one run")
+    if not open_map:
+        return DoctorResult("ok", "Run map: starts with every run and prints its link (this folder's saved run_map "
+                            "is link)")
+    reason = browser_unavailable()
+    if reason:
+        return DoctorResult("ok", "Run map: starts with every run and prints its link; no browser is opened here "
+                            f"({reason})")
+    return DoctorResult("ok", "Run map: starts with every run, prints its link and opens it once in the browser",
+                        "--no-ui runs without it, --no-open only prints the link; `bello config` saves either.")
+
+
+def _subscription_results() -> list[DoctorResult]:
+    """One line per subscription, as its own official CLI reports it: Codex, Claude Code, then each ACP harness.
+
+    The checks run side by side, so the slowest one's timeout bounds them all.
+    """
+    from supervisor.runtime import subscriptions
+
+    with ThreadPoolExecutor(max_workers=2, thread_name_prefix="bello-doctor") as pool:
+        found = pool.submit(subscriptions.detect)
+        harnesses = pool.submit(subscriptions.acp_statuses)
+        core, acp = list(found.result().values()), harnesses.result()
+    # Bello starts a task once Codex or Claude Code is signed in; the other one and every ACP harness are
+    # optional then. With neither signed in, the lines that can change that are warnings.
+    needed = not any(status.signed_in for status in core)
+    results = [_subscription_result(status, needed=needed) for status in core]
+    if needed:
+        last = max((index for index, status in enumerate(core) if status.state != "unknown"), default=None)
+        if last is not None:
+            note = "Bello needs Codex or Claude Code signed in to start a task; either one is enough."
+            detail = results[last].detail
+            results[last] = replace(results[last], detail=f"{detail} {note}" if detail else note)
+    results.extend(_subscription_result(status, needed=False) for status in acp)
+    return results
+
+
+def _subscription_result(status: SubscriptionStatus, *, needed: bool) -> DoctorResult:
+    """[OK] signed in; [WARN] unknown (with no sign-in command) or a needed route; otherwise neutral."""
+    label = status.label
+    if status.signed_in:
+        return DoctorResult("ok", f"{label}: signed in" + (f" ({status.plan})" if status.plan else ""))
+    if status.state == "unknown":
+        return DoctorResult("warn", f"{label}: sign-in status unknown ({status.detail or 'no answer'})")
+    level: DoctorLevel = "warn" if needed else "info"
+    if status.state == "not-installed":
+        return DoctorResult(level, f"{label}: not installed, {_not_installed_text(status)}")
+    if status.detail.startswith("the environment sets "):
+        # The variables move Claude Code off the subscription: a sign-in would not change that.
+        return DoctorResult(level, f"{label}: {status.detail}",
+                            "Unset them for Bello (signing in again does not change this); use an explicit "
+                            "anthropic/<model> Pi route for API billing.")
+    if status.detail in ("", "not signed in"):
+        return DoctorResult(level, f"{label}: not signed in, sign in with: {status.login_command}")
+    return DoctorResult(level, f"{label}: {status.detail}; sign in with: {status.login_command}")
+
+
+def _not_installed_text(status: SubscriptionStatus) -> str:
+    from supervisor.runtime import subscriptions
+
+    if status.provider == subscriptions.CODEX:
+        if status.fetched_on_first_use:
+            # `bello runtime login openai-codex` prepares that helper to sign in with, as a run would.
+            return ("Bello fetches its pinned Codex helper automatically on first use; "
+                    f"sign in with: {status.login_command}")
+        return "install the Codex CLI"
+    if status.provider == subscriptions.CLAUDE_CODE:
+        if status.fetched_on_first_use:
+            # `bello runtime login claude-code` installs what is missing, then opens Claude Code's own sign-in.
+            return f"Bello fetches its official CLI automatically on first use; sign in with: {status.login_command}"
+        return "install Bello's optional claude extra, which bundles its official CLI"
+    return status.detail or "see its install instructions"
 
 
 def _claude_dependency_result(backend: type, error_type: type[Exception]) -> DoctorResult:
     """File-level readiness only: the same official-CLI contract as backend startup.
 
-    Doctor never downloads, executes the CLI, logs in, or sends a model request.
+    Nothing is run or downloaded here; the sign-in lines ask an installed CLI for its status.
     """
-    from supervisor.runtime.claude_cli import ClaudeCliError, INSTALL_COMMAND
+    from supervisor.runtime.claude_cli import (
+        ClaudeCliError, INSTALL_COMMAND, download_size, download_source, managed_release,
+    )
 
     try:
         cli = backend._official_cli()
     except ClaudeCliError as exc:
+        if exc.kind == "missing-sdk":
+            return _claude_sdk_missing_result(exc)
+        release = managed_release()
+        if exc.kind == "not-prepared" and release is not None:
+            return DoctorResult(
+                "ok", f"Official Claude Code CLI {release.cli_version} will be fetched automatically on first use "
+                f"(about {download_size(release) // 1_000_000} MB, {download_source(release)})",
+                "Bello downloads the official build paired with its pinned claude-agent-sdk from Anthropic and checks "
+                "its pinned SHA-256. Optional subscription backend.",
+            )
         if exc.kind in {"not-prepared", "invalid-cache", "sdk-mismatch"}:
             return DoctorResult(
                 "warn", "Claude Code subscription backend is installed but its official CLI is not ready",
@@ -153,16 +285,70 @@ def _claude_dependency_result(backend: type, error_type: type[Exception]) -> Doc
             "A standalone claude on PATH does not replace the SDK bundle. Not required for Pi/API providers.",
         )
     if cli.source == "sdk-bundle":
-        return DoctorResult(
-            "ok", f"Official Claude Code SDK bundle found: {cli.path}",
-            "Optional subscription backend; authenticate with `bello runtime login claude-code`.",
-        )
+        return DoctorResult("ok", f"Official Claude Code SDK bundle found: {cli.path}",
+                            "Optional subscription backend.")
     return DoctorResult(
         "ok", f"Official Claude Code CLI {cli.cli_version} found (Bello-verified download): {cli.path}",
-        "Bello uses the official build explicitly paired with its pinned claude-agent-sdk, from "
-        "downloads.claude.ai and checked against its pinned SHA-256. Optional "
-        "subscription backend; authenticate with `bello runtime login claude-code`.",
+        "Bello uses the official build explicitly paired with its pinned claude-agent-sdk, from Anthropic and "
+        "checked against its pinned SHA-256. Optional subscription backend.",
     )
+
+
+def _claude_sdk_missing_result(error: Exception) -> DoctorResult:
+    """Claude Code's claude-agent-sdk is not installed: the first use installs it, unless this Python cannot."""
+    from supervisor.runtime import dependency_install
+
+    refusal = dependency_install.install_refusal(dependency_install.CLAUDE_EXTRA)
+    if refusal:
+        return DoctorResult("warn", "Claude Code dependency not installed: claude-agent-sdk",
+                            f"{refusal}. Not required for Pi/API providers.")
+    plan = dependency_install.claude_sdk_plan() or dependency_install.SDK_DISTRIBUTION
+    return DoctorResult(
+        "ok", f"Claude Code support ({plan}) will be fetched automatically on first use",
+        "A run that uses Claude Code, `bello runtime login claude-code` or `bello runtime install claude-code` "
+        "installs it into Bello's environment. Optional subscription backend.",
+    )
+
+
+# The published log-distiller model's download size (distiller_download announces "~599 MB").
+_DISTILLER_MODEL_MB = 599
+
+
+def _distiller_result() -> DoctorResult:
+    """The optional log distiller, off unless turned on: is its model in the local cache? Nothing is downloaded."""
+    from supervisor.runtime import distiller, distiller_download
+
+    try:
+        distiller.require_dependencies()
+    except RuntimeError as exc:
+        return _distiller_packages_missing_result(exc)
+    try:
+        model = distiller_download.default_bundle_path()
+        present = all((model / name).is_file() for name in distiller_download.MODEL_FILES)
+    except Exception as exc:  # noqa: BLE001 - only a report; a run checks the cache itself
+        return DoctorResult("warn", "Log distiller (optional, off unless turned on): its model cache could not be "
+                            f"checked ({type(exc).__name__})")
+    if present:
+        return DoctorResult("ok", f"Log distiller (optional, off unless turned on): model downloaded: {model}")
+    return DoctorResult("ok", "Log distiller (optional, off unless turned on): its model will be fetched "
+                        f"automatically on first use ({_DISTILLER_MODEL_MB} MB)")
+
+
+def _distiller_packages_missing_result(error: Exception) -> DoctorResult:
+    """The log distiller's Python packages are missing: the first run with it on installs them, unless this
+    Python cannot."""
+    from supervisor.runtime import dependency_install
+
+    refusal = dependency_install.install_refusal(dependency_install.DISTILLER_EXTRA)
+    if refusal:
+        return DoctorResult("info", "Log distiller (optional, off unless turned on): its Python packages are not "
+                            "installed", refusal)
+    plan = dependency_install.distiller_plan() or "its packages"
+    return DoctorResult("info", "Log distiller (optional, off unless turned on): its Python packages "
+                        f"({plan}) will be fetched automatically on first use",
+                        "The first run with the distiller on installs them into Bello's environment, then fetches "
+                        "its model "
+                        f"({_DISTILLER_MODEL_MB} MB).")
 
 
 def _sandbox_dependency_result() -> DoctorResult:
@@ -224,7 +410,7 @@ def _bubblewrap_install_hint() -> str:
 
 
 def format_result(result: DoctorResult) -> str:
-    marker = {"ok": "[OK]", "warn": "[WARN]", "fail": "[FAIL]"}[result.level]
+    marker = {"ok": "[OK]", "info": "[--]", "warn": "[WARN]", "fail": "[FAIL]"}[result.level]
     return f"{marker} {result.message}"
 
 
@@ -335,8 +521,10 @@ def _missing_git_detail() -> str:
 
 def _missing_codex_detail() -> str:
     if _is_windows():
-        return "Install the native Codex CLI, ensure codex.exe or codex.cmd is on PATH, then run: codex login"
-    return "Install the Codex CLI, ensure it is on PATH, then run: codex login"
+        where = "install the native Codex CLI and make sure codex.exe or codex.cmd is on PATH"
+    else:
+        where = "install the Codex CLI and make sure codex is on PATH"
+    return f"Bello pins no Codex helper for this platform: {where}. Needed only for Codex (openai-codex) roles."
 
 
 def _probe_result(args: list[str], ok_message: str, fail_message: str, *, timeout: float = 10.0) -> DoctorResult:
@@ -396,30 +584,3 @@ def _schema_file(out_dir: Path, name: str) -> Path | None:
         return nested
     return None
 
-
-def _codex_auth_result(codex_executable: str | None = None) -> DoctorResult:
-    async def probe() -> DoctorResult:
-        command = None
-        if codex_executable is not None:
-            command = [
-                codex_executable,
-                "app-server",
-                *CODEX_NO_WEB_SEARCH_CONFIG_FLAGS,
-                "--listen",
-                "stdio://",
-            ]
-        client = AppServerClient(command=command)
-        try:
-            await asyncio.wait_for(client.start(), timeout=10)
-            await client.initialize(timeout=10)
-            account = await client.account_read(timeout=10)
-            await client.config_requirements_read(timeout=10)
-        except Exception as exc:
-            return DoctorResult("fail", "Codex auth check failed", str(exc))
-        finally:
-            await client.stop()
-        if account.get("requiresOpenaiAuth") and account.get("account") is None:
-            return DoctorResult("fail", "Codex auth missing", "Run: codex login")
-        return DoctorResult("ok", "Codex auth OK")
-
-    return asyncio.run(probe())

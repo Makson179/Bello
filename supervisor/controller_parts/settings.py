@@ -8,6 +8,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
+from supervisor.task_text import is_task_text, task_text_label
+
 from . import compat
 from .interfaces import CoordinatorPort
 
@@ -35,6 +37,7 @@ class SettingsPort(CoordinatorPort):
         '_canonical_task_text',
         '_cheap_runtime_enabled',
         '_cleanup_preflight_probe_thread',
+        '_describer_config',
         '_coder_intelligence',
         '_coder_model',
         '_completion_intelligence',
@@ -67,6 +70,8 @@ class SettingsPort(CoordinatorPort):
         '_runtime_intelligence',
         '_runtime_model',
         '_runtime_preflight',
+        '_saved_describer_config',
+        '_saved_run_map',
         '_structured_output_self_test',
         '_windows_native_root_read_enabled',
         'adv_report_controller',
@@ -84,6 +89,7 @@ class SettingsPort(CoordinatorPort):
         'completion_review',
         'completion_supervisor',
         'declared_grading_roots',
+        'describer',
         'fast',
         'finalize',
         'goal',
@@ -273,6 +279,41 @@ class Settings:
         except (AttributeError, FileNotFoundError):
             return compat.LogDistillerConfig()
 
+    def _saved_describer_config(self) -> compat.DescriberConfig:
+        """The project's saved describer settings (a one-run switch never changes them)."""
+        config = getattr(self.ports, "project_config", None)
+        if config is not None:
+            return config.describer
+        try:
+            saved = self.ports.store.read_json(compat.CONFIG, {})
+            return compat.DescriberConfig(**saved.get("describer", {}))
+        except (AttributeError, FileNotFoundError, TypeError, ValueError):
+            return compat.DescriberConfig()
+
+    def _task_display(self) -> str:
+        """The task in the settings line: its project path, or a task given as text, quoted and short."""
+        if is_task_text(self.ports.project_root, self.ports.task_path):
+            return task_text_label(self.ports._canonical_task_text())
+        return compat._workspace_display_path(self.ports.project_root, str(self.ports.task_path))
+
+    def _saved_run_map(self) -> str:
+        """The project's saved run map setting; the run never changes it (its switches are for one run)."""
+        config = getattr(self.ports, "project_config", None)
+        if config is not None:
+            return config.run_map
+        try:
+            return self.ports.store.get_bello_config().run_map
+        except Exception:  # noqa: BLE001 - no saved state yet: the default
+            return "open"
+
+    def _describer_config(self) -> compat.DescriberConfig:
+        """This run's describer: the saved settings with the one-run --describer/--no-describer applied."""
+        saved = self.ports._saved_describer_config()
+        override = getattr(self.ports, "describer", None)
+        if override is None or override == saved.enabled:
+            return saved
+        return compat.DescriberConfig(enabled=bool(override), model=saved.model, effort=saved.effort)
+
     def _windows_native_root_read_enabled(self) -> bool:
         config = getattr(self.ports, "project_config", None)
         value = (getattr(config, "windows_native_root_read", False) if config is not None
@@ -318,7 +359,9 @@ class Settings:
         if config is not None:
             return config
         return compat.ProjectConfig(
-            task=compat._workspace_display_path(self.ports.project_root, str(self.ports.task_path)),
+            # A task given as text is never the folder's saved default.
+            task=(None if is_task_text(self.ports.project_root, self.ports.task_path)
+                  else compat._workspace_display_path(self.ports.project_root, str(self.ports.task_path))),
             goal=self.ports._goal_enabled(),
             goal_adversary_after_returns=self.ports._goal_adversary_after_returns(),
             goal_runtime=self.ports._goal_runtime(),
@@ -333,6 +376,8 @@ class Settings:
             speed="fast" if self.ports._fast_mode() else "usual",
             runtime_enabled=self.ports._runtime_choice(),
             log_distiller=self.ports._log_distiller_config(),
+            describer=self.ports._saved_describer_config(),
+            run_map=self.ports._saved_run_map(),
             async_tools=self.ports._async_tools_enabled(),
             no_need_for_context=self.ports._no_need_for_context_config(),
             windows_native_root_read=self.ports._windows_native_root_read_enabled(),
@@ -361,6 +406,12 @@ class Settings:
             revision_coder_summary = (
                 f"on({self.ports._revision_coder_model()}/{self.ports._revision_coder_intelligence()})"
             )
+        describer = self.ports._describer_config()
+        describer_summary = (f"on({describer.effective_model(self.ports._runtime_model() or compat.DEFAULT_MODEL)}"
+                             f"/{describer.effort})" if describer.enabled else "off")
+        if describer.enabled and not compat.os.environ.get("BELLO_UI_URL"):
+            # It runs only next to the run map (on unless --no-ui, BELLO_UI=0 or run_map off).
+            describer_summary = "off(no-map)"
         goal_checkpoint_summary = ""
         if self.ports._goal_enabled() and (checkpoint := self.ports._goal_adversary_after_returns()):
             goal_checkpoint_summary = f"goal-adversary-after-returns={checkpoint} "
@@ -369,7 +420,7 @@ class Settings:
         return (
             f"settings: {'goal=true ' if self.ports._goal_enabled() else ''}"
             f"{goal_checkpoint_summary}"
-            f"task={compat._workspace_display_path(self.ports.project_root, str(self.ports.task_path))} "
+            f"task={self._task_display()} "
             f"coder-mod={self.ports._coder_model()} "
             f"runtime-mod={self.ports._runtime_model()} "
             f"completion-mod={self.ports._completion_model()} "
@@ -385,6 +436,7 @@ class Settings:
             f"no-need-for-context={compat._format_bool(self.ports._no_need_for_context_config().enabled)} "
             f"windows-native-root-read={compat._format_bool(self.ports._windows_native_root_read_enabled())} "
             f"log-distiller={compat._format_bool(self.ports._log_distiller_config().enabled)} "
+            f"describer={describer_summary} "
             f"cheap-runtime={compat._format_bool(self.ports._cheap_runtime_enabled())} "
             f"multi-agent={multi_agent_summary} "
             f"completion-multi-agent={completion_multi_agent_summary} "
@@ -475,7 +527,8 @@ class Settings:
         self.ports.tui.status("checking Codex account")
         account = await self.ports.client.account_read()
         if account.get("requiresOpenaiAuth") and account.get("account") is None:
-            raise RuntimeError("Codex auth missing. Run `codex login` before starting Bello.")
+            raise RuntimeError("Codex is not signed in. Sign in with: bello runtime login openai-codex (Codex's own "
+                               "sign-in; Bello never signs in for you).")
         self.ports.tui.status("checking Codex rate limits")
         try:
             await self.ports.client.account_rate_limits_read()
@@ -521,7 +574,7 @@ class Settings:
         thread_id = thread.get("thread", {}).get("id") if isinstance(thread.get("thread"), dict) else None
         if approval_policy != "on-request":
             raise RuntimeError("app-server did not accept on-request coder approval policy")
-        expected_sandbox = compat.coder_sandbox_mode()
+        expected_sandbox = compat.CODER_SANDBOX_WORKSPACE_WRITE
         if not compat._sandbox_matches_mode(
             sandbox,
             expected_sandbox,
@@ -549,9 +602,22 @@ class Settings:
         prepare_engines = getattr(self.ports.client, "prepare_engines", None)
         if callable(prepare_engines):
             if any(model.startswith("claude-code/") for model in self.ports.client.required_models):
-                self.ports.tui.status("checking the official Claude Code CLI (one-time verified download if needed)")
+                from supervisor.runtime.claude_cli import download_size, managed_release
+                release = managed_release()
+                size = f" of ~{download_size(release) // 1_000_000} MB" if release is not None else ""
+                self.ports.tui.status(f"checking the official Claude Code CLI (one-time verified download{size} "
+                                      "if needed)")
             await prepare_engines(self.ports.client.required_models)
-        models = await self.ports.client.model_list()
+        helper = getattr(self.ports.client, "codex_helper_download", None)
+        line = helper() if callable(helper) else None
+        if isinstance(line, str) and line:
+            # The first Codex start below downloads it: say so, with its size.
+            self.ports.tui.status(line)
+        on_fallback: dict[str, list[str]] = {}
+        try:
+            models = await self.ports.client.model_list()
+        except Exception as exc:
+            models, on_fallback = await self._acp_sign_in_fallback(exc)
         await self._verify_restored_engines()
         self.ports.store.update_bello_config(lambda cfg: cfg.model_copy(update={
             "runtime_name": "bello-codex/pi/claude-code", "runtime_protocol_version": 1,
@@ -578,6 +644,9 @@ class Settings:
             runtime=(self.ports._runtime_model(), self.ports._runtime_intelligence()) if self.ports._runtime_enabled() else None,
             policies=policies,
         )
+        for use in uses:
+            if removed := compat.removed_model_message(use.model):
+                raise RuntimeError(f"{use.model_setting}: {removed}")
         profiles = [(use.model, use.effort) for use in uses]
         async_profiles = {(use.model, use.effort) for use in uses if use.role != "runtime"}
         distilled_models = set()
@@ -588,6 +657,14 @@ class Settings:
             coder_agents = self.ports._multi_agent_config()
             if coder_agents.enabled:
                 distilled_models.update(compat.parse_model_selection(model).qualified for model in coder_agents.allowed)
+        fallback_profiles = []
+        for model, effort in dict.fromkeys(profiles):
+            if compat.parse_model_selection(model).qualified in on_fallback:
+                # Not signed in: the role starts on its explicit API fallback, which is what is checked.
+                fallback_profiles.extend((fallback, effort) for fallback in on_fallback[
+                    compat.parse_model_selection(model).qualified])
+        profiles = [profile for profile in profiles
+                    if compat.parse_model_selection(profile[0]).qualified not in on_fallback] + fallback_profiles
         for model, effort in dict.fromkeys(profiles):
             selection = compat.parse_model_selection(model)
             request = {
@@ -609,7 +686,7 @@ class Settings:
         self.ports.tui.status("checking the operating-system sandbox")
         root = self.ports._active_workspace_root()
         probe = await SandboxRunner(SandboxPolicy(
-            root=root, mode=compat.coder_sandbox_mode(), readable_roots=self.ports._active_dependency_roots(),
+            root=root, mode=compat.CODER_SANDBOX_WORKSPACE_WRITE, readable_roots=self.ports._active_dependency_roots(),
         )).run(
             "echo bello-sandbox-probe", root, 10
         )
@@ -635,6 +712,46 @@ class Settings:
                 selected.discard(qualified)  # RuntimeClient lists each entry twice
                 render("SYSTEM", f"{qualified} is a floating Claude Code alias; this run uses "
                                  f"{resolved}, as the CLI resolves it now")
+
+    async def _acp_sign_in_fallback(self, error: Exception) -> tuple[dict[str, compat.Any], dict[str, list[str]]]:
+        """An ACP harness is not signed in, and every role on it has an explicit API fallback.
+
+        Then the run starts: those roles begin on their fallbacks (each start is a visible billing switch).
+        Otherwise the original error stands, as for every engine. Returns the model list and, per ACP model,
+        the fallbacks that replace it.
+        """
+        from supervisor.runtime.client import _route_failure_text
+        client = self.ports.client
+        fallbacks = dict(getattr(client, "api_fallbacks", {}) or {})
+        required = tuple(getattr(client, "required_models", ()) or ())
+        acp = [compat.parse_model_selection(model).qualified for model in required
+               if compat.parse_model_selection(model).engine == "acp"]
+        replacing: dict[str, list[str]] = {}
+        for (_role, model), fallback in fallbacks.items():
+            replacing.setdefault(model, [])
+            if fallback not in replacing[model]:
+                replacing[model].append(fallback)
+        if _route_failure_text(str(error)) != "sign_in" or not acp or any(model not in replacing for model in acp):
+            raise error
+        replacements = list(dict.fromkeys(fallback for model in acp for fallback in replacing[model]))
+        client.required_models = tuple(dict.fromkeys(
+            [model for model in required if compat.parse_model_selection(model).engine != "acp"] + replacements))
+        line = (f"ACP harness not signed in: {', '.join(acp)} will start on the configured API fallback "
+                f"{', '.join(replacements)}, billed to the API provider")
+        self.ports.tui.render("SYSTEM", line)
+        self.ports.store.append_text_locked(compat.PROGRESS, f"- {line}\n")
+        self.ports.store.append_raw_log({"timestamp": compat.datetime.now(compat.timezone.utc).isoformat(),
+                                         "type": "billing_route_preflight", "reason": "sign_in",
+                                         "acp_models": acp, "fallbacks": replacements})
+        models = dict(await client.model_list())
+        data = list(models.get("data") or [])
+        for model in acp:
+            # Listed so the role passes the availability check; its threads start on the fallback.
+            data.append({"id": model, "qualifiedId": model, "model": model.split("/", 1)[1],
+                         "provider": model.split("/", 1)[0], "available": True, "configured": True,
+                         "billingRoute": "subscription", "startsOnApiFallback": True})
+        models["data"] = data
+        return models, {model: replacing[model] for model in acp}
 
     async def _ensure_selected_models_available(self, models_response: dict[str, compat.Any]) -> None:
         result = compat._selected_model_availability(

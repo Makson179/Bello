@@ -60,7 +60,7 @@ def test_update_prepares_replacement_release_in_isolated_same_interpreter(
             "from __future__ import annotations\n",
             f"from __future__ import annotations\nFIXTURE_RELEASE = {marker!r}\n", 1,
         ))
-        for filename in ("executables.py", "filesystem_safety.py"):
+        for filename in ("executables.py", "filesystem_safety.py", "https.py"):
             shutil.copyfile(SOURCE_ROOT / "supervisor" / filename, package / filename)
 
     _write(installed / "runtime/install.py", """

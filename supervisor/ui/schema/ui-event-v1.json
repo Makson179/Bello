@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Makson179/Bello/supervisor/ui/schema/ui-event-v1.json",
+  "title": "Bello run map UI event, version 1",
+  "description": "One normalized event produced by supervisor.ui.normalize from a run's files. New kinds and fields are additive; v changes only for breaking changes. Unknown kinds must still render from their summary.",
+  "type": "object",
+  "required": ["v", "cursor", "run", "ts", "gen", "seq", "kind", "role", "actor", "summary", "severity", "refs", "data"],
+  "additionalProperties": false,
+  "properties": {
+    "v": {"const": 1},
+    "cursor": {"type": "string", "minLength": 1, "maxLength": 200, "description": "Opaque, unique within a run."},
+    "run": {"type": "string", "maxLength": 200, "description": "Run id from the activity log when known, else empty."},
+    "ts": {"type": "number", "description": "Epoch seconds."},
+    "gen": {"type": "integer", "minimum": 0},
+    "seq": {"type": ["integer", "null"], "description": "events.jsonl sequence when the event maps to one."},
+    "kind": {"type": "string", "pattern": "^[a-z_]+(\\.[a-z_]+)*$", "maxLength": 120},
+    "role": {"enum": ["coder", "subagent", "runtime", "triage", "completion", "adversary", "system", "unknown"]},
+    "actor": {
+      "type": ["object", "null"],
+      "required": ["thread", "parent", "engine", "model", "effort", "subagent"],
+      "additionalProperties": false,
+      "properties": {
+        "thread": {"type": "string"},
+        "parent": {"type": ["string", "null"]},
+        "engine": {"type": ["string", "null"]},
+        "model": {"type": ["string", "null"]},
+        "effort": {"type": ["string", "null"]},
+        "subagent": {"type": "boolean"}
+      }
+    },
+    "summary": {"type": "string", "minLength": 1, "maxLength": 200},
+    "severity": {"enum": ["debug", "info", "notice", "warn", "error"]},
+    "refs": {"type": "object"},
+    "data": {"type": "object"}
+  }
+}

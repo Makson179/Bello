@@ -13,7 +13,7 @@ from copy import deepcopy
 import json
 import os
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 from supervisor.appserver import AppServerClient, AppServerError, AppServerMessage, AppServerTimeoutError
@@ -27,8 +27,50 @@ from supervisor.runtime.sandbox import SandboxPolicy
 from supervisor.runtime.tools import ToolHost, ToolScope, tool_result, tool_definitions
 from supervisor.runtime.transport import WorkerTransport
 
+if TYPE_CHECKING:
+    from supervisor.project_config import ProjectConfig
+
 
 _IS_WINDOWS = os.name == "nt"
+# Roles that never get Smart Execution or context compaction.
+_PLAIN_ROLES = frozenset({"runtime", "describer", "asker", "asker_at_moment"})
+# The run map's describer (supervisor/describer.py) gets no tools at all: it only reads its prompt; so do the map's
+# questions about a replay stopped before its end (the files on disk hold the run's future).
+_NO_TOOL_ROLES = frozenset({"describer", "asker_at_moment"})
+# The run map's questions (supervisor/ui/ask.py) may read the project's files, and do nothing else.
+_READ_TOOL_ROLES = frozenset({"asker"})
+_READ_TOOLS = frozenset({"read_file", "search", "list_directory"})
+# And at most this many reads in a turn (one question): a later read is not made, its result says so (_call_tool).
+ASK_READ_LIMIT = 8
+
+
+def _route_failure_text(text: str) -> str | None:
+    """A subscription route's sign-in failure, as reported by the ACP engine's own messages."""
+    if "is not signed in to a subscription" in text or "has no subscription sign-in" in text:
+        return "sign_in"
+    if "reported a subscription limit" in text:
+        return "subscription_limit"
+    return None
+
+
+def _engine_of(model: str) -> str | None:
+    try:
+        return parse_model_selection(model).engine
+    except ValueError:
+        return None
+
+
+def codex_launcher(*, async_tools: bool, no_need_for_context: bool, log_distiller: bool) -> str:
+    """Which Codex app-server a run with these switches starts (RuntimeClient._load_engine).
+
+    "async": the pinned Smart Execution helper (Smart Execution or No Need For Context on);
+    "selection": the pinned selection helper (only the log distiller on); "host": CodexBackend's
+    own default, BELLO_CODEX_BINARY or `codex` on PATH. BELLO_CODEX_BINARY and
+    BELLO_CODEX_SELECTION_MANIFEST override both helpers (native_codex_install).
+    """
+    if async_tools or no_need_for_context:
+        return "async"
+    return "selection" if log_distiller else "host"
 
 
 def _goal_map_path(value: Any, cwd: str | Path) -> str | None:
@@ -55,6 +97,9 @@ class RuntimeClient(AppServerClient):
         self.state_dir = state_dir or self.cwd / ".supervisor" / "engines"
         self._journal: RuntimeJournal | None = None
         self._threads: dict[str, dict[str, Any]] = {}
+        # The threads of _READ_TOOL_ROLES, by id (set at thread start): the turn whose reads are counted, and the call
+        # ids of those reads (at most ASK_READ_LIMIT).
+        self._ask_reads: dict[str, tuple[str | None, set[str]]] = {}
         self._engines: dict[str, Any] = backends or {}
         self._approval_waiters: dict[str, asyncio.Future] = {}
         self._recent: deque[AppServerMessage] = deque(maxlen=256)
@@ -66,6 +111,11 @@ class RuntimeClient(AppServerClient):
         self.required_models = required_models
         self._engine_lock = asyncio.Lock()
         self._stop_task: asyncio.Task | None = None
+        # Turn parameters by (thread, turn), kept in memory so an explicit API fallback can re-issue
+        # the same turn on its engine; and the fallback tasks in flight.
+        self._turn_params: dict[tuple[str, str], dict[str, Any]] = {}
+        self._fallback_tasks: set[asyncio.Task] = set()
+        self.api_fallbacks: dict[tuple[str, str], str] = {}
         self.runtime_enabled = True
         self.async_tools = False
         from supervisor.project_config import NoNeedForContextConfig
@@ -74,10 +124,50 @@ class RuntimeClient(AppServerClient):
         self._distiller = None
         self._distiller_path: Path | None = None
         self._distiller_auto = False
+        # Model discovery (configure_discovery): the saved log-distiller switch, and no installation.
+        self._discovery_distiller = False
+        self._discovery_only = False
+        # UI-only observer (supervisor/activity.py). Never part of any model input.
+        self._activity_observer = None
+
+    def set_activity_observer(self, observer) -> None:
+        self._activity_observer = observer
+
+    def _observe(self, kind: str, payload: dict[str, Any]) -> None:
+        observer = self._activity_observer
+        if observer is None:
+            return
+        try:
+            observer(kind, payload)
+        except Exception:
+            pass
+
+    def thread_identity(self, thread_id: str) -> dict[str, Any] | None:
+        """Read-only identity of a thread for the activity log (no instructions, no transcript)."""
+        record = self._threads.get(thread_id) if isinstance(thread_id, str) else None
+        if not isinstance(record, dict):
+            return None
+        context = record.get("noNeedForContext") if isinstance(record.get("noNeedForContext"), dict) else {}
+        return {"engine": record.get("engine"), "model": record.get("qualifiedModel"), "effort": record.get("effort"),
+                "role": record.get("belloRole"), "parent": record.get("parentThreadId"),
+                "ephemeral": record.get("ephemeral"), "async_tools": record.get("asyncTools"),
+                "nnfc": context.get("enabled"), "nnfc_threshold": context.get("thresholdTokens"),
+                "distiller": record.get("distillerEnabled")}
 
     def configure_run(self, *, runtime_enabled: bool = True, async_tools: bool = False,
-                      windows_native_root_read: bool = False, log_distiller=None, no_need_for_context=None) -> None:
+                      windows_native_root_read: bool = False, log_distiller=None, no_need_for_context=None,
+                      api_fallbacks: dict[tuple[str, str], str] | None = None) -> None:
         """Controller-owned policy. Never configurable by a provider tool call."""
+        if api_fallbacks is not None:
+            for (role, model), fallback in api_fallbacks.items():
+                if parse_model_selection(fallback).engine != "pi":
+                    raise ValueError("an API fallback maps an ACP role model to an explicit Pi provider/model")
+                if parse_model_selection(model).engine != "acp":
+                    # The same rule `bello config` reports as an error.
+                    raise ValueError(f"api_fallback for the {role} role ({model}): an API fallback applies only "
+                                     "to roles on ACP harnesses")
+            # (belloRole, qualified ACP model) -> explicit API fallback; children inherit their parent's.
+            self.api_fallbacks = dict(api_fallbacks)
         if not isinstance(runtime_enabled, bool):
             raise ValueError("runtime_enabled must be a boolean")
         if not isinstance(async_tools, bool):
@@ -123,6 +213,20 @@ class RuntimeClient(AppServerClient):
         self.windows_native_root_read = windows_native_root_read
         self._distiller_auto = automatic
 
+    def configure_discovery(self, config: ProjectConfig) -> None:
+        """Model discovery (`bello config`, `bello runtime models`) with a project's saved settings.
+
+        It starts the Codex a run with these settings starts, through the same selection, but
+        installs nothing: a pinned helper that is not installed yet is reported instead. Only the
+        switches that choose the executable apply; the log distiller itself is not loaded.
+        """
+        if self._started:
+            raise AppServerError("discovery settings require stopping the runtime first")
+        self.async_tools = config.async_tools
+        self.no_need_for_context = config.no_need_for_context
+        self._discovery_distiller = config.log_distiller.enabled
+        self._discovery_only = True
+
     async def start(self, **_kwargs) -> None:
         if self._started:
             return
@@ -153,12 +257,13 @@ class RuntimeClient(AppServerClient):
             self._save(thread_id)
         self._host = ToolHost(self._journal, self._scope_for, self._approve, self._emit, self._delegate,
                               distill=self._distiller.distill if self._distiller else None)
+        self._host.observer = self._observe
         self._started = True
 
     async def initialize(self, *, timeout: float = 30) -> dict[str, Any]:
         if not self._started:
             await self.start()
-        return {"runtime": "bello", "protocolVersion": 1, "engines": ["codex", "pi", "claude-code"]}
+        return {"runtime": "bello", "protocolVersion": 1, "engines": ["codex", "pi", "claude-code", "acp"]}
 
     async def prepare_engines(self, models: tuple[str, ...] | list[str]) -> None:
         """Prepare pinned engine executables before a run, outside RPC deadlines.
@@ -177,6 +282,25 @@ class RuntimeClient(AppServerClient):
             # The official CLI may need a one-time verified download (native
             # Windows). Never a PATH executable or another version.
             await asyncio.to_thread(ClaudeBackend._official_cli, prepare=True)
+
+    def codex_helper_download(self) -> str | None:
+        """A status line for a run whose first Codex start downloads Bello's pinned helper; None otherwise."""
+        if self._discovery_only or "codex" in self._engines or not any(
+                _engine_of(model) == "codex" for model in self.required_models):
+            return None
+        launcher = codex_launcher(async_tools=self.async_tools, no_need_for_context=self.no_need_for_context.enabled,
+                                  log_distiller=self._distiller is not None or self._discovery_distiller)
+        if launcher == "host" or any(os.environ.get(name, "").strip()
+                                     for name in ("BELLO_CODEX_BINARY", "BELLO_CODEX_SELECTION_MANIFEST")):
+            return None
+        from supervisor.runtime import native_codex_install as install
+        from supervisor.runtime.native_codex_archives import first_download, megabytes
+        bundle = (install.ASYNC_BUNDLES if launcher == "async" else install.BUNDLES).get(install._platform_key())
+        if bundle is None or (install._runtime_root() / "native-codex" / bundle.archive_sha256).exists():
+            return None
+        download = first_download(bundle.url, bundle.archive_sha256)
+        size = f" of ~{megabytes(download[0])} as {download[1]}" if download else ""
+        return f"preparing Bello's pinned Codex helper (one-time verified download{size})"
 
     async def _engine(self, name: str):
         async with self._engine_lock:
@@ -201,12 +325,15 @@ class RuntimeClient(AppServerClient):
         elif name == "codex":
             from supervisor.runtime.codex import CodexBackend
             command, manifest = None, None
-            if self._distiller is not None or self.async_tools or self.no_need_for_context.enabled:
+            launcher = codex_launcher(async_tools=self.async_tools, no_need_for_context=self.no_need_for_context.enabled,
+                                      log_distiller=self._distiller is not None or self._discovery_distiller)
+            if launcher != "host":
                 from supervisor.runtime.native_codex_install import ensure_native_async, ensure_native_selection
                 # Installation is not an app-server request and can take longer
                 # than an RPC deadline on the first run. Never change global Codex.
                 command, manifest = await asyncio.to_thread(
-                    ensure_native_async if self.async_tools or self.no_need_for_context.enabled else ensure_native_selection)
+                    ensure_native_async if launcher == "async" else ensure_native_selection,
+                    install=not self._discovery_only)
             backend = CodexBackend(state_dir=self.state_dir / "codex",
                                    emit=lambda raw: self._emit(raw, engine="codex"),
                                    tool_handler=self._call_tool,
@@ -216,11 +343,19 @@ class RuntimeClient(AppServerClient):
                                    private_read_roots=tuple(path for path in (
                                        self.state_dir, self.cwd / ".supervisor", self.cwd / ".codex" / "bello-run",
                                    ) if path.is_dir()))
+            backend.activity_observer = self._observe
             await backend.request("initialize", {})
         elif name == "claude-code":
             from supervisor.runtime.claude import ClaudeBackend
             backend = ClaudeBackend(state_dir=self.state_dir / "claude",
                                     emit=lambda raw: self._emit(raw, engine="claude-code"), tool_handler=self._call_tool)
+            backend.activity_observer = self._observe
+            await backend.request("initialize", {})
+        elif name == "acp":
+            from supervisor.runtime.acp import AcpBackend
+            backend = AcpBackend(state_dir=self.state_dir / "acp",
+                                 emit=lambda raw: self._emit(raw, engine="acp"), tool_handler=self._call_tool)
+            backend.activity_observer = self._observe
             await backend.request("initialize", {})
         else:
             raise AppServerError(f"unsupported execution engine: {name}")
@@ -350,7 +485,7 @@ class RuntimeClient(AppServerClient):
             backend = await self._engine(selection.engine)
             return await backend.request(method, {**params, "provider": selection.provider,
                                                    "model": selection.model,
-                                                   "asyncTools": self.async_tools and params.get("belloRole") != "runtime",
+                                                   "asyncTools": self.async_tools and params.get("belloRole") not in _PLAIN_ROLES,
                                                    # Lets native Codex fail closed on a helper without the
                                                    # compaction capability before any paid probe or model turn.
                                                    "noNeedForContext": self._context_policy_for(params.get("belloRole"))},
@@ -359,8 +494,9 @@ class RuntimeClient(AppServerClient):
             requested_engines = params.pop("engines", None)
             optional = params.pop("optionalEngines", False)
             if requested_engines is not None and (not isinstance(requested_engines, list)
-                    or not requested_engines or any(name not in {"codex", "pi", "claude-code"} for name in requested_engines)):
-                raise AppServerError("engines must contain codex, pi and/or claude-code")
+                    or not requested_engines or any(name not in {"codex", "pi", "claude-code", "acp"}
+                                                    for name in requested_engines)):
+                raise AppServerError("engines must contain codex, pi, claude-code and/or acp")
             engines = set(requested_engines) if requested_engines else {
                 parse_model_selection(model).engine for model in self.required_models} or {"codex"}
             if params.get("refresh") is not None:
@@ -375,7 +511,12 @@ class RuntimeClient(AppServerClient):
             for name in sorted(engines):
                 try:
                     backend = await self._engine(name)
-                    response = await backend.request(method, params, timeout=timeout)
+                    engine_params = params
+                    if name == "acp" and method == "model/list":
+                        # The ACP engine reports a harness the run needs but cannot find, by name.
+                        engine_params = {**params, "requiredModels": [
+                            model for model in self.required_models if parse_model_selection(model).engine == "acp"]}
+                    response = await backend.request(method, engine_params, timeout=timeout)
                     if name == "pi" and method == "model/list":
                         # Pi can advertise its own Codex OAuth provider, but that
                         # route is no longer executable through Bello's Pi engine.
@@ -401,7 +542,7 @@ class RuntimeClient(AppServerClient):
             if method == "model/list":
                 data = [item for response in responses for item in response.get("data", [])]
                 for item in list(data):
-                    if isinstance(item, dict) and item.get("qualifiedId"):
+                    if isinstance(item, dict) and item.get("qualifiedId") and item["qualifiedId"] != item.get("id"):
                         data.append({**item, "id": item["qualifiedId"]})
                 return {"data": data, **({"catalogFreshness": freshness} if freshness else {}),
                         **({"catalogErrors": catalog_errors} if catalog_errors else {}), **reported}
@@ -426,7 +567,7 @@ class RuntimeClient(AppServerClient):
                                      "Bello cannot migrate its conversation into native Codex silently.")
             role = record.get("belloRole", record.get("config", {}).get("agents", {}).get("role"))
             expected_distiller = self._distiller is not None and role == "coder"
-            expected_async = self.async_tools and role != "runtime"
+            expected_async = self.async_tools and role not in _PLAIN_ROLES
             expected_context = self._context_policy_for(role)
             if (record.get("networkAccess", False) != (not self.runtime_enabled)
                     or record.get("distillerEnabled", False) != expected_distiller
@@ -451,13 +592,18 @@ class RuntimeClient(AppServerClient):
                 raise AppServerError("cannot start a turn on a closed or already active thread")
             selection = parse_model_selection(params.get("model", record["qualifiedModel"]))
             if selection.qualified != record["qualifiedModel"]:
-                raise AppServerError("model changes require an explicitly created new thread")
+                # A thread switched to its API fallback still gets turns that name the role's ACP model.
+                if selection.qualified != (record.get("billingSwitch") or {}).get("from"):
+                    raise AppServerError("model changes require an explicitly created new thread")
+                params = {**params, "model": record["qualifiedModel"]}
             self._validate_scope_overrides(record, params)
             self._adopt_goal_map(thread_id, record, params)
             turn_id = str(uuid4())
             record["activeTurnId"] = turn_id
             record.pop("interruptedTurnId", None)
             effort = params.get("effort", record.get("effort"))
+            if record.get("apiFallback") and record["engine"] == "acp":
+                self._turn_params[(thread_id, turn_id)] = deepcopy(params)
             self._save(thread_id)
             try:
                 response = await engine.request(method, {**params, "turnId": turn_id, "effort": effort}, timeout=timeout)
@@ -542,10 +688,10 @@ class RuntimeClient(AppServerClient):
         return response
 
     async def _start_thread(self, params: dict[str, Any], timeout: float) -> dict[str, Any]:
-        selection = parse_model_selection(params.get("model", "gpt-5.6-sol"))
+        selection = parse_model_selection(params.get("model", "gpt-6.2-sol"))
         root = Path(params.get("cwd", self.cwd)).resolve(strict=True)
         mode = params.get("sandbox", "read-only")
-        if mode not in {"read-only", "workspace-write", "danger-full-access"}:
+        if mode not in {"read-only", "workspace-write"}:
             raise AppServerError(f"unsupported sandbox mode: {mode}")
         if params.get("runtimeScratchRoot") is not None:
             scratch_policy = SandboxPolicy(root=root, mode=mode, temp_root=Path(params["runtimeScratchRoot"]))
@@ -571,12 +717,24 @@ class RuntimeClient(AppServerClient):
         thread_id = params.pop("threadId", str(uuid4()))
         if thread_id in self._threads:
             raise AppServerError("duplicate thread id")
+        if params.get("apiFallback") is None and selection.engine == "acp":
+            role_key = params.get("belloRole", params.get("config", {}).get("agents", {}).get("role"))
+            configured = self.api_fallbacks.get((role_key, selection.qualified))
+            if configured:
+                params["apiFallback"] = configured
+        if params.get("apiFallback") is not None:
+            fallback = params["apiFallback"]
+            if not isinstance(fallback, str) or parse_model_selection(fallback).engine != "pi":
+                raise AppServerError("apiFallback must be an explicit Pi provider/model id (API billing)")
+            if selection.engine != "acp":
+                # Only an ACP harness subscription route reports a sign-in or limit failure Bello can act on.
+                params.pop("apiFallback")
         agents = params.get("config", {}).get("agents", {})
         enabled = bool(agents.get("enabled", False))
         role = params.get("belloRole", agents.get("role"))
         coder = role == "coder"
         distill = self._distiller is not None and coder
-        async_mode = self.async_tools and role != "runtime"
+        async_mode = self.async_tools and role not in _PLAIN_ROLES
         params["asyncTools"] = async_mode
         # Override caller/child settings: this policy belongs to the run owner.
         params["noNeedForContext"] = self._context_policy_for(role)
@@ -602,18 +760,35 @@ class RuntimeClient(AppServerClient):
             previous = "\n".join(line for line in previous.splitlines()
                                  if line not in {FOCUS_GUIDANCE, "Add a very short focus to each text tool call."})
             params["developerInstructions"] = (previous + "\n" + focus_instruction).strip()
-        tools = [entry for entry in tool_definitions(distiller=distill, runtime_enabled=self.runtime_enabled,
-                                                   async_tools=async_mode) if enabled or entry["name"] not in
-                 {"spawn_agent", "send_message", "wait_agent", "close_agent"}]
+        tools = [] if role in _NO_TOOL_ROLES else [
+            entry for entry in tool_definitions(distiller=distill, runtime_enabled=self.runtime_enabled,
+                                                async_tools=async_mode) if (enabled or entry["name"] not in
+            {"spawn_agent", "send_message", "wait_agent", "close_agent"}) and (role not in _READ_TOOL_ROLES or entry["name"] in _READ_TOOLS)]
         record = {**params, "cwd": str(root), "sandbox": mode, "engine": selection.engine,
                   "qualifiedModel": selection.qualified, "provider": selection.provider,
                   "model": selection.model, "tools": tools, "turns": [], "closed": False}
         self._threads[thread_id] = record
+        if role in _READ_TOOL_ROLES:
+            self._ask_reads[thread_id] = (None, set())
         self._save(thread_id)
         backend = None
         try:
             backend = await self._engine(selection.engine)
-            response = await backend.request("thread/start", {**record, "threadId": thread_id}, timeout=timeout)
+            try:
+                response = await backend.request("thread/start", {**record, "threadId": thread_id}, timeout=timeout)
+            except AppServerError as start_error:
+                reason = _route_failure_text(str(start_error))
+                if reason is None or not record.get("apiFallback"):
+                    raise
+                # The subscription route cannot start; the role's configured API fallback does, visibly.
+                backend = None
+                try:
+                    response = await self._switch_to_fallback(thread_id, record, reason, str(start_error), None,
+                                                              timeout=timeout)
+                except Exception as fallback_error:
+                    raise AppServerError(f"{start_error} The configured API fallback {record.get('apiFallback')} "
+                                         f"could not start: {fallback_error}") from fallback_error
+                backend = await self._engine(record["engine"])
             if response.get("thread", {}).get("id") != thread_id:
                 raise AppServerError("execution engine did not preserve the assigned thread identity")
             resolved_effort = response["thread"].get("reasoningEffort")
@@ -624,8 +799,7 @@ class RuntimeClient(AppServerClient):
                 self._save(thread_id)
             response["thread"].update(self._public_thread(thread_id))
             sandbox = ({"type": "workspaceWrite", "networkAccess": record["networkAccess"], "writableRoots": [str(root)]}
-                       if mode == "workspace-write" else {"type": "readOnly", "networkAccess": record["networkAccess"]}
-                       if mode == "read-only" else {"type": "dangerFullAccess"})
+                       if mode == "workspace-write" else {"type": "readOnly", "networkAccess": record["networkAccess"]})
             await self._emit({"method": "thread/started", "params": {"threadId": thread_id, "thread": self._public_thread(thread_id)}})
             return {**response, "approvalPolicy": record.get("approvalPolicy", "on-request"), "sandbox": sandbox}
         except BaseException as exc:
@@ -660,7 +834,7 @@ class RuntimeClient(AppServerClient):
 
     def _context_policy_for(self, role: str | None) -> dict[str, Any]:
         policy = self.no_need_for_context.to_backend_data()
-        if role == "runtime":
+        if role in _PLAIN_ROLES:
             policy["enabled"] = False
         return policy
 
@@ -679,7 +853,7 @@ class RuntimeClient(AppServerClient):
         if "sandbox" in params and params["sandbox"] != record["sandbox"]:
             raise AppServerError("a resumed thread cannot change its sandbox")
         policy = params.get("sandboxPolicy", {})
-        modes = {"readOnly": "read-only", "workspaceWrite": "workspace-write", "dangerFullAccess": "danger-full-access"}
+        modes = {"readOnly": "read-only", "workspaceWrite": "workspace-write"}
         if policy and (modes.get(policy.get("type")) != record["sandbox"]
                        or policy.get("networkAccess", False) != record.get("networkAccess", False)):
             raise AppServerError("a turn cannot weaken the thread's sandbox policy")
@@ -725,6 +899,18 @@ class RuntimeClient(AppServerClient):
         if record and message.method == "turn/completed":
             if turn.get("status") not in {"completed", "failed", "interrupted"}:
                 raise AppServerError("execution engine sent an invalid terminal status")
+            if (engine == "acp" and turn.get("status") == "failed" and record.get("apiFallback")
+                    and not record.get("billingSwitch") and turn_id == record.get("activeTurnId")
+                    and isinstance(turn.get("error"), dict)
+                    and turn["error"].get("belloRouteFailure") in {"sign_in", "subscription_limit"}):
+                # Not published: the same turn continues on the role's configured API fallback.
+                task = asyncio.create_task(self._fallback_turn(
+                    thread_id, turn_id, turn["error"]["belloRouteFailure"], str(turn["error"].get("message") or "")))
+                self._fallback_tasks.add(task)
+                task.add_done_callback(self._fallback_tasks.discard)
+                return
+            if turn_id is not None:
+                self._turn_params.pop((thread_id, turn_id), None)
             identity = (thread_id, turn_id)
             if identity in self._terminal_turns_inflight:
                 return
@@ -757,6 +943,74 @@ class RuntimeClient(AppServerClient):
         self._recent.append(message)
         await self._dispatch(message)
 
+    async def _switch_to_fallback(self, thread_id: str, record: dict[str, Any], reason: str, message: str,
+                                  turn_id: str | None, *, timeout: float = 60) -> dict[str, Any]:
+        """Re-home a thread from its ACP subscription route to its configured API fallback, visibly.
+
+        The thread keeps its identity; its engine and model change for the rest of the run. The switch is
+        announced as ``thread/billingRouteChanged`` (run log, PROGRESS, activity log and run map).
+        """
+        fallback = parse_model_selection(record["apiFallback"])
+        previous = {"engine": record["engine"], "provider": record["provider"], "model": record["qualifiedModel"],
+                    "route": parse_model_selection(record["qualifiedModel"]).billing_route}
+        record.update({"engine": fallback.engine, "provider": fallback.provider, "model": fallback.model,
+                       "qualifiedModel": fallback.qualified})
+        record["billingSwitch"] = {"from": previous["model"], "to": fallback.qualified, "reason": reason,
+                                   "turnId": turn_id}
+        self._save(thread_id)
+        backend = await self._engine(fallback.engine)
+        start = {key: value for key, value in record.items()
+                 if key not in {"turns", "closed", "activeTurnId", "interruptedTurnId", "lastTurnId", "lastTurnStatus",
+                                "billingSwitch", "apiFallback"}}
+        response = await backend.request("thread/start", {**start, "threadId": thread_id}, timeout=timeout)
+        if response.get("thread", {}).get("id") != thread_id:
+            raise AppServerError("the API fallback engine did not preserve the thread identity")
+        await self._emit({"method": "thread/billingRouteChanged", "params": {
+            "threadId": thread_id, **({"turnId": turn_id} if turn_id else {}),
+            "from": previous, "to": {"engine": fallback.engine, "provider": fallback.provider,
+                                     "model": fallback.qualified, "route": fallback.billing_route},
+            "reason": reason, "message": message[:400],
+        }})
+        return response
+
+    async def _fallback_turn(self, thread_id: str, turn_id: str, reason: str, message: str) -> None:
+        record = self._threads.get(thread_id)
+        if record is None or record.get("activeTurnId") != turn_id:
+            return
+        handoff = None
+        acp = self._engines.get("acp")
+        try:
+            if acp is not None:
+                handoff = (await acp.request("thread/handoff", {"threadId": thread_id}, timeout=10)).get("text")
+        except Exception:
+            handoff = None
+        if self._host:
+            # The subscription part of this turn is over; its tool calls are fenced before the fallback starts.
+            await self._host.finish_turn(thread_id, turn_id)
+        params = self._turn_params.pop((thread_id, turn_id), {})
+        try:
+            await self._switch_to_fallback(thread_id, record, reason, message, turn_id)
+            if record.get("activeTurnId") != turn_id:
+                # Interrupted while switching: the turn ends here; later turns use the fallback.
+                await self._emit({"method": "turn/completed", "params": {"threadId": thread_id, "turnId": turn_id,
+                                  "turn": {"id": turn_id, "status": "interrupted", "items": [], "usage": {}}}})
+                return
+            text_input = list(params.get("input") or [])
+            if isinstance(handoff, str) and handoff:
+                text_input = [{"type": "text", "text": handoff}, *text_input]
+            engine = await self._engine(record["engine"])
+            response = await engine.request("turn/start", {**params, "threadId": thread_id, "turnId": turn_id,
+                                                           "input": text_input, "effort": record.get("effort")},
+                                            timeout=60)
+            if response.get("turn", {}).get("id") != turn_id:
+                raise AppServerError("the API fallback engine did not preserve the turn identity")
+        except Exception as exc:
+            text = (f"{message} The configured API fallback {record.get('apiFallback')} could not continue the "
+                    f"turn: {exc}")
+            await self._emit({"method": "turn/completed", "params": {"threadId": thread_id, "turnId": turn_id, "turn": {
+                "id": turn_id, "status": "failed", "items": [], "usage": {},
+                "error": {"message": text, "belloFullText": True}}}})
+
     async def wait_for_notification(self, predicate, *, timeout: float = 30) -> AppServerMessage:
         for message in reversed(self._recent):
             if predicate(message):
@@ -765,7 +1019,30 @@ class RuntimeClient(AppServerClient):
 
     async def _call_tool(self, params: dict[str, Any]) -> dict[str, Any]:
         assert self._host is not None
+        refused = self._over_read_limit(params)
+        if refused is not None:
+            return refused
         return await self._host.call(params)
+
+    def _over_read_limit(self, params: dict[str, Any]) -> dict[str, Any] | None:
+        """A read past ASK_READ_LIMIT in one turn of a _READ_TOOL_ROLES thread: not made, and its result is an ordinary
+        failed tool call, so the model sees a tool error and the turn goes on. None for every other call."""
+        identity = [params.get(key) for key in ("threadId", "turnId", "callId", "name")]
+        if not all(isinstance(value, str) and value for value in identity):
+            return None  # the host refuses it
+        thread_id, turn_id, call_id, name = identity
+        counted = self._ask_reads.get(thread_id)
+        # A call of another turn than the active one is stale: the host refuses it, and it never resets the count.
+        if counted is None or name not in _READ_TOOLS or self._threads.get(thread_id, {}).get("activeTurnId") != turn_id:
+            return None
+        if counted[0] != turn_id:
+            counted = self._ask_reads[thread_id] = (turn_id, set())  # a new turn: the count starts again
+        reads = counted[1]
+        if call_id in reads or len(reads) < ASK_READ_LIMIT:
+            reads.add(call_id)  # the same call sent again (a replay) is the same read
+            return None
+        return tool_result(f"The read limit of {ASK_READ_LIMIT} is reached, so this read was not made. "
+                           "Answer from what you have read.", error=True)
 
     async def _approve(self, method: str, params: dict[str, Any]) -> bool:
         # No Need For Context changes model context, not filesystem or command
@@ -830,7 +1107,7 @@ class RuntimeClient(AppServerClient):
                     raise AppServerError("subagent concurrency limit reached; wait for an active child first")
                 child_params = {key: deepcopy(record[key]) for key in (
                     "cwd", "sandbox", "approvalPolicy", "runtimeWorkspaceRoots", "runtimeTaskPath", "runtimeGoalMapPath",
-                    "runtimeScratchRoot", "serviceTier", "belloRole"
+                    "runtimeScratchRoot", "serviceTier", "belloRole", "apiFallback"
                 ) if key in record}
                 # An allowed `default` profile deliberately sends no effort.
                 child_effort = engine_effort(args["effort"])
@@ -849,6 +1126,8 @@ class RuntimeClient(AppServerClient):
                     except Exception as cleanup_error:
                         exc.add_note(f"Closing the failed child failed: {type(cleanup_error).__name__}")
                     raise
+                self._observe("spawn", {"parent": parent, "child": child, "turn": turn_id, "model": selected.qualified,
+                                        "effort": args.get("effort"), "message": args.get("message")})
                 return tool_result(json.dumps({"agent_id": child}))
         child = args["agent_id"]
         child_record = self._record(child)
@@ -856,6 +1135,7 @@ class RuntimeClient(AppServerClient):
             raise AppServerError("an agent may only control its own children")
         if name == "close_agent":
             await self.request("thread/archive", {"threadId": child})
+            self._observe("child.close", {"parent": parent, "child": child})
             return tool_result("Child stopped and closed.")
         if name == "send_message":
             async with self._spawn_lock:
@@ -871,6 +1151,7 @@ class RuntimeClient(AppServerClient):
                     if active >= agents.get("max_concurrent_threads_per_session", 1):
                         raise AppServerError("subagent concurrency limit reached; wait for an active child first")
                     response = await self.request("turn/start", {"threadId": child, "input": [{"type": "text", "text": args["message"]}]})
+            self._observe("child.message", {"parent": parent, "child": child, "message": args.get("message")})
             return tool_result(json.dumps(response))
         if child_record.get("activeTurnId"):
             expected = child_record["activeTurnId"]
@@ -888,6 +1169,7 @@ class RuntimeClient(AppServerClient):
         turns = response.get("thread", {}).get("turns", [])
         latest = turns[-1] if turns else {}
         findings = [item.get("text", "") for item in latest.get("items", []) if item.get("type") == "agentMessage"]
+        self._observe("child.result", {"parent": parent, "child": child, "findings": findings})
         if record.get("asyncTools", False):
             # Durable parent-owned delivery cursor: repeated waits must not
             # append the same completed child messages to the LLM history.

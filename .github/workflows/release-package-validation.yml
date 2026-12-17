@@ -20,10 +20,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.11"
       - name: Build and check portable distributions
@@ -37,7 +37,7 @@ jobs:
           python scripts/verify_release_install.py build-check \
             --source-root "$GITHUB_WORKSPACE" --source-sha "${{ github.sha }}" \
             --dist-dir dist --rebuilt-dir rebuilt --report build-report.json
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: bello-release-portable-${{ github.sha }}
@@ -53,10 +53,10 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.11"
       - uses: dtolnay/rust-toolchain@1.98.1
@@ -75,7 +75,7 @@ jobs:
             --source-root "$env:GITHUB_WORKSPACE" --source-sha "${{ github.sha }}" `
             --dist-dir dist --windows --report build-report.json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: bello-release-windows-${{ github.sha }}
@@ -110,16 +110,16 @@ jobs:
             python: "3.14"
             distribution: windows
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python }}
       - name: Install Linux doctor prerequisite
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install --yes bubblewrap
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: bello-release-${{ matrix.distribution }}-${{ github.sha }}
           path: incoming
@@ -132,7 +132,7 @@ jobs:
             --wheel-dir incoming/dist --build-report incoming/build-report.json \
             --work-dir "$RUNNER_TEMP/bello-release-install" \
             --report "$RUNNER_TEMP/bello-release-install/RESULT.json"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: bello-release-install-${{ matrix.os }}-py${{ matrix.python }}-${{ github.sha }}

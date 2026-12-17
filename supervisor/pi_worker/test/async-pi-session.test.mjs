@@ -9,7 +9,7 @@ import { temporaryLayout, TEST_TOOL, waitFor } from "./helpers.mjs";
 test("real pinned Pi loop waits for late results without polling and preserves sent prefix", async (t) => {
   const layout = temporaryLayout(t);
   const modelRuntime = await realPiSdk.createModelRuntime({ agentDir: layout.agentDir, allowModelNetwork: false });
-  const model = modelRuntime.getModel("openai-codex", "gpt-5.6-sol");
+  const model = modelRuntime.getModel("openai-codex", "gpt-6.2-sol");
   assert.ok(model);
   // Offline deterministic provider: no auth read, network or paid inference.
   modelRuntime.hasConfiguredAuth = () => true;
@@ -76,7 +76,7 @@ test("real pinned Pi loop waits for late results without polling and preserves s
 test("real pinned Pi loop groups clustered late siblings into one model request", async (t) => {
   const layout = temporaryLayout(t);
   const modelRuntime = await realPiSdk.createModelRuntime({ agentDir: layout.agentDir, allowModelNetwork: false });
-  const model = modelRuntime.getModel("openai-codex", "gpt-5.6-sol");
+  const model = modelRuntime.getModel("openai-codex", "gpt-6.2-sol");
   assert.ok(model);
   modelRuntime.hasConfiguredAuth = () => true;
   const scheduler = new AsyncToolCoordinator();
@@ -177,7 +177,7 @@ for (const wired of [true, false]) {
   test(`real pinned Pi loop ${wired ? "releases" : "keeps waiting for"} a batch whose other call was rejected before execution`, async (t) => {
     const layout = temporaryLayout(t);
     const modelRuntime = await realPiSdk.createModelRuntime({ agentDir: layout.agentDir, allowModelNetwork: false });
-    const model = modelRuntime.getModel("openai-codex", "gpt-5.6-sol");
+    const model = modelRuntime.getModel("openai-codex", "gpt-6.2-sol");
     assert.ok(model);
     modelRuntime.hasConfiguredAuth = () => true;
     const scheduler = new AsyncToolCoordinator();
@@ -246,7 +246,7 @@ for (const stopReason of ["error", "aborted", "length"]) {
   test(`Pi 1.0 finishTurn does not await late tools after a terminal ${stopReason}`, async (t) => {
     const layout = temporaryLayout(t);
     const modelRuntime = await realPiSdk.createModelRuntime({ agentDir: layout.agentDir, allowModelNetwork: false });
-    const model = modelRuntime.getModel("openai-codex", "gpt-5.6-sol");
+    const model = modelRuntime.getModel("openai-codex", "gpt-6.2-sol");
     assert.ok(model);
     modelRuntime.hasConfiguredAuth = () => true;
     let afterTurns = 0;

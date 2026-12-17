@@ -5,19 +5,19 @@
 # clause to the coder prompts: naming that material primes gaming.
 
 [coder_initial]
-template = '''Read the task at `{task_path}` and complete it. Work autonomously.{plan_guidance}
+template = '''Read the task at `{task_path}` and complete it. Work autonomously.{plan_guidance}{history_note}
 
 When complete, output BELLO_READY_FOR_REVIEW on its own line.'''
 
 [coder_restart]
 template = '''Continue the task at `{task_path}`. First read `.supervisor/HANDOFF.md`, `.supervisor/DECISIONS.md`, and `.supervisor/PROGRESS.md`,
-then work from the current workspace. Work autonomously.{plan_guidance}
+then work from the current workspace. Work autonomously.{plan_guidance}{history_note}
 
 When complete, output BELLO_READY_FOR_REVIEW on its own line.'''
 
 [coder_revision]
 template = '''Read the task at `{task_path}`. First read `.supervisor/HANDOFF.md`, `.supervisor/DECISIONS.md`, and `.supervisor/PROGRESS.md`,
-then address the reviewer feedback below in the current workspace. Work autonomously.
+then address the reviewer feedback below in the current workspace. Work autonomously.{history_note}
 
 <reviewer_feedback>
 {reviewer_feedback}

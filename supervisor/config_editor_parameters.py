@@ -12,28 +12,32 @@ from __future__ import annotations
 from supervisor.config_editor_types import EditorOption, EditorParameter
 from supervisor.config_validation import ConfigReport, ModelCatalog
 from supervisor.project_config import (
+    MODEL_GPT_5_5,
     MODEL_GPT_5_6_LUNA,
-    MODEL_GPT_5_6_SOL,
-    MODEL_GPT_5_6_TERRA,
+    MODEL_GPT_6_1_TERRA,
+    MODEL_GPT_6_2_SOL,
+    MODEL_GPT_6_3_ASTRA,
+    MODEL_GPT_6_ASTRA,
+    MODEL_GPT_6_LUNA,
+    RUN_MAP_CHOICES,
     ProjectConfig,
 )
 
 GOAL_UNLIMITED_VALUE = "Unlimited (goal)"
 GOAL_FORCED_VALUE = "true (goal)"
 GOAL_RUNTIME_OFF_VALUE = "false (goal-runtime)"
-MODEL_FAMILY_ASTRA_LABEL = "GPT-6 Astra"
 
 
-MODEL_FAMILY_5_6_LABEL = "GPT-5.6"
-
-
-MODEL_FAMILY_5_5_LABEL = "GPT-5.5"
-
-
-MODEL_VARIANT_LABELS = {
-    MODEL_GPT_5_6_SOL: "Sol",
-    MODEL_GPT_5_6_TERRA: "Terra",
-    MODEL_GPT_5_6_LUNA: "Luna",
+# OpenAI's names for Bello's Codex models; each is its own choice, in
+# SUPPORTED_MODEL_CHOICES order.
+MODEL_LABELS = {
+    MODEL_GPT_6_3_ASTRA: "GPT-6.3 Astra",
+    MODEL_GPT_6_2_SOL: "GPT-6.2 Sol",
+    MODEL_GPT_6_1_TERRA: "GPT-6.1 Terra",
+    MODEL_GPT_6_LUNA: "GPT-6 Luna",
+    MODEL_GPT_6_ASTRA: "GPT-6 Astra",
+    MODEL_GPT_5_6_LUNA: "GPT-5.6 Luna",
+    MODEL_GPT_5_5: "GPT-5.5",
 }
 
 
@@ -43,6 +47,7 @@ ROLE_PURPOSES = {
     "runtime": "runtime supervisor that evaluates live events and approval requests",
     "completion": "read-only completion reviewer that decides whether the work is done",
     "adversary": "adversarial tester that attacks the candidate in a disposable snapshot",
+    "describer": "run map's describer, which names the map's key steps in plain words (no tools, read only)",
     "subagent-default": "default subagent selected when the coder does not request another allowed profile",
     "completion-subagent-default": (
         "default subagent selected when the completion reviewer does not request another allowed profile"
@@ -462,7 +467,7 @@ def _parameter_defs(
                 _editor.EditorOption("false", "cheap_runtime", False),
             ),
             help_text=(
-                "true lets cheap triage (gpt-5.6-luna through your Codex login by default; "
+                "true lets cheap triage (gpt-6-luna through your Codex login by default; "
                 "BELLO_RUNTIME_TRIAGE_MODEL overrides it) dismiss routine runtime checks. Human messages, "
                 "approvals, and mandatory checks bypass it. If that route is unavailable, the run uses the full "
                 "runtime supervisor for every check. false always uses the full runtime supervisor."
@@ -510,6 +515,16 @@ def _parameter_defs(
             edit_kind="optional_text",
             help_text="Leave empty to download and cache the published model. Optional local bundle override; relative paths use this project folder.",
         ),) if config.log_distiller.enabled else ()),
+        *_editor._describer_parameters(config, models, catalog),
+        _editor.EditorParameter(
+            "run_map",
+            "run map",
+            config.run_map,
+            tuple(_editor.EditorOption(value, "run_map", value) for value in RUN_MAP_CHOICES),
+            help_text=("open: every run starts its live map (local, read-only), prints the link and opens it in the "
+                       "browser once the run has started; link: it only prints the link; off: no map (bello ui opens "
+                       "it later). --ui/--no-ui, --no-open and BELLO_UI decide for one run."),
+        ),
         _editor.EditorParameter(
             "clean",
             "clean",
@@ -619,7 +634,7 @@ def _multi_agent_parameters(
     allowed_parameters = tuple(
         _editor.EditorParameter(
             f"{allowed_field_prefix}{model}",
-            f"{label_prefix}subagent-allowed-{_editor.MODEL_VARIANT_LABELS.get(model, model)}",
+            f"{label_prefix}subagent-allowed-{model}",
             ", ".join(settings.allowed.get(model, ())) or "none",
             tuple(
                 _editor.EditorOption(
@@ -700,15 +715,11 @@ def _model_parameters(
     from supervisor import config_editor as _editor
 
     available = set(available_models)
-    available_56 = [model for model in _editor.GPT_5_6_MODELS if model in available]
-    family_options: list[_editor.EditorOption] = []
-    if _editor.MODEL_GPT_6_ASTRA in available:
-        family_options.append(_editor.EditorOption(_editor.MODEL_FAMILY_ASTRA_LABEL, field, _editor.MODEL_GPT_6_ASTRA))
-    if available_56:
-        selected_56 = selected_model if selected_model in available_56 else available_56[0]
-        family_options.append(_editor.EditorOption(_editor.MODEL_FAMILY_5_6_LABEL, field, selected_56))
-    if _editor.MODEL_GPT_5_5 in available:
-        family_options.append(_editor.EditorOption(_editor.MODEL_FAMILY_5_5_LABEL, field, _editor.MODEL_GPT_5_5))
+    family_options: list[_editor.EditorOption] = [
+        _editor.EditorOption(_editor.MODEL_LABELS[model], field, model)
+        for model in _editor.SUPPORTED_MODEL_CHOICES
+        if model in available
+    ]
     for model in sorted(available - set(_editor.SUPPORTED_MODEL_CHOICES)):
         family_options.append(_editor.EditorOption(_editor.model_label(model, catalog), field, model))
 
@@ -737,33 +748,53 @@ def _model_parameters(
             help_text=help_text,
         )
     ]
-    if selected_model in _editor.GPT_5_6_MODELS and available_56:
-        parameters.append(
-            _editor.EditorParameter(
-                f"{field}_variant",
-                f"{role}-5.6-variant",
-                _editor.MODEL_VARIANT_LABELS[selected_model],
-                tuple(
-                    _editor.EditorOption(_editor.MODEL_VARIANT_LABELS[model], field, model)
-                    for model in _editor.GPT_5_6_MODELS
-                    if model in available
-                ),
-                help_text=f"GPT-5.6 variant for the {_editor.ROLE_PURPOSES[role]}: Sol, Terra, or Luna.",
-            )
-        )
     return tuple(parameters)
 
 
 def _model_family_label(model: str) -> str:
     from supervisor import config_editor as _editor
 
-    if model == _editor.MODEL_GPT_6_ASTRA:
-        return _editor.MODEL_FAMILY_ASTRA_LABEL
-    if model in _editor.GPT_5_6_MODELS:
-        return _editor.MODEL_FAMILY_5_6_LABEL
-    if model == _editor.MODEL_GPT_5_5:
-        return _editor.MODEL_FAMILY_5_5_LABEL
-    return model
+    return _editor.MODEL_LABELS.get(model, model)
+
+
+def _describer_parameters(
+    config: ProjectConfig, available_models: tuple[str, ...], catalog: ModelCatalog | None = None,
+) -> tuple[EditorParameter, ...]:
+    """The run map's describer: on/off, then its model (unless chosen: claude-sonnet-5-5 with Claude Code, else the
+    runtime model) and effort."""
+    from supervisor import config_editor as _editor
+
+    describer = config.describer
+    toggle = _editor.EditorParameter(
+        "describer_enabled",
+        "describer",
+        _editor._format_bool(describer.enabled),
+        (_editor.EditorOption("true", "describer_enabled", True), _editor.EditorOption("false", "describer_enabled", False)),
+        help_text=("While the run map is on (by default; not with --no-ui), a model gives the map's key steps and "
+                   "subagents short plain names and concrete descriptions, beside the run and never in its way. "
+                   "bello describe adds them to a finished run. --no-describer turns it off for one run."),
+    )
+    if not describer.enabled:
+        return (toggle,)
+    model = describer.effective_model(config.runtime_mod)
+    model_rows = list(_editor._model_parameters("describer", "describer_mod", model, available_models, catalog))
+    default_option = _editor.EditorOption("default", "describer_mod", None)
+    first = model_rows[0]
+    model_rows[0] = _editor.replace(
+        first, value=("default (" + first.value + ")") if describer.model is None else first.value,
+        options=(default_option, *first.options),
+        help_text="'default' is claude-sonnet-5-5 when the runtime runs on Claude Code, else the runtime model. " + first.help_text)
+    choices = _editor.intelligence_choices_for_model(model)
+    effort = _editor.EditorParameter(
+        "describer_intelligence",
+        "describer-intelligence",
+        describer.effort,
+        tuple(_editor.EditorOption(value, "describer_intelligence", value) for value in choices),
+        help_text=(f"Reasoning effort sent to the {_editor.ROLE_PURPOSES['describer']}. medium keeps a review's reasons "
+                   "concrete; low is cheaper; "
+                   "changing the model keeps a supported effort, otherwise the nearest lower one."),
+    )
+    return (toggle, *model_rows, effort)
 
 
 def _option_matches_current(config: ProjectConfig, parameter: EditorParameter, option: EditorOption) -> bool:
@@ -773,6 +804,12 @@ def _option_matches_current(config: ProjectConfig, parameter: EditorParameter, o
         return False
     if option.field == "log_distiller_enabled":
         return config.log_distiller.enabled == option.value
+    if option.field == "describer_enabled":
+        return config.describer.enabled == option.value
+    if option.field == "describer_mod":
+        return config.describer.model == option.value
+    if option.field == "describer_intelligence":
+        return config.describer.effort == option.value
     if option.field == "no_need_for_context_enabled":
         return config.no_need_for_context.enabled == option.value
     if option.field == "no_need_for_context_retention_mode":

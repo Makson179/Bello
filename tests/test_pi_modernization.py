@@ -139,6 +139,9 @@ def test_models_cli_refresh_is_explicit_and_local(monkeypatch, refresh):
         def __init__(self, **kwargs):
             pass
 
+        def configure_discovery(self, config):
+            pass
+
         async def start(self):
             pass
 
@@ -169,7 +172,7 @@ def test_pi_sdk_pins_match_the_lock_and_host():
     root = Path(__file__).resolve().parents[1] / "supervisor/pi_worker"
     package = json.loads((root / "package.json").read_text())
     lock = json.loads((root / "package-lock.json").read_text())
-    assert PINNED_PI_VERSION == "1.0.4"
+    assert PINNED_PI_VERSION == "1.10.0"
     for name in ("@earendil-works/pi-ai", "@earendil-works/pi-coding-agent"):
         assert package["dependencies"][name] == PINNED_PI_VERSION
         assert lock["packages"][""]["dependencies"][name] == PINNED_PI_VERSION

@@ -1,0 +1,121 @@
+name: Install scripts
+
+# The one-line installers, end to end: install.sh on Linux and macOS, install.ps1 on Windows,
+# each fed to the shell the way users run it, installing a wheel built in the job into fresh
+# folders, with no uv on PATH and only a uv-downloaded Python. Nothing is published.
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - install.sh
+      - install.ps1
+      - .github/workflows/install-scripts.yml
+      - pyproject.toml
+      - setup.py
+      - supervisor/**
+  pull_request:
+    paths:
+      - install.sh
+      - install.ps1
+      - .github/workflows/install-scripts.yml
+      - pyproject.toml
+      - setup.py
+      - supervisor/**
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - name: Build the wheel
+        shell: bash
+        run: python -m pip wheel --no-deps --wheel-dir "$RUNNER_TEMP/wheel" . && ls -la "$RUNNER_TEMP/wheel"
+
+      - name: install.sh is clean and its dry run changes nothing
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          if command -v shellcheck; then shellcheck install.sh; fi
+          BELLO_INSTALL_DRY_RUN=1 sh install.sh
+      - name: install.sh from stdin, like curl | sh
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          root="$RUNNER_TEMP/bello-install"
+          path=""
+          IFS=:
+          for dir in $PATH; do
+            if [ -n "$dir" ] && [ ! -x "$dir/uv" ]; then path="${path:+$path:}$dir"; fi
+          done
+          unset IFS
+          env PATH="$path" UV_INSTALL_DIR="$root/uv-bin" UV_TOOL_DIR="$root/tools" UV_TOOL_BIN_DIR="$root/bin" \
+            UV_PYTHON_INSTALL_DIR="$root/python" UV_CACHE_DIR="$root/cache" UV_PYTHON_PREFERENCE=only-managed \
+            UV_NO_MODIFY_PATH=1 UV_DISABLE_UPDATE=1 BELLO_INSTALL_SPEC="$(ls "$RUNNER_TEMP"/wheel/*.whl)" \
+            sh -s < install.sh | tee "$RUNNER_TEMP/install.log"
+          test -x "$root/uv-bin/uv"                      # the uv-missing branch installed uv
+          "$root/tools/bello/bin/python" -c 'import sys; assert (3, 11) <= sys.version_info[:2] < (3, 15), sys.version'
+          if [ "$RUNNER_OS" = Linux ] && ! command -v bwrap >/dev/null; then
+            grep -F "Install it with:  sudo apt install bubblewrap" "$RUNNER_TEMP/install.log"
+          fi
+          "$root/bin/bello" --version
+          set +e
+          BELLO_RUNTIME_DIR="$root/runtime" BELLO_SKIP_UPDATE_CHECK=1 "$root/bin/bello" doctor | tee "$RUNNER_TEMP/doctor.log"
+          echo "bello doctor exit code: ${PIPESTATUS[0]} (missing optional tools are expected on a fresh runner)"
+          grep -F "[OK] Bello package: bello" "$RUNNER_TEMP/doctor.log"
+      - name: install.ps1 refuses outside Windows and names install.sh
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          if pwsh -NoProfile -NonInteractive -File install.ps1 > ps1.log 2>&1; then cat ps1.log; exit 1; fi
+          grep -F "run install.sh" ps1.log
+
+      - name: install.ps1 through Invoke-Expression, like irm | iex (Windows PowerShell)
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'bello-install'
+          $env:PATH = ($env:PATH -split ';' | Where-Object { $_ -and -not (Test-Path -LiteralPath (Join-Path $_ 'uv.exe')) }) -join ';'
+          $env:UV_INSTALL_DIR = Join-Path $root 'uv-bin'
+          $env:UV_TOOL_DIR = Join-Path $root 'tools'
+          $env:UV_TOOL_BIN_DIR = Join-Path $root 'bin'
+          $env:UV_PYTHON_INSTALL_DIR = Join-Path $root 'python'
+          $env:UV_CACHE_DIR = Join-Path $root 'cache'
+          $env:UV_PYTHON_PREFERENCE = 'only-managed'
+          $env:UV_NO_MODIFY_PATH = '1'
+          $env:UV_DISABLE_UPDATE = '1'
+          $env:BELLO_INSTALL_SPEC = (Get-ChildItem (Join-Path $env:RUNNER_TEMP 'wheel') -Filter *.whl).FullName
+          $env:BELLO_INSTALL_DRY_RUN = '1'
+          Get-Content -Raw ./install.ps1 | Invoke-Expression
+          Remove-Item Env:BELLO_INSTALL_DRY_RUN
+          Get-Content -Raw ./install.ps1 | Invoke-Expression
+          if (-not (Test-Path -LiteralPath (Join-Path $root 'uv-bin\uv.exe'))) { throw 'the uv-missing branch did not install uv' }
+          & (Join-Path $root 'tools\bello\Scripts\python.exe') -c 'import sys; assert (3, 11) <= sys.version_info[:2] < (3, 15), sys.version'
+          if ($LASTEXITCODE -ne 0) { throw 'the tool Python is outside the tested range' }
+          $bello = Join-Path $root 'bin\bello.exe'
+          & $bello --version
+          if ($LASTEXITCODE -ne 0) { throw 'bello --version failed' }
+          $env:BELLO_RUNTIME_DIR = Join-Path $root 'runtime'
+          $env:BELLO_SKIP_UPDATE_CHECK = '1'
+          $doctor = & $bello doctor | Out-String
+          Write-Host $doctor
+          Write-Host "bello doctor exit code: $LASTEXITCODE (missing optional tools are expected on a fresh runner)"
+          if ($doctor -notmatch '\[OK\] Bello package: bello') { throw 'bello doctor did not run from the installed tool' }
+          exit 0
+      - name: install.sh refuses on Windows and names install.ps1
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          if sh install.sh --dry-run > sh.log 2>&1; then cat sh.log; exit 1; fi
+          grep -F "run install.ps1" sh.log

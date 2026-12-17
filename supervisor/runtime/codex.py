@@ -13,6 +13,7 @@ from collections import OrderedDict
 import inspect
 import os
 from pathlib import Path
+import re
 import shutil
 import stat
 import tempfile
@@ -24,6 +25,7 @@ from jsonschema import ValidationError
 from supervisor.appserver import (AppServerClient, AppServerError, AppServerMessage,
     AppServerTimeoutError, _private_owned_directory, _codex_home_from_environment)
 from supervisor.runtime.journal import RuntimeJournal
+from supervisor.runtime.bello_plugin import BELLO_SKILL_IDS, find_bello_plugin, is_bello_plugin_id, is_bello_skill
 from supervisor.quiescence import execution_queue_clear
 from supervisor.runtime.context_policy import context_policies_match
 from supervisor.runtime.codex_permissions import native_permission_params, validate_windows_native_scope
@@ -98,6 +100,56 @@ def _tier(value: Any) -> str:
     return "fast" if value in {"priority", "fast"} else value or "default"
 
 
+# `-c` splits its key on every dot: an id with one is turned off by thread config only.
+_DOTLESS_PLUGIN_ID = re.compile(r"[A-Za-z0-9_-]+(?:@[A-Za-z0-9_-]+)?")
+
+
+def _bello_plugin_flags(plugin_ids: tuple[str, ...]) -> list[str]:
+    """App-server overrides that turn Bello's own plugin and its skills off."""
+    if not plugin_ids:
+        return []
+    flags = [flag for plugin_id in plugin_ids if _DOTLESS_PLUGIN_ID.fullmatch(plugin_id)
+             for flag in ("-c", f"plugins.{plugin_id}.enabled=false")]
+    rules = ",".join(f'{{name="{name}",enabled=false}}' for name in BELLO_SKILL_IDS)
+    return [*flags, "-c", f"skills.config=[{rules}]"]
+
+
+def _config_table(config: dict[str, Any], root: str) -> dict[str, Any]:
+    """``config[root]`` with its dotted ``root.*`` keys folded in, split as Codex
+    splits them. Codex applies a thread's keys in no fixed order, and a table
+    replaces the dotted keys below it, so host-owned entries need one table."""
+    table = config.setdefault(root, {})
+    if not isinstance(table, dict):
+        raise AppServerError(f"native Codex {root} settings must be an object")
+    for key in [key for key in config if key.startswith(root + ".")]:
+        node, (*parents, leaf) = table, key.split(".")[1:]
+        for part in parents:
+            node = node.setdefault(part, {}) if isinstance(node, dict) else None
+        if not isinstance(node, dict):
+            raise AppServerError(f"native Codex {root} settings must be objects")
+        node[leaf] = config.pop(key)
+    return table
+
+
+def _disable_bello_plugin(config: dict[str, Any], plugin_ids: tuple[str, ...]) -> None:
+    """Turn Bello's own plugin and its skills off for one thread. Applied after
+    the caller's config, so no caller entry can turn them back on."""
+    if not plugin_ids:
+        return
+    plugins = _config_table(config, "plugins")
+    for plugin_id in [plugin_id for plugin_id in plugins if is_bello_plugin_id(plugin_id)]:
+        plugins.pop(plugin_id)
+    plugins.update({plugin_id: {"enabled": False} for plugin_id in plugin_ids})
+    skills = _config_table(config, "skills")
+    rules = skills.setdefault("config", [])
+    if not isinstance(rules, list):
+        raise AppServerError("native Codex skills.config must be a list")
+    # Later rules win, so the caller's path rules cannot re-enable these names.
+    skills["config"] = [*(rule for rule in rules if not (isinstance(rule, dict)
+                          and isinstance(rule.get("name"), str) and is_bello_skill(rule["name"]))),
+                        *({"name": name, "enabled": False} for name in BELLO_SKILL_IDS)]
+
+
 class CodexBackend:
     def __init__(self, *, state_dir: Path, emit, tool_handler=None, client_factory=None,
                  on_error=None, command: list[str] | None = None, distiller=None,
@@ -108,6 +160,8 @@ class CodexBackend:
         self._command = list(command) if command else None
         self._distiller = distiller
         self._bridge = None
+        # UI-only observer set by RuntimeClient (supervisor/activity.py).
+        self.activity_observer = None
         self._selection_verified = False
         self._selection_manifest = selection_manifest
         self._selection_lock = asyncio.Lock()
@@ -119,6 +173,7 @@ class CodexBackend:
         self._runtime_read_paths: tuple[Path, ...] = ()
         self._private_read_roots = tuple(Path(path).absolute() for path in private_read_roots)
         self._source_codex_home: Path | None = None
+        self._bello_plugin_ids: tuple[str, ...] = ()
         self._windows_scratch: dict[str, Path] = {}
         self._windows_scratch_owned: dict[Path, tuple[tuple[Path, tuple[int, int]], ...]] = {}
         self._toolchain_read_paths: dict[str, tuple[Path, ...]] = {}
@@ -220,6 +275,7 @@ class CodexBackend:
             if self._distiller is not None:
                 from supervisor.runtime.codex_distiller import CodexDistillerBridge
                 self._bridge = CodexDistillerBridge(self._distiller, state_dir=self.state_dir / "selector")
+                self._bridge.observer = self._observe_activity
                 await self._bridge.start()
                 environment.update(self._bridge.environment)
             # Overrides apply only to the child, never the user's global config.
@@ -227,6 +283,13 @@ class CodexBackend:
                        "-c", "features.multi_agent=false", "-c", "features.multi_agent_v2=false",
                        "-c", "features.code_mode_interrupt=true",
                        "-c", "agents.enabled=false"]
+            # Bello's own plugin, if installed for the user's Codex, must not
+            # reach any role (it could start Bello inside Bello). The per-run
+            # home hides its files; this turns it and its skills off as well.
+            self._bello_plugin_ids = tuple(sorted({
+                *find_bello_plugin(_codex_home_from_environment(os.environ)).ids,
+                *find_bello_plugin(self.state_dir / "codex-home").ids}))
+            command += _bello_plugin_flags(self._bello_plugin_ids)
             if _IS_WINDOWS:
                 # Bind the exact source home used by AppServerClient, without
                 # enumerating it or changing the user's environment.
@@ -279,13 +342,24 @@ class CodexBackend:
             self._catalog = catalog
         return deepcopy(self._catalog)
 
+    def _account_offer(self, catalog: list[dict[str, Any]]) -> str:
+        """Why a model may be missing: the catalog is the signed-in ChatGPT account's own, and it depends on the plan
+        (a free plan is offered fewer models). Names the plan and what the account is offered; no account detail else."""
+
+        plan = (self._auth or {}).get("planType")
+        offered = [m["id"] for m in catalog if not m.get("hidden")][:6]
+        said = ([f"plan: {plan}"] if isinstance(plan, str) and plan else []) + ([f"it is offered {', '.join(offered)}"] if offered else [])
+        return f" to this ChatGPT account ({'; '.join(said)})" if said else ""
+
     async def _validate(self, params: dict[str, Any], timeout: float) -> dict[str, Any]:
         if params.get("provider", "openai-codex") != "openai-codex":
             raise AppServerError("native Codex cannot change the requested provider/billing route")
         model = _model(params.get("model"))
-        descriptor = next((m for m in await self._models(timeout) if m["id"] == model), None)
+        catalog = await self._models(timeout)
+        descriptor = next((m for m in catalog if m["id"] == model), None)
         if descriptor is None:
-            raise AppServerError(f"native Codex did not advertise model {model!r}; no substitution is allowed")
+            raise AppServerError(f"native Codex did not advertise model {model!r}{self._account_offer(catalog)}; "
+                                 "no substitution is allowed")
         effort = _effort(params)
         if effort is not None and effort not in descriptor["supportedReasoningEfforts"]:
             raise AppServerError(f"native Codex model {model!r} does not support effort {effort!r}")
@@ -637,6 +711,7 @@ class CodexBackend:
             config["features"]["multi_agent"] = False
             config["features"]["multi_agent_v2"] = False
             config["features"]["code_mode_interrupt"] = True
+        _disable_bello_plugin(config, self._bello_plugin_ids)
         tool_tmp = self._tool_tmp
         if params.get("runtimeScratchRoot") is not None:
             # The app-server is shared by every role. Assign review scratch in
@@ -704,47 +779,45 @@ class CodexBackend:
             native["developerInstructions"] = ((native.get("developerInstructions") or "") + "\n" + interactive).strip()
         native.update(model=model, modelProvider="openai", config=config, dynamicTools=dynamic)
         toolchain_paths: tuple[Path, ...] = ()
-        if params.get("sandbox", "workspace-write") != "danger-full-access":
-            cwd = params.get("cwd")
-            if isinstance(cwd, str) and Path(cwd).is_absolute():
-                if cwd not in self._toolchain_read_paths:
-                    self._toolchain_read_paths[cwd] = native_toolchain_read_paths(Path(cwd))
-                toolchain_paths = self._toolchain_read_paths[cwd]
+        cwd = params.get("cwd")
+        if isinstance(cwd, str) and Path(cwd).is_absolute():
+            if cwd not in self._toolchain_read_paths:
+                self._toolchain_read_paths[cwd] = native_toolchain_read_paths(Path(cwd))
+            toolchain_paths = self._toolchain_read_paths[cwd]
         # Read-only tools receive no writable TMP; the native host itself
         # may still use its private per-backend temporary directory.
         permissions = native_permission_params(params,
             temp_dir=tool_tmp if params.get("sandbox", "workspace-write") == "workspace-write" else None,
             runtime_read_paths=(*self._runtime_read_paths, *toolchain_paths),
             windows_root_read=root_read, private_read_roots=private_read_roots)
-        if "permissions" in permissions:
-            native.pop("sandbox", None)
-            # Retained session config must select exactly the host-owned
-            # profile, including when Codex rebuilds it without typed request
-            # overrides. Dotted caller entries can otherwise amend its rules.
+        native.pop("sandbox", None)
+        # Retained session config must select exactly the host-owned
+        # profile, including when Codex rebuilds it without typed request
+        # overrides. Dotted caller entries can otherwise amend its rules.
+        for key in list(config):
+            if key.split(".", 1)[0] in {"permissions", "default_permissions", "sandbox_mode"}:
+                config.pop(key)
+        config.pop("sandbox_workspace_write.network_access", None)
+        if isinstance(config.get("sandbox_workspace_write"), dict):
+            config["sandbox_workspace_write"].pop("network_access", None)
+        config.update(permissions.pop("config"))
+        if _IS_WINDOWS:
+            # A permission profile does not enable the native Windows OS
+            # sandbox. Its default is Disabled. Require the elevated
+            # dedicated-user boundary per thread; unelevated does not
+            # support this restricted profile. Windows read access still
+            # depends on host ACLs: public files may remain readable.
+            # Never fall back to unrestricted execution if setup fails.
+            windows = config.setdefault("windows", {})
+            if not isinstance(windows, dict):
+                raise AppServerError("native Codex Windows settings must be an object; restricted runs require the elevated Windows sandbox")
             for key in list(config):
-                if key.split(".", 1)[0] in {"permissions", "default_permissions", "sandbox_mode"}:
+                if key == "windows.sandbox" or key.startswith("windows.sandbox."):
                     config.pop(key)
-            config.pop("sandbox_workspace_write.network_access", None)
-            if isinstance(config.get("sandbox_workspace_write"), dict):
-                config["sandbox_workspace_write"].pop("network_access", None)
-            config.update(permissions.pop("config"))
-            if _IS_WINDOWS:
-                # A permission profile does not enable the native Windows OS
-                # sandbox. Its default is Disabled. Require the elevated
-                # dedicated-user boundary per thread; unelevated does not
-                # support this restricted profile. Windows read access still
-                # depends on host ACLs: public files may remain readable.
-                # Never fall back to unrestricted execution if setup fails.
-                windows = config.setdefault("windows", {})
-                if not isinstance(windows, dict):
-                    raise AppServerError("native Codex Windows settings must be an object; restricted runs require the elevated Windows sandbox")
-                for key in list(config):
-                    if key == "windows.sandbox" or key.startswith("windows.sandbox."):
-                        config.pop(key)
-                for key in list(windows):
-                    if key.startswith("sandbox."):
-                        windows.pop(key)
-                windows["sandbox"] = "elevated"
+            for key in list(windows):
+                if key.startswith("sandbox."):
+                    windows.pop(key)
+            windows["sandbox"] = "elevated"
         native.update(permissions)
         return native
 
@@ -762,7 +835,7 @@ class CodexBackend:
             raise AppServerError("native Codex selected a different reasoning effort than requested")
         if "serviceTier" in response and _tier(response["serviceTier"]) != _tier(params.get("serviceTier")):
             raise AppServerError("native Codex selected a different service tier than requested")
-        if params.get("sandbox", "workspace-write") != "danger-full-access" and "activePermissionProfile" in response:
+        if "activePermissionProfile" in response:
             active = response["activePermissionProfile"]
             if not isinstance(active, dict) or active.get("id") != "bello-native" or active.get("extends") is not None:
                 raise AppServerError("native Codex selected a different filesystem permission profile than requested")
@@ -843,9 +916,8 @@ class CodexBackend:
                 raise AppServerError("native Codex model changes require a new thread")
             await self._validate({**record["params"], **params, "model": model}, timeout)
             forwarded = {key: deepcopy(params[key]) for key in _TURN_FIELDS if key in params}
-            if record["params"].get("sandbox", "workspace-write") != "danger-full-access":
-                # Preserve the thread's scoped filesystem/network permission profile.
-                forwarded.pop("sandboxPolicy", None)
+            # Preserve the thread's scoped filesystem/network permission profile.
+            forwarded.pop("sandboxPolicy", None)
             if _effort(params) is not None:
                 forwarded["effort"] = _effort(params)
             if isinstance(forwarded.get("input"), str):
@@ -918,6 +990,15 @@ class CodexBackend:
                     raise AppServerError("unknown native Codex turn identity")
                 result[key] = reverse[result[key]]
         return result
+
+    def _observe_activity(self, kind: str, payload: dict[str, Any]) -> None:
+        observer = getattr(self, "activity_observer", None)
+        if observer is None:
+            return
+        try:
+            observer(kind, payload)
+        except Exception:
+            pass
 
     def _rewrite(self, value: Any, native_thread: str | None = None, kind: str | None = None) -> Any:
         if isinstance(value, list):

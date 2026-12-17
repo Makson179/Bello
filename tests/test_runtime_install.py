@@ -143,6 +143,28 @@ def test_built_wheel_contains_runtime_sources_but_not_node_modules(tmp_path: Pat
         "supervisor/pi_worker/src/runtime.mjs",
         "supervisor/runtime/file_worker.py",
         "supervisor/runtime/tools.json",
+        # The run map page and its event schema are package data (no build step).
+        "supervisor/ui/static/index.html",
+        "supervisor/ui/static/app.js",
+        "supervisor/ui/static/model.js",
+        "supervisor/ui/static/story.js",
+        "supervisor/ui/static/palette.js",
+        "supervisor/ui/static/layout.js",
+        "supervisor/ui/static/graph.js",
+        "supervisor/ui/static/motion.js",
+        "supervisor/ui/static/panel.js",
+        "supervisor/ui/static/fmt.js",
+        "supervisor/ui/static/icons.js",
+        "supervisor/ui/static/markdown.js",
+        "supervisor/ui/static/term.js",
+        "supervisor/ui/static/settings.js",
+        "supervisor/ui/static/festive.js",
+        "supervisor/ui/static/charts.js",
+        "supervisor/ui/static/stats.js",
+        "supervisor/ui/static/style.css",
+        "supervisor/ui/static/stats.css",
+        "supervisor/ui/static/festive.css",
+        "supervisor/ui/schema/ui-event-v1.json",
     }
     assert required <= files.keys()
     for relative in required:

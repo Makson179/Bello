@@ -19,10 +19,12 @@ class Selector:
     def __init__(self, result="selected\n"):
         self.result = result
         self.calls = []
+        self.options = []
         self.closed = False
 
-    async def distill(self, *args):
+    async def distill(self, *args, **options):
         self.calls.append(args)
+        self.options.append(options)
         if isinstance(self.result, Exception):
             raise self.result
         return self.result
@@ -248,6 +250,37 @@ async def test_registered_task_scopes_survive_resume_revision(tmp_path):
         assert len(selector.calls) == 1
     finally:
         await bridge.close()
+
+
+async def test_native_file_printed_again_passes_whole(tmp_path):
+    selector = Selector()
+    workspace = tmp_path / "workspace"
+    bridge = module.CodexDistillerBridge(selector, tmp_path, workspace)
+    original = {"text": "long original test log\n"}
+    try:
+        assert await exchange(bridge, command="cat notes.txt") == {"text": "selected\n"}
+        # The same file again, relative or absolute and by another reader: whole.
+        assert await exchange(bridge, command="head -n 50 notes.txt") == original
+        assert await exchange(bridge, command=f"sed -n '1,40p' {shlex.quote(str(workspace / 'notes.txt'))}") == original
+        # Other files and commands that are not one file's text are distilled every time.
+        assert await exchange(bridge, command="cat other.txt") == {"text": "selected\n"}
+        for _ in range(2):
+            assert await exchange(bridge) == {"text": "selected\n"}
+        assert selector.options == [{"file_read": True}, {"file_read": True}, {}, {}]
+        assert bridge.metrics["reread"] == 2 and bridge.metrics["changed"] == 4
+    finally:
+        await bridge.close()
+    # Without a registered workspace only absolute paths are known.
+    unscoped = module.CodexDistillerBridge(Selector(), tmp_path)
+    try:
+        for command in ("cat notes.txt", "cat notes.txt"):
+            assert await exchange(unscoped, command=command) == {"text": "selected\n"}
+        absolute = f"cat {shlex.quote(str(workspace / 'notes.txt'))}"
+        assert await exchange(unscoped, command=absolute) == {"text": "selected\n"}
+        assert await exchange(unscoped, command=absolute) == original
+        assert unscoped.distiller.options == [{}, {}, {"file_read": True}]
+    finally:
+        await unscoped.close()
 
 
 @pytest.mark.parametrize("value,focus,outcome", [

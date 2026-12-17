@@ -25,7 +25,7 @@ import tempfile
 from typing import Sequence
 
 from supervisor.runtime.distiller import LogDistiller, MAX_INPUT_BYTES, REQUEST_TIMEOUT_SECONDS
-from supervisor.runtime.distiller_policy import preserve_tool_output
+from supervisor.runtime.distiller_policy import preserve_tool_output, single_file_read
 from supervisor.process_fence import create_subprocess_exec
 
 
@@ -148,6 +148,11 @@ class CodexDistillerBridge:
     protected reads bypass selection. A missing focus and worker failures retain
     native output and are counted, not reported as successful compression. Receipts
     contain no log/focus contents.
+
+    A file printed again passes whole, best effort: without thread/cwd fields the
+    set of read files is run-wide and in memory, relative paths resolve against
+    every registered workspace, a poll repeats its command (so it counts as a
+    re-read), and reads without a focus never reach this bridge.
     """
 
     def __init__(self, distiller: LogDistiller, state_dir: Path,
@@ -160,6 +165,7 @@ class CodexDistillerBridge:
         self.state_dir = Path(state_dir)
         self.metrics: Counter = Counter()
         self._scopes: set[tuple[Path, Path | None, Path | None]] = set()
+        self._reads: set[str] = set()
         self._directory: tempfile.TemporaryDirectory | None = None
         self._socket_path: Path | None = None
         self._server: asyncio.AbstractServer | None = None
@@ -229,6 +235,12 @@ class CodexDistillerBridge:
             raise
 
     def _record(self, outcome: str, before: int = 0, after: int = 0) -> None:
+        observer = getattr(self, "observer", None)
+        if observer is not None:
+            try:
+                observer("distill", {"engine": "codex", "outcome": outcome, "in_bytes": before, "out_bytes": after})
+            except Exception:
+                pass
         self.metrics[outcome] += 1
         self.metrics["input_bytes"] += before
         self.metrics["output_bytes"] += after
@@ -255,17 +267,24 @@ class CodexDistillerBridge:
         elif not focus.strip() or len(focus) > 120 or not command.strip():
             outcome, selected = "missing_focus_or_command", original
         else:
-            try:
-                async with asyncio.timeout(REQUEST_TIMEOUT_SECONDS):
-                    selected = await self.distiller.distill(original, focus, command)
-                if not isinstance(selected, str):
-                    raise ValueError("invalid selector text")
-                if len(selected.encode("utf-8")) >= before:
-                    selected = original
-                outcome = "changed" if selected != original else "unchanged"
-            except Exception as error:
-                outcome, selected = "error", original
-                logger.warning("Native distiller retained output (%s)", type(error).__name__)
+            reads = {path for root in ([root for root, _, _ in self._scopes] or [None])
+                     if (path := single_file_read("exec_command", {"command": command}, workspace=root))}
+            if reads & self._reads:
+                outcome, selected = "reread", original
+            else:
+                try:
+                    async with asyncio.timeout(REQUEST_TIMEOUT_SECONDS):
+                        selected = await (self.distiller.distill(original, focus, command, file_read=True) if reads
+                                          else self.distiller.distill(original, focus, command))
+                    if not isinstance(selected, str):
+                        raise ValueError("invalid selector text")
+                    if len(selected.encode("utf-8")) >= before:
+                        selected = original
+                    outcome = "changed" if selected != original else "unchanged"
+                except Exception as error:
+                    outcome, selected = "error", original
+                    logger.warning("Native distiller retained output (%s)", type(error).__name__)
+            self._reads |= reads
         self._record(outcome, before, len(selected.encode("utf-8")))
         return selected
 

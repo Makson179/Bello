@@ -293,6 +293,11 @@ def _effort_change_notice(before: ProjectConfig, after: ProjectConfig) -> str | 
         model = getattr(after, model_field)
         if old != new and getattr(before, model_field) != model:
             changes.append(f"{role} effort {old} -> {new} ({old} is not offered by {model})")
+    old_describer, new_describer = before.describer, after.describer
+    if (old_describer.effort != new_describer.effort
+            and old_describer.effective_model(before.runtime_mod) != new_describer.effective_model(after.runtime_mod)):
+        changes.append(f"describer effort {old_describer.effort} -> {new_describer.effort} "
+                       f"({old_describer.effort} is not offered by {new_describer.effective_model(after.runtime_mod)})")
     for field_name in _editor.MULTI_AGENT_CONFIG_FIELDS:
         old_default, new_default = getattr(before, field_name).default, getattr(after, field_name).default
         if old_default.model != new_default.model and old_default.intelligence != new_default.intelligence:
@@ -310,6 +315,8 @@ def _replace_config_field(
 
     if field == "log_distiller_enabled":
         return _editor.replace(config, log_distiller=_editor.replace(config.log_distiller, enabled=bool(value)))
+    if field in {"describer_enabled", "describer_mod", "describer_intelligence"}:
+        return _replace_describer_field(config, field, value, catalog=catalog)
     if field == "distiller_model_path":
         return _editor.replace(config, log_distiller=_editor.replace(config.log_distiller, model_path=value))
     if field == "no_need_for_context_retention_mode":
@@ -370,6 +377,9 @@ def _replace_config_field(
     }
     if field in model_effort_fields:
         updated = _editor.replace(config, **{field: value})
+        if field == "runtime_mod" and updated.describer.model is None:
+            # The describer follows the runtime model: keep its effort valid for the new one.
+            updated = _replace_describer_field(updated, "describer_mod", None, catalog=catalog)
         intelligence_field = model_effort_fields[field]
         current_intelligence = getattr(updated, intelligence_field)
         supported = _editor.intelligence_choices_for_model(str(value))
@@ -382,6 +392,28 @@ def _replace_config_field(
             updated = _editor.replace(updated, **{intelligence_field: chosen})
         return updated
     return _editor.replace(config, **{field: value})
+
+
+def _replace_describer_field(
+    config: ProjectConfig, field: str, value: Any, *, catalog: ModelCatalog | None = None,
+) -> ProjectConfig:
+    from supervisor import config_editor as _editor
+
+    describer = config.describer
+    if field == "describer_enabled":
+        return _editor.replace(config, describer=_editor.replace(describer, enabled=bool(value)))
+    if field == "describer_intelligence":
+        return _editor.replace(config, describer=_editor.replace(describer, effort=str(value)))
+    model = str(value) if value else None
+    effective = model or config.runtime_mod
+    supported = _editor.intelligence_choices_for_model(effective)
+    effort = describer.effort
+    if effort == _editor.NO_EFFORT and "low" in supported:
+        effort = "low"  # leaving a model without efforts: back to the cheap default
+    if effort not in supported:
+        effort = _editor.choose_effort(effort, tuple(v for v in supported if v != _editor.NO_EFFORT),
+                                       advertised_default=_editor._advertised_default(effective, catalog))
+    return _editor.replace(config, describer=_editor.replace(describer, model=model, effort=effort))
 
 
 def _toggle_multi_agent_allowed(config: ProjectConfig, field: str, effort: str) -> ProjectConfig:

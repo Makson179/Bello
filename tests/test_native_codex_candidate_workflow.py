@@ -14,7 +14,7 @@ BRANCH = "ci/0.8.1-rc"
 REF = f"refs/heads/{BRANCH}"
 STALE_BRANCH = "codex/080-production-ready"
 WORKFLOW = ROOT / ".github/workflows/native-codex-candidate.yml"
-UPSTREAM = "979011409de0a60b52f179721948e65531d26144"
+UPSTREAM = "50c90d2e9294930c2a5ee77eb106498f1e2a096e"
 
 
 @pytest.fixture
@@ -33,7 +33,7 @@ def _branches(push):
     return [entry.strip().strip("'\"") for entry in value[1:-1].split(",")]
 
 
-def test_exact_branch_push_and_guarded_dispatch_never_publish(workflow):
+def test_exact_branch_push_and_dispatch_on_any_branch_never_publish(workflow):
     triggers = _block(workflow, "on")
     assert _branches(_block(triggers, "push")) == [BRANCH]
     assert re.search(r"^  workflow_dispatch:\s*$", triggers, re.M)
@@ -45,8 +45,9 @@ def test_exact_branch_push_and_guarded_dispatch_never_publish(workflow):
     assert _field(_block(workflow, "concurrency"), "cancel-in-progress") == "false"
     jobs = _jobs(workflow)
     assert set(jobs) == {"linux-build", "windows-build", "linux-proof", "windows-proof"}
+    # A push runs every job on the branch only; started by hand, every job runs on any branch.
     for job in jobs.values():
-        assert _field(job, "if") == f"github.ref == '{REF}'"
+        assert _field(job, "if") == f"github.event_name == 'workflow_dispatch' || github.ref == '{REF}'"
         for step in _steps(job):
             if _action(step) == "actions/checkout":
                 assert _field(_block(step, "with"), "persist-credentials") == "false"
@@ -105,7 +106,7 @@ def test_build_recipe_is_exact_candidate_only_and_all_expensive_work_cache_gated
     assert len(upstream) == 1
     assert _field(_block(upstream[0], "with"), "ref") == UPSTREAM
     rust = next(step for step in steps if "rust-toolchain" in _action(step))
-    assert _field(_block(rust, "with"), "toolchain") == "1.95.0"
+    assert _field(_block(rust, "with"), "toolchain") == "1.99.1"
     assert _field(_block(rust, "with"), "targets") == target
     assert re.search(r"@[a-f0-9]{40}(?:\s|$)", _field(rust, "uses"))
     for step in steps:
@@ -120,7 +121,7 @@ def test_build_recipe_is_exact_candidate_only_and_all_expensive_work_cache_gated
     prepare = next(_field(step, "run") for step in steps if " prepare " in (_field(step, "run") or ""))
     assert prepare == "python scripts/prepare_native_codex_candidate.py prepare --source native-source"
     v8 = next(_field(step, "run") for step in steps if " verify-v8 " in (_field(step, "run") or ""))
-    assert "rusty-v8-v150.4.0" in v8
+    assert "rusty-v8-v152.2.0" in v8
     assert v8.index(" verify-v8 ") < v8.index("RUSTY_V8_ARCHIVE")
     for step in steps:
         if "cargo build" in (_field(step, "run") or ""):
@@ -135,11 +136,11 @@ def test_ready_cache_is_exact_cargo_fallback_is_target_scoped_and_candidates_ver
     for step in restores:
         settings = _block(step, "with")
         kind = "ready" if _field(step, "id") == "candidate" else "cargo"
-        assert _field(settings, "key") == f"native-codex-candidate-0161-{platform}-x64-{kind}-v1-${{{{ steps.identity.outputs.key }}}}"
+        assert _field(settings, "key") == f"native-codex-candidate-0177-{platform}-x64-{kind}-v1-${{{{ steps.identity.outputs.key }}}}"
         if kind == "ready":
             assert _field(settings, "restore-keys") is None
         else:
-            assert _field(settings, "restore-keys") == f"native-codex-candidate-0161-{platform}-x64-cargo-v1-"
+            assert _field(settings, "restore-keys") == f"native-codex-candidate-0177-{platform}-x64-cargo-v1-"
             assert "native-candidate" not in _field(settings, "path")
     commands = [_field(step, "run") or "" for step in steps]
     verify = f"python scripts/build_native_codex_candidate.py verify-build --target {platform}-x64 --candidate native-candidate"

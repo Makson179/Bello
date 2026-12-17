@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Small, dependency-free background launcher and status reader for Bello."""
+"""Small, dependency-free background launcher and status reader for Bello.
+
+``start --task FILE`` hands Bello a task file; ``start --task-text TEXT`` hands it the request
+as text, as ``bello "TEXT"`` does (Bello keeps the text in its own state folder), so an agent
+need not write a task file first.
+"""
 
 from __future__ import annotations
 
@@ -19,7 +24,11 @@ from collections.abc import Iterable, Mapping
 from typing import Any
 
 
-RUN_DIRECTORY = Path(".codex") / "bello-run"
+# Bello's controller-private area: every run start keeps it (fresh and resume), --clean keeps
+# .supervisor, a Windows state copy leaves controller/ out, and every sandbox denies .supervisor.
+RUN_DIRECTORY = Path(".supervisor") / "controller" / "launcher"
+# Launches by earlier helpers kept their state here. It is read, never moved or deleted.
+LEGACY_RUN_DIRECTORY = Path(".codex") / "bello-run"
 ACTIVE_STATES = frozenset({"launching", "running"})
 TERMINAL_STATES = frozenset({"exited", "launch_failed", "stale"})
 STATE_NAME = "state.json"
@@ -30,6 +39,11 @@ STDERR_NAME = "bello.err.log"
 MAX_JSON_BYTES = 256 * 1024
 TAIL_BYTES = 12 * 1024
 TAIL_LINES = 80
+# A task given as text travels on Bello's command line, which Windows caps at 32,767 characters even
+# when every character must be escaped; a longer task goes in a file (--task).
+MAX_TASK_TEXT_CHARACTERS = 16_000
+# How long the check that the installed Bello takes a task as text may take.
+PROBE_SECONDS = 60
 
 
 class LauncherError(RuntimeError):
@@ -69,16 +83,68 @@ def _project_path(value: str | os.PathLike[str]) -> Path:
     return project
 
 
+def _private_directory(path: Path, label: str, *, create: bool) -> bool:
+    """Check one level, never following a link or reparse point; `create` makes it mode 0700."""
+    try:
+        metadata = path.lstat()
+    except FileNotFoundError:
+        if not create:
+            return False
+        try:
+            os.mkdir(path, 0o700)
+            if os.name != "nt":
+                os.chmod(path, 0o700)
+        except FileExistsError:
+            pass
+        metadata = path.lstat()
+    if _is_link_or_reparse(path, metadata):
+        raise LauncherError(f"{label} cannot be a symbolic link or reparse point: {path}")
+    if not stat.S_ISDIR(metadata.st_mode):
+        raise LauncherError(f"{label} must be a directory: {path}")
+    return True
+
+
 def _run_directory(project: Path, *, create: bool) -> Path:
-    codex_dir = project / ".codex"
-    run_dir = project / RUN_DIRECTORY
-    _ordinary_directory(codex_dir, "project .codex directory")
-    _ordinary_directory(run_dir, "Bello launcher directory")
-    if create:
-        run_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-        if os.name != "nt":
-            os.chmod(run_dir, 0o700)
-    return run_dir
+    current = project
+    labels = ("Bello supervisor state directory", "Bello controller directory", "Bello launcher directory")
+    for part, label in zip(RUN_DIRECTORY.parts, labels):
+        current = current / part
+        if not _private_directory(current, label, create=create):
+            break
+    return project / RUN_DIRECTORY
+
+
+def _legacy_run_directory(project: Path) -> Path | None:
+    """The earlier helpers' directory, if both levels are real directories (never followed otherwise)."""
+    current = project
+    for part in LEGACY_RUN_DIRECTORY.parts:
+        current = current / part
+        try:
+            metadata = current.lstat()
+        except OSError:
+            return None
+        if _is_link_or_reparse(current, metadata) or not stat.S_ISDIR(metadata.st_mode):
+            return None
+    return current
+
+
+def _exclude_supervisor_from_git(project: Path) -> None:
+    """Keep a .supervisor this helper created out of `git status`, as Bello does at run start."""
+    git_dir = project / ".git"
+    if not git_dir.is_dir():
+        return
+    info_dir = git_dir / "info"
+    exclude_path = info_dir / "exclude"
+    try:
+        info_dir.mkdir(parents=True, exist_ok=True)
+        current = exclude_path.read_text(encoding="utf-8") if exclude_path.exists() else ""
+        entries = {line.strip() for line in current.splitlines()}
+        additions = [entry for entry in (".supervisor/", ".supervisor") if entry not in entries]
+        if additions:
+            suffix = "" if current.endswith("\n") or not current else "\n"
+            exclude_path.write_text(current + suffix + "\n".join(additions) + "\n", encoding="utf-8")
+    except OSError:
+        return
 
 
 def _safe_regular_file(path: Path, label: str) -> None:
@@ -193,12 +259,24 @@ def _path_is_blocked(path: Path, roots: Iterable[Path]) -> bool:
                 os.path.normcase(os.path.abspath(root)),
                 os.path.normcase(str(root.resolve(strict=False))),
             }
-            if any(os.path.commonpath([candidate, boundary]) == boundary
-                   for candidate in candidates for boundary in boundaries):
+            if any(_canonical_within(candidate, boundary) for candidate in candidates for boundary in boundaries):
                 return True
         except (OSError, ValueError, RuntimeError):
             return True
     return False
+
+
+def _canonical_within(candidate: str, boundary: str) -> bool:
+    try:
+        return os.path.commonpath([candidate, boundary]) == boundary
+    except ValueError:
+        # Windows commonpath raises for distinct drives or UNC shares: a program on C: cannot be inside a D: folder.
+        # Paths it cannot compare otherwise (drive-relative ones) stay blocked.
+        candidate_drive, boundary_drive = os.path.splitdrive(candidate)[0], os.path.splitdrive(boundary)[0]
+        if (candidate_drive and boundary_drive and candidate_drive != boundary_drive
+                and os.path.isabs(candidate) and os.path.isabs(boundary)):
+            return False
+        raise
 
 
 def _is_link_or_reparse(path: Path, metadata: os.stat_result) -> bool:
@@ -300,19 +378,58 @@ def _find_bello(project: Path) -> Path:
     return path
 
 
+def _checked_task_text(text: str) -> str:
+    if not text.strip():
+        raise LauncherError("the task text is empty")
+    if "\x00" in text:
+        raise LauncherError("the task text contains a NUL character")
+    if len(text) > MAX_TASK_TEXT_CHARACTERS:
+        raise LauncherError(f"the task text is longer than {MAX_TASK_TEXT_CHARACTERS} characters; write it to a "
+                            "task file inside the project and pass --task instead")
+    return text
+
+
 def _build_bello_command(
     project: Path,
     *,
     task: str | None = None,
+    task_text: str | None = None,
     plan: str | None = None,
     executable: Path | None = None,
 ) -> list[str]:
+    if task is not None and task_text is not None:
+        raise LauncherError("give the task either as a file (--task) or as text (--task-text), not both")
     command = [str(executable or _find_bello(project))]
     if task is not None:
         command.extend(("--task", str(_resolve_input_file(project, task, "task"))))
+    if task_text is not None:
+        # The form `bello "TEXT"` maps to; as an option, one word or a file's name stays text too.
+        command.extend(("--task-text", _checked_task_text(task_text)))
     if plan is not None:
         command.extend(("--plan", str(_resolve_input_file(project, plan, "plan"))))
     return command
+
+
+def _require_task_text_support(command: list[str], project: Path) -> None:
+    """Bello before 0.9.0 takes no task as text: say so before launching, not in a failed run's log."""
+    if "--task-text" not in command:
+        return
+    try:
+        # An older Bello refuses the unknown option before it reads --help; offline either way.
+        result = subprocess.run(
+            [command[0], "--task-text", "check", "--help"],
+            cwd=project,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+            timeout=PROBE_SECONDS,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise LauncherError(f"could not check that the installed Bello takes a task as text: {exc}") from exc
+    if result.returncode != 0:
+        raise LauncherError("the installed Bello takes no task as text (that needs Bello 0.9.0 or later): "
+                            "update it with `bello update`, or write the task to a file and pass --task")
 
 
 def _validate_saved_command(project: Path, launch: dict[str, Any]) -> list[str]:
@@ -341,9 +458,14 @@ def _validate_saved_command(project: Path, launch: dict[str, Any]) -> list[str]:
     seen: set[str] = set()
     while index < len(command):
         option = command[index]
-        if option not in {"--task", "--plan"} or option in seen or index + 1 >= len(command):
+        if (option not in {"--task", "--task-text", "--plan"} or option in seen or index + 1 >= len(command)
+                or {option, *seen} >= {"--task", "--task-text"}):
             raise LauncherError("saved Bello command contains unsupported options")
         seen.add(option)
+        if option == "--task-text":
+            _checked_task_text(command[index + 1])
+            index += 2
+            continue
         label = option.removeprefix("--")
         expected = _resolve_input_file(project, command[index + 1], label)
         if str(expected) != command[index + 1]:
@@ -360,9 +482,7 @@ def _create_lock(path: Path, token: str) -> None:
     try:
         fd = os.open(path, flags, 0o600)
     except FileExistsError as exc:
-        raise LauncherError(
-            "another Bello launch owns .codex/bello-run/active.lock; inspect status before recovery"
-        ) from exc
+        raise LauncherError(f"another Bello launch owns {path}; inspect status before recovery") from exc
     try:
         os.write(fd, token.encode("ascii"))
         os.fsync(fd)
@@ -503,8 +623,16 @@ def _git_status(project: Path) -> str:
 
 
 def status(project_value: str | os.PathLike[str] = ".") -> dict[str, Any]:
+    """Read-only: the launcher state, else the state of a launch by an earlier helper."""
     project = _project_path(project_value)
     run_dir = _run_directory(project, create=False)
+    legacy = None if os.path.lexists(run_dir / STATE_NAME) else _legacy_run_directory(project)
+    if legacy is not None and os.path.lexists(legacy / STATE_NAME):
+        return _status(project, legacy, legacy=True)
+    return _status(project, run_dir, legacy=False)
+
+
+def _status(project: Path, run_dir: Path, *, legacy: bool) -> dict[str, Any]:
     supervisor_dir = _supervisor_directory(project)
     state = _read_json(run_dir / STATE_NAME) if run_dir.exists() else None
     raw_status = state.get("status") if state is not None else "not_launched"
@@ -549,6 +677,7 @@ def status(project_value: str | os.PathLike[str] = ".") -> dict[str, Any]:
     return {
         "project": str(project),
         "runDirectory": str(run_dir),
+        "legacyRunDirectory": legacy,
         "launcher": public_state,
         "supervisor": _supervisor_summary(project),
         "artifacts": artifacts,
@@ -567,22 +696,32 @@ def start(
     project_value: str | os.PathLike[str] = ".",
     *,
     task: str | None = None,
+    task_text: str | None = None,
     plan: str | None = None,
 ) -> dict[str, Any]:
     project = _project_path(project_value)
-    run_dir = _run_directory(project, create=True)
-    lock_path = run_dir / LOCK_NAME
-    if lock_path.exists():
-        current = status(project)
+    run_dir = _run_directory(project, create=False)
+    # A launch by an earlier helper may still be running from its own directory.
+    for directory, legacy in ((run_dir, False), (_legacy_run_directory(project), True)):
+        if directory is None or not os.path.lexists(directory / LOCK_NAME):
+            continue
+        current = _status(project, directory, legacy=legacy)
         current["duplicateRejected"] = True
         if current["launcher"]["status"] in ACTIVE_STATES:
             return current
         raise LauncherError(
             "a stale Bello launcher lock exists; inspect the recorded state before removing "
-            ".codex/bello-run/active.lock"
+            f"{directory / LOCK_NAME}"
         )
 
-    command = _build_bello_command(project, task=task, plan=plan)
+    # Everything the launch needs is resolved before anything is created in the project.
+    command = _build_bello_command(project, task=task, task_text=task_text, plan=plan)
+    _require_task_text_support(command, project)
+    created_supervisor = not os.path.lexists(project / RUN_DIRECTORY.parts[0])
+    run_dir = _run_directory(project, create=True)
+    if created_supervisor:
+        _exclude_supervisor_from_git(project)
+    lock_path = run_dir / LOCK_NAME
     token = secrets.token_hex(32)
     _create_lock(lock_path, token)
     launch = {
@@ -699,7 +838,8 @@ def _parser() -> argparse.ArgumentParser:
         command = subparsers.add_parser(name)
         command.add_argument("--project", default=".")
         if name == "start":
-            command.add_argument("--task")
+            command.add_argument("--task", help="the task as a file inside the project")
+            command.add_argument("--task-text", help='the task as text, as `bello "TEXT"` takes it')
             command.add_argument("--plan")
     worker = subparsers.add_parser("_run", help=argparse.SUPPRESS)
     worker.add_argument("--project", required=True)
@@ -713,7 +853,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "_run":
             return _run_worker(args.project, args.token)
         result = (
-            start(args.project, task=args.task, plan=args.plan)
+            start(args.project, task=args.task, task_text=args.task_text, plan=args.plan)
             if args.command == "start"
             else status(args.project)
         )

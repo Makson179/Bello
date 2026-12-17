@@ -15,37 +15,66 @@ from supervisor.review_limits import (
 )
 
 
+# Newest Codex model of each family, from developers.openai.com/codex/models and
+# the openai/codex bundled catalog (checked 2026-12-14).
+MODEL_GPT_6_3_ASTRA = "gpt-6.3-astra"
+MODEL_GPT_6_2_SOL = "gpt-6.2-sol"
+MODEL_GPT_6_1_TERRA = "gpt-6.1-terra"
+MODEL_GPT_6_LUNA = "gpt-6-luna"
+LATEST_FAMILY_MODELS = (
+    MODEL_GPT_6_3_ASTRA,
+    MODEL_GPT_6_2_SOL,
+    MODEL_GPT_6_1_TERRA,
+    MODEL_GPT_6_LUNA,
+)
 MODEL_GPT_6_ASTRA = "gpt-6-astra"
-MODEL_GPT_5_6_SOL = "gpt-5.6-sol"
-MODEL_GPT_5_6_TERRA = "gpt-5.6-terra"
 MODEL_GPT_5_6_LUNA = "gpt-5.6-luna"
 MODEL_GPT_5_5 = "gpt-5.5"
-GPT_5_6_MODELS = (
-    MODEL_GPT_5_6_SOL,
-    MODEL_GPT_5_6_TERRA,
-    MODEL_GPT_5_6_LUNA,
-)
-SUPPORTED_MODEL_CHOICES = (MODEL_GPT_6_ASTRA, *GPT_5_6_MODELS, MODEL_GPT_5_5)
-# New configurations use the current GPT-6 model advertised by the pinned
-# native Codex catalog (verified 2026-10-06). Newer Sol/Luna identifiers remain
-# dynamically discovered profiles; their public announcement is not evidence
-# that this subscription client can execute them.
-DEFAULT_MODEL = MODEL_GPT_6_ASTRA
-LEGACY_DEFAULT_MODEL = MODEL_GPT_5_6_SOL
+SUPPORTED_MODEL_CHOICES = (*LATEST_FAMILY_MODELS, MODEL_GPT_6_ASTRA, MODEL_GPT_5_6_LUNA, MODEL_GPT_5_5)
+# Codex retires GPT-5.6 Sol and Terra on 2026-12-23
+# (developers.openai.com/codex/models#gpt-56-sol-and-terra-retirement). Bello no
+# longer offers them; a saved choice fails validation and is never switched.
+# Removed id -> (OpenAI's name for the replacement, its Codex id).
+REMOVED_CODEX_MODELS = {
+    "gpt-5.6-sol": ("GPT-6.2 Sol", MODEL_GPT_6_2_SOL),
+    "gpt-5.6-terra": ("GPT-6.1 Terra", MODEL_GPT_6_1_TERRA),
+}
+# New configurations use the newest Astra. A partial configuration that names
+# no model for a role uses the newest Sol. The editor and preflight offer each
+# model only when the signed-in catalog advertises it.
+DEFAULT_MODEL = MODEL_GPT_6_3_ASTRA
+LEGACY_DEFAULT_MODEL = MODEL_GPT_6_2_SOL
 DEFAULT_INTELLIGENCE = "xhigh"
 BASE_INTELLIGENCE_CHOICES = ("low", "medium", "high", "xhigh")
 INTELLIGENCE_CHOICES = (*BASE_INTELLIGENCE_CHOICES, "max", "ultra")
 SPEED_CHOICES = ("usual", "fast")
-DEFAULT_SUBAGENT_MODEL = MODEL_GPT_5_6_LUNA
+# The run map with each run: start it and open it in the browser, start it and only print its link, or none.
+RUN_MAP_CHOICES = ("open", "link", "off")
+DEFAULT_SUBAGENT_MODEL = MODEL_GPT_6_LUNA
 DEFAULT_SUBAGENT_INTELLIGENCE = "high"
 DEFAULT_SUBAGENT_MAX_CONCURRENT = 4
 
 
 def _default_subagent_allowed() -> dict[str, tuple[str, ...]]:
     return {
-        MODEL_GPT_5_6_LUNA: ("medium", "high", "xhigh"),
-        MODEL_GPT_5_6_TERRA: ("medium", "high"),
+        MODEL_GPT_6_LUNA: ("medium", "high", "xhigh"),
+        MODEL_GPT_6_1_TERRA: ("medium", "high"),
     }
+
+
+def removed_model_message(model: str) -> str | None:
+    """Why a removed Codex model cannot run, naming OpenAI's replacement; None otherwise."""
+    if not isinstance(model, str):
+        return None
+    name = model.removeprefix("openai-codex/")
+    if name not in REMOVED_CODEX_MODELS:
+        return None
+    replacement, replacement_id = REMOVED_CODEX_MODELS[name]
+    return (
+        f"{model} is no longer offered: Codex retires it on December 23, 2026 and Bello removed it. "
+        f"Choose {replacement} ({replacement_id}), OpenAI's replacement, or another listed model. "
+        "Bello does not switch the saved model for you."
+    )
 
 
 @dataclass(frozen=True)
@@ -107,6 +136,8 @@ RUNTIME_SYNC_FIELDS = (
     "windows_native_root_read",
     "cheap_runtime",
     "log_distiller",
+    "describer",
+    "run_map",
     "start_over",
     "completion_review",
     "adversary",
@@ -118,6 +149,7 @@ RUNTIME_SYNC_FIELDS = (
     "multi_agent",
     "completion_multi_agent",
     "adversary_multi_agent",
+    "api_fallback",
 )
 
 
@@ -209,6 +241,85 @@ def _log_distiller_config(value: Any, *, path: Path) -> LogDistillerConfig:
         raise ProjectConfigError(f"{path}: {exc}") from exc
 
 
+DEFAULT_DESCRIBER_EFFORT = "medium"
+# The describer's model when the project names none: with Claude Code, a model that keeps the concrete reasons
+# of a review or of the supervisor's step in its descriptions; with another backend, the run's runtime model.
+CLAUDE_CODE_DESCRIBER = "claude-code/claude-sonnet-5-5"
+
+
+@dataclass(frozen=True)
+class DescriberConfig:
+    """The run map's describer: a cheap model that names the map's key steps in plain words.
+
+    It runs only next to a run whose map is on (the default; see ``run_map``), or on demand
+    with ``bello describe``. ``model`` None means claude-sonnet-5-5 with Claude Code, else the run's runtime model. The describer
+    picks the cheapest effort the model offers when ``effort`` is not offered.
+
+    The section never changes or blocks a run: a saved section Bello cannot use is read
+    as far as it is valid (an unusable ``enabled`` means off), and ``problem`` says what
+    was ignored so ``bello config`` can show it. ``problem`` is never saved.
+    """
+
+    enabled: bool = True
+    model: str | None = None
+    effort: str = DEFAULT_DESCRIBER_EFFORT
+    problem: str | None = field(default=None, compare=False)
+
+    def __post_init__(self) -> None:
+        if type(self.enabled) is not bool:
+            raise ProjectConfigError("describer.enabled must be a boolean")
+        if self.model is not None and (not isinstance(self.model, str) or not self.model.strip()
+                                       or self.model != self.model.strip()):
+            raise ProjectConfigError("describer.model must be a model id or null (the runtime model)")
+        if not isinstance(self.effort, str) or self.effort not in DESCRIBER_EFFORTS:
+            raise ProjectConfigError("describer.effort must be a reasoning effort name")
+
+    def effective_model(self, runtime_mod: str) -> str:
+        if self.model:
+            return self.model
+        return CLAUDE_CODE_DESCRIBER if str(runtime_mod).startswith("claude-code/") else runtime_mod
+
+    def to_json_data(self) -> dict[str, Any]:
+        return {"enabled": self.enabled, "model": self.model, "effort": self.effort}
+
+
+DESCRIBER_EFFORTS = ("off", "minimal", *INTELLIGENCE_CHOICES, "default")
+
+
+def describer_from_data(value: Any) -> DescriberConfig:
+    """Read a saved describer section without ever failing (see :class:`DescriberConfig`)."""
+
+    problems: list[str] = []
+    if not isinstance(value, dict):
+        problems.append("the describer section is not an object")
+        value = {}
+    extra = sorted(str(key) for key in set(value) - {"enabled", "model", "effort"})
+    if extra:
+        problems.append(f"unknown keys {', '.join(extra)}")
+    enabled = value.get("enabled", True)
+    if type(enabled) is not bool:
+        problems.append("enabled is not true or false, so the describer is off")
+        enabled = False
+    model = value.get("model")
+    if model is not None:
+        try:
+            model = _configured_model(model, "model", path=Path("config.json"))
+        except ProjectConfigError:
+            problems.append(f"model {str(model)[:80]!r} is not a model id, so the runtime model is used")
+            model = None
+    effort = value.get("effort", DEFAULT_DESCRIBER_EFFORT)
+    effort = effort.strip().lower() if isinstance(effort, str) else effort
+    if effort not in DESCRIBER_EFFORTS:
+        problems.append(f"effort {str(effort)[:20]!r} is not an effort, so {DEFAULT_DESCRIBER_EFFORT} is used")
+        effort = DEFAULT_DESCRIBER_EFFORT
+    return DescriberConfig(enabled=enabled, model=model, effort=effort, problem="; ".join(problems) or None)
+
+
+def _describer_config(value: Any, *, path: Path, runtime_mod: str) -> DescriberConfig:
+    # Never raises: the run map's describer must not keep a run (or `bello config`) from starting.
+    return describer_from_data(value)
+
+
 @dataclass(frozen=True)
 class ProjectConfig:
     task: str | None = None
@@ -245,6 +356,10 @@ class ProjectConfig:
     windows_native_root_read: bool = False
     cheap_runtime: bool = True
     log_distiller: LogDistillerConfig = field(default_factory=LogDistillerConfig)
+    # The run map's describer (on by default; it runs only while the run's map is on).
+    describer: DescriberConfig = field(default_factory=DescriberConfig)
+    # The run map with each run (see RUN_MAP_CHOICES); --ui/--no-ui, --no-open and BELLO_UI decide for one run.
+    run_map: str = "open"
     start_over: bool = False
     completion_review: bool = False
     adversary: bool = False
@@ -256,6 +371,10 @@ class ProjectConfig:
     multi_agent: MultiAgentConfig = field(default_factory=MultiAgentConfig)
     completion_multi_agent: MultiAgentConfig = field(default_factory=MultiAgentConfig)
     adversary_multi_agent: MultiAgentConfig = field(default_factory=MultiAgentConfig)
+    # Optional explicit API fallback per role (an explicit Pi provider/model id, billed to the API provider).
+    # Used only when the role runs on an ACP harness subscription and that route reports a sign-in problem
+    # or a subscription limit; every switch is logged and shown on the run map. Empty: the role stops instead.
+    api_fallback: dict[str, str] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         value = self.goal_adversary_after_returns
@@ -305,6 +424,7 @@ class ProjectConfig:
             "windows_native_root_read": self.windows_native_root_read,
             "cheap_runtime": self.cheap_runtime,
             "log_distiller": self.log_distiller.to_json_data(),
+            "describer": self.describer.to_json_data(),
             "start_over": self.start_over,
             "completion_review": self.completion_review,
             "adversary": self.adversary,
@@ -316,6 +436,9 @@ class ProjectConfig:
             "multi_agent": self.multi_agent.to_json_data(),
             "completion_multi_agent": self.completion_multi_agent.to_json_data(),
             "adversary_multi_agent": self.adversary_multi_agent.to_json_data(),
+            # Written only when set: existing configurations keep their exact shape.
+            **({"api_fallback": dict(self.api_fallback)} if self.api_fallback else {}),
+            **({"run_map": self.run_map} if self.run_map != "open" else {}),
         }
 
 
@@ -333,10 +456,12 @@ def intelligence_choices_for_model(model: str) -> tuple[str, ...]:
         # `default` (send no effort) keeps models that advertise no effort, such
         # as Claude Haiku 4.5, loadable. The editor must not silently clamp the saved effort.
         return ("off", "minimal", *INTELLIGENCE_CHOICES, NO_EFFORT)
+    if model in {MODEL_GPT_6_3_ASTRA, MODEL_GPT_6_2_SOL, MODEL_GPT_6_1_TERRA}:
+        return INTELLIGENCE_CHOICES
+    if model == MODEL_GPT_6_LUNA:
+        return (*BASE_INTELLIGENCE_CHOICES, "max")
     if model == MODEL_GPT_6_ASTRA:
         # Preserve existing unqualified Codex profile validation.
-        return INTELLIGENCE_CHOICES
-    if model in {MODEL_GPT_5_6_SOL, MODEL_GPT_5_6_TERRA}:
         return INTELLIGENCE_CHOICES
     if model == MODEL_GPT_5_6_LUNA:
         return (*BASE_INTELLIGENCE_CHOICES, "max")
@@ -367,6 +492,11 @@ def load_project_config(project_root: Path, *, create: bool = True) -> ProjectCo
         raise ProjectConfigError(f"could not read Bello config at {path}: {exc}") from exc
     if not isinstance(payload, dict):
         raise ProjectConfigError(f"invalid Bello config at {path}: expected a JSON object")
+    return parse_project_config(payload, path=path)
+
+
+def parse_project_config(payload: dict[str, Any], *, path: Path) -> ProjectConfig:
+    """Read saved settings exactly as `load_project_config` reads config.json (`path` names the source)."""
     normalized_payload = normalize_review_limit_payload(payload)
     if normalized_payload.get(REVIEW_LIMIT_FORMAT_FIELD) != EXPLICIT_REVIEW_LIMIT_FORMAT:
         raise ProjectConfigError(
@@ -542,6 +672,10 @@ def _config_from_payload(payload: dict[str, Any], *, path: Path) -> ProjectConfi
             path=path,
         ),
         log_distiller=_log_distiller_config(payload.get("log_distiller", default.log_distiller.to_json_data()), path=path),
+        describer=_describer_config(payload.get("describer", default.describer.to_json_data()), path=path,
+                                    runtime_mod=runtime_mod),
+        run_map=(default.run_map if payload.get("run_map") is None
+                 else _choice(payload["run_map"], "run_map", RUN_MAP_CHOICES, path=path)),
         start_over=_bool(payload.get("start_over", default.start_over), "start_over", path=path),
         completion_review=_bool(
             _first_present(
@@ -600,7 +734,36 @@ def _config_from_payload(payload: dict[str, Any], *, path: Path) -> ProjectConfi
             path=path,
             field_name="adversary_multi_agent",
         ),
+        api_fallback=_api_fallback_config(payload.get("api_fallback", {}), path=path),
     )
+
+
+API_FALLBACK_ROLES = ("coder", "revision_coder", "runtime", "completion", "adversary", "describer")
+
+
+def _api_fallback_config(value: Any, *, path: Path) -> dict[str, str]:
+    """Role -> explicit Pi provider/model. Never a subscription route: a fallback is API billing by definition."""
+    if value is None:
+        return {}
+    if not isinstance(value, dict):
+        raise ProjectConfigError(f"{path}: api_fallback must map roles to provider/model ids")
+    from supervisor.runtime.models import ModelSelectionError, parse_model_selection
+    result: dict[str, str] = {}
+    for role, model in value.items():
+        if role not in API_FALLBACK_ROLES:
+            raise ProjectConfigError(f"{path}: api_fallback.{role} is not a role; use "
+                                     + ", ".join(API_FALLBACK_ROLES))
+        if model is None:
+            continue
+        try:
+            selection = parse_model_selection(model)
+        except ModelSelectionError as exc:
+            raise ProjectConfigError(f"{path}: api_fallback.{role}: {exc}") from exc
+        if selection.engine != "pi" or selection.billing_route != "provider-api":
+            raise ProjectConfigError(f"{path}: api_fallback.{role} must be an explicit API provider/model "
+                                     "(for example anthropic/claude-haiku-4-5), not a subscription route")
+        result[role] = model
+    return result
 
 
 def _first_present(payload: dict[str, Any], keys: tuple[str, ...], default: Any, *, skip_none: bool = False) -> Any:
@@ -677,7 +840,8 @@ def _non_negative_int(value: Any, field: str, *, path: Path) -> int:
 
 def _configured_model(value: Any, field: str, *, path: Path) -> str:
     value = _required_string(value, field, path=path)
-    if value in SUPPORTED_MODEL_CHOICES:
+    if value in SUPPORTED_MODEL_CHOICES or value in REMOVED_CODEX_MODELS:
+        # A removed model still loads so `bello config` can show its validation error.
         return value
     if "/" in value:
         from supervisor.runtime.models import ModelSelectionError, parse_model_selection
@@ -866,6 +1030,10 @@ def _runtime_updates_for_fields(config: ProjectConfig, fields: Iterable[str]) ->
         updates["cheap_runtime"] = config.effective_cheap_runtime
     if "log_distiller" in selected:
         updates["log_distiller"] = config.log_distiller.to_json_data()
+    if "describer" in selected:
+        updates["describer"] = config.describer.to_json_data()
+    if "run_map" in selected:
+        updates["run_map"] = config.run_map
     if "start_over" in selected:
         updates["start_over"] = config.start_over
     if "clean" in selected:
@@ -879,6 +1047,8 @@ def _runtime_updates_for_fields(config: ProjectConfig, fields: Iterable[str]) ->
         updates["completion_multi_agent"] = config.completion_multi_agent.to_json_data()
     if "adversary_multi_agent" in selected:
         updates["adversary_multi_agent"] = config.adversary_multi_agent.to_json_data()
+    if "api_fallback" in selected:
+        updates["api_fallback"] = dict(config.api_fallback)
     if "completion_review" in selected:
         updates["completion_review_enabled"] = config.completion_review
     if selected.intersection({"adversary", "adversary_runs"}):

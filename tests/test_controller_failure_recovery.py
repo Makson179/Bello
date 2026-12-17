@@ -4,9 +4,10 @@ from __future__ import annotations
 import asyncio
 import json
 from pathlib import Path
+import pytest
 from supervisor.controller import ADVERSARY_MODEL, ControllerEvent, BelloController
 from supervisor.appserver import AppServerError, AppServerTimeoutError
-from supervisor.project_config import DEFAULT_MODEL, MODEL_GPT_5_5, MODEL_GPT_5_6_SOL
+from supervisor.project_config import DEFAULT_MODEL, MODEL_GPT_5_5, MODEL_GPT_6_2_SOL
 from supervisor.schemas import ChangedFile, BelloConfig, BelloStatus, SupervisorDecision, SupervisorDecisionKind, TriggeringAction
 from supervisor.state import FINAL_REPORT, LOG, PROGRESS, SUPERVISOR_WAKES, StateStore
 from supervisor.supervisor_agent import StatelessSupervisorAgent, SupervisorAgentError
@@ -454,7 +455,7 @@ async def test_missing_selected_model_interrupts_before_coder_and_writes_final_r
             return {}
 
         async def model_list(self):
-            return {"data": [{"id": MODEL_GPT_5_6_SOL}, {"id": MODEL_GPT_5_5}]}
+            return {"data": [{"id": MODEL_GPT_6_2_SOL}, {"id": MODEL_GPT_5_5}]}
 
         async def thread_start(self, params):
             self.thread_started = True
@@ -468,7 +469,7 @@ async def test_missing_selected_model_interrupts_before_coder_and_writes_final_r
         client=client,  # type: ignore[arg-type]
         tui=_FakeTUI(),
         coder_model="gpt-5.6-unknown",
-        supervisor_model=MODEL_GPT_5_6_SOL,
+        supervisor_model=MODEL_GPT_6_2_SOL,
         overwrite_state=True,
         use_git_diff=False,
     )
@@ -481,7 +482,7 @@ async def test_missing_selected_model_interrupts_before_coder_and_writes_final_r
     assert "- Status: provider_failure" in report
     assert "model availability preflight failed before coder start" in report
     assert "coder=gpt-5.6-unknown" in report
-    assert "Available models: gpt-5.5, gpt-5.6-sol" in report
+    assert "Available models: gpt-5.5, gpt-6.2-sol" in report
     assert ".supervisor/FINAL_REPORT.md" in report
     assert client.thread_started is False
     assert client.stopped is True
@@ -680,7 +681,7 @@ async def test_preflight_rate_limit_probe_failure_warns_and_continues(tmp_path: 
     assert entry["error_type"] == "AppServerError"
 
 
-async def test_preflight_accepts_configured_danger_full_access_sandbox(tmp_path: Path, monkeypatch) -> None:
+async def test_preflight_refuses_a_removed_coder_sandbox_before_its_probe_thread(tmp_path: Path, monkeypatch) -> None:
     task = tmp_path / "TASK.md"
     task.write_text("# Task", encoding="utf-8")
 
@@ -728,8 +729,8 @@ async def test_preflight_accepts_configured_danger_full_access_sandbox(tmp_path:
     controller._structured_output_self_test = _async_noop
     controller.initialize_state()
 
-    await controller.preflight()
+    with pytest.raises(RuntimeError, match="BELLO_CODER_SANDBOX=danger-full-access is no longer supported"):
+        await controller.preflight()
 
-    assert client.thread_params is not None
-    assert client.thread_params["sandbox"] == "danger-full-access"
-    assert client.unsubscribed == ["probe-thread"]
+    assert client.thread_params is None
+    assert client.unsubscribed == []

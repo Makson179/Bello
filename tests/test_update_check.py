@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import json
+import ssl
 import urllib.error
 
 import pytest
 
 from supervisor import update_check
+from supervisor.https import CertificateError
 
 
 class FakeDistribution:
@@ -65,7 +67,7 @@ def test_latest_pypi_version_reads_json_api(monkeypatch: pytest.MonkeyPatch) -> 
         calls.append(request.full_url)
         return FakeResponse({"info": {"version": "0.2.0"}})
 
-    monkeypatch.setattr(update_check.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(update_check, "urlopen", fake_urlopen)
 
     assert update_check.latest_pypi_version("bello") == "0.2.0"
     assert calls == ["https://pypi.org/pypi/bello/json"]
@@ -75,7 +77,7 @@ def test_latest_pypi_version_reports_404(monkeypatch: pytest.MonkeyPatch) -> Non
     def fake_urlopen(request: update_check.urllib.request.Request, timeout: float) -> FakeResponse:
         raise urllib.error.HTTPError(request.full_url, 404, "not found", {}, None)
 
-    monkeypatch.setattr(update_check.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(update_check, "urlopen", fake_urlopen)
 
     with pytest.raises(update_check.UpdateCheckError, match="not found on PyPI"):
         update_check.latest_pypi_version("bello")
@@ -85,17 +87,34 @@ def test_latest_pypi_version_reports_network_errors(monkeypatch: pytest.MonkeyPa
     def fake_urlopen(request: update_check.urllib.request.Request, timeout: float) -> FakeResponse:
         raise urllib.error.URLError("temporary failure in name resolution")
 
-    monkeypatch.setattr(update_check.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(update_check, "urlopen", fake_urlopen)
 
     with pytest.raises(update_check.UpdateCheckError, match="could not reach PyPI"):
         update_check.latest_pypi_version("bello")
+
+
+def test_latest_pypi_version_names_a_certificate_problem_and_its_fix(monkeypatch: pytest.MonkeyPatch) -> None:
+    def fake_urlopen(request: update_check.urllib.request.Request, timeout: float) -> FakeResponse:
+        failure = ssl.SSLCertVerificationError(1, "[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed")
+        failure.verify_message = "unable to get local issuer certificate"
+        raise CertificateError("pypi.org", failure)
+
+    monkeypatch.setattr(update_check, "urlopen", fake_urlopen)
+
+    with pytest.raises(update_check.UpdateCheckError) as caught:
+        update_check.latest_pypi_version("bello")
+    message = str(caught.value)
+    assert message.startswith("could not check PyPI for updates: certificate problem: the HTTPS certificate of "
+                              "pypi.org could not be verified (unable to get local issuer certificate)")
+    assert '"Install Certificates.command"' in message and "SSL_CERT_FILE" in message
+    assert "could not reach PyPI" not in message
 
 
 def test_latest_pypi_version_reports_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
     def fake_urlopen(request: update_check.urllib.request.Request, timeout: float) -> FakeResponse:
         raise TimeoutError
 
-    monkeypatch.setattr(update_check.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(update_check, "urlopen", fake_urlopen)
 
     with pytest.raises(update_check.UpdateCheckError, match="timed out"):
         update_check.latest_pypi_version("bello")
@@ -109,7 +128,7 @@ def test_latest_pypi_version_reports_invalid_json(monkeypatch: pytest.MonkeyPatc
     def fake_urlopen(request: update_check.urllib.request.Request, timeout: float) -> BadResponse:
         return BadResponse({})
 
-    monkeypatch.setattr(update_check.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(update_check, "urlopen", fake_urlopen)
 
     with pytest.raises(update_check.UpdateCheckError, match="invalid JSON"):
         update_check.latest_pypi_version("bello")

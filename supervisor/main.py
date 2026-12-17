@@ -19,9 +19,11 @@ from supervisor.project_config import (
     NoNeedForContextConfig,
     ProjectConfig,
     ProjectConfigError,
+    ensure_runtime_state_initialized,
     intelligence_choices_for_model,
     load_project_config,
     project_config_path,
+    removed_model_message,
 )
 from supervisor.runtime.models import NO_EFFORT
 from supervisor.schemas import BelloStatus
@@ -29,6 +31,8 @@ from supervisor.task_select import TaskSelectionError
 
 
 OPTIONAL_BOOL_FLAGS = {"--fast", "--start-over", "--clean", "--adversary", "--completion-review"}
+# The values click.BOOL reads; any other word after a bare switch is not its value (`bello --clean "fix it"`).
+BOOL_WORDS = frozenset({"1", "0", "true", "false", "t", "f", "yes", "no", "y", "n", "on", "off"})
 # `default` sends no effort: for a model that advertises none (e.g. Claude Haiku).
 EFFORT_FLAG_CHOICES = ("off", "minimal", *INTELLIGENCE_CHOICES, NO_EFFORT)
 EFFORT_FLAG_NOTE = (
@@ -47,16 +51,33 @@ class BelloClickGroup(click.Group):
             context["bello_process_args"] = normalized_args
         return super().main(args=normalized_args, **extra)
 
+    def parse_args(self, ctx: click.Context, args: list[str]) -> list[str]:
+        return super().parse_args(ctx, _task_argument(self, ctx, list(args)))
+
+    def resolve_command(self, ctx: click.Context, args: list[str]) -> Any:
+        try:
+            return super().resolve_command(ctx, args)
+        except click.exceptions.NoSuchCommand as exc:
+            if not exc.possibilities:
+                exc.message += (' A task given in the command needs at least two words, in quotes: '
+                                'bello "fix the login"; a task file: bello TASK.md or bello --task TASK.md.')
+            raise
+
 
 @click.group(
     name="bello",
     cls=BelloClickGroup,
     invoke_without_command=True,
     no_args_is_help=False,
-    subcommand_metavar="[COMMAND] [ARGS]...",
+    subcommand_metavar='["TASK TEXT" | TASK.md | COMMAND [ARGS]...]',
     context_settings={"help_option_names": ["-h", "--help"]},
+    help=('Run a coding task: bello "fix the login" (the task as text, kept in Bello\'s state folder), '
+          "bello TASK.md or bello --task TASK.md (a task file). With neither, Bello resumes the last task "
+          "given as text, else uses the saved or the only task file."),
 )
 @click.option("--task", "task_path", type=click.Path(exists=False, dir_okay=False, path_type=Path))
+@click.option("--task-text", "task_text", default=None, hidden=True,
+              help='The task as text, as `bello "fix the login"` gives it; Bello keeps it in its state folder.')
 @click.option(
     "--plan",
     "plan_path",
@@ -236,6 +257,14 @@ class BelloClickGroup(click.Group):
     help="Local log-distiller bundle override; otherwise download and cache the published model.",
 )
 @click.option(
+    "--describer/--no-describer",
+    "describer_enabled",
+    default=None,
+    help=("Turn the run map's describer on or off for this run only (default: the saved describer setting, "
+          "on). It runs only with the run map (on by default): a cheap model, the runtime model by default, "
+          "gives the map's key steps short plain titles and descriptions."),
+)
+@click.option(
     "--completion-review",
     "completion_review",
     default=None,
@@ -271,6 +300,21 @@ class BelloClickGroup(click.Group):
     help="Restore a previously fenced interrupted run; never starts a fresh task.",
 )
 @click.option(
+    "--ui/--no-ui",
+    "ui_choice",
+    default=None,
+    help="Start the live run map (local, read-only) with this run, print its link and open it in the browser "
+         "once the run has started: on by default. --no-ui runs without it; BELLO_UI=0 and the saved "
+         "run_map setting (open, link or off) turn it off too.",
+)
+@click.option(
+    "--no-open",
+    "no_open",
+    is_flag=True,
+    help="Start the run map and print its link, but do not open a browser (the saved run_map=link does the "
+         "same). A browser is never opened under CI or over SSH without a display.",
+)
+@click.option(
     "--version",
     "-V",
     is_flag=True,
@@ -282,6 +326,7 @@ class BelloClickGroup(click.Group):
 def cli(
     ctx: click.Context,
     task_path: Path | None,
+    task_text: str | None,
     plan_path: Path | None,
     coder_model: str | None,
     runtime_model: str | None,
@@ -308,11 +353,14 @@ def cli(
     no_need_for_context_retain_tokens: int | None,
     log_distiller_enabled: bool | None,
     distiller_model_path: Path | None,
+    describer_enabled: bool | None,
     completion_review: bool | None,
     adversary: bool | None,
     adversary_runs: int | None,
     auto_recover: bool,
     recover: bool,
+    ui_choice: bool | None,
+    no_open: bool,
 ) -> None:
     if ctx.invoked_subcommand is not None:
         return
@@ -326,27 +374,137 @@ def cli(
         raise click.ClickException("--recover cannot be combined with --no-auto-recover")
     if recover and (start_over or clean):
         raise click.ClickException("--recover cannot be combined with --start-over or --clean")
+    from supervisor.coder import coder_sandbox_mode
+    try:
+        # Before the run map, the guardian or any run state is created.
+        coder_sandbox_mode()
+    except RuntimeError as exc:
+        raise click.ClickException(str(exc)) from exc
+    # Before the run map, the describer or any run state: where the models of roles the project leaves
+    # unset come from (the watchdog worker inherits the decision).
+    picked_runtime_model = None
+    if not is_watchdog_worker:
+        picked_runtime_model = _decide_subscription_defaults(
+            recover=recover, start_over=start_over,
+            models={"coder": coder_model, "runtime": runtime_model or legacy_supervisor_model,
+                    "completion": completion_model or legacy_supervisor_model, "adversary": adversary_model},
+            efforts={"coder": coder_intelligence, "runtime": runtime_intelligence or legacy_supervisor_intelligence,
+                     "completion": completion_intelligence or legacy_supervisor_intelligence,
+                     "adversary": adversary_intelligence},
+            goal=goal, goal_runtime=goal_runtime, runtime_enabled=runtime_enabled,
+            completion_review=completion_review, adversary=adversary)
+    # The run map server belongs to the outermost process, so its link survives
+    # controller restarts; a watchdog worker reuses the link it inherited.
+    ui_process = None
+    describer_process = None
+    if not is_watchdog_worker:
+        from supervisor.ui.cli import UI_ENV_OPEN, browser_unavailable, run_map_switches, start_with_run
+        os.environ.pop(UI_ENV_OPEN, None)
+        start_map, open_map = run_map_switches(Path.cwd(), ui=ui_choice, no_open=no_open)
+        if start_map:
+            ui_process = start_with_run(Path.cwd())
+            if ui_process is None:
+                click.echo("run map: could not start; open it later with `bello ui`", err=True)
+            else:
+                if open_map and browser_unavailable() is None:
+                    # The controller opens the link once the run has started (never for a refused run).
+                    os.environ[UI_ENV_OPEN] = "1"
+                # The describer runs next to the map, in its own process: it never blocks the run.
+                from supervisor.describer import start_with_run as start_describer
+                describer_process = start_describer(Path.cwd(), enabled=describer_enabled,
+                                                    runtime_model=(runtime_model or legacy_supervisor_model
+                                                                   or picked_runtime_model),
+                                                    async_tools=async_tools)
+    try:
+        _run_cli_body(ctx, is_watchdog_worker=is_watchdog_worker, recover=recover, auto_recover=auto_recover,
+                      watch_cli=watch_cli, PERMIT_ENV=PERMIT_ENV, task_path=task_path, task_text=task_text,
+                      plan_path=plan_path,
+                      coder_model=coder_model, runtime_model=runtime_model, completion_model=completion_model,
+                      adversary_model=adversary_model, legacy_supervisor_model=legacy_supervisor_model,
+                      coder_intelligence=coder_intelligence, runtime_intelligence=runtime_intelligence,
+                      completion_intelligence=completion_intelligence, adversary_intelligence=adversary_intelligence,
+                      legacy_supervisor_intelligence=legacy_supervisor_intelligence, fast=fast, start_over=start_over,
+                      protected_paths=protected_paths, clean=clean, goal=goal,
+                      goal_adversary_after_returns=goal_adversary_after_returns, goal_runtime=goal_runtime,
+                      runtime_enabled=runtime_enabled, async_tools=async_tools,
+                      no_need_for_context_enabled=no_need_for_context_enabled,
+                      no_need_for_context_threshold_tokens=no_need_for_context_threshold_tokens,
+                      no_need_for_context_retain_percent=no_need_for_context_retain_percent,
+                      no_need_for_context_retain_tokens=no_need_for_context_retain_tokens,
+                      log_distiller_enabled=log_distiller_enabled, distiller_model_path=distiller_model_path,
+                      describer_enabled=describer_enabled,
+                      completion_review=completion_review, adversary=adversary, adversary_runs=adversary_runs)
+    finally:
+        if describer_process is not None:
+            from supervisor.describer import stop_with_run as stop_describer
+            stop_describer(describer_process)
+        if ui_process is not None:
+            from supervisor.ui.cli import UI_ENV_OPEN, stop_with_run
+            os.environ.pop(UI_ENV_OPEN, None)
+            stop_with_run(ui_process)
+
+
+def _run_cli_body(ctx: click.Context, *, is_watchdog_worker: bool, recover: bool, auto_recover: bool, watch_cli: Any,
+                  PERMIT_ENV: str, task_path: Path | None, plan_path: Path | None, coder_model: str | None,
+                  runtime_model: str | None, completion_model: str | None, adversary_model: str | None,
+                  legacy_supervisor_model: str | None, coder_intelligence: str | None, runtime_intelligence: str | None,
+                  completion_intelligence: str | None, adversary_intelligence: str | None,
+                  legacy_supervisor_intelligence: str | None, fast: bool | None, start_over: bool | None,
+                  protected_paths: tuple[Path, ...], clean: bool | None, goal: bool | None,
+                  goal_adversary_after_returns: int | None, goal_runtime: bool | None, runtime_enabled: bool | None,
+                  async_tools: bool | None, no_need_for_context_enabled: bool | None,
+                  no_need_for_context_threshold_tokens: int | None, no_need_for_context_retain_percent: float | None,
+                  no_need_for_context_retain_tokens: int | None, log_distiller_enabled: bool | None,
+                  distiller_model_path: Path | None, completion_review: bool | None, adversary: bool | None,
+                  adversary_runs: int | None, describer_enabled: bool | None = None,
+                  task_text: str | None = None) -> None:
     if auto_recover and not is_watchdog_worker and isinstance(ctx.obj, dict) and ctx.obj.get("bello_process_launch"):
         try:
             raise SystemExit(watch_cli(ctx.obj["bello_process_args"], explicit_recovery=recover))
         except RuntimeError as exc:
             raise click.ClickException(str(exc)) from exc
     _startup_update_gate()
+    from supervisor import subscription_defaults
     from supervisor.controller_recovery import RunOwner
+    # Read once by the process that runs the task; its engines need not inherit it.
+    decision = subscription_defaults.decision_from_env()
+    os.environ.pop(subscription_defaults.DECISION_ENV, None)
     owner = None
     owned = False
     try:
         owner = RunOwner(Path.cwd())
         owner.__enter__()
         owned = True
+        if task_text is not None:
+            task_path = _task_text_file(task_text, task_path)
         if recover:
-            from supervisor.controller_recovery import recovery_disposition
-            if not os.environ.get(PERMIT_ENV) or not recovery_disposition(Path.cwd()).get("eligible"):
-                raise RuntimeError("--recover requires an eligible interrupted run with a trusted fencing receipt")
+            from supervisor.controller_recovery import recover_option_refusal, recovery_disposition
+            if not os.environ.get(PERMIT_ENV):
+                raise RuntimeError(recover_option_refusal(Path.cwd()))
+            state = recovery_disposition(Path.cwd())
+            if not state.get("eligible"):
+                raise RuntimeError(recover_option_refusal(Path.cwd(), state.get("reason", "the run is not recoverable")))
         # Preserved recovery state must be validated before any missing config
         # is synthesized. A new explicit run may create its initial config.
         has_run = (owner.root / "run.json").exists()
-        project_config = load_project_config(Path.cwd(), create=bool(start_over) or not has_run)
+        create = bool(start_over) or not has_run
+        project_config = load_project_config(Path.cwd(), create=False)
+        if create:
+            if decision is not None:
+                project_config = _with_subscription_defaults(
+                    project_config, decision,
+                    models={"coder": coder_model, "runtime": runtime_model or legacy_supervisor_model,
+                            "completion": completion_model or legacy_supervisor_model, "adversary": adversary_model},
+                    efforts={"coder": coder_intelligence,
+                             "runtime": runtime_intelligence or legacy_supervisor_intelligence,
+                             "completion": completion_intelligence or legacy_supervisor_intelligence,
+                             "adversary": adversary_intelligence})
+            # A new run creates the project's first configuration, with those models.
+            ensure_runtime_state_initialized(Path.cwd(), project_config)
+        if task_path is None and not project_config.task:
+            # A plain `bello` resumes the last task given as text, as it finds a task file.
+            from supervisor.task_text import last_task_text
+            task_path = last_task_text(Path.cwd())
         run_settings = _resolve_run_settings(
             project_config=project_config,
             task_path=task_path,
@@ -376,12 +534,14 @@ def cli(
             no_need_for_context_retain_tokens=no_need_for_context_retain_tokens,
             log_distiller_enabled=log_distiller_enabled,
             distiller_model_path=distiller_model_path,
+            describer_enabled=describer_enabled,
             completion_review=completion_review,
             adversary=adversary,
             adversary_runs=adversary_runs,
         )
         for notice in run_settings.goal_notices:
             click.echo(notice, err=True)
+        _ensure_run_dependencies(run_settings, project_config)
         _run_async_cleanly(_run_bello(run_settings))
     except ProjectConfigError as exc:
         raise click.ClickException(str(exc)) from exc
@@ -392,6 +552,147 @@ def cli(
     finally:
         if owned and owner is not None:
             owner.__exit__(None, None, None)
+
+
+def _task_text_file(text: str, task_path: Path | None) -> Path:
+    """Keep a task given as text in Bello's state folder; the run uses that file as its task."""
+    from supervisor.task_text import TaskTextError, task_text_path, write_task_text
+
+    try:
+        stored = task_text_path(Path.cwd(), text)
+    except TaskTextError as exc:
+        raise click.UsageError(str(exc)) from exc
+    if task_path is not None and Path(task_path).resolve() != stored.resolve():
+        raise click.UsageError("Give the task either as text or with --task, not both.")
+    return write_task_text(Path.cwd(), text)
+
+
+class StoppedBeforeRun(click.ClickException):
+    """Something the run needs is missing, found before any run state exists.
+
+    Exit code 2, like a provider failure, which the watchdog passes through without a recovery message.
+    """
+
+    exit_code = 2
+
+
+def _decide_subscription_defaults(*, recover: bool, start_over: bool | None, models: dict[str, str | None],
+                                  efforts: dict[str, str | None], goal: bool | None, goal_runtime: bool | None,
+                                  runtime_enabled: bool | None, completion_review: bool | None,
+                                  adversary: bool | None) -> str | None:
+    """Ask which subscriptions are signed in when the saved configuration leaves a role's model to Bello;
+    return the runtime supervisor's model when it is chosen here (for the describer).
+
+    A resumed run keeps the models it started with, and a project whose saved roles all name a model is
+    never checked. Neither Codex nor Claude Code signed in stops here, before anything is created, when a
+    role this run starts has no model (a flag for this run counts).
+    """
+    from supervisor import subscription_defaults as defaults
+    from supervisor.controller_recovery import recovery_root
+    os.environ.pop(defaults.DECISION_ENV, None)
+    root = Path.cwd()
+    if recover or (not start_over and (recovery_root(root) / "run.json").exists()):
+        return None
+    try:
+        config = load_project_config(root, create=False)
+    except ProjectConfigError:
+        return None  # the run reports it
+    goal_on = config.goal if goal is None else goal
+    if goal_on:
+        runtime_on = config.goal_runtime if goal_runtime is None else goal_runtime
+    else:
+        runtime_on = config.runtime_enabled if runtime_enabled is None else runtime_enabled
+    completion_on = goal_on or (config.completion_review if completion_review is None else completion_review)
+    # The flags are for this run only: the saved configuration still needs models for what it leaves.
+    if not defaults.unset_settings(root):
+        return None
+    needed = defaults.needs_models(defaults.unset_settings(root, models=models, efforts=efforts), config,
+                                   runtime=runtime_on, completion=completion_on,
+                                   adversary=config.adversary if adversary is None else adversary)
+    try:
+        decision = defaults.decide(prepare_codex=_prepare_codex_helpers if needed else None)
+    except defaults.NoSubscriptionSignedIn as exc:
+        if needed:
+            raise StoppedBeforeRun(str(exc)) from exc
+        return None  # every role this run starts is named by a flag: as before
+    os.environ[defaults.DECISION_ENV] = decision.to_env()
+    runtime_left = not models.get("runtime") and "runtime" in defaults.unset_settings(root).models
+    return defaults.CLAUDE_CODE_PROFILES["runtime"][0] if decision.source == "claude-code" and runtime_left else None
+
+
+def _with_subscription_defaults(config: ProjectConfig, decision: Any, *, models: dict[str, str | None],
+                                efforts: dict[str, str | None]) -> ProjectConfig:
+    """The decision applied to what the saved configuration leaves unset, announced in the run header for
+    the roles this run's flags do not name."""
+    from supervisor import subscription_defaults as defaults
+    chosen = defaults.with_defaults(config, defaults.unset_settings(Path.cwd()), decision.source)
+    line = defaults.header_line(decision, chosen, defaults.unset_settings(Path.cwd(), models=models, efforts=efforts))
+    if line:
+        click.echo(f"[SYSTEM] {line}")
+    return chosen
+
+
+def _ensure_run_dependencies(settings: RunSettings, project_config: ProjectConfig) -> None:
+    """Install the run's missing optional packages before the controller starts.
+
+    Crash recovery refuses a run whose installed distributions changed after it began
+    (controller_recovery.implementation_fingerprint), so this never happens during a run.
+    """
+    from supervisor.runtime import dependency_install
+
+    def echo(message: str) -> None:
+        click.echo(message, err=True)
+
+    def claude_code(models: list[str | None]) -> bool:
+        return any(isinstance(model, str) and model.startswith("claude-code/") for model in models)
+
+    roles, helpers = _run_models(settings, project_config)
+    if claude_code(roles):
+        try:
+            dependency_install.ensure_claude_sdk(echo)
+        except dependency_install.DependencyInstallError as exc:
+            raise StoppedBeforeRun(str(exc)) from exc
+    elif claude_code(helpers):
+        # Cheap triage and the map's describer never stop a run; without the SDK they are unavailable.
+        try:
+            dependency_install.ensure_claude_sdk(echo)
+        except dependency_install.DependencyInstallError as exc:
+            echo(f"{exc}\nThe run continues; cheap triage and the run map's describer cannot use Claude Code.")
+    if settings.log_distiller.enabled:
+        try:
+            dependency_install.ensure_distiller_packages(echo)
+        except dependency_install.DependencyInstallError as exc:
+            raise StoppedBeforeRun(str(exc)) from exc
+
+
+def _run_models(settings: RunSettings, project_config: ProjectConfig) -> tuple[list[str | None], list[str | None]]:
+    """The models this run may start: (its roles and their sub-agent pools, cheap triage and the map's describer)."""
+    from supervisor.approval_triage import runtime_triage_config_from_env
+
+    roles: list[str | None] = [settings.coder_model]
+    helpers: list[str | None] = []
+    pools = [project_config.multi_agent]
+    if settings.runtime_enabled:
+        roles.append(settings.runtime_model)
+    if settings.completion_review:
+        roles.append(settings.completion_model)
+        pools.append(project_config.completion_multi_agent)
+    if settings.adversary:
+        roles.append(settings.adversary_model)
+        pools.append(project_config.adversary_multi_agent)
+    if project_config.revision_coder_enabled and (settings.completion_review or settings.adversary):
+        roles.append(project_config.revision_coder_mod)
+    for pool in pools:
+        if pool.enabled:
+            roles.extend((pool.default.model, *pool.allowed))
+    if settings.runtime_enabled and project_config.cheap_runtime:
+        helpers.append(runtime_triage_config_from_env(runtime_model=settings.runtime_model, run_models=roles).model)
+    # The describer runs next to the run map and follows the runtime model unless it has its own.
+    describer = project_config.describer
+    describer_on = describer.enabled if settings.describer is None else settings.describer
+    if describer_on:
+        helpers.append(describer.effective_model(settings.runtime_model))
+    return roles, helpers
 
 
 @cli.command("update")
@@ -463,6 +764,41 @@ def _format_update_check_report(status: update_check.UpdateStatus) -> str:
     return "\n".join(lines)
 
 
+def _register_ui_command() -> None:
+    from supervisor.describer import describe_command
+    from supervisor.ui.cli import ui_command
+
+    cli.add_command(ui_command)
+    cli.add_command(describe_command)
+
+
+_register_ui_command()
+
+
+@cli.group("plugin")
+def plugin_group() -> None:
+    """Add the Bello plugin to your coding agents (Codex, Claude Code)."""
+
+
+@plugin_group.command("install")
+@click.option("--dry-run", is_flag=True, help="Only show the commands each agent found on PATH would run.")
+def plugin_install_command(dry_run: bool) -> None:
+    """Install the Bello plugin into every coding agent found on PATH.
+
+    Codex: codex plugin marketplace add AlexeyKulaev/Bello-codex-marketplace --ref main,
+    then codex plugin add bello@bello-marketplace. Claude Code: claude plugin marketplace
+    add Makson179/Bello, then claude plugin install bello@bello-marketplace. An agent that
+    is missing is skipped and one that fails never stops the others; the exit code is 1
+    when one failed or none was found.
+    """
+    from supervisor.plugin_install import exit_code, install_plugins, report_lines
+
+    results = install_plugins(dry_run=dry_run)
+    for line in report_lines(results):
+        click.echo(line)
+    raise click.exceptions.Exit(exit_code(results))
+
+
 @cli.command("doctor")
 def doctor_command() -> None:
     raise click.exceptions.Exit(doctor.run_doctor())
@@ -475,15 +811,26 @@ def runtime_group() -> None:
 
 @runtime_group.command("install")
 @click.argument("component", required=False, default="all",
-                type=click.Choice(["all", "pi", "claude-code"]))
+                type=click.Choice(["all", "pi", "claude-code", "codex"]))
 def runtime_install_command(component: str) -> None:
     """Install the exact execution dependencies pinned by this Bello version.
 
-    `pi` installs the pinned Pi worker (needs Node.js). `claude-code` prepares the
-    official Claude Code CLI: the SDK bundle, or on native Windows Bello's verified
-    download of the same official build. `all` (default) does both, preparing
-    Claude Code only when the optional `claude` extra is installed.
+    `pi` installs the pinned Pi worker (needs Node.js). `claude-code` installs the
+    pinned claude-agent-sdk into Bello's environment when it is missing (a run that
+    uses Claude Code does too) and prepares the official Claude Code CLI: the SDK
+    bundle, or Bello's verified download of the same official build. `all` (default)
+    does both, preparing Claude Code only when its SDK is installed. `codex` installs
+    Bello's pinned Codex helper, which a run with Smart Execution, No Need For
+    Context or the log distiller otherwise installs first.
     """
+    if component == "codex":
+        _install_codex_helper()
+        return
+    if component == "claude-code":
+        try:
+            _ensure_claude_sdk()
+        except RuntimeError as exc:
+            raise click.ClickException(str(exc)) from exc
     failures: list[str] = []
     if component in {"all", "claude-code"}:
         from supervisor.update_check import _claude_is_installed
@@ -512,19 +859,99 @@ def runtime_install_command(component: str) -> None:
         raise click.ClickException("\n".join(failures))
 
 
+def _install_codex_helper() -> None:
+    """`bello runtime install codex`."""
+    try:
+        executables = _prepare_codex_helpers()
+    except Exception as exc:
+        raise click.ClickException(str(exc)) from exc
+    if not executables:
+        click.echo("Bello pins no Codex helper for this platform: runs start BELLO_CODEX_BINARY or the codex on PATH.")
+        return
+    for executable in executables:
+        click.echo(f"Codex: {executable}")
+
+
+def _prepare_codex_helpers() -> list[str]:
+    """The pinned helpers a run installs before its first Codex start, through the same installer."""
+    from supervisor.runtime.native_codex_archives import megabytes, pinned_helper_download
+    from supervisor.runtime.native_codex_install import install_pinned_helpers
+    download = pinned_helper_download()
+    size = f", ~{megabytes(download[0])} as {download[1]}" if download else ""
+    click.echo(f"Preparing Bello's pinned Codex helper (downloaded once if needed{size})...", nl=False)
+    try:
+        executables = install_pinned_helpers()
+    except Exception:
+        click.echo("")
+        raise
+    click.echo(" ready." if executables else "")
+    return executables
+
+
+def _codex_for_login() -> str:
+    """The Codex whose own sign-in `bello runtime login openai-codex` opens.
+
+    BELLO_CODEX_BINARY, else the codex on PATH, else Bello's pinned helper, prepared as a run prepares it.
+    The login runs with the person's environment unchanged, so it lands in their usual Codex home.
+    """
+    override = os.environ.get("BELLO_CODEX_BINARY", "").strip()
+    if override:
+        return override
+    from supervisor.runtime.subscriptions import _which, codex_helper_pinned
+    found = _which("codex")
+    if found is not None:
+        return found
+    executables = _prepare_codex_helpers() if codex_helper_pinned() else []
+    if not executables:
+        raise RuntimeError("No Codex CLI was found and Bello pins no Codex helper for this platform: install the "
+                           "Codex CLI, then sign in with: bello runtime login openai-codex")
+    return executables[0]
+
+
 def _prepare_claude_cli_message() -> str:
-    from supervisor.runtime.claude_cli import managed_release
+    from supervisor.runtime.claude_cli import download_size, managed_release
     release = managed_release()
     if release is None:
         return "Checking the official Claude Code CLI bundled with claude-agent-sdk..."
     return (f"Preparing the official Claude Code CLI {release.cli_version} "
-            f"(downloaded once from downloads.claude.ai if needed, ~{release.size // 1_000_000} MB)...")
+            f"(downloaded once from Anthropic if needed, ~{download_size(release) // 1_000_000} MB)...")
 
 
 def _prepare_claude_cli():
     """Download only through the shared official-CLI readiness contract."""
     from supervisor.runtime.claude import ClaudeBackend
     return ClaudeBackend._official_cli(prepare=True)
+
+
+@runtime_group.command("clean")
+@click.option("--now", "at_once", is_flag=True,
+              help="Also remove at once the versions no Bello has recorded a use of (left by older Bello "
+                   "releases), instead of 7 days after they were first seen; never while a running program "
+                   "uses one, or while a Bello that may start one runs (a task, bello config, bello describe).")
+def runtime_clean_command(at_once: bool) -> None:
+    """Remove old Codex helper, Claude Code and Pi versions that no Bello can be using.
+
+    A version stays while a Bello process uses it, while it is being installed, and
+    for 7 days after its last use; this Bello's own versions always stay. Bello also
+    does this by itself after it installs a new version.
+    """
+    from supervisor.runtime.runtime_versions import megabytes, remove_unused_versions
+    outcomes = remove_unused_versions(at_once=at_once)
+    freed = sum(outcome.size for outcome in outcomes if outcome.removed)
+    if not outcomes:
+        click.echo("Nothing to remove; freed 0.0 MB.")
+        return
+    for outcome in outcomes:
+        verb = "Removed" if outcome.removed else "Kept"
+        click.echo(f"{verb} {outcome.component} {outcome.label} ({megabytes(outcome.size)})"
+                   + (f": {outcome.reason}" if outcome.reason else ""))
+    click.echo(f"Freed {megabytes(freed)}.")
+
+
+def _ensure_claude_sdk() -> None:
+    """Install the pinned claude-agent-sdk into Bello's environment when it is missing."""
+    from supervisor.runtime.dependency_install import ensure_claude_sdk
+    ensure_claude_sdk(click.echo)
 
 
 @runtime_group.group("windows-sandbox")
@@ -673,20 +1100,31 @@ def runtime_windows_sandbox_remove(yes: bool, drive: str | None, null_device: bo
 
 
 @runtime_group.command("models")
-@click.option("--engine", type=click.Choice(["all", "codex", "pi", "claude-code"]), default="all", show_default=True)
+@click.option("--engine", type=click.Choice(["all", "codex", "pi", "claude-code", "acp"]), default="all",
+              show_default=True)
 @click.option("--refresh", is_flag=True, help="Reload local Pi catalog/auth metadata (requires --engine pi; no network or login).")
 def runtime_models_command(engine: str, refresh: bool = False) -> None:
-    """List the configured provider/model catalog without making a model request."""
+    """List the configured provider/model catalog without making a model request.
+
+    Codex is the one a run in this folder starts with its saved settings; a pinned
+    helper that is not installed yet is reported, never downloaded.
+    """
     import tempfile
     from supervisor.runtime.client import RuntimeClient
     if refresh and engine != "pi":
         raise click.UsageError("--refresh requires --engine pi (local catalog refresh only)")
+    try:
+        settings = load_project_config(Path.cwd(), create=False) if engine in {"all", "codex"} else None
+    except ProjectConfigError as exc:
+        raise click.ClickException(str(exc)) from exc
     async def read_models(directory: Path) -> dict[str, Any]:
         client = RuntimeClient(cwd=directory)
+        if settings is not None:
+            client.configure_discovery(settings)
         try:
             await client.start()
             return await client.request("model/list", {
-                "engines": ["codex", "pi", "claude-code"] if engine == "all" else [engine],
+                "engines": ["codex", "pi", "claude-code", "acp"] if engine == "all" else [engine],
                 "optionalEngines": engine == "all",
                 **({"refresh": True} if refresh else {}),
             })
@@ -704,24 +1142,41 @@ def runtime_models_command(engine: str, refresh: bool = False) -> None:
 @click.argument("provider")
 def runtime_login_command(provider: str) -> None:
     """Authenticate with a provider's normal login flow; does not run an agent."""
+    import contextlib
     import subprocess
     from supervisor.runtime.install import worker_command
+    folder: contextlib.AbstractContextManager[str | None] = contextlib.nullcontext()
     try:
         if provider == "openai-codex":
-            command = [os.environ.get("BELLO_CODEX_BINARY", "codex"), "login"]
+            command = [_codex_for_login(), "login"]
         elif provider == "claude-code":
             # Login uses the same verified official CLI as every Bello run.
             from supervisor.runtime.claude_cli import managed_release
+            _ensure_claude_sdk()
             if managed_release() is not None:
                 click.echo(_prepare_claude_cli_message())
             command = [str(_prepare_claude_cli().path), "auth", "login"]
+        elif provider.startswith("acp-"):
+            # The harness's own sign-in flow; Bello never reads or stores its credentials.
+            from supervisor.runtime.acp_harness import harness_for_provider, outside_repositories
+            try:
+                spec = harness_for_provider(provider)
+            except KeyError as exc:
+                raise RuntimeError(str(exc.args[0])) from exc
+            command = spec.login_command()
+            if command is None:
+                raise RuntimeError(f"{spec.label} is not installed ({spec.executable} not found). "
+                                   f"Install it: {spec.install_hint}")
+            # OpenCode's sign-in opens its project for the current directory, which writes into a repository there.
+            folder = outside_repositories(spec)
         else:
             command = worker_command()
             auth = Path(command[1]).with_name("auth.mjs")
             if not auth.is_file():
                 raise RuntimeError("the Pi authentication entrypoint is missing from this installation")
             command = [command[0], str(auth), provider]
-        completed = subprocess.run(command, check=False)
+        with folder as cwd:
+            completed = subprocess.run(command, check=False, cwd=cwd)
         if completed.returncode:
             raise RuntimeError(f"provider login exited with code {completed.returncode}")
     except Exception as exc:
@@ -729,15 +1184,60 @@ def runtime_login_command(provider: str) -> None:
 
 
 @cli.command("config")
-def config_command() -> None:
+@click.option("--apply", "apply_path", type=click.Path(exists=True, dir_okay=False, allow_dash=True),
+              help="Save the settings in this JSON file ('-' reads stdin) without the editor: a full or partial "
+                   "object with the keys bello config saves. start_over and protected_path keep their saved values.")
+@click.option("--check", is_flag=True, help="With --apply: validate against the live model catalog; save nothing.")
+def config_command(apply_path: str | None, check: bool) -> None:
+    """Edit this folder's saved settings; --apply saves them from JSON without a terminal."""
+    if check and apply_path is None:
+        raise click.UsageError("--check requires --apply")
+    if apply_path is not None:
+        _apply_config(Path.cwd(), apply_path, check=check)
+        return
     try:
-        before = load_project_config(Path.cwd(), create=True)
+        # Only read here: the editor creates a missing scaffold itself, after its terminal check.
+        before = load_project_config(Path.cwd(), create=False)
         config = run_config_editor(Path.cwd())
     except (ProjectConfigError, RuntimeError) as exc:
         raise click.ClickException(str(exc)) from exc
     # Each change was saved when it was made; say whether anything changed.
     heading = "Saved Bello config" if config != before else "Bello config unchanged"
     click.echo(f"{heading}: {project_config_path(Path.cwd())}")
+    _echo_config_summary(config)
+
+
+def _apply_config(project_root: Path, apply_path: str, *, check: bool) -> None:
+    from supervisor import config_apply
+
+    try:
+        # A byte order mark (Windows PowerShell writes one) is not part of the JSON.
+        with click.open_file(apply_path, encoding="utf-8-sig") as stream:
+            text = stream.read()
+        outcome = config_apply.apply_project_config(
+            project_root, config_apply.read_input(text), check=check,
+            source="<stdin>" if apply_path == "-" else apply_path)
+    except (config_apply.ConfigInputError, UnicodeDecodeError) as exc:
+        raise click.BadParameter(str(exc), param_hint="'--apply'") from exc
+    except (ProjectConfigError, OSError) as exc:
+        raise click.ClickException(str(exc)) from exc
+    path = project_config_path(project_root)
+    if outcome.errors or outcome.config is None:
+        click.echo(f"Bello config not saved: {path}")
+    else:
+        heading = ("Bello config is valid (not saved)" if check
+                   else "Saved Bello config" if outcome.saved else "Bello config unchanged")
+        click.echo(f"{heading}: {path}")
+        _echo_config_summary(outcome.config)
+    if outcome.notice:
+        click.echo(f"- note: {outcome.notice}")
+    for issue in outcome.issues:
+        click.echo(f"- {issue.level} [{issue.category}] {issue.title}: {issue.message}")
+    if outcome.errors:
+        raise click.exceptions.Exit(1)
+
+
+def _echo_config_summary(config: ProjectConfig) -> None:
     click.echo(f"goal: {str(config.goal).lower()}")
     click.echo(f"coder-mod: {config.coder_mod}")
     click.echo(f"coder-intelligence: {config.coder_intelligence}")
@@ -785,6 +1285,12 @@ def config_command() -> None:
     click.echo(f"log-distiller: {str(config.log_distiller.enabled).lower()}")
     if config.log_distiller.enabled:
         click.echo(f"distiller-model: {config.log_distiller.model_path or 'published model (automatic cache)'}")
+    click.echo(f"describer: {str(config.describer.enabled).lower()} (runs with the run map)")
+    click.echo(f"run-map: {config.run_map}")
+    if config.describer.enabled:
+        default = 'default (' + config.describer.effective_model(config.runtime_mod) + ')'
+        click.echo(f"describer-mod: {config.describer.model or default}")
+        click.echo(f"describer-intelligence: {config.describer.effort}")
 
 
 def _version_callback(ctx: click.Context, value: bool) -> None:
@@ -920,10 +1426,12 @@ async def _run_bello(settings: RunSettings) -> int:
         async_tools=settings.async_tools,
         no_need_for_context=settings.no_need_for_context,
         log_distiller=settings.log_distiller,
+        describer=settings.describer,
         adversary_enabled=settings.adversary,
         adversary_runs=settings.adversary_runs,
         completion_review=settings.completion_review,
-        project_config=load_project_config(Path.cwd(), create=False),
+        project_config=(settings.project_config if settings.project_config is not None
+                        else load_project_config(Path.cwd(), create=False)),
         recovery_enabled=settings.recovery_enabled,
     )
     await controller.run()
@@ -963,9 +1471,13 @@ class RunSettings:
     async_tools: bool = True
     no_need_for_context: NoNeedForContextConfig = field(default_factory=NoNeedForContextConfig)
     log_distiller: LogDistillerConfig = field(default_factory=LogDistillerConfig)
+    # One-run describer switch (None: the saved describer setting decides; never saved).
+    describer: bool | None = None
     recovery_enabled: bool = True
     # Messages for explicit choices that Goal overrides (shown once at startup).
     goal_notices: tuple[str, ...] = ()
+    # The configuration these settings were resolved from (None: read it again).
+    project_config: ProjectConfig | None = field(default=None, compare=False, repr=False)
 
 
 def _resolve_run_settings(
@@ -998,6 +1510,7 @@ def _resolve_run_settings(
     no_need_for_context_retain_tokens: int | None = None,
     log_distiller_enabled: bool | None = None,
     distiller_model_path: Path | None = None,
+    describer_enabled: bool | None = None,
     completion_review: bool | None = None,
     adversary: bool | None = None,
     adversary_runs: int | None = None,
@@ -1086,6 +1599,12 @@ def _resolve_run_settings(
                           if no_need_for_context_threshold_tokens is None else no_need_for_context_threshold_tokens),
         **context_retention,
     )
+    selected_adversary_runs = project_config.adversary_runs if adversary_runs is None else adversary_runs
+    _validate_context_threshold(
+        selected_context, project_config, coder_model=selected_coder_model, completion_model=selected_completion_model,
+        adversary_model=selected_adversary_model, completion_review=selected_completion_review,
+        adversary=selected_adversary and selected_adversary_runs > 0,
+    )
     _validate_model_intelligence("coder", selected_coder_model, selected_coder_intelligence)
     if project_config.revision_coder_enabled and (selected_completion_review or selected_adversary):
         _validate_model_intelligence(
@@ -1125,14 +1644,41 @@ def _resolve_run_settings(
         async_tools=project_config.async_tools if async_tools is None else async_tools,
         no_need_for_context=selected_context,
         log_distiller=selected_distiller,
+        describer=describer_enabled,
         completion_review=selected_completion_review,
         # An explicit --adversary wins; otherwise an explicit --adversary-runs implies on/off (0 = off).
         adversary=selected_adversary,
         adversary_runs=project_config.adversary_runs if adversary_runs is None else adversary_runs,
+        project_config=project_config,
     )
 
 
+def _validate_context_threshold(context: NoNeedForContextConfig, project_config: ProjectConfig, *, coder_model: str,
+                                completion_model: str, adversary_model: str, completion_review: bool,
+                                adversary: bool) -> None:
+    """Refuse a No Need For Context threshold below the minimum of an active role's engine (config validation)."""
+    from supervisor.config_validation import context_threshold_issues, preflight_profiles
+
+    policies = [("multi_agent", project_config.multi_agent)]
+    if completion_review:
+        policies.append(("completion_multi_agent", project_config.completion_multi_agent))
+    if adversary:
+        policies.append(("adversary_multi_agent", project_config.adversary_multi_agent))
+    uses = preflight_profiles(
+        coder=(coder_model, ""),
+        completion=(completion_model, "") if completion_review else None,
+        revision_coder=((project_config.revision_coder_mod, "")
+                        if project_config.revision_coder_enabled and (completion_review or adversary) else None),
+        adversary=(adversary_model, "") if adversary else None,
+        policies=policies,
+    )
+    for issue in context_threshold_issues(context, uses):
+        raise RuntimeError(issue.message)
+
+
 def _validate_model_intelligence(role: str, model: str, intelligence: str) -> None:
+    if removed := removed_model_message(model):
+        raise RuntimeError(f"{role} model {removed}")
     supported = intelligence_choices_for_model(model)
     if intelligence in supported:
         return
@@ -1146,11 +1692,79 @@ def _normalize_optional_bool_args(args: list[str]) -> list[str]:
         if arg in OPTIONAL_BOOL_FLAGS:
             next_arg = args[index + 1] if index + 1 < len(args) else None
             normalized.append(arg)
-            if next_arg is None or next_arg.startswith("-"):
+            if next_arg is None or next_arg.startswith("-") or next_arg.strip().lower() not in BOOL_WORDS:
                 normalized.append("true")
             continue
         normalized.append(arg)
     return normalized
+
+
+def _is_file(name: str) -> bool:
+    # Before Python 3.14 a long text (one name over 255 bytes) or a NUL raises instead of answering False.
+    try:
+        return Path(name).is_file()
+    except (OSError, ValueError):
+        return False
+
+
+def _task_argument(group: click.Group, ctx: click.Context, args: list[str]) -> list[str]:
+    """`bello "fix the login"` and `bello TASK.md`: the task named in the command, as an option.
+
+    The first word that is neither an option nor an option's value decides. A Bello
+    command (ui, config, ...) stays a command. The name of an existing file is the task
+    file, as with --task FILE. Text with a space in it is the task itself: Bello keeps
+    it in its state folder (supervisor/task_text.py). Any other single word stays what
+    it was: an unknown command.
+    """
+
+    takes_value = {name for param in group.get_params(ctx) if isinstance(param, click.Option)
+                   and not param.is_flag and not param.count for name in param.opts}
+    positions: list[int] = []
+    task_options: list[str] = []
+    index = 0
+    while index < len(args):
+        token = args[index]
+        if token == "--":
+            positions.extend(range(index + 1, len(args)))
+            break
+        if token.startswith("-") and token != "-":
+            name, equals, value = token.partition("=")
+            if name == "--task":
+                if equals:
+                    task_options.append(value)
+                elif index + 1 < len(args):
+                    task_options.append(args[index + 1])
+            index += 2 if token in takes_value else 1
+            continue
+        if not positions and group.get_command(ctx, token) is not None:
+            return args
+        positions.append(index)
+        index += 1
+    if not positions:
+        return args
+    if len(positions) > 1:
+        raise click.UsageError('Give the task as one argument: put the text in quotes, for example '
+                               'bello "fix the login".', ctx=ctx)
+    token = args[positions[0]]
+    rest = args[:positions[0]] + args[positions[0] + 1:]
+    if not token.strip():
+        raise click.UsageError("the task text is empty", ctx=ctx)
+    if _is_file(token):
+        given = Path(token).resolve()
+        if any(Path(value).resolve() != given for value in task_options):
+            raise click.UsageError("Give the task once: as a file name or with --task, not both.", ctx=ctx)
+        return ["--task", token, *rest]
+    if not any(character.isspace() for character in token.strip()):
+        return args
+    from supervisor.task_text import TaskTextError, task_text_path
+    try:
+        stored = task_text_path(Path.cwd(), token).resolve()
+    except TaskTextError as exc:
+        raise click.UsageError(str(exc), ctx=ctx) from exc
+    # A restart after a crash names the task text's own file with --task: that is the same task.
+    if any(Path(value).resolve() != stored for value in task_options):
+        raise click.UsageError("Give the task either as text or with --task, not both.", ctx=ctx)
+    return ["--task-text", token, *rest]
 
 
 if __name__ == "__main__":

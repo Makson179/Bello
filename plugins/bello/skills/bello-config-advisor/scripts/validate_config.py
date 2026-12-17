@@ -17,6 +17,11 @@ from inspect_models import qualified_model, summarize_catalog
 # `default` sends no effort override; the execution engine owns its default.
 NO_EFFORT = "default"
 CONFIG_EFFORTS = {"off", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", NO_EFFORT}
+# Retired from Codex on 2026-12-23 and removed from Bello: Codex route -> OpenAI's replacement.
+REMOVED_MODELS = {
+    "openai-codex/gpt-5.6-sol": "GPT-6.2 Sol (openai-codex/gpt-6.2-sol)",
+    "openai-codex/gpt-5.6-terra": "GPT-6.1 Terra (openai-codex/gpt-6.1-terra)",
+}
 
 REQUIRED_KEYS = {
     "review_limit_format",
@@ -54,8 +59,15 @@ REQUIRED_KEYS = {
 OPTIONAL_BOOLEAN_KEYS = {"async_tools", "windows_native_root_read", "goal", "goal_runtime"}
 OPTIONAL_BOOLEAN_DEFAULTS = {"async_tools": True, "windows_native_root_read": False, "goal": False,
                              "goal_runtime": True}
-OPTIONAL_OBJECT_KEYS = {"no_need_for_context"}
+OPTIONAL_OBJECT_KEYS = {"no_need_for_context", "describer", "api_fallback"}
+# Role -> explicit API provider/model, used only if the role's ACP subscription route fails.
+API_FALLBACK_ROLES = {"coder", "revision_coder", "runtime", "completion", "adversary", "describer"}
+# The run map's describer: on by default, the runtime model unless chosen. It never blocks a run.
+DESCRIBER_DEFAULT = {"enabled": True, "model": None, "effort": "low"}
 OPTIONAL_INTEGER_KEYS = {"goal_adversary_after_returns"}
+# The run map with each run: open (default), link (only print it) or off.
+RUN_MAP_CHOICES = ("open", "link", "off")
+OPTIONAL_CHOICE_KEYS = {"run_map"}
 
 
 def _is_int(value: Any, *, minimum: int = 0) -> bool:
@@ -81,6 +93,10 @@ def _validate_profile(
     except ValueError as exc:
         errors.append(f"{field}: {exc}")
         return
+    if identity in REMOVED_MODELS:
+        errors.append(f"{field}: {identity} is retired from Codex on December 23, 2026 and removed from Bello; "
+                      f"choose {REMOVED_MODELS[identity]} or another listed model")
+        return
     if not isinstance(effort, str) or effort not in CONFIG_EFFORTS:
         errors.append(f"{field}: invalid project effort {effort!r}")
         return
@@ -95,8 +111,9 @@ def _validate_profile(
         # effort, including saved aliases whose resolved model later changes.
         # Pi must publish the effective default before an effort can be omitted.
         provider = identity.split("/", 1)[0]
+        # An ACP harness (acp-<harness>/...) keeps its own default when Bello sends no effort.
         if (entry["supportedEfforts"] and provider not in {"openai-codex", "claude-code"}
-                and entry.get("defaultEffort") is None):
+                and not provider.startswith("acp-") and entry.get("defaultEffort") is None):
             errors.append(f"{field}: {identity} has no default effort; "
                           f"choose one of: {', '.join(entry['supportedEfforts'])}")
     elif effort not in entry["supportedEfforts"]:
@@ -240,7 +257,7 @@ def validate(
     allow_unlimited: bool,
     expected_task: str | None = None,
     catalog: Any = None,
-    triage_model: str = "openai-codex/gpt-5.6-luna",
+    triage_model: str = "openai-codex/gpt-6-luna",
     project_root: Path | None = None,
 ) -> list[str]:
     if not isinstance(config, dict):
@@ -252,7 +269,8 @@ def validate(
     except ValueError as exc:
         return [f"catalog: {exc}; supply a current catalog from inspect_models.py"]
     missing = REQUIRED_KEYS - config.keys()
-    extra = config.keys() - REQUIRED_KEYS - OPTIONAL_BOOLEAN_KEYS - OPTIONAL_OBJECT_KEYS - OPTIONAL_INTEGER_KEYS
+    extra = (config.keys() - REQUIRED_KEYS - OPTIONAL_BOOLEAN_KEYS - OPTIONAL_OBJECT_KEYS - OPTIONAL_INTEGER_KEYS
+             - OPTIONAL_CHOICE_KEYS)
     if missing:
         errors.append(f"root: missing keys {sorted(missing)}")
     if extra:
@@ -260,6 +278,8 @@ def validate(
     for field in sorted(OPTIONAL_BOOLEAN_KEYS):
         if type(config.get(field, OPTIONAL_BOOLEAN_DEFAULTS[field])) is not bool:
             errors.append(f"{field}: expected boolean")
+    if config.get("run_map", "open") not in RUN_MAP_CHOICES:
+        errors.append(f"run_map: expected one of {', '.join(RUN_MAP_CHOICES)}")
     for field in sorted(OPTIONAL_INTEGER_KEYS):
         if not _is_int(config.get(field, 0)):
             errors.append(f"{field}: expected a non-negative integer")
@@ -284,6 +304,38 @@ def validate(
             percent = context["retain_percent"]
             if type(percent) not in (int, float) or not 0 < percent <= 50 or not math.isfinite(percent):
                 errors.append("no_need_for_context.retain_percent: expected a finite number greater than 0 and at most 50")
+
+    fallback = config.get("api_fallback", {})
+    if not isinstance(fallback, dict) or set(fallback) - API_FALLBACK_ROLES:
+        errors.append(f"api_fallback: expected an object with roles {sorted(API_FALLBACK_ROLES)}")
+    else:
+        for role, model in sorted(fallback.items()):
+            provider = model.split("/", 1)[0] if isinstance(model, str) and "/" in model else None
+            if model is not None and (provider is None or provider in {"openai-codex", "claude-code"}
+                                      or provider.startswith("acp-")):
+                errors.append(f"api_fallback.{role}: expected an explicit API provider/model (API billing), "
+                              "not a subscription route")
+
+    describer = config.get("describer", DESCRIBER_DEFAULT)
+    if not isinstance(describer, dict) or set(describer) - set(DESCRIBER_DEFAULT):
+        errors.append("describer: expected only enabled, model and effort")
+    else:
+        if type(describer.get("enabled", True)) is not bool:
+            errors.append("describer.enabled: expected boolean")
+        if describer.get("model") is not None:
+            try:
+                identity = qualified_model(describer["model"])
+            except ValueError as exc:
+                errors.append(f"describer.model: {exc}")
+            else:
+                # Its own model must be connected; any effort works (the describer picks the cheapest offered).
+                entry = entries.get(identity)
+                if describer.get("enabled", True) is True and (
+                        entry is None or entry.get("available") is False or entry.get("configured") is False):
+                    errors.append(f"describer.model: {identity} is not available in the supplied catalog")
+        effort = describer.get("effort", "low")
+        if not isinstance(effort, str) or effort not in CONFIG_EFFORTS:
+            errors.append(f"describer.effort: invalid project effort {effort!r}")
 
     if config.get("review_limit_format") != "explicit":
         errors.append("review_limit_format: must be 'explicit'")
@@ -406,7 +458,7 @@ def _parse_args() -> argparse.Namespace:
     source.add_argument("--stdin", action="store_true", help="Read JSON from standard input")
     source.add_argument("--file", type=Path, help="Read JSON from a file")
     parser.add_argument("--catalog", type=Path, required=True, help="Current catalog emitted by inspect_models.py")
-    parser.add_argument("--triage-model", default="openai-codex/gpt-5.6-luna",
+    parser.add_argument("--triage-model", default="openai-codex/gpt-6-luna",
                         help="Only set when an existing BELLO_RUNTIME_TRIAGE_MODEL override was explicitly verified")
     parser.add_argument("--allow-clean", action="store_true", help="Allow an explicitly authorized clean=true")
     parser.add_argument("--allow-unlimited", action="store_true", help="Allow unlimited review budgets")

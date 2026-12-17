@@ -32,7 +32,7 @@ graceful shutdown before remaining owned processes are fenced.
 | --- | --- |
 | Linux | Requires subreaper support and pidfd-based ownership; unsupported or unsuccessful cleanup blocks recovery. |
 | Windows | Uses an inherited, non-breakaway Job Object, assigned before the worker starts executing. |
-| macOS | Process groups cannot prove cleanup of arbitrary detached native descendants. Production automatic continuation therefore fails closed after a crash. |
+| macOS | Process groups cannot prove cleanup of arbitrary detached native descendants. Production automatic continuation therefore fails closed after a crash; the message names the saved coder workspace and the `--start-over` step. |
 
 The macOS limitation is deliberate: a surviving command must not race a newly
 started controller. Local process-group fixtures do not qualify arbitrary native
@@ -56,10 +56,12 @@ engine executable/manifest are bound to the checkpoint. A different selection is
 rejected before starting that engine or rewriting restored state. When the restored
 run starts, Bello also starts every execution engine the checkpoint recorded (a
 launcher start, never a model turn or self-test) and requires the same launcher
-identity; a changed launcher stops recovery before any work continues. Full-access
-coder runs remain usable, but cannot automatically recover: their tools could
-modify the controller's recovery authority. Unknown script launchers that delegate
-to an unbound executable likewise remain nonrecoverable.
+identity; a changed launcher stops recovery before any work continues. Unknown
+script launchers that delegate to an unbound executable remain nonrecoverable.
+For the ACP engine, the recorded launcher is Bello's interpreter and its MCP
+bridge script. The harness binaries are your own installations and are not
+pinned. A thread whose harness session ended continues in a new session that
+starts from Bello's record of its work.
 
 An interrupted coder can continue from a known checkpoint after its provider
 history is reconciled. A command that completed after the checkpoint but whose
@@ -76,7 +78,12 @@ conflict, not permission to overwrite the user's edits.
 ## State and manual handling
 
 Controller-owned recovery records live under the original project's protected
-`.supervisor/controller/`, outside the coder's writable snapshot. The lifetime
+`.supervisor/controller/`, outside the coder's writable snapshot. The
+bello-delegate plugin keeps its launch state (`state.json`, `launch.json`,
+`active.lock` and its two logs) in `.supervisor/controller/launcher/`. Bello's
+run start, `--clean` and the Windows state copy leave it alone; do not edit it
+by hand. Launches by earlier plugin versions kept it in `.codex/bello-run/`,
+which is still read. The lifetime
 ownership lock is acquired before configuration creation or cleanup; another
 controller cannot take over a live run. Legacy diagnostic checkpoints alone are
 not sufficient recovery authority.
@@ -85,8 +92,24 @@ not sufficient recovery authority.
 It requires a matching guardian receipt and never silently starts a fresh task.
 It cannot be combined with `--clean`, `--start-over` or `--no-auto-recover`.
 Do not edit recovery records or fabricate fencing receipts to bypass a refusal.
-Inspect the saved workspace and diagnostic reason first. An explicit new-run
+Inspect the saved workspace and diagnostic reason first. When Bello refuses to
+continue an interrupted run, the message names the coder's saved workspace (the
+snapshot recorded in `.supervisor/controller/snapshot.json`, if that directory
+still exists) and says whether Bello had started applying it. It ends with the
+next step: run Bello with `--start-over` (instead of `--recover` after
+`--recover`). `--start-over` does not delete that workspace; copy what you need
+from it first. An explicit new-run
 request is a separate decision, not an automatic fallback after failed recovery.
+
+A completed run leaves nothing to recover. When its saved settings change
+afterwards (`bello config`, `bello config --apply` or the editor), the next
+plain `bello` run starts a new run with them by itself and prints one line
+saying so. The previous run's history, its report archived in
+`.supervisor/previous_runs/` and any saved work in `.supervisor/recovery/` are
+kept, as for every new run after a completed one (`--start-over` would delete
+them). After a run that ended escalated, stuck, with a provider failure or by
+`/quit`, or when the state differs from the run's final record in anything but
+saved settings, Bello still refuses and names `--start-over`.
 
 ## Verification
 

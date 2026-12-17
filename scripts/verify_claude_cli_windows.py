@@ -4,9 +4,9 @@
 Phases (run in order on a fresh runner with BELLO_RUNTIME_DIR unset, so the
 proof covers the default per-user runtime directory %USERPROFILE%\\.bello\\runtime):
 
-* ``sdk``     - claude-agent-sdk is the pinned release 0.2.164, importable and
-                declaring bundled CLI 2.1.292 (wheel or sdist installation).
-* ``before``  - readiness fails closed with the setup command; doctor warns.
+* ``sdk``     - claude-agent-sdk is the pinned release 0.2.193, importable and
+                declaring bundled CLI 2.1.346 (wheel or sdist installation).
+* ``before``  - readiness fails closed with the setup command; doctor says the first use fetches it.
                 Nothing is downloaded.
 * ``runner-temp`` - informational and read-only: whether Bello's containing-
                 directory policy accepts RUNNER_TEMP, with the sanitized reason
@@ -15,7 +15,7 @@ proof covers the default per-user runtime directory %USERPROFILE%\\.bello\\runti
                 in the default directory is used, its SHA-256 matches the pin,
                 real Windows ACLs are private from ``.bello`` down to claude.exe,
                 Windows reports a valid Authenticode signature by Anthropic, and
-                ``claude.exe --version`` reports 2.1.293, not the older SDK bundle.
+                ``claude.exe --version`` reports 2.1.347, not the older SDK bundle.
 * ``metadata``- a signed-out metadata handshake through Bello's own backend
                 (SDK initialize/get_server_info in an isolated CLAUDE_CONFIG_DIR)
                 lists claude-sonnet-5-5 and claude-haiku-5-5. No login, no prompt,
@@ -98,9 +98,10 @@ def check_before() -> None:
     else:
         fail("an unprepared runner reported a ready Claude Code CLI")
     result = doctor._claude_dependency_result(ClaudeBackend, AppServerError)
-    if result.level != "warn" or "bello runtime install claude-code" not in (result.detail or ""):
-        fail("doctor did not report the missing preparation")
-    ok(f"unprepared state fails closed with the setup command; nothing was downloaded ({runtime})")
+    if result.level != "ok" or "will be fetched automatically on first use" not in result.message:
+        fail("doctor did not report that the first use fetches the official CLI")
+    ok(f"unprepared state fails closed with the setup command; doctor says the first use fetches it; "
+       f"nothing was downloaded ({runtime})")
 
 
 def check_runner_temp() -> None:

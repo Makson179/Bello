@@ -520,11 +520,21 @@ def test_public_proof_rejects_old_or_different_capability_pins(monkeypatch, targ
     monkeypatch.setattr(installer, "BUNDLES", {key: old})
     monkeypatch.setattr(installer, "ASYNC_BUNDLES", {key: old})
     with pytest.raises(ValueError): release.published_bundle(target)
-    spec = installer.NativeBundle("https://github.com/Makson179/Bello/releases/download/native-0161/"
-        f"bello-native-codex-0.161.0-{release.profile(target)[2]}.tar.gz", "a" * 64, "b" * 64)
+    spec = installer.NativeBundle("https://github.com/Makson179/Bello/releases/download/native-0177/"
+        f"bello-native-codex-0.177.4-{release.profile(target)[2]}.tar.gz", "a" * 64, "b" * 64)
     monkeypatch.setattr(installer, "BUNDLES", {key: spec})
     monkeypatch.setattr(installer, "ASYNC_BUNDLES", {key: spec})
     assert release.published_bundle(target)["archive_sha256"] == "a" * 64
+    for suffix, accepted in ((".tar.xz", True), (".zip", False), (".tar.bz2", False)):
+        other = installer.NativeBundle(spec.url.removesuffix(".tar.gz") + suffix, "a" * 64, "b" * 64)
+        monkeypatch.setattr(installer, "BUNDLES", {key: other})
+        monkeypatch.setattr(installer, "ASYNC_BUNDLES", {key: other})
+        if accepted:
+            assert release.published_bundle(target)["url"] == other.url
+        else:
+            with pytest.raises(ValueError): release.published_bundle(target)
+    monkeypatch.setattr(installer, "BUNDLES", {key: spec})
+    monkeypatch.setattr(installer, "ASYNC_BUNDLES", {key: spec})
     saved = installer._download
     with release._distribution(installer, target, release.published_bundle(target), None):
         assert installer._download is saved
@@ -573,29 +583,32 @@ def test_installed_real_unpack_cache_and_proof_orchestration(fixture, monkeypatc
         return write_proof(name, binary, output)
     monkeypatch.setattr(codex_distiller, "validate_native_selection", capability)
     monkeypatch.setattr(common, "run_proof", run)
-    monkeypatch.setattr(common, "native_version", lambda binary: {"version": release.VERSION, "exit_code": 0, "binary_sha256": release.sha256(binary)})
+    monkeypatch.setattr(common, "native_version", lambda binary, expected=release.VERSION: {"version": expected, "exit_code": 0, "binary_sha256": release.sha256(binary)})
     monkeypatch.setenv("OPENAI_API_KEY", "unit-secret-must-not-leak")
     monkeypatch.setenv("HF_TOKEN", "unit-secret-must-not-leak")
     environment = dict(os.environ)
     downloads = []
     if published:
+        # Model the promoted state: the production pins name this packaged release.
+        monkeypatch.setattr(release, "PUBLISHED_VERSION", release.VERSION)
         checks = release.read_json(archive.parent / "checksums.json")
         spec = installer.NativeBundle("https://github.com/Makson179/Bello/releases/download/unit-only/" + archive.name,
                                      checks["archive_sha256"], checks["manifest_sha256"])
         monkeypatch.setattr(installer, "BUNDLES", {("Darwin", "arm64"): spec})
         monkeypatch.setattr(installer, "ASYNC_BUNDLES", {("Darwin", "arm64"): spec})
-        def mock_production_transfer(bundle, destination):
-            assert bundle == spec
+        def mock_https_fetch(url, sha256, size, destination):
+            assert url == spec.url and sha256 == spec.archive_sha256
             downloads.append(True)
             destination.write_bytes(archive.read_bytes())
-        monkeypatch.setattr(installer, "_download", mock_production_transfer)
+        monkeypatch.setattr(installer, "_fetch", mock_https_fetch)
     report = asyncio.run(release._install_worker(f.target, None if published else archive.parent, f.base / "runtime", f.base / "installed"))
     assert report["passed"] is True and report["cache_unchanged"] is True
     assert report["local_archive_transfers"] == (0 if published else 1) and report["private_cache_validation"] is True
     assert report["published"] is published
     assert report["distribution_source"] == ("production-https" if published else "local-archive")
     if published:
-        assert downloads == [True] and installer._download is mock_production_transfer
+        assert downloads == [True] and installer._fetch is mock_https_fetch
+        assert report["https_downloads"] == [{"url": spec.url, "delivered": True}]
     assert set(report["proofs"]) == {"selection", "async", "history", "context", "modernbert"}
     assert report["proofs"]["context"]["cases"] == 8
     assert os.environ == environment and "unit-secret" not in json.dumps(report)
@@ -616,7 +629,7 @@ def test_installed_worker_success_never_hides_guardian_or_postexecution_failure(
     async def run(name, binary, output): return write_proof(name, binary, output)
     monkeypatch.setattr(codex_distiller, "validate_native_selection", capability)
     monkeypatch.setattr(common, "run_proof", run)
-    monkeypatch.setattr(common, "native_version", lambda binary: {"version": release.VERSION, "exit_code": 0, "binary_sha256": release.sha256(binary)})
+    monkeypatch.setattr(common, "native_version", lambda binary, expected=release.VERSION: {"version": expected, "exit_code": 0, "binary_sha256": release.sha256(binary)})
     def guarded(command, env, *, cwd):
         if failure == "error": raise RuntimeError("unit-secret-must-not-leak")
         args = {flag: Path(command[command.index(flag) + 1]) for flag in ("--artifact", "--runtime-root", "--output")}
@@ -656,3 +669,88 @@ def test_installed_proof_requires_real_ml_and_platform_before_spawning(fixture, 
     monkeypatch.setattr(release, "require_platform", lambda _: None)
     with pytest.raises(ValueError, match="modernbert"):
         release.install_local(f.target, f.candidate, f.base / "runtime", f.base / "proof", modernbert=False)
+
+
+def _as_xz(archive: Path) -> Path:
+    """The same tar stream as a packaged .tar.gz, compressed with xz, its checksums.json rebound to it."""
+    import gzip
+    import lzma
+    xz = archive.with_name(archive.name.removesuffix(".tar.gz") + ".tar.xz")
+    xz.write_bytes(lzma.compress(gzip.decompress(archive.read_bytes()), preset=1))
+    archive.unlink()
+    path = archive.parent / "checksums.json"
+    checks = release.read_json(path)
+    checks.update(archive=xz.name, archive_sha256=release.sha256(xz), archive_size=xz.stat().st_size)
+    put(path, checks)
+    return xz
+
+
+@pytest.mark.parametrize("target", release.TARGETS)
+def test_an_artifact_recompressed_as_xz_verifies_like_its_gzip_original(fixture, target):
+    f = fixture(target)
+    archive = release.package(target, f.candidate, f.qualification, f.base / "package")
+    gzip_checks, _ = release.verify_artifact(target, archive.parent)
+    xz = _as_xz(archive)
+    checks, path = release.verify_artifact(target, archive.parent)
+    assert path == xz and checks["files"] == gzip_checks["files"]
+    assert checks["manifest_sha256"] == gzip_checks["manifest_sha256"]
+
+
+@pytest.mark.parametrize("change", ["name", "suffix", "compression"])
+def test_an_xz_artifact_must_still_match_its_checksums_exactly(fixture, change):
+    f = fixture()
+    archive = release.package(f.target, f.candidate, f.qualification, f.base / "package")
+    xz = _as_xz(archive)
+    path = archive.parent / "checksums.json"
+    checks = release.read_json(path)
+    if change == "name":
+        renamed = xz.with_name("bello-native-codex-other.tar.xz")
+        xz.rename(renamed)
+        checks["archive"] = renamed.name
+    elif change == "suffix":
+        renamed = xz.with_name(xz.name.removesuffix(".tar.xz") + ".tar.bz2")
+        xz.rename(renamed)
+        checks["archive"] = renamed.name
+    else:  # an xz name over gzip bytes
+        import gzip
+        import lzma
+        xz.write_bytes(gzip.compress(lzma.decompress(xz.read_bytes()), mtime=0))
+        checks.update(archive_sha256=release.sha256(xz), archive_size=xz.stat().st_size)
+    put(path, checks)
+    with pytest.raises((ValueError, tarfile.TarError)):
+        release.verify_artifact(f.target, archive.parent)
+
+
+def test_a_published_proof_refuses_an_archive_that_arrived_through_a_fallback(fixture, monkeypatch):
+    """The same files from the .tar.gz fallback install fine, but they do not qualify the pinned .tar.xz."""
+    from supervisor import process_fence
+    from supervisor.runtime import native_codex_archives, native_codex_install as installer, codex_distiller
+    f = fixture("darwin-arm64")
+    archive = release.package(f.target, f.candidate, f.qualification, f.base / "package")
+    checks = release.read_json(archive.parent / "checksums.json")
+    monkeypatch.setattr(release, "PUBLISHED_VERSION", release.VERSION)
+    monkeypatch.setattr(release, "require_platform", lambda _: None)
+    monkeypatch.setattr(installer, "_platform_key", lambda: ("Darwin", "arm64"))
+    monkeypatch.setattr(process_fence, "configure_worker", lambda: None)
+    monkeypatch.setattr(process_fence, "is_guarded_worker", lambda: True)
+    async def capability(*_): return {}
+    monkeypatch.setattr(codex_distiller, "validate_native_selection", capability)
+    pinned = "https://github.com/Makson179/Bello/releases/download/unit-only-xz/" + archive.name.replace(".tar.gz", ".tar.xz")
+    fallback = "https://github.com/Makson179/Bello/releases/download/unit-only/" + archive.name
+    spec = installer.NativeBundle(pinned, checks["archive_sha256"], checks["manifest_sha256"])
+    monkeypatch.setattr(installer, "BUNDLES", {("Darwin", "arm64"): spec})
+    monkeypatch.setattr(installer, "ASYNC_BUNDLES", {("Darwin", "arm64"): spec})
+    monkeypatch.setitem(native_codex_archives.ARCHIVES, spec.archive_sha256, native_codex_archives.ArchiveDetails(
+        size=archive.stat().st_size, gzip=native_codex_archives.ArchiveFile(fallback, archive.stat().st_size,
+                                                                            spec.archive_sha256)))
+    fetched = []
+    def https_fetch(url, sha256, size, destination):
+        fetched.append(url)
+        if url == pinned:
+            raise OSError("HTTP 404 (made up)")
+        destination.write_bytes(archive.read_bytes())
+    monkeypatch.setattr(installer, "_fetch", https_fetch)
+    report = asyncio.run(release._install_worker(f.target, None, f.base / "runtime", f.base / "installed"))
+    assert fetched == [pinned, fallback]
+    assert report["passed"] is False and report["error_type"] == "ValueError"
+    assert report["https_downloads"] == [{"url": pinned, "delivered": False}, {"url": fallback, "delivered": True}]

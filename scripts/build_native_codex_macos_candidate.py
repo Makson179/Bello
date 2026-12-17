@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Capture the separately qualified, unpublished macOS arm64 0.161.0 build.
+"""Capture the separately qualified, unpublished macOS arm64 0.177.4 build.
 
 This recipe is independent of the frozen Linux/Windows candidate identity.
 Signatures are checked locally; neither Developer ID signing nor notarization
@@ -34,12 +34,8 @@ RUST_TARGET = "aarch64-apple-darwin"
 RECEIPT = common.RECEIPT
 METADATA = common.METADATA
 EXECUTABLES = {"bin/codex": "codex", "bin/codex-code-mode-host": "codex-code-mode-host"}
-V8_HASHES = {
-    "librusty_v8_ptrcomp_sandbox_release_aarch64-apple-darwin.a.gz":
-        "00adbb48798848c77550441c68673a5e8529b8e1b73eabcdee232cb39b40f4a1",
-    "src_binding_ptrcomp_sandbox_release_aarch64-apple-darwin.rs":
-        "ca5adf0cf89c9a70ad460ae73648b2fe89b74aa113b3cb7f757b6a02b758394f",
-}
+# Archive first, binding second: RUSTY_V8_ARCHIVE and RUSTY_V8_SRC_BINDING_PATH.
+V8_HASHES = dict(source_candidate.V8_ARTIFACT_SHA256[TARGET])
 RECIPE_INPUTS = (
     "scripts/build_native_codex_macos_candidate.py",
     "scripts/build_native_codex_candidate.py",

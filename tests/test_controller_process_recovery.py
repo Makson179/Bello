@@ -13,14 +13,17 @@ from types import SimpleNamespace
 
 import pytest
 
-from supervisor.controller import BelloController
+from dataclasses import replace
+
+from supervisor.controller import SETTINGS_CHANGED_NEW_RUN_NOTICE, BelloController
 from supervisor.controller_recovery import (
     DurableRun, RecoveryBlocked, RunOwner, _reject_uncertain_tools,
     recovery_disposition, recovery_root, resume_coder,
 )
+from supervisor.project_config import changed_project_config_fields, load_project_config, sync_runtime_config_fields
 from supervisor.runtime.journal import RuntimeJournal
 from supervisor.schemas import AppEventSource, BelloStatus
-from supervisor.state import CONFIG, DECISIONS
+from supervisor.state import CONFIG, DECISIONS, EVENTS, LOG, PREVIOUS_RUNS, RECOVERY
 from tests.support.controller import _FakeTUI
 
 
@@ -56,7 +59,7 @@ def saved_run(tmp_path, request, monkeypatch):
 
 
 def _bytes(root):
-    return {str(path.relative_to(root)): path.read_bytes()
+    return {path.relative_to(root).as_posix(): path.read_bytes()
             for path in root.rglob("*") if path.is_file() and not path.is_symlink()}
 
 
@@ -99,15 +102,25 @@ def test_invalid_recovery_never_starts_or_modifies_preserved_state(saved_run, co
     assert _bytes(c.store.state_dir) == before
 
 
-def test_orderly_shutdown_claim_still_requires_verified_tree_fence(saved_run):
+@pytest.mark.parametrize("saved_work", [True, False])
+def test_orderly_shutdown_claim_still_requires_verified_tree_fence(saved_run, saved_work):
     c = saved_run
     path = recovery_root(c.project_root) / "run.json"
     data = json.loads(path.read_text())
     data["clean_shutdown"] = True
     path.write_text(json.dumps(data))
+    workspace = c._coder_snapshot.snapshot_root
+    if not saved_work:
+        c._coder_snapshot.cleanup()
     before = _bytes(c.store.state_dir)
-    with pytest.raises(RuntimeError, match="fenc"):
+    with pytest.raises(RecoveryBlocked) as caught:
         _restore_attempt(c)
+    saved = (f"The coder's unfinished work is in {workspace} (not applied to your project)." if saved_work
+             else "No saved coder work was found.")
+    assert str(caught.value) == (
+        "Bello cannot continue the interrupted run without proof that every process of the crashed run stopped. "
+        f"{saved} To start the task again, run Bello with --start-over."
+    )
     assert _bytes(c.store.state_dir) == before
 
 
@@ -216,17 +229,17 @@ def test_live_prompt_override_change_marks_run_nonresumable_without_blessing_new
     assert "prompt source changed" in saved_run._durable_run.record.reason
 
 
-def test_full_access_never_trusts_recovery_authority(saved_run, monkeypatch):
-    monkeypatch.setenv("BELLO_CODER_SANDBOX", "danger-full-access")
-    saved_run._write_run_checkpoint("coder")
-    assert not recovery_disposition(saved_run.project_root)["eligible"]
-    # Even a forged eligibility bit must not make writable authority trusted.
+@pytest.mark.parametrize("sandbox", ["danger-full-access", "read-only"])
+def test_record_of_a_removed_coder_sandbox_still_loads_but_is_not_restored(saved_run, sandbox):
+    assert saved_run._durable_run.record.sandbox == "workspace-write"
     path = recovery_root(saved_run.project_root) / "run.json"
     record = json.loads(path.read_text())
-    record["eligible"] = True
+    record["sandbox"] = sandbox
     path.write_text(json.dumps(record))
+    # The strict record keeps its sandbox field, so older run.json files stay readable.
+    assert recovery_disposition(saved_run.project_root)["eligible"]
     before = _bytes(saved_run.store.state_dir)
-    with pytest.raises(RecoveryBlocked, match="full-access coder"):
+    with pytest.raises(RecoveryBlocked, match="sandbox/runtime identity changed"):
         _restore_attempt(saved_run)
     assert _bytes(saved_run.store.state_dir) == before
 
@@ -363,6 +376,100 @@ def test_recovery_disabled_cannot_reset_an_existing_unfinished_run(saved_run):
         disabled._durable_run = DurableRun(disabled)
         with pytest.raises(RecoveryBlocked, match="unfinished run requires recovery"):
             disabled.initialize_state()
+    assert _bytes(c.store.state_dir) == before
+
+
+def _finished_run(project: Path, status: BelloStatus) -> BelloController:
+    """A run that ended with ``status``; its terminal record seals the state files."""
+    (project / "TASK.md").write_text("Implement the task.\n")
+    c = _controller(project)
+    with RunOwner(project, controller=True):
+        c._durable_run = DurableRun(c)
+        c.initialize_state()
+        c.store.update_bello_config(lambda cfg: cfg.model_copy(update={
+            "status": status, "coder_thread_id": "finished-coder-thread"}))
+        c._append_event(AppEventSource.SYSTEM, "fixture/finished")
+        c.store.archive_completed_run(c.task_path)
+        saved = c.store.path(RECOVERY) / "run1" / "workspace"
+        saved.mkdir(parents=True)
+        (saved / "solution.py").write_text("VALUE = 42\n")
+        c._write_run_checkpoint("terminal", state="terminal")
+        assert c._durable_run.record.terminal
+    return c
+
+
+def _save_settings(project: Path, **changes) -> None:
+    """Save settings the way bello config and its --apply do."""
+    before = load_project_config(project, create=False)
+    after = replace(before, **changes)
+    sync_runtime_config_fields(project, after, changed_project_config_fields(before, after))
+
+
+def _next_plain_run(c) -> BelloController:
+    """The next plain run, with the saved settings as bello's command line passes them."""
+    restored = _controller(c.project_root, project_config=load_project_config(c.project_root, create=False))
+    with RunOwner(c.project_root, controller=True):
+        restored._durable_run = DurableRun(restored)
+        restored.initialize_state()
+    return restored
+
+
+def _records(c) -> dict[str, bytes]:
+    return {name: data for name, data in _bytes(c.store.state_dir).items()
+            if name.startswith((PREVIOUS_RUNS, RECOVERY))}
+
+
+def test_changed_settings_after_a_complete_run_start_a_new_run_and_keep_its_records(tmp_path):
+    c = _finished_run(tmp_path, BelloStatus.COMPLETE)
+    _save_settings(tmp_path, coder_intelligence="high", completion_review=True)
+    events = c.store.path(EVENTS).read_bytes()
+    records = _records(c)
+    assert {"previous_runs/run1/task.md", "recovery/run1/workspace/solution.py"} <= set(records)
+
+    restored = _next_plain_run(c)
+
+    assert restored.tui.messages.count(("SYSTEM", SETTINGS_CHANGED_NEW_RUN_NOTICE)) == 1
+    cfg = restored.store.get_bello_config()
+    assert cfg.status == BelloStatus.STARTING and cfg.coder_thread_id is None
+    assert cfg.coder_intelligence == "high" and cfg.completion_review_enabled is True
+    assert _records(restored) == records
+    assert restored.store.path(EVENTS).read_bytes().startswith(events)
+    log = [json.loads(line) for line in restored.store.path(LOG).read_text().splitlines() if line.strip()]
+    assert [entry["type"] for entry in log].count("new_run_after_settings_change") == 1
+    assert not (recovery_root(tmp_path) / "run.json").exists()
+
+
+def test_unchanged_settings_after_a_complete_run_start_a_new_run_without_the_notice(tmp_path):
+    c = _finished_run(tmp_path, BelloStatus.COMPLETE)
+    restored = _next_plain_run(c)
+    assert ("SYSTEM", SETTINGS_CHANGED_NEW_RUN_NOTICE) not in restored.tui.messages
+    assert restored.store.get_bello_config().status == BelloStatus.STARTING
+
+
+@pytest.mark.parametrize("status", [BelloStatus.ESCALATED, BelloStatus.STUCK, BelloStatus.PROVIDER_FAILURE,
+                                    BelloStatus.EXITED])
+def test_changed_settings_after_a_run_that_is_not_complete_keep_the_refusal(tmp_path, status):
+    c = _finished_run(tmp_path, status)
+    _save_settings(tmp_path, coder_intelligence="high")
+    before = _bytes(c.store.state_dir)
+    with pytest.raises(RecoveryBlocked, match="terminal config no longer matches its recovery record"):
+        _next_plain_run(c)
+    assert _bytes(c.store.state_dir) == before
+
+
+@pytest.mark.parametrize("change", ["run_owned_field", "other_state_file", "status"])
+def test_changes_beyond_saved_settings_after_a_complete_run_keep_the_refusal(tmp_path, change):
+    c = _finished_run(tmp_path, BelloStatus.COMPLETE)
+    _save_settings(tmp_path, coder_intelligence="high")
+    if change == "run_owned_field":
+        c.store.update_bello_config(lambda cfg: cfg.model_copy(update={"coder_thread_id": "another-thread"}))
+    elif change == "other_state_file":
+        c.store.path(DECISIONS).write_text("Unrecorded decision.\n")
+    else:
+        c.store.update_bello_config(lambda cfg: cfg.model_copy(update={"status": BelloStatus.RUNNING}))
+    before = _bytes(c.store.state_dir)
+    with pytest.raises(RecoveryBlocked, match="terminal config no longer matches its recovery record"):
+        _next_plain_run(c)
     assert _bytes(c.store.state_dir) == before
 
 

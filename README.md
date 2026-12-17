@@ -31,8 +31,10 @@
 Bello runs a coding task through a coder and four optional parts: a runtime
 supervisor, a completion reviewer, an adversary, and a local log distiller.
 The coder, the supervisor, the reviewer, and the adversary each have their own
-model and reasoning effort, from a Codex or Claude Code subscription or from
-an API provider. The four components can be enabled or disabled independently.
+model and reasoning effort, from a Codex or Claude Code subscription, from
+your subscription in an ACP harness (Claude Agent, OpenCode, Google
+Antigravity), or from an API provider. The four components can be enabled or
+disabled independently.
 
 In our [tests](#results), the Efficient Budget configuration used 66.3% less
 of the weekly Codex limit than Raw GPT-5.6 Sol XHigh without lowering average
@@ -139,11 +141,11 @@ models. For example, when these models are available in your accounts:
 
 | Role | Model |
 | --- | --- |
-| Coder | GPT-5.6 Sol |
-| Coder subagents, three in parallel | Claude Sonnet, GLM, GPT-5.6 Luna |
-| Runtime supervisor | GPT-5.6 Terra |
+| Coder | GPT-6.2 Sol |
+| Coder subagents, three in parallel | Claude Sonnet, GLM, GPT-6 Luna |
+| Runtime supervisor | GPT-6.1 Terra |
 | Completion reviewer | Claude Fable |
-| Adversary | GPT-6 Astra |
+| Adversary | GPT-6.3 Astra |
 | Log distiller | ModernBERT on your machine |
 
 You do not have to pick all of this by hand. The advisor in the Codex and
@@ -378,6 +380,7 @@ adversary and two after) are archived in the
 
 ```bash
 bello config                      # interactive editor, saves .supervisor/config.json
+bello config --apply settings.json  # save settings from JSON without a terminal (--check validates only)
 bello runtime models              # models and reasoning efforts your accounts can use
 bello --task TASK.md --adversary  # run flags override the saved settings for one run
 ```
@@ -385,6 +388,14 @@ bello --task TASK.md --adversary  # run flags override the saved settings for on
 The editor covers the model and reasoning effort of each role, subagent pools
 and concurrency, review budgets, the four switches, Goal mode, Smart Execution,
 and No Need For Context. `bello --help` lists the run flags.
+
+Without a terminal (from an agent host, for example), `bello config --apply FILE`
+saves a full or partial JSON object with the keys of `.supervisor/config.json`
+(`-` reads stdin). It merges the object over the saved settings the way the
+editor would, validates it against the live model catalog like the editor, and
+writes nothing on an error; `--check` only validates. Runtime state,
+`start_over` and protected paths keep their saved values, and it refuses while
+a run owns the project.
 
 - [Providers, sign-in, switches, and the distiller](./docs/runtime.md)
 - [Smart Execution](./docs/async-tools.md)

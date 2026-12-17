@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import asyncio
 import base64
+from collections import Counter
+import difflib
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 import json
@@ -16,6 +18,7 @@ from pathlib import Path
 import shlex
 import subprocess
 import sys
+import time
 import os
 import secrets
 from copy import deepcopy
@@ -27,7 +30,7 @@ from supervisor.policy import is_secret_path, is_workspace_control_path
 from supervisor.runtime.journal import RuntimeJournal
 from supervisor.runtime.file_worker import parse_response
 from supervisor.runtime.command_sessions import CommandCompletion, CommandSessionManager
-from supervisor.runtime.distiller_policy import preserve_tool_output
+from supervisor.runtime.distiller_policy import preserve_tool_output, single_file_read
 from supervisor.runtime.output_budget import budget_output, budget_command_output
 from supervisor.runtime.sandbox import SandboxPolicy, SandboxRunner
 
@@ -84,6 +87,118 @@ _SCHEMAS = {entry["name"]: Draft202012Validator(entry["parameters"]) for entry i
 _CHILD_TOOLS = frozenset({"spawn_agent", "send_message", "wait_agent", "close_agent"})
 
 # These validate the trusted filesystem worker's transport, not model answers.
+# What a write or an edit changed, in lines, for the run's record only (never part of what the model gets): the file
+# as it was just before, read for this count alone, and only a small text file.
+# The count never holds a write up nor the event loop. The file is read in a thread; the count runs while the file
+# worker writes (its own start takes longer than an ordinary count), on the event loop but a millisecond or so at a
+# time, so other work goes on between (a thread would not help: busy, it holds the GIL and slows the loop's own work
+# about as much); once the worker is done, the write's result waits for the count LINE_STATS_WAIT at most, else the
+# record goes without it. A diff is tried only on the lines left past what both texts keep at the start and the end,
+# when they are few and have few equal lines to pair (SequenceMatcher slows down badly on many equal lines, and its
+# counts go astray there too), and for LINE_STATS_SECONDS at most; else the count is by lines that differ: cheap, and
+# right for lines changed in place, but a block that only moved counts as no change.
+LINE_STATS_BYTES = 1_000_000
+LINE_STATS_EXACT = 6_000  # lines in all: above this the count is by lines that differ, not by a diff
+LINE_STATS_PAIRS = 50_000  # pairs of equal lines the diff would look at: above this too
+LINE_STATS_SECONDS = 0.02  # a diff still going after this gives way to the count by lines that differ
+LINE_STATS_WAIT = 0.005  # once the worker is done, the longest the write's result waits for its count
+
+
+def _text_before(path: Path) -> tuple[bool, str | None]:
+    """Whether the file was there, and its text when it is small enough to count lines in."""
+
+    try:
+        if not path.exists():
+            return False, ""
+        if not path.is_file() or path.stat().st_size > LINE_STATS_BYTES:
+            return True, None
+        return True, path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return True, None
+
+
+def _line_steps(before: str, after: str):
+    """line_stats one step at a time: a generator that yields between steps and returns (added, removed)."""
+
+    old = before.splitlines()
+    yield
+    new = after.splitlines()
+    yield
+    head, shortest = 0, min(len(old), len(new))
+    while head < shortest and old[head] == new[head]:
+        head += 1
+    yield
+    tail = 0
+    while tail < shortest - head and old[-1 - tail] == new[-1 - tail]:
+        tail += 1
+    old, new = old[head:len(old) - tail], new[head:len(new) - tail]
+    if not old or not new:
+        return len(new), len(old)
+    yield
+    a = Counter(old)
+    yield
+    b = Counter(new)
+    yield
+    shared = pairs = 0
+    for line, n in a.items():
+        m = b.get(line, 0)
+        shared, pairs = shared + min(n, m), pairs + n * m
+    if len(old) + len(new) <= LINE_STATS_EXACT and pairs <= LINE_STATS_PAIRS:
+        deadline = time.monotonic() + LINE_STATS_SECONDS
+        yield
+        # SequenceMatcher's own search for the blocks of lines both keep, one block at a time; the lines in no
+        # block are the ones removed and added
+        diff = difflib.SequenceMatcher(None, old, new, autojunk=False)
+        matched, ranges = 0, [(0, len(old), 0, len(new))]
+        while ranges and time.monotonic() < deadline:
+            yield
+            alo, ahi, blo, bhi = ranges.pop()
+            i, j, k = diff.find_longest_match(alo, ahi, blo, bhi)
+            if k:
+                matched += k
+                if alo < i and blo < j:
+                    ranges.append((alo, i, blo, j))
+                if i + k < ahi and j + k < bhi:
+                    ranges.append((i + k, ahi, j + k, bhi))
+        if not ranges:
+            return len(new) - matched, len(old) - matched
+    return len(new) - shared, len(old) - shared
+
+
+def line_stats(before: str | None, after: str | None) -> tuple[int, int] | None:
+    """Lines added and removed from ``before`` to ``after``; None when either is unknown."""
+
+    if before is None or after is None:
+        return None
+    steps = _line_steps(before, after)
+    try:
+        while True:
+            next(steps)
+    except StopIteration as done:
+        return done.value
+
+
+async def _change_lines(name: str, args: dict[str, Any], before: str) -> tuple[int, int] | None:
+    """line_stats for a write or an edit of the file whose text was ``before``, a millisecond or so at a time on the
+    event loop; None if it fails."""
+
+    try:
+        after = args.get("content") if name == "write_file" else (
+            before.replace(args.get("old_text", ""), args.get("new_text", "")) if args.get("old_text") else None)
+        if not isinstance(after, str):
+            return None
+        steps, pause = _line_steps(before, after), time.monotonic() + 0.001
+        while True:
+            next(steps)
+            if time.monotonic() >= pause:
+                await asyncio.sleep(0)
+                pause = time.monotonic() + 0.001
+    except StopIteration as done:
+        return done.value
+    except Exception:
+        return None
+
+
 _FILE_RESULTS = {
     "read_file": {"text": str, "offset": int, "returned_lines": int, "total_lines": int},
     "search": {"matches": list, "errors": list},
@@ -115,6 +230,26 @@ def tool_result(text: str, *, details: dict[str, Any] | None = None, error: bool
     return {"content": [{"type": "text", "text": text}], "details": details or {}, "isError": error}
 
 
+def _observe_distill(host: Any, ids: tuple[str, str, str] | None, outcome: str, source: str, selected: str,
+                     command_item: str | None = None) -> None:
+    """UI-only distiller numbers (supervisor/activity.py); nothing is computed without an observer.
+
+    ``item`` is this call's own item; a poll or stop of a running command also names the
+    command's item (``command_item``), whose output this is.
+    """
+
+    observer = getattr(host, "observer", None)
+    if ids is None or observer is None:
+        return
+    thread_id, turn_id, call_id = ids
+    try:
+        observer("distill", {"engine": "host", "thread": thread_id, "turn": turn_id, "item": call_id, "outcome": outcome,
+                             "command_item": command_item,
+                             "in_bytes": len(source.encode("utf-8")), "out_bytes": len(selected.encode("utf-8"))})
+    except Exception:
+        pass
+
+
 class ToolHost:
     def __init__(
         self,
@@ -125,11 +260,13 @@ class ToolHost:
         delegate: Callable[[str, dict[str, Any], str, str], Awaitable[dict[str, Any]]],
         *,
         runner_factory: Callable[[SandboxPolicy], SandboxRunner] = SandboxRunner,
-        distill: Callable[[str, str, str], Awaitable[str]] | None = None,
+        distill: Callable[..., Awaitable[str]] | None = None,
     ):
         self.journal, self.scope_for, self.approve, self.emit, self.delegate = journal, scope_for, approve, emit, delegate
         self.runner_factory = runner_factory
         self.distill = distill
+        # UI-only observer set by RuntimeClient (supervisor/activity.py).
+        self.observer: Callable[[str, dict[str, Any]], None] | None = None
         self._active: dict[tuple[str, str], asyncio.Task] = {}
         self._active_turns: dict[tuple[str, str], str] = {}
         self._session_commands: dict[tuple[str, str, str], dict[str, Any]] = {}
@@ -157,6 +294,14 @@ class ToolHost:
         assert task is not None
         self._active[(thread_id, call_id)] = task
         self._active_turns[(thread_id, call_id)] = turn_id
+        # UI-only: when each call ran, so the activity log can record calls that ran side by side
+        # (Smart Execution batches). Delegation tools (a wait for subagents) are not tool work.
+        timed = name not in _CHILD_TOOLS
+        ended = False
+        if timed:
+            self._observe("call", {"phase": "start", "thread": thread_id, "turn": turn_id, "item": call_id, "tool": name})
+        elif name == "wait_agent":
+            self._observe("wait", {"phase": "started", "thread": thread_id, "turn": turn_id, "item": call_id})
         try:
             execution_arguments = {k: v for k, v in arguments.items() if k != "focus"}
             if name in _CHILD_TOOLS:
@@ -172,34 +317,63 @@ class ToolHost:
                 # on a session-limit error. OFF keeps its original semantics.
                 slots = self._turn_command_slots.setdefault(
                     (thread_id, turn_id), asyncio.Semaphore(self.sessions.max_active_per_turn))
+                queued_at = time.perf_counter() if slots.locked() or self._command_slots.locked() else None
+                if queued_at is not None:
+                    self._observe("job", {"state": "queued", "thread": thread_id, "turn": turn_id, "item": call_id})
                 async with slots, self._command_slots:
+                    if queued_at is not None:
+                        self._observe("job", {"state": "slot", "thread": thread_id, "turn": turn_id, "item": call_id,
+                                              "waited_ms": int((time.perf_counter() - queued_at) * 1000)})
                     self.scope_for(thread_id, turn_id)
                     result = await self._execute(name, execution_arguments, scope, thread_id, turn_id, call_id)
             else:
                 result = await self._execute(name, execution_arguments, scope, thread_id, turn_id, call_id)
+            if timed:
+                ended = True
+                self._observe("call", {"phase": "end", "thread": thread_id, "turn": turn_id, "item": call_id,
+                                       "status": "error" if result.get("isError") else "ok"})
             session_id = result.get("details", {}).get("sessionId")
             if name == "exec_command" and session_id:
                 self._session_commands[(thread_id, turn_id, session_id)] = {
-                    "command": arguments["command"], "cwd": arguments.get("cwd", str(scope.root)),
+                    "command": arguments["command"], "cwd": arguments.get("cwd", str(scope.root)), "item": call_id,
                 }
             if scope.distiller_enabled and self.distill and name in _TEXT_TOOLS:
                 original = self._session_commands.get((thread_id, turn_id, session_id), {})
                 # A later poll has no cwd of its own. Keep the original read's
                 # context so custom task paths stay protected after yielding.
                 distiller_args = {**arguments, "cwd": original["cwd"]} if original else arguments
+                # The thread's files read before pass whole: the first read's cut markers
+                # promised that. A poll or stop continues its command's read, not a new one.
+                read = single_file_read(name, distiller_args, command=original.get("command"), workspace=scope.root)
+                origin = original.get("item", call_id)
+                earlier = self.journal.file_read_origin(thread_id, read) if read else None
                 result = await self._distill_result(result, name, distiller_args,
-                                                   command=original.get("command"), scope=scope)
+                                                   command=original.get("command"), scope=scope,
+                                                   ids=(thread_id, turn_id, call_id),
+                                                   command_item=original.get("item") if name != "exec_command" else None,
+                                                   file_read=read is not None, reread=earlier not in (None, origin))
+                if read and not result.get("isError"):
+                    self.journal.remember_file_read(thread_id, read, origin)
             self.journal.complete_tool(thread_id, call_id, result)
             return result
         except asyncio.CancelledError:
             # Leave the durable claim uncertain. An already started command may
             # have made changes before cancellation and must never be replayed.
+            if timed and not ended:
+                ended = True
+                self._observe("call", {"phase": "end", "thread": thread_id, "turn": turn_id, "item": call_id,
+                                       "status": "cancelled"})
             raise
         except Exception as exc:
             result = tool_result(str(exc), error=True)
             self.journal.complete_tool(thread_id, call_id, result)
             return result
         finally:
+            if timed and not ended:
+                self._observe("call", {"phase": "end", "thread": thread_id, "turn": turn_id, "item": call_id,
+                                       "status": "error"})
+            if name == "wait_agent":
+                self._observe("wait", {"phase": "ended", "thread": thread_id, "turn": turn_id, "item": call_id})
             self._active.pop((thread_id, call_id), None)
             self._active_turns.pop((thread_id, call_id), None)
 
@@ -232,7 +406,17 @@ class ToolHost:
         await self.sessions.close()
         self._session_commands.clear()
 
-    async def _distill_result(self, result: dict[str, Any], name: str, args: dict[str, Any], *, command: str | None = None, scope: ToolScope | None = None) -> dict[str, Any]:
+    def _observe(self, kind: str, payload: dict[str, Any]) -> None:
+        if self.observer is None:
+            return
+        try:
+            self.observer(kind, payload)
+        except Exception:
+            pass
+
+    async def _distill_result(self, result: dict[str, Any], name: str, args: dict[str, Any], *, command: str | None = None, scope: ToolScope | None = None,
+                              ids: tuple[str, str, str] | None = None, command_item: str | None = None,
+                              file_read: bool = False, reread: bool = False) -> dict[str, Any]:
         if preserve_tool_output(name, args, command=command,
                                 task_path=scope.task_path if scope else None,
                                 goal_map_path=scope.goal_map_path if scope else None,
@@ -252,15 +436,23 @@ class ToolHost:
             source = content[0].get("text") if len(content) == 1 and content[0].get("type") == "text" else None
         if not isinstance(source, str) or not source:
             return result
+        if reread:
+            _observe_distill(self, ids, "reread", source, source, command_item)
+            return result
         command = command or args.get("command") or f"{name} " + json.dumps({k: v for k, v in args.items() if k != "focus"}, ensure_ascii=False)
         try:
-            selected = await self.distill(source, focus, command)
+            # Only a file read changes the cut markers' wording (read it again in full).
+            selected = await (self.distill(source, focus, command, file_read=True) if file_read
+                              else self.distill(source, focus, command))
         except asyncio.CancelledError:
             raise
         except Exception:
+            _observe_distill(self, ids, "error", source, source, command_item)
             return result
         if not isinstance(selected, str) or len(selected.encode("utf-8")) >= len(source.encode("utf-8")):
+            _observe_distill(self, ids, "unchanged", source, source, command_item)
             return result
+        _observe_distill(self, ids, "changed", source, selected, command_item)
         if command_packet:
             # Replace only text; existing session/status/exit metadata survives.
             packet = {**packet, "output": selected}
@@ -288,7 +480,7 @@ class ToolHost:
         path = path.resolve()
         workspace = scope.root.resolve()
         roots = (workspace,) if writing else (workspace, *scope.readable_roots)
-        if scope.mode != "danger-full-access" and not any(path == root or path.is_relative_to(root) for root in roots):
+        if not any(path == root or path.is_relative_to(root) for root in roots):
             raise PermissionError(
                 "path is outside this agent's assigned workspace or permitted readable roots. "
                 f"Assigned workspace: {workspace}. Use a workspace-relative path for generated files "
@@ -331,6 +523,7 @@ class ToolHost:
                     "tool": name, "arguments": args, "cwd": str(cwd), "paths": [str(path)]}
             if writing:
                 item["changes"] = [{"path": str(path), "kind": {"type": "update"}}]
+                existed, before = await asyncio.to_thread(_text_before, path)
             escalation = False
             # Contained writes were already permitted by the original Codex
             # sandbox. Only an explicit escape asks the approval gate to grant
@@ -340,6 +533,7 @@ class ToolHost:
         await self.emit({"method": "item/started", "params": {**event_params, "item": dict(item)}})
         completed = False
         yielded = False
+        counting: asyncio.Task | None = None
         try:
             if approval_method:
                 if scope.approval_policy == "never" or not await self.approve(
@@ -389,6 +583,9 @@ class ToolHost:
                 yielded = True
                 return self._command_packet(snapshot, max_output_tokens=args.get("max_output_tokens"))
 
+            if writing and before is not None:
+                # the lines it changes are counted while the worker writes (see LINE_STATS_WAIT)
+                counting = asyncio.create_task(_change_lines(name, args, before))
             result = await runner.run(command, cwd, args.get("timeout", 120), on_output=output_delta)
             # Preserve the complete transport for diagnostics even if parsing fails.
             item.update(exitCode=result.exit_code, aggregatedOutput=result.output,
@@ -404,6 +601,18 @@ class ToolHost:
                 output = json.dumps(data, ensure_ascii=False)
                 # Keep stderr outside the result, without silently discarding it.
                 item.update(aggregatedOutput=output, diagnostics=diagnostics)
+                if counting is not None:
+                    # the record says how many lines the write or edit added and removed (and whether it made the file)
+                    try:
+                        await asyncio.wait_for(counting, LINE_STATS_WAIT)
+                    except TimeoutError:
+                        pass
+                    counted = counting.result() if counting.done() and not counting.cancelled() else None
+                    if counted is not None:
+                        change = {"path": str(path), "kind": {"type": "update"}, "added": counted[0], "removed": counted[1]}
+                        if not existed:
+                            change["created"] = True
+                        item["changes"] = [change]
             else:
                 # A normal worker error has the same frame. If the interpreter
                 # itself failed before producing it, retain the original output.
@@ -454,6 +663,8 @@ class ToolHost:
             item.update(status="failed", error=str(exc))
             raise
         finally:
+            if counting is not None:
+                counting.cancel()  # a count not done in time is dropped, never waited for
             if not completed and item["status"] == "inProgress":
                 item["status"] = "failed"
             if not yielded and not (name == "exec_command" and completed):

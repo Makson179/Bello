@@ -770,6 +770,25 @@ def test_verification_snapshot_detects_git_object_store_mutation(tmp_path: Path)
         snapshot.cleanup()
 
 
+def test_verification_snapshot_allows_the_opencode_project_id_file_only(tmp_path: Path) -> None:
+    (tmp_path / "app.py").write_text("candidate\n", encoding="utf-8")
+    _init_repo(tmp_path)
+
+    snapshot = create_verification_workspace_snapshot(tmp_path)
+    try:
+        # A completion review on OpenCode (ACP) writes its project id here when its session opens the repo.
+        (snapshot.snapshot_root / ".git" / "opencode").write_text("4f0c2a9e1b7d3c5a\n", encoding="utf-8")
+        snapshot.assert_submission_unchanged()
+        (snapshot.snapshot_root / ".git" / "opencode.lock").write_text("other\n", encoding="utf-8")
+        with pytest.raises(
+            WorkspaceSnapshotError,
+            match="completion verification modified submitted workspace paths: .git verification control files",
+        ):
+            snapshot.assert_submission_unchanged()
+    finally:
+        snapshot.cleanup()
+
+
 def test_verification_snapshot_supports_unborn_git_repository(tmp_path: Path) -> None:
     subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
     (tmp_path / "new.txt").write_text("untracked\n", encoding="utf-8")

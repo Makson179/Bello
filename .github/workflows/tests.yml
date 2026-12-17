@@ -16,13 +16,13 @@ jobs:
       matrix:
         python-version: ["3.11", "3.12", "3.13", "3.14"]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: "24"
           cache: npm
           cache-dependency-path: supervisor/pi_worker/package-lock.json
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         id: python
         with:
           python-version: ${{ matrix.python-version }}
@@ -91,7 +91,8 @@ jobs:
   native-platforms:
     name: ${{ matrix.name }} / Python ${{ matrix.python-version }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    # Windows runs the full suite several times slower than macOS (process start, the native sandbox).
+    timeout-minutes: ${{ startsWith(matrix.os, 'windows') && 90 || 45 }}
     strategy:
       fail-fast: false
       matrix:
@@ -106,13 +107,13 @@ jobs:
             os: windows-2025
             python-version: "3.14"
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: "24"
           cache: npm
           cache-dependency-path: supervisor/pi_worker/package-lock.json
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         id: python
         with:
           python-version: ${{ matrix.python-version }}
@@ -244,7 +245,7 @@ jobs:
           }
       - name: Upload Windows host setup verification
         if: always() && runner.os == 'Windows'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: windows-host-setup-${{ matrix.os }}
           path: |

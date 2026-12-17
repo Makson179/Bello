@@ -12,6 +12,7 @@ runtime dependencies here, preserving existing imports and monkeypatches.
 from __future__ import annotations
 
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 import json
 import math
 import os
@@ -43,23 +44,28 @@ from supervisor.config_validation import (
 )
 from supervisor.runtime.models import NO_EFFORT, ModelSelectionError, parse_model_selection
 from supervisor.project_config import (
-    GPT_5_6_MODELS,
+    LATEST_FAMILY_MODELS,
     MODEL_GPT_5_5,
     MODEL_GPT_5_6_LUNA,
-    MODEL_GPT_5_6_SOL,
-    MODEL_GPT_5_6_TERRA,
     MODEL_GPT_6_ASTRA,
+    MODEL_GPT_6_1_TERRA,
+    MODEL_GPT_6_2_SOL,
+    MODEL_GPT_6_3_ASTRA,
+    MODEL_GPT_6_LUNA,
     SPEED_CHOICES,
     SUPPORTED_MODEL_CHOICES,
     ProjectConfig,
     SubagentDefaultConfig,
     changed_project_config_fields,
+    ensure_runtime_state_initialized,
     intelligence_choices_for_model as _fallback_intelligence_choices,
     load_project_config,
     project_config_path,
+    removed_model_message,
     sync_runtime_config_fields,
 )
 from supervisor.review_limits import UNLIMITED_REVIEW_LIMIT, format_review_limit
+from supervisor.subscription_defaults import initial_project_config
 
 
 # Compatibility exports also form the late-bound dependency namespace for the
@@ -86,14 +92,12 @@ from supervisor.config_editor_catalog import (
     _normalize_model_choices,
     _available_models_from_cache,
     _available_models_from_app_server,
+    _codex_launcher,
     _extract_model_ids,
 )
 
 from supervisor.config_editor_parameters import (
-    MODEL_FAMILY_ASTRA_LABEL,
-    MODEL_FAMILY_5_6_LABEL,
-    MODEL_FAMILY_5_5_LABEL,
-    MODEL_VARIANT_LABELS,
+    MODEL_LABELS,
     ROLE_PURPOSES,
     MULTI_AGENT_CONFIG_FIELDS,
     _multi_agent_editor_field_parts,
@@ -106,6 +110,7 @@ from supervisor.config_editor_parameters import (
     _multi_agent_parameters,
     _role_parameters,
     _model_parameters,
+    _describer_parameters,
     _model_family_label,
     _format_bool,
     _option_matches_current,
@@ -255,7 +260,8 @@ def _config_animations_enabled() -> bool:
 
 def run_config_editor(project_root: Path) -> ProjectConfig:
     if not sys.stdin.isatty() or not sys.stdout.isatty():
-        raise RuntimeError("bello config requires an interactive terminal")
+        raise RuntimeError("bello config requires an interactive terminal; without one, save settings "
+                           "from JSON with bello config --apply FILE (- reads stdin)")
     try:
         from prompt_toolkit import Application
         from prompt_toolkit.application.current import get_app
@@ -267,7 +273,10 @@ def run_config_editor(project_root: Path) -> ProjectConfig:
     except ImportError as exc:
         raise RuntimeError("bello config requires prompt_toolkit; reinstall Bello with project dependencies") from exc
 
-    config = load_project_config(project_root, create=True)
+    config = load_project_config(project_root, create=False)
+    # A project's first configuration takes the signed-in subscription's models.
+    config = initial_project_config(project_root, config)
+    ensure_runtime_state_initialized(project_root, config)
     model_choices = available_model_choices(project_root)
     path = project_config_path(project_root)
     state = EditorState()
@@ -320,12 +329,17 @@ def run_config_editor(project_root: Path) -> ProjectConfig:
 
     @kb.add("enter")
     def _enter(event) -> None:
-        nonlocal config, state
+        nonlocal config, state, model_choices
         previous_config = config
         config, state, _action = select_current(config, state, model_choices)
         _save_config_change(project_root, previous_config, config)
         if config != previous_config and state.notice is None:
             state = replace(state, notice="Saved to .supervisor/config.json.")
+        if _codex_launcher(config) != _codex_launcher(previous_config):
+            # A run now starts another Codex: list that one's models. Key handlers run in prompt_toolkit's
+            # event loop, and discovery runs a loop of its own, so it runs in a thread of its own.
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                model_choices = pool.submit(available_model_choices, project_root).result()
         event.app.invalidate()
 
     @kb.add("backspace")

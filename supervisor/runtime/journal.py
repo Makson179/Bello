@@ -53,6 +53,8 @@ class RuntimeJournal:
             "CREATE TABLE IF NOT EXISTS tools ("
             "thread_id TEXT NOT NULL, call_id TEXT NOT NULL, fingerprint TEXT NOT NULL,"
             "status TEXT NOT NULL, result TEXT, PRIMARY KEY(thread_id, call_id));"
+            "CREATE TABLE IF NOT EXISTS file_reads ("
+            "thread_id TEXT NOT NULL, path TEXT NOT NULL, origin TEXT NOT NULL, PRIMARY KEY(thread_id, path));"
         )
         self._recovery_tool_cache: tuple[int, tuple[str, bool]] | None = None
 
@@ -97,6 +99,16 @@ class RuntimeJournal:
             if row[1] != "completed":
                 raise JournalError("tool outcome is uncertain or still running; the command will not be replayed")
             return json.loads(row[2])
+
+    def file_read_origin(self, thread_id: str, path: str) -> str | None:
+        """The call that first read ``path`` on this thread (the log distiller's re-reads)."""
+        row = self._db.execute(
+            "SELECT origin FROM file_reads WHERE thread_id=? AND path=?", (thread_id, path)
+        ).fetchone()
+        return None if row is None else row[0]
+
+    def remember_file_read(self, thread_id: str, path: str, origin: str) -> None:
+        self._db.execute("INSERT OR IGNORE INTO file_reads VALUES (?, ?, ?)", (thread_id, path, origin))
 
     def complete_tool(self, thread_id: str, call_id: str, result: dict[str, Any]) -> None:
         cursor = self._db.execute(

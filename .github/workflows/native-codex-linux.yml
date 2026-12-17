@@ -44,13 +44,13 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.13'
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: ${{ needs.native-build.outputs.artifact-name }}
           path: native-candidate
@@ -78,7 +78,7 @@ jobs:
           fi
           exit "$result"
       - name: Upload verified bundle without publishing it
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: bello-native-codex-linux-x64-${{ github.sha }}-${{ github.run_attempt }}
           path: |
@@ -93,7 +93,7 @@ jobs:
           if-no-files-found: error
       - name: Retain synthetic diagnostics on failure
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: native-codex-linux-proof-${{ github.sha }}-${{ github.run_attempt }}
           path: |

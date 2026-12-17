@@ -117,7 +117,7 @@ def test_prepare_installs_once_into_the_private_cache_and_reuses_it(windows):
     assert ClaudeBackend._official_cli_path() == first.path
     assert len(windows.downloads) == 1
     assert sorted(path.name for path in windows.root.iterdir()) == sorted(
-        [windows.release.sha256, f".{windows.release.sha256}.lock"])
+        [windows.release.sha256, f".{windows.release.sha256}.lock", f".{windows.release.sha256}.last-used"])
 
 
 def test_concurrent_preparation_downloads_once(windows):
@@ -580,10 +580,10 @@ def test_login_uses_the_same_prepared_official_cli(windows, monkeypatch):
 def test_doctor_reports_readiness_without_downloading(windows, monkeypatch):
     monkeypatch.setattr(claude_cli, "_download", lambda *_: pytest.fail("doctor must never download"))
     before = doctor._claude_dependency_result(ClaudeBackend, AppServerError)
-    assert before.level == "warn"
-    assert "not ready" in before.message
-    assert "bello runtime install claude-code" in before.detail
-    assert "standalone claude on PATH does not replace" in before.detail
+    # Not a problem: the first run that uses Claude Code fetches it, so no install command is shown.
+    assert before.level == "ok"
+    assert "CLI 2.1.284 will be fetched automatically on first use" in before.message
+    assert "bello runtime install" not in before.detail
 
     monkeypatch.setattr(claude_cli, "_download", lambda spec, destination: destination.write_bytes(PAYLOAD))
     claude_cli.resolve_official_cli(prepare=True)
@@ -680,13 +680,13 @@ def test_windows_verifier_accepts_explicit_pair_with_an_older_sdk_bundle(windows
 
     verifier = _verifier()
     # Historical fixture versions, with an explicit newer managed CLI.
-    release = replace(windows.release, cli_version="2.1.293", sdk_bundled_cli_version="2.1.284")
+    release = replace(windows.release, cli_version="2.1.347", sdk_bundled_cli_version="2.1.284")
     monkeypatch.setattr(claude_cli, "MANAGED_RELEASES", {("Windows", "x86_64"): release})
     (windows.package / "_bundled" / "claude.exe").write_bytes(b"older SDK bundle")
     verifier.check_sdk()
     output = capsys.readouterr().out
     assert "bundled executable present: True" in output
-    assert "explicitly paired managed CLI: 2.1.293" in output
+    assert "explicitly paired managed CLI: 2.1.347" in output
 
 
 @pytest.mark.parametrize("defect", [None, "missing-haiku", "wrong-alias", "wrong-efforts"])
@@ -724,7 +724,7 @@ def test_windows_metadata_proof_requires_haiku55_and_sonnet55(tmp_path, monkeypa
 
 async def test_run_preparation_only_prepares_selected_claude_engine(windows, tmp_path):
     client = RuntimeClient(cwd=tmp_path)
-    await client.prepare_engines(("openai-codex/gpt-5.6-sol", "anthropic/claude-sonnet-5-5"))
+    await client.prepare_engines(("openai-codex/gpt-6.2-sol", "anthropic/claude-sonnet-5-5"))
     assert windows.downloads == []  # Pi API route and Codex never need the Claude CLI
     await client.prepare_engines(("claude-code/claude-sonnet-5-5",))
     assert len(windows.downloads) == 1

@@ -217,7 +217,7 @@ def watch_command(
     ``required_scope='groups'`` exists for local fixtures which intentionally
     spawn no detached descendants. Production CLI always requires full trees.
     """
-    from supervisor.controller_recovery import recovery_disposition
+    from supervisor.controller_recovery import recover_option_refusal, recovery_disposition, recovery_refusal
     classify = disposition or recovery_disposition
     with _monitor_lock(project_root) as root:
         permit = None
@@ -225,18 +225,20 @@ def watch_command(
         if explicit_recovery:
             state = classify(project_root)
             if not state.get("eligible"):
-                raise RuntimeError("--recover requires an eligible interrupted run")
+                raise RuntimeError(recover_option_refusal(project_root, state.get("reason", "the run is not recoverable")))
             try:
                 saved = _read_json(root / "fence-receipt.json")
             except (OSError, ValueError) as exc:
-                raise RuntimeError("--recover requires a trusted predecessor fencing receipt") from exc
+                # No trusted fencing receipt proves that the predecessor's tree stopped.
+                raise RuntimeError(recover_option_refusal(project_root)) from exc
             permit = saved.get("nonce")
             if (
                 not isinstance(permit, str) or len(permit) != 64 or not permit.isascii()
                 or saved.get("scope") != "tree"
                 or any(saved.get(key) != state.get(key) for key in ("run_id", "owner_pid", "owner_epoch"))
             ):
-                raise RuntimeError("--recover fencing receipt does not match the interrupted run")
+                # The fencing receipt does not match the interrupted run.
+                raise RuntimeError(recover_option_refusal(project_root))
         while True:
             epoch = secrets.token_hex(32)
             env = dict(os.environ, **{WORKER_ENV: "1", EPOCH_ENV: epoch})
@@ -255,21 +257,34 @@ def watch_command(
                 return 130 if result.get("stopped") else (128 - exit_code if exit_code < 0 else exit_code)
             state = classify(project_root)
             if not state.get("eligible") or state.get("terminal"):
-                report(f"Bello recovery stopped: {state.get('reason', 'the run is not recoverable')}.")
+                reason = state.get("reason", "the run is not recoverable")
+                if state.get("terminal") or not state.get("run_id"):
+                    # A finished run, or no readable run record to continue.
+                    report(f"Bello recovery stopped: {reason}.")
+                else:
+                    report(recovery_refusal(project_root, f"Bello cannot continue the interrupted run automatically: {reason}."))
                 return 1
             if (
                 not result.get("fenced") or result.get("scope") != required_scope
                 or state.get("owner_pid") != result.get("owner_pid")
                 or state.get("owner_epoch") != epoch
             ):
-                report("Bello recovery blocked: predecessor process-tree cleanup could not be proven on this host.")
+                if result.get("scope") != required_scope:
+                    refusal = ("Bello cannot continue the interrupted run on this host: it cannot confirm that every "
+                               "process of the crashed run stopped.")
+                else:
+                    # The record still names the predecessor: the new controller never took over.
+                    refusal = ("Bello could not continue the interrupted run: the new controller stopped before "
+                               "taking it over.")
+                report(recovery_refusal(project_root, refusal))
                 return 1
             run_id = state.get("run_id")
             if not isinstance(run_id, str) or not run_id:
                 raise RuntimeError("eligible recovery record has no run identity")
             retry = _reserve_restart(root, run_id, maximum_restarts)
             if retry is None:
-                report(f"Bello recovery stopped: the run has used its {maximum_restarts} automatic restarts.")
+                report(recovery_refusal(
+                    project_root, f"Bello recovery stopped: the run has used its {maximum_restarts} automatic restarts."))
                 return 1
             permit = secrets.token_hex(32)
             _atomic_json(root / "fence-receipt.json", {

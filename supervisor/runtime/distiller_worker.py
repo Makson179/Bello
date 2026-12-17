@@ -33,6 +33,7 @@ from supervisor.runtime.distiller_bundle import (
     ARCHITECTURE, FORMAT, FRESH_R80_CUTOFF, MAX_LENGTH, OPTIONAL_ASSETS,
     OVERLAP, RENDERER, REQUIRED_ASSETS, sha256, validate_bundle,
 )
+from supervisor.runtime.distiller_render import merge_spans
 
 PARAMETERS, HEAD_PARAMETERS = 149211393, 197121
 MODEL_ID = "answerdotai/ModernBERT-base"
@@ -49,18 +50,6 @@ def read_manifest(directory: Path) -> dict:
         if sha256(directory / name) != digest:
             raise ValueError("asset_checksum_mismatch")
     return manifest
-
-
-def merge_spans(spans, length):
-    result = []
-    for a, b in sorted(spans):
-        if type(a) is not int or type(b) is not int or not 0 <= a < b <= length:
-            raise ValueError("invalid_unicode_span")
-        if result and a <= result[-1][1]:
-            result[-1][1] = max(b, result[-1][1])
-        else:
-            result.append([a, b])
-    return result
 
 
 def render(text, spans):
@@ -177,8 +166,12 @@ class CPUSelector:
         self.model, self.tokenizer, self.torch, self.cutoff = model, tokenizer, torch, cutoff
 
     def select(self, text, focus, command):
+        return render(text, self.kept_spans(text, focus, command)) if text else text
+
+    def kept_spans(self, text, focus, command):
+        """Merged character spans of the tokens scored at or above the cutoff."""
         if not text:
-            return text
+            return []
         windows, spans = make_entry(text, focus, command, self.tokenizer)
         scores = [None] * len(spans)
         with self.torch.inference_mode():
@@ -194,7 +187,7 @@ class CPUSelector:
                     scores[index] = values[position]
         if any(value is None for value in scores):
             raise ValueError("incomplete_model_scores")
-        return render(text, [span for span, score in zip(spans, scores) if score >= self.cutoff])
+        return merge_spans([span for span, score in zip(spans, scores) if score >= self.cutoff], len(text))
 
 
 def load_selector(directory: Path) -> CPUSelector:
@@ -223,7 +216,8 @@ def load_selector(directory: Path) -> CPUSelector:
         raise ValueError("unsupported_base_architecture")
     config.reference_compile = False
     config.use_cache = False
-    encoder = AutoModel.from_config(config, torch_dtype=torch.float32,
+    # transformers 5 takes `dtype` (`torch_dtype` was its deprecated 4.x name).
+    encoder = AutoModel.from_config(config, dtype=torch.float32,
                                    attn_implementation="sdpa", trust_remote_code=False)
 
     class TokenModel(torch.nn.Module):
@@ -283,9 +277,14 @@ def main(argv=None):
             if (not isinstance(request, dict) or type(request.get("id")) is not int
                     or any(not isinstance(request.get(key), str) for key in ("log", "focus", "command"))):
                 raise ValueError("request_schema")
+            arguments = request["log"], request["focus"], request["command"]
             with contextlib.redirect_stdout(sys.stderr):
-                text = selector.select(request["log"], request["focus"], request["command"])
-            emit({"id": request["id"], "ok": True, "text": text})
+                # The host renders kept spans as whole lines with cut markers.
+                if request.get("spans") is True and hasattr(selector, "kept_spans"):
+                    result = {"spans": selector.kept_spans(*arguments)}
+                else:
+                    result = {"text": selector.select(*arguments)}
+            emit({"id": request["id"], "ok": True, **result})
         except Exception:
             emit({"id": request.get("id") if isinstance(request, dict) else None, "ok": False})
 

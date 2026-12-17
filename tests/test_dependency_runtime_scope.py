@@ -85,7 +85,7 @@ def _coder(client, project, task, snapshot, **kwargs):
     store.initialize_bello(BelloConfig(project_root=str(project), task_path=str(task)), overwrite=True)
     return CoderSession(
         client, store, snapshot.snapshot_root, snapshot.task_path,
-        model="gpt-5.6-sol", intelligence="high",
+        model="gpt-6.2-sol", intelligence="high",
         readonly_roots=snapshot.readonly_dependency_roots, **kwargs,
     )
 
@@ -172,7 +172,7 @@ async def test_children_inherit_only_pinned_dependency_authority(dependency_snap
         alias.unlink()
         alias.symlink_to(private, target_is_directory=True)
         result = await client._delegate("spawn_agent", {
-            "model": "gpt-5.6-luna", "effort": "high", "message": "Inspect the dependency",
+            "model": "gpt-6-luna", "effort": "high", "message": "Inspect the dependency",
         }, thread, turn)
         child = json.loads(result["content"][0]["text"])["agent_id"]
         child_record = client._threads[child]
@@ -200,7 +200,7 @@ async def test_transport_fallback_inherits_previous_dependency_authority(depende
     controller.workspace_task_path = snapshot.task_path
     previous = CoderSession(
         client, controller.store, snapshot.snapshot_root, snapshot.task_path,
-        model="gpt-5.6-sol", intelligence="high", readonly_roots=snapshot.readonly_dependency_roots,
+        model="gpt-6.2-sol", intelligence="high", readonly_roots=snapshot.readonly_dependency_roots,
     )
     try:
         await previous.start_thread()
@@ -301,7 +301,7 @@ async def test_retained_completion_review_uses_source_dependency_roots_without_p
     store = StateStore(project)
     store.initialize_bello(BelloConfig(project_root=str(project), task_path=str(task)), overwrite=True)
     agent = StatelessSupervisorAgent(
-        client, store, task, workspace_root=snapshot.snapshot_root, model="gpt-5.6-sol",
+        client, store, task, workspace_root=snapshot.snapshot_root, model="gpt-6.2-sol",
         completion_workspace_write=True, completion_source_snapshot=snapshot,
     )
     try:

@@ -368,3 +368,105 @@ def test_damaged_schedule_fields_never_break_the_checkpoint_decision(damaged):
 
 def test_new_context_state_keeps_its_documented_shape():
     assert STATE_FIELDS | {"failedCheckpoints", "nextCheckTokens"} == set(claude_context.new_context())
+
+
+# --- The compaction loop guard -----------------------------------------------------------------
+
+
+def test_a_compaction_that_freed_no_room_pauses_threshold_compaction_for_a_while():
+    # 2026-12-16 run N3: at a 6,000-token threshold each compaction started near 9,000 tokens and the new session's
+    # first request was back near 9,000 (the engine's own prompt and the retained work fill a fresh session).
+    state = claude_context.new_context()
+    claude_context.note_checkpoint_commit(state, 6000, 2600, before_tokens=9000)
+    claude_context.observe_size(state, 8900)
+    claude_context.observe_size(state, 1)  # only the first measurement after the commit counts
+    claude_context.finish_round(state, "turn")
+    assert claude_context.checkpoint_due(state, 6000, 9000, required=False, now=1000.0)
+    receipt = claude_context.pause_after_loop(state, now=1000.0)
+    assert receipt == {"category": "compaction_loop", "previousCheckpointTokens": 9000, "freshTokens": 8900,
+                       "roundsSinceCheckpoint": 1, "pausedSeconds": claude_context.LOOP_PAUSE_SECONDS}
+    assert claude_context.compaction_paused(state, now=1000.0 + claude_context.LOOP_PAUSE_SECONDS - 1)
+    assert not claude_context.checkpoint_due(state, 6000, 50_000, required=False, now=1100.0)
+    assert claude_context.checkpoint_due(state, 6000, 50_000, required=True, now=1100.0)
+    later = 1000.0 + claude_context.LOOP_PAUSE_SECONDS
+    assert claude_context.checkpoint_due(state, 6000, 9000, required=False, now=later)
+    assert claude_context.pause_after_loop(state, now=later) is None, "one pause per committed compaction"
+
+
+def test_a_compaction_that_made_room_or_a_late_one_is_not_a_loop():
+    # 150,000 -> 104,000 at the first request: room was made, even if the thread soon grows past the threshold.
+    made_room = claude_context.new_context()
+    claude_context.note_checkpoint_commit(made_room, 100_000, 99_000, before_tokens=150_000)
+    claude_context.observe_size(made_room, 104_000)
+    claude_context.finish_round(made_room, "turn")
+    assert claude_context.pause_after_loop(made_room, now=1.0) is None
+    late = claude_context.new_context()
+    claude_context.note_checkpoint_commit(late, 50_000, 15_000, before_tokens=60_000)
+    claude_context.observe_size(late, 58_000)
+    for _round in range(claude_context.LOOP_ROUNDS + 1):
+        claude_context.finish_round(late, "turn")
+    assert claude_context.pause_after_loop(late, now=1.0) is None
+    unmeasured = claude_context.new_context()
+    claude_context.note_checkpoint_commit(unmeasured, 6000, 2600, before_tokens=9000)
+    assert claude_context.pause_after_loop(unmeasured, now=1.0) is None
+    # A measured fresh size refines the schedule without restarting the watch.
+    refined = claude_context.new_context()
+    claude_context.note_checkpoint_commit(refined, 6000, 2600, before_tokens=9000)
+    claude_context.note_checkpoint_commit(refined, 6000, 8800)
+    claude_context.observe_size(refined, 8800)
+    assert refined["checkpointBeforeTokens"] == 9000 and claude_context.pause_after_loop(refined, now=1.0)
+
+
+async def test_the_claude_engine_pauses_instead_of_compacting_again_without_room(tmp_path):
+    class RefillingClient(SummaryScriptClient):
+        async def get_context_usage(self):
+            if self.summarizer:
+                return await super().get_context_usage()
+            # A new session measures small before its first request; from then on (and in every resumed
+            # connection) the engine's own prompt and the retained work fill it to the same size again.
+            fresh = not self.options.resume and not self.queries
+            return {"totalTokens": 100 if fresh else 5000, "maxTokens": self.factory.max_tokens}
+
+    class RefillingFactory(SummaryScriptFactory):
+        def __call__(self, options):
+            client = RefillingClient(self, options)
+            self.clients.append(client)
+            return client
+
+    factory = RefillingFactory([answer()], rounds=6)
+    instance = backend(tmp_path, factory, events := [])
+    try:
+        _original, turn = await run_turn(instance, factory, tmp_path, events)
+        assert turn["status"] == "completed"
+        receipts = context_events(events)
+        compacted = [event for event in receipts if event["method"] == "thread/contextCompacted"]
+        [paused] = [event["params"] for event in receipts if event["params"].get("category") == "compaction_loop"]
+        assert len(compacted) == 1 and len(factory.summary_prompts) == 1, "no second compaction of the same size"
+        assert paused["stage"] == "schedule" and paused["originalContextContinues"] is True
+        assert (paused["previousCheckpointTokens"], paused["freshTokens"]) >= (5000, 5000)
+        assert paused["pausedSeconds"] == claude_context.LOOP_PAUSE_SECONDS
+        assert claude_context.compaction_paused(instance._record("thread-1")["contextState"])
+    finally:
+        await instance.stop()
+
+
+def test_a_compaction_pause_goes_to_the_terminal_progress_and_run_log():
+    from types import SimpleNamespace
+    from supervisor.controller import BelloController
+    lines, progress, logs = [], [], []
+    fake = SimpleNamespace(tui=SimpleNamespace(render=lambda lane, text: lines.append((lane, text))),
+                           store=SimpleNamespace(append_text_locked=lambda path, text: progress.append(text),
+                                                 append_raw_log=logs.append),
+                           _activity_thread_identity=lambda thread: {"role": "coder"})
+    BelloController._record_compaction_pause(fake, {
+        "threadId": "t1", "message": "Context compaction paused: ...", "trigger": "threshold", "stage": "schedule",
+        "category": "compaction_loop", "previousTokens": 9000, "projectedTokens": 9000,
+        "configuredThresholdTokens": 6000, "previousCheckpointTokens": 9000, "freshTokens": 8900,
+        "roundsSinceCheckpoint": 1, "pausedSeconds": 600, "originalContextContinues": True},
+        thread_id="t1", turn_id="u1")
+    assert lines == [("SYSTEM", "No Need For Context paused for the coder for 10 min: its last compaction went from "
+                                "9000 to 8900 tokens (the new session's first request), against a threshold of 6000; "
+                                "compacting again would only repeat it (raise no_need_for_context.threshold_tokens)")]
+    assert progress == [f"- {lines[0][1]}\n"]
+    assert logs[0]["type"] == "context_compaction_paused" and logs[0]["category"] == "compaction_loop"
+    assert (logs[0]["paused_seconds"], logs[0]["rounds_since_checkpoint"], logs[0]["role"]) == (600, 1, "coder")

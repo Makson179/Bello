@@ -2,7 +2,9 @@
 
 The native distiller and Smart Execution paths call this module. Downloads happen
 before starting app-server and outside its RPC deadlines. Explicit host overrides
-remain supported and go through the existing native capability validation.
+remain supported and go through the existing native capability validation. Model
+discovery passes install=False: it starts an installed helper only and reports one
+that is not installed yet, never downloading it.
 """
 
 from __future__ import annotations
@@ -15,12 +17,23 @@ from pathlib import Path, PurePosixPath
 import platform
 import re
 import stat
+import sys
 import tarfile
 import tempfile
-from urllib.request import Request, urlopen
+from urllib.request import Request
 
 from supervisor.filesystem_safety import is_link_or_reparse
+from supervisor.https import urlopen
+from supervisor.runtime.native_codex_archives import ARCHIVES
+from supervisor.runtime.runtime_versions import after_install, mark_in_use
 from supervisor.state import FileLock
+
+try:
+    import lzma  # noqa: F401  (tarfile's .tar.xz support; absent from some self-built Pythons)
+except ImportError:
+    _HAS_LZMA = False
+else:
+    _HAS_LZMA = True
 
 
 @dataclass(frozen=True)
@@ -34,24 +47,24 @@ class NativeBundle:
 BUNDLES: dict[tuple[str, str], NativeBundle] = {
     ("Linux", "x86_64"): NativeBundle(
         url=("https://github.com/Makson179/Bello/releases/download/"
-             "native-codex-0.161.0-nnc-tokens-20261105/"
-             "bello-native-codex-0.161.0-x86_64-unknown-linux-gnu.tar.gz"),
-        archive_sha256="1c706edf20af1e975065003bb429b16711f1e1286e996ec03df474fe6e465851",
-        manifest_sha256="9e0a0254ccf614b2ec7b23d3a2f037a277195f5d2240aa3fcf44bb85994bf512",
+             "native-codex-0.177.4-20261217-xz/"
+             "bello-native-codex-0.177.4-x86_64-unknown-linux-gnu.tar.xz"),
+        archive_sha256="187cc54cfcd175444594b9efa0bfebad2a391ad8c9ba07f2246a5ff6cb22931d",
+        manifest_sha256="10bb2a9e328fccf1e30e3f79687a4e536bd8738ba567751cac99f48fc86bbbff",
     ),
     ("Darwin", "arm64"): NativeBundle(
         url=("https://github.com/Makson179/Bello/releases/download/"
-             "native-codex-0.161.0-nnc-tokens-20261105/"
-             "bello-native-codex-0.161.0-aarch64-apple-darwin.tar.gz"),
-        archive_sha256="70fedf5fa329cf7324c3558636e3656c920ff22be8e8ba4dae2e42b9742ed866",
-        manifest_sha256="0b4eac66a6aeefafa09bbad4f70c5526a34fd61c7b0efe69b359d631c6d23f7c",
+             "native-codex-0.177.4-20261217-xz/"
+             "bello-native-codex-0.177.4-aarch64-apple-darwin.tar.xz"),
+        archive_sha256="64a2f8031580fe0c0dc78d7171e0116c63a72af5e4971106fe52e2c621ac5142",
+        manifest_sha256="71f82c335fe08db9d9547876c162c2b5724510e4552f130078dd276fb217a68f",
     ),
     ("Windows", "x86_64"): NativeBundle(
         url=("https://github.com/Makson179/Bello/releases/download/"
-             "native-codex-0.161.0-nnc-tokens-20261105/"
-             "bello-native-codex-0.161.0-x86_64-pc-windows-msvc.tar.gz"),
-        archive_sha256="534b9f262e2ad845ba7f89f649dca5205ff8d0959263c182df3fe02371050605",
-        manifest_sha256="6b318671a684bc12b429215f9dffdd9e799d51a685a95c9ccdbcf804f4ee44ca",
+             "native-codex-0.177.4-20261217-xz/"
+             "bello-native-codex-0.177.4-x86_64-pc-windows-msvc.tar.xz"),
+        archive_sha256="530a54abb3b903a03497bae59296ec5e2530377757efe87bde5c564c6d80bc39",
+        manifest_sha256="4ee6d2b2b236a0ef132f0e0c7e9b7feb3b21d94e91642d7efa1892b8f7ae1b2e",
     ),
 }
 # Keep capability-specific pins separate: the published selection-v1 binaries do
@@ -62,24 +75,24 @@ BUNDLES: dict[tuple[str, str], NativeBundle] = {
 ASYNC_BUNDLES: dict[tuple[str, str], NativeBundle] = {
     ("Linux", "x86_64"): NativeBundle(
         url=("https://github.com/Makson179/Bello/releases/download/"
-             "native-codex-0.161.0-nnc-tokens-20261105/"
-             "bello-native-codex-0.161.0-x86_64-unknown-linux-gnu.tar.gz"),
-        archive_sha256="1c706edf20af1e975065003bb429b16711f1e1286e996ec03df474fe6e465851",
-        manifest_sha256="9e0a0254ccf614b2ec7b23d3a2f037a277195f5d2240aa3fcf44bb85994bf512",
+             "native-codex-0.177.4-20261217-xz/"
+             "bello-native-codex-0.177.4-x86_64-unknown-linux-gnu.tar.xz"),
+        archive_sha256="187cc54cfcd175444594b9efa0bfebad2a391ad8c9ba07f2246a5ff6cb22931d",
+        manifest_sha256="10bb2a9e328fccf1e30e3f79687a4e536bd8738ba567751cac99f48fc86bbbff",
     ),
     ("Darwin", "arm64"): NativeBundle(
         url=("https://github.com/Makson179/Bello/releases/download/"
-             "native-codex-0.161.0-nnc-tokens-20261105/"
-             "bello-native-codex-0.161.0-aarch64-apple-darwin.tar.gz"),
-        archive_sha256="70fedf5fa329cf7324c3558636e3656c920ff22be8e8ba4dae2e42b9742ed866",
-        manifest_sha256="0b4eac66a6aeefafa09bbad4f70c5526a34fd61c7b0efe69b359d631c6d23f7c",
+             "native-codex-0.177.4-20261217-xz/"
+             "bello-native-codex-0.177.4-aarch64-apple-darwin.tar.xz"),
+        archive_sha256="64a2f8031580fe0c0dc78d7171e0116c63a72af5e4971106fe52e2c621ac5142",
+        manifest_sha256="71f82c335fe08db9d9547876c162c2b5724510e4552f130078dd276fb217a68f",
     ),
     ("Windows", "x86_64"): NativeBundle(
         url=("https://github.com/Makson179/Bello/releases/download/"
-             "native-codex-0.161.0-nnc-tokens-20261105/"
-             "bello-native-codex-0.161.0-x86_64-pc-windows-msvc.tar.gz"),
-        archive_sha256="534b9f262e2ad845ba7f89f649dca5205ff8d0959263c182df3fe02371050605",
-        manifest_sha256="6b318671a684bc12b429215f9dffdd9e799d51a685a95c9ccdbcf804f4ee44ca",
+             "native-codex-0.177.4-20261217-xz/"
+             "bello-native-codex-0.177.4-x86_64-pc-windows-msvc.tar.xz"),
+        archive_sha256="530a54abb3b903a03497bae59296ec5e2530377757efe87bde5c564c6d80bc39",
+        manifest_sha256="4ee6d2b2b236a0ef132f0e0c7e9b7feb3b21d94e91642d7efa1892b8f7ae1b2e",
     ),
 }
 _MAX_DOWNLOAD = 1024 * 1024 * 1024
@@ -95,6 +108,15 @@ _WINDOWS_FILES = (_FILES - {"bin/codex", "bin/codex-code-mode-host"}) | frozense
     "bin/codex-windows-sandbox-setup.exe",
 })
 _LINUX_FILES = _FILES | frozenset({"bin/codex-resources/bwrap"})
+NOT_INSTALLED = ("Bello's pinned Codex helper is not installed yet: `bello runtime install codex` "
+                 "or the first run that uses Codex installs it.")
+
+
+class NativeCodexNotInstalled(RuntimeError):
+    """Model discovery's pinned helper is not installed yet; nothing was downloaded."""
+
+    def __init__(self) -> None:
+        super().__init__(NOT_INSTALLED)
 
 
 def _bundle_files(system: str) -> frozenset[str]:
@@ -392,22 +414,62 @@ def _verify(directory: Path, bundle: NativeBundle, *, system: str = "Darwin") ->
 
 
 def _download(bundle: NativeBundle, destination: Path) -> None:
-    if not bundle.url.startswith("https://github.com/Makson179/Bello/releases/download/"):
+    """Fetch the pinned archive, or its same-content .tar.gz where .tar.xz cannot be used."""
+    details = ARCHIVES.get(bundle.archive_sha256)
+    sources = [(bundle.url, bundle.archive_sha256, None if details is None else details.size)]
+    if details is not None and details.gzip is not None:
+        fallback = (details.gzip.url, details.gzip.sha256, details.gzip.size)
+        sources = [*sources, fallback] if _HAS_LZMA else [fallback]
+    for index, (url, sha256, size) in enumerate(sources):
+        try:
+            _fetch(url, sha256, size, destination)
+            return
+        except Exception as error:
+            destination.unlink(missing_ok=True)
+            if index == len(sources) - 1:
+                raise
+            following = sources[index + 1][2]
+            print(f"Bello's Codex helper: the .tar.xz download failed ({type(error).__name__}: {error}); "
+                  "downloading the same files as .tar.gz"
+                  + (f" (~{round(following / 1_000_000)} MB)" if following else "") + " instead.",
+                  file=sys.stderr, flush=True)
+
+
+def _fetch(url: str, sha256: str, size: int | None, destination: Path) -> None:
+    if not url.startswith("https://github.com/Makson179/Bello/releases/download/"):
         raise ValueError("Native Codex download must use the pinned Bello release")
-    request = Request(bundle.url, headers={"User-Agent": "Bello-native-codex-installer"})
+    request = Request(url, headers={"User-Agent": "Bello-native-codex-installer"})
     digest = hashlib.sha256()
-    size = 0
+    received = 0
+    limit = _MAX_DOWNLOAD if size is None else size
     with urlopen(request, timeout=60) as response, destination.open("xb") as output:
         if not response.geturl().startswith("https://"):
             raise ValueError("Native Codex download was redirected to an insecure URL")
+        headers = getattr(response, "headers", None)
+        declared = None if headers is None else headers.get("Content-Length")
+        if size is not None and declared is not None and declared.strip().isdigit() and int(declared) != size:
+            raise ValueError("Native Codex download does not have the pinned size")
         while chunk := response.read(1024 * 1024):
-            size += len(chunk)
-            if size > _MAX_DOWNLOAD:
+            received += len(chunk)
+            if received > limit:
                 raise ValueError("Native Codex download exceeds its size limit")
             digest.update(chunk)
             output.write(chunk)
-    if digest.hexdigest() != bundle.archive_sha256:
+    if digest.hexdigest() != sha256 or size is not None and received != size:
         raise ValueError("Native Codex archive checksum mismatch")
+
+
+def _tar_mode(archive: Path) -> str:
+    """Pick the decompressor from the verified archive's own header, not its name."""
+    with archive.open("rb") as stream:
+        magic = stream.read(6)
+    if magic.startswith(b"\x1f\x8b"):
+        return "r:gz"
+    if magic == b"\xfd7zXZ\x00":
+        if not _HAS_LZMA:
+            raise ValueError("Native Codex archive is .tar.xz, but this Python has no lzma module")
+        return "r:xz"
+    raise ValueError("Native Codex archive is neither .tar.gz nor .tar.xz")
 
 
 def _unpack(archive: Path, destination: Path, *, system: str = "Darwin") -> None:
@@ -416,6 +478,7 @@ def _unpack(archive: Path, destination: Path, *, system: str = "Darwin") -> None
     size = 0
     expected_files = _bundle_files(system)
     expected_directories = _bundle_directories(system)
+    mode = _tar_mode(archive)
     _owned(destination, directory=True)
     # Create every allowlisted directory explicitly: mkdir(parents=True) only
     # applies mode=0700 to the leaf, leaving a nested archive's bin/ public when
@@ -423,7 +486,7 @@ def _unpack(archive: Path, destination: Path, *, system: str = "Darwin") -> None
     for relative in sorted(expected_directories - {"."},
                            key=lambda value: (len(PurePosixPath(value).parts), value)):
         _private_directory(destination / relative)
-    with tarfile.open(archive, "r:gz") as source:
+    with tarfile.open(archive, mode) as source:
         for member in source:
             name = member.name.removeprefix("./")
             if member.isdir() and name.rstrip("/") in expected_directories:
@@ -454,9 +517,20 @@ def _platform_key() -> tuple[str, str]:
     return platform.system(), machine
 
 
+def _runtime_root() -> Path:
+    return Path(os.environ.get("BELLO_RUNTIME_DIR", str(Path.home() / ".bello" / "runtime"))).expanduser().absolute()
+
+
+def _require_installed(bundle: NativeBundle) -> None:
+    """Model discovery starts an installed helper only: it creates and downloads nothing."""
+    destination = _runtime_root() / "native-codex" / bundle.archive_sha256
+    if not (destination.exists() or is_link_or_reparse(destination)):
+        raise NativeCodexNotInstalled()
+
+
 def _ensure_native_bundle(bundle: NativeBundle, *, system: str) -> tuple[list[str], Path]:
     """Install a pinned capability bundle using the shared verified private cache."""
-    base = Path(os.environ.get("BELLO_RUNTIME_DIR", str(Path.home() / ".bello" / "runtime"))).expanduser().absolute()
+    base = _runtime_root()
     _reject_windows_reparse_ancestors(base)
     if _IS_WINDOWS:
         _private_directory(base, parents=True)
@@ -471,29 +545,38 @@ def _ensure_native_bundle(bundle: NativeBundle, *, system: str) -> tuple[list[st
         raise ValueError("Native Codex installation lock must not be a symbolic link or reparse point")
     if lock_path.exists():
         _owned(lock_path)
+    fresh = False
     with FileLock(lock_path):
         _owned(lock_path)
         if destination.exists() or is_link_or_reparse(destination):
             # Never repair/replace a changed or active executable underneath a run.
+            mark_in_use(destination)
             _verify(destination, bundle, system=system)
         else:
             with tempfile.TemporaryDirectory(prefix=".download-", dir=root) as temporary:
                 staging = Path(temporary)
                 _owned(staging, directory=True, private=True)
-                archive = staging / "bundle.tar.gz"
+                archive = staging / "bundle.archive"
                 _download(bundle, archive)
                 unpacked = staging / "unpacked"
                 unpacked.mkdir(mode=0o700)
                 _unpack(archive, unpacked, system=system)
                 _verify(unpacked, bundle, system=system)
                 unpacked.rename(destination)
+            mark_in_use(destination)
+            fresh = True
+    if fresh:
+        after_install("native-codex", destination)
     executable = "codex.exe" if system == "Windows" else "codex"
     return ([str(destination / "bin" / executable), "app-server", "--listen", "stdio://"],
             destination / "selection-manifest.json")
 
 
-def ensure_native_selection() -> tuple[list[str], Path | None]:
-    """Return native app-server command + manifest, without changing user config."""
+def ensure_native_selection(*, install: bool = True) -> tuple[list[str], Path | None]:
+    """Return native app-server command + manifest, without changing user config.
+
+    With install False a pinned helper that is not installed yet raises NativeCodexNotInstalled.
+    """
     override = os.environ.get("BELLO_CODEX_BINARY")
     explicit_manifest = os.environ.get("BELLO_CODEX_SELECTION_MANIFEST")
     if override or explicit_manifest:
@@ -507,16 +590,19 @@ def ensure_native_selection() -> tuple[list[str], Path | None]:
             "Set BELLO_CODEX_BINARY and BELLO_CODEX_SELECTION_MANIFEST to a compatible build; "
             "see docs/native-codex-selection.md. Other engines and distiller-off runs do not need it."
         )
+    if not install:
+        _require_installed(bundle)
     return _ensure_native_bundle(bundle, system=key[0])
 
 
-def ensure_native_async() -> tuple[list[str], Path | None]:
+def ensure_native_async(*, install: bool = True) -> tuple[list[str], Path | None]:
     """Prepare Smart Execution from an override, compatible pin, or host binary.
 
     Never download a selection-only bundle for this mode. Until an async-capable
     bundle is published for the platform, retain support for compatible host
     builds. The backend checks the advertised capability before any model turn;
-    a distiller-enabled run additionally validates the selection manifest.
+    a distiller-enabled run additionally validates the selection manifest. With
+    install False a pinned helper that is not installed yet raises NativeCodexNotInstalled.
     """
     override = os.environ.get("BELLO_CODEX_BINARY", "").strip()
     manifest = os.environ.get("BELLO_CODEX_SELECTION_MANIFEST", "").strip()
@@ -526,5 +612,20 @@ def ensure_native_async() -> tuple[list[str], Path | None]:
     key = _platform_key()
     bundle = ASYNC_BUNDLES.get(key)
     if bundle is not None:
+        if not install:
+            _require_installed(bundle)
         return _ensure_native_bundle(bundle, system=key[0])
     return ["codex", "app-server", "--listen", "stdio://"], None
+
+
+def install_pinned_helpers() -> list[str]:
+    """`bello runtime install codex`: install now what a run's first Codex start installs.
+
+    Through the same functions, for the helpers pinned for this platform only (with
+    BELLO_CODEX_BINARY or BELLO_CODEX_SELECTION_MANIFEST set, they install nothing).
+    Returns their executables; none where Bello pins no helper.
+    """
+    key = _platform_key()
+    prepare = [function for function, pins in ((ensure_native_async, ASYNC_BUNDLES), (ensure_native_selection, BUNDLES))
+               if key in pins]
+    return list(dict.fromkeys(function()[0][0] for function in prepare))

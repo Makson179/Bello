@@ -23,7 +23,7 @@ import os
 import re
 from typing import Any, Iterable, Literal, Mapping
 
-from supervisor.project_config import MultiAgentConfig, ProjectConfig
+from supervisor.project_config import MultiAgentConfig, NoNeedForContextConfig, ProjectConfig, removed_model_message
 from supervisor.runtime.engine_status import ENGINE_LABELS, EngineFailure, classify_engine_failure
 from supervisor.runtime.models import NO_EFFORT, ModelSelectionError, parse_model_selection
 
@@ -41,8 +41,10 @@ FAST_HELP = (
     "role and allowed subagent profile; Claude Code subscription models do not offer it. usual leaves the tier unset."
 )
 
-# Official Codex notice checked 2026-10-06. This is guidance, not an API
-# deprecation or permission to replace the user's saved subscription profile.
+# Official Codex notice checked 2026-12-14 (developers.openai.com/codex/models).
+# This is guidance, not an API deprecation or permission to replace the user's
+# saved subscription profile. Models Bello removed fail validation instead
+# (project_config.removed_model_message).
 GPT_55_CODEX_RETIREMENT_DATE = "2026-10-14"
 GPT_55_CODEX_RETIREMENT_URL = "https://developers.openai.com/codex/models#gpt-55-retirement"
 
@@ -52,14 +54,17 @@ def model_retirement_notice(model: str) -> str | None:
         selection = parse_model_selection(model)
     except ModelSelectionError:
         return None
-    if selection.provider != "openai-codex" or selection.model != "gpt-5.5":
+    if selection.provider != "openai-codex":
         return None
-    return (
-        "GPT-5.5 retires from Codex with ChatGPT sign-in on October 14, 2026. "
-        "The OpenAI API is unaffected. Choose a replacement advertised for your account "
-        "and client; the saved model and subscription billing route are kept. "
-        + GPT_55_CODEX_RETIREMENT_URL
-    )
+    if selection.model == "gpt-5.5":
+        return (
+            "GPT-5.5 retired from Codex with ChatGPT sign-in on October 14, 2026. "
+            "The OpenAI API is unaffected. OpenAI names GPT-6.2 Sol (gpt-6.2-sol) as the replacement on Plus, "
+            "Pro, Business, Enterprise and Edu, and GPT-6 Luna (gpt-6-luna) on Free and Go; choose one advertised "
+            "for your account and client. The saved model and subscription billing route are kept. "
+            + GPT_55_CODEX_RETIREMENT_URL
+        )
+    return None
 
 
 # --- Active profiles ---------------------------------------------------------------------
@@ -273,6 +278,10 @@ def model_label(model: str, catalog: ModelCatalog | None) -> str:
         selection = parse_model_selection(model)
     except ModelSelectionError:
         return model
+    if selection.engine == "acp":
+        # The harness's own model name, as it reported it over ACP ("Haiku 5.5 (Claude Agent (ACP))").
+        entry = catalog.get(model) if catalog is not None else None
+        return f"{entry.display_name} - {model}" if entry is not None and entry.display_name else model
     if selection.engine != "claude-code":
         return model
     entry = catalog.get(model) if catalog is not None else None
@@ -292,6 +301,14 @@ def model_detail(model: str, catalog: ModelCatalog | None) -> str:
     except ModelSelectionError:
         return ""
     parts: list[str] = []
+    if selection.engine == "acp":
+        from supervisor.runtime.acp_harness import harness_for_provider
+        try:
+            label = harness_for_provider(selection.provider).label
+        except KeyError:
+            label = "an unknown ACP harness"
+        parts.append(f"{model} runs on {label} with your subscription in that harness; an acp-* id never reaches an "
+                     "API provider. An API fallback is used only if you set api_fallback for the role.")
     if selection.engine == "claude-code":
         parts.append(f"{model} uses your Claude subscription through the official Claude Code CLI "
                      "(anthropic/<model> would be API billing through Pi).")
@@ -341,7 +358,8 @@ def choose_effort(current: str, supported: tuple[str, ...], *, advertised_defaul
 
 
 IssueLevel = Literal["error", "warning"]
-IssueCategory = Literal["availability", "effort", "fast", "triage", "dependency", "retirement"]
+IssueCategory = Literal["availability", "effort", "fast", "triage", "dependency", "retirement", "describer",
+                        "fallback", "context", "workspace", "run"]
 
 
 @dataclass(frozen=True)
@@ -420,6 +438,9 @@ def validate_project_config(
         except ModelSelectionError as exc:
             issues.append(ConfigIssue("error", "availability", "Invalid model id", f"{model}: {exc}", settings))
             continue
+        if removed := removed_model_message(model):
+            issues.append(ConfigIssue("error", "retirement", "Model removed from Bello", removed, settings))
+            continue
         if notice := model_retirement_notice(model):
             issues.append(ConfigIssue("warning", "retirement", "Codex model retirement", notice, settings))
         entry = catalog.get(model)
@@ -469,18 +490,22 @@ def validate_project_config(
             ))
 
     if config.log_distiller.enabled:
-        # Run start checks the same optional packages (by presence only) and
-        # stops before any model work when they are missing.
-        from supervisor.runtime.distiller import require_dependencies
+        # Run start installs the missing optional packages before any model work; it stops only
+        # where Bello cannot install into its environment.
+        from supervisor.runtime.dependency_install import DISTILLER_EXTRA, distiller_plan, install_refusal
 
-        try:
-            require_dependencies()
-        except RuntimeError as exc:
-            issues.append(ConfigIssue("error", "dependency", "Distiller dependencies missing", str(exc),
+        plan = distiller_plan()
+        refusal = install_refusal(DISTILLER_EXTRA) if plan is not None else None
+        if refusal is not None:
+            issues.append(ConfigIssue("error", "dependency", "Distiller dependencies missing", refusal,
                                       ("log_distiller_enabled",)))
+        elif plan is not None:
+            issues.append(ConfigIssue("warning", "dependency", "Distiller packages install on first use",
+                                      f"The first run with the log distiller installs {plan} into Bello's "
+                                      "environment.", ("log_distiller_enabled",)))
 
     if config.effective_cheap_runtime and catalog.discovered:
-        model = triage_model or _default_triage_model()
+        model = triage_model or _default_triage_model(config.runtime_mod, [use.model for use in uses])
         if model and not catalog.available(model):
             issues.append(ConfigIssue(
                 "warning", "triage", "Cheap triage route not connected",
@@ -489,9 +514,135 @@ def validate_project_config(
                 "cheap-runtime false to make that explicit, or connect the triage route.",
                 ("cheap_runtime",),
             ))
+    issues.extend(context_threshold_issues(config.no_need_for_context, uses))
+    issues.extend(_fallback_issues(config, catalog))
+    issues.extend(_describer_issues(config, catalog))
     failures = tuple(catalog.failures[name] for name in sorted(catalog.failures))
     return ConfigReport(issues=tuple(issues), verified=catalog.discovered, failures=failures,
                         discovery_error=catalog.discovery_error)
+
+
+# The smallest No Need For Context threshold per engine. A fresh session of a role with No Need For Context (every
+# role but the runtime supervisor) already holds the engine's own prompt, Bello's instructions and the role's first
+# request. The largest first request measured on 2026-12-16 (e2e-1216 runs): Claude Code 19,822 tokens, native Codex
+# 25,410 and Pi 9,665 (each a completion review's), ACP 20,915 (a Claude Agent completion review's first turn;
+# OpenCode and Antigravity report no usage). The minimum is twice that, rounded up to 5,000 tokens, so a fresh
+# session fills at most about half of the threshold. Below it a compaction leaves no room and the next one follows
+# at once (2026-12-16 run N3: a Claude Code coder at 6,000 compacted 15 times in a row).
+CONTEXT_THRESHOLD_MINIMUM = {"claude-code": 40_000, "codex": 55_000, "pi": 20_000, "acp": 45_000}
+_CONTEXT_ROLE_NAMES = {"coder": "coder", "completion": "completion review", "revision-coder": "revision coder",
+                       "adversary": "adversary", "subagent": "subagents"}
+
+
+def context_threshold_issues(context: NoNeedForContextConfig, uses: Iterable[ProfileUse]) -> list[ConfigIssue]:
+    """An error when No Need For Context is on with a threshold below the minimum of a role's engine.
+
+    The run refuses such a threshold at start the same way (main._resolve_run_settings).
+    """
+    if not context.enabled:
+        return []
+    low: dict[str, list[str]] = {}
+    for use in uses:
+        if use.role not in _CONTEXT_ROLE_NAMES:
+            continue  # the runtime supervisor never compacts
+        try:
+            engine = parse_model_selection(use.model).engine
+        except ModelSelectionError:
+            continue
+        minimum = CONTEXT_THRESHOLD_MINIMUM.get(engine)
+        if minimum is not None and context.threshold_tokens < minimum:
+            role = f"{_CONTEXT_ROLE_NAMES[use.role]} ({use.model})"
+            if role not in low.setdefault(engine, []):
+                low[engine].append(role)
+    if not low:
+        return []
+    needed = max(CONTEXT_THRESHOLD_MINIMUM[engine] for engine in low)
+    engines = "; ".join(f"{ENGINE_LABELS.get(engine, engine)} needs at least {CONTEXT_THRESHOLD_MINIMUM[engine]:,} "
+                        f"tokens for the {', '.join(roles)}" for engine, roles in low.items())
+    return [ConfigIssue(
+        "error", "context", "No Need For Context threshold too low",
+        f"no_need_for_context.threshold_tokens is {context.threshold_tokens:,}, below the minimum of {needed:,} "
+        f"tokens for this configuration: {engines}. A fresh session of these roles already fills about half of "
+        "that minimum (the engine's own prompt, Bello's instructions and the first request), so a compaction would "
+        f"free no room and repeat. Set threshold_tokens to at least {needed:,} (saved, or --context-threshold-tokens "
+        "for one run), or turn No Need For Context off.",
+        ("no_need_for_context_threshold_tokens",),
+    )]
+
+
+_FALLBACK_ROLE_MODELS = {"coder": "coder_mod", "revision_coder": "revision_coder_mod", "runtime": "runtime_mod",
+                         "completion": "completion_mod", "adversary": "adversary_mod"}
+_FALLBACK_ROLE_NAMES = {"coder": "coder", "revision_coder": "revision coder", "runtime": "runtime supervisor",
+                        "completion": "completion review", "adversary": "adversary", "describer": "describer"}
+
+
+def _fallback_issues(config: ProjectConfig, catalog: ModelCatalog) -> list[ConfigIssue]:
+    """An API fallback is checked only when it would be used, except where it is set on a role not on ACP.
+
+    The run refuses to start with a fallback on a run role that is not on an ACP harness, so that is an
+    error here; the describer's is only ignored (the map starts it on its own), so that stays a warning.
+    """
+    issues: list[ConfigIssue] = []
+    for role, fallback in sorted(getattr(config, "api_fallback", {}).items()):
+        field = _FALLBACK_ROLE_MODELS.get(role)
+        model = (config.describer.model or config.runtime_mod) if role == "describer" else getattr(config, field)
+        try:
+            on_acp = parse_model_selection(model).engine == "acp"
+        except ModelSelectionError:
+            on_acp = False
+        if not on_acp:
+            name = _FALLBACK_ROLE_NAMES.get(role, role)
+            refused = role != "describer"
+            issues.append(ConfigIssue(
+                "error" if refused else "warning", "fallback", "API fallback on a role not on ACP",
+                f"api_fallback.{role} ({fallback}) is set for the {name}, which runs on {model}, not on an ACP "
+                "harness. An API fallback applies only to roles on ACP harnesses, so "
+                + ("a run with this config does not start. Remove the fallback or put the role on an ACP harness."
+                   if refused else "this one has no effect."),
+                ("api_fallback",),
+            ))
+        elif catalog.discovered and not catalog.available(fallback):
+            issues.append(ConfigIssue(
+                "warning", "fallback", "API fallback route not connected",
+                f"api_fallback.{role} uses {fallback} ({_engine_label(fallback)}), which is not connected. If the "
+                "subscription route stops, the role stops with both reasons. Connect it or remove the fallback.",
+                ("api_fallback",),
+            ))
+    return issues
+
+
+def _describer_issues(config: ProjectConfig, catalog: ModelCatalog) -> list[ConfigIssue]:
+    """The run map's describer never blocks a run: what would make it fail is a warning.
+
+    It runs only next to a run whose map is on and is not part of the run's preflight
+    (nor of speed=fast: it never asks for a service tier).
+    """
+    describer = config.describer
+    issues: list[ConfigIssue] = []
+    if describer.problem:
+        issues.append(ConfigIssue("warning", "describer", "Describer settings partly ignored",
+                                  f"The saved describer section could not be used as it is: {describer.problem}. "
+                                  "Saving it again writes the values Bello uses.", ("describer_enabled",)))
+    if not describer.enabled:
+        return issues
+    model = describer.effective_model(config.runtime_mod)
+    use = ProfileUse("describer", model, describer.effort, "describer_mod", "describer_intelligence")
+    try:
+        selection = parse_model_selection(model)
+    except ModelSelectionError as exc:
+        return [*issues, ConfigIssue("warning", "describer", "Describer model id invalid",
+                                     f"{model}: {exc}. The run goes on; the map keeps Bello's own titles.", ("describer_mod",))]
+    entry = catalog.get(model)
+    if entry is None and catalog.discovered:
+        return [*issues, ConfigIssue("warning", "describer", "Describer model unavailable",
+                                     f"{model} is not advertised for the signed-in account, so the describer would make no "
+                                     "description. The run goes on; the map keeps Bello's own titles.", ("describer_mod",))]
+    # An effort the model does not offer is not fatal: the describer uses the cheapest one it offers.
+    return [*issues, *(ConfigIssue("warning", "describer", issue.title,
+                                   issue.message.replace(" Bello will not substitute an effort.", "")
+                                   + " The describer uses the cheapest effort the model offers instead.",
+                                   issue.settings)
+                       for issue in _effort_issues(model, selection.engine, entry, [use]))]
 
 
 def _effort_issues(model: str, engine: str, entry: CatalogModel | None,
@@ -530,8 +681,8 @@ def _effort_issues(model: str, engine: str, entry: CatalogModel | None,
     return issues
 
 
-def _default_triage_model() -> str | None:
-    from supervisor.approval_triage import RUNTIME_TRIAGE_MODEL_ENV, DEFAULT_TRIAGE_MODEL
+def _default_triage_model(runtime_model: str | None = None, run_models: Iterable[str] = ()) -> str | None:
+    from supervisor.approval_triage import RUNTIME_TRIAGE_MODEL_ENV, default_triage_model
 
     value = os.environ.get(RUNTIME_TRIAGE_MODEL_ENV, "").strip()
-    return value or DEFAULT_TRIAGE_MODEL
+    return value or default_triage_model(runtime_model, run_models)

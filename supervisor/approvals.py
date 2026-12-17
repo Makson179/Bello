@@ -16,6 +16,7 @@ from supervisor.policy import (
     normalize_path_from_cwd,
     path_root_hit,
 )
+from supervisor.policy_bello import fixed_bello_denial
 from supervisor.schemas import (
     ApprovalContext,
     ApprovalRequestType,
@@ -164,6 +165,20 @@ class ApprovalManager:
             ApprovalRequestType.UNKNOWN,
         }:
             return self._deny(context, "unsupported approval/request type")
+
+        # Bello's fixed rule precedes every other check and any model call: no
+        # approval lets an agent inside Bello run Bello or reach Bello's own
+        # plugin and skill files, wherever the request's directory is.
+        fixed_denial = fixed_bello_denial(
+            self.workspace,
+            command=context.command,
+            cwd=context.cwd,
+            paths=context.paths,
+            grant_root=context.grant_root,
+            shell=self.policy.shell_kind,
+        )
+        if fixed_denial is not None:
+            return self._deny(context, fixed_denial)
 
         if context.request_type == ApprovalRequestType.FILE_CHANGE:
             file_decision = self._evaluate_file_change(context)

@@ -17,7 +17,7 @@ from supervisor.controller import (
 )
 from supervisor.project_config import (
     MODEL_GPT_5_6_LUNA,
-    MODEL_GPT_5_6_TERRA,
+    MODEL_GPT_6_1_TERRA,
     MultiAgentConfig,
     ProjectConfig,
     SubagentDefaultConfig,
@@ -85,7 +85,7 @@ def _multi_agent_config() -> MultiAgentConfig:
         default=SubagentDefaultConfig(MODEL_GPT_5_6_LUNA, "high"),
         allowed={
             MODEL_GPT_5_6_LUNA: ("medium", "high", "xhigh"),
-            MODEL_GPT_5_6_TERRA: ("medium", "high"),
+            MODEL_GPT_6_1_TERRA: ("medium", "high"),
         },
     )
 
@@ -234,7 +234,7 @@ async def test_spawn_profiles_allow_default_and_deny_with_root_steering(tmp_path
 
     allowed = await spawn("allowed", model=MODEL_GPT_5_6_LUNA, effort="xhigh")
     defaulted = await spawn("defaulted", model=None, effort=None)
-    denied = await spawn("denied", model=MODEL_GPT_5_6_TERRA, effort="xhigh")
+    denied = await spawn("denied", model=MODEL_GPT_6_1_TERRA, effort="xhigh")
 
     assert (allowed.model, allowed.reasoning_effort, allowed.profile_allowed) == (
         MODEL_GPT_5_6_LUNA,
@@ -249,7 +249,7 @@ async def test_spawn_profiles_allow_default_and_deny_with_root_steering(tmp_path
     assert denied.profile_allowed is False
     assert len(coder.messages) == 1
     assert "denied" in coder.messages[0]
-    assert f"{MODEL_GPT_5_6_TERRA}/xhigh" in coder.messages[0]
+    assert f"{MODEL_GPT_6_1_TERRA}/xhigh" in coder.messages[0]
 
     # Once the forbidden child's actual turn id is known, it is stopped without
     # sending a duplicate policy message to the parent.
@@ -356,7 +356,7 @@ async def test_adversary_reviewer_subagent_forbidden_profile_is_interrupted_with
         generation=2,
         status="active",
         active_turn_id="adversary-child-turn",
-        model=MODEL_GPT_5_6_TERRA,
+        model=MODEL_GPT_6_1_TERRA,
         reasoning_effort="xhigh",
     )
 
@@ -366,7 +366,7 @@ async def test_adversary_reviewer_subagent_forbidden_profile_is_interrupted_with
     assert controller.client.interrupts == [("adversary-child", "adversary-child-turn")]
     assert controller.coder is None
     assert any(
-        f"{MODEL_GPT_5_6_TERRA}/xhigh" in text
+        f"{MODEL_GPT_6_1_TERRA}/xhigh" in text
         for _role, text in controller.tui.messages
     )
 
@@ -460,13 +460,13 @@ def test_model_preflight_includes_only_enabled_active_stage_subagent_models(tmp_
     )
     completion = MultiAgentConfig(
         enabled=True,
-        default=SubagentDefaultConfig(MODEL_GPT_5_6_TERRA, "high"),
-        allowed={MODEL_GPT_5_6_TERRA: ("high",)},
+        default=SubagentDefaultConfig(MODEL_GPT_6_1_TERRA, "high"),
+        allowed={MODEL_GPT_6_1_TERRA: ("high",)},
     )
     adversary = MultiAgentConfig(
         enabled=True,
-        default=SubagentDefaultConfig("gpt-5.6-sol", "high"),
-        allowed={"gpt-5.6-sol": ("high",)},
+        default=SubagentDefaultConfig("gpt-6.2-sol", "high"),
+        allowed={"gpt-6.2-sol": ("high",)},
     )
     controller, store = _controller(
         tmp_path,
@@ -477,14 +477,14 @@ def test_model_preflight_includes_only_enabled_active_stage_subagent_models(tmp_
 
     assert controller._enabled_subagent_models_for_preflight() == (
         MODEL_GPT_5_6_LUNA,
-        MODEL_GPT_5_6_TERRA,
-        "gpt-5.6-sol",
+        MODEL_GPT_6_1_TERRA,
+        "gpt-6.2-sol",
     )
 
     store.update_bello_config(
         lambda cfg: cfg.model_copy(update={"completion_review_enabled": False})
     )
-    assert controller._enabled_subagent_models_for_preflight() == (MODEL_GPT_5_6_LUNA, "gpt-5.6-sol")
+    assert controller._enabled_subagent_models_for_preflight() == (MODEL_GPT_5_6_LUNA, "gpt-6.2-sol")
 
 
 def test_runtime_packet_subagent_summaries_are_bounded(tmp_path: Path) -> None:

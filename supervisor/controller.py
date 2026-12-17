@@ -9,6 +9,7 @@ import shlex
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
 import time
 from collections import OrderedDict, deque
@@ -40,7 +41,6 @@ from supervisor.runtime.models import engine_effort, parse_model_selection
 from supervisor.config_validation import preflight_profiles
 from supervisor.approvals import ApprovalManager, normalize_approval_request
 from supervisor.coder import (
-    CODER_SANDBOX_DANGER_FULL_ACCESS,
     CODER_SANDBOX_WORKSPACE_WRITE,
     DEFAULT_INTELLIGENCE,
     CoderSession,
@@ -56,7 +56,7 @@ from supervisor.health import (
 from supervisor.immutable_reads import _literal_parts
 from supervisor.filesystem_safety import is_link_or_reparse, is_windows_platform
 from supervisor.executables import ExecutableResolutionError, require_trusted_executable
-from supervisor.project_config import DEFAULT_MODEL, LogDistillerConfig, MultiAgentConfig, NoNeedForContextConfig, ProjectConfig
+from supervisor.project_config import DEFAULT_MODEL, DescriberConfig, LogDistillerConfig, MultiAgentConfig, NoNeedForContextConfig, ProjectConfig, removed_model_message
 from supervisor.prompts.supervisor import with_goal_guidance
 from supervisor.policy import (
     _executable_basename,
@@ -106,7 +106,8 @@ from supervisor.schemas import (
     ValidationRun,
 )
 from supervisor.schemas.models import ensure_relative_to
-from supervisor.state import CONFIG, DECISIONS, HANDOFF, PROGRESS, StateStore
+from supervisor.state import ACTIVITY, CONFIG, DECISIONS, HANDOFF, PROGRESS, StateStore
+from supervisor.activity import ActivityLog, elapsed_ms, perf_ms
 from supervisor.supervisor_agent import StatelessSupervisorAgent, SupervisorAgentError, SupervisorTurnError
 from supervisor.task_select import resolve_plan, resolve_task
 from supervisor.tui import TerminalTUI, UserCommand
@@ -148,6 +149,16 @@ READINESS_MARKER_RE = re.compile(r"^\s*BELLO_READY_FOR_REVIEW\s*$", re.MULTILINE
 POST_RESTART_CONTINUE_NUDGE = (
     "You are a fresh generation after a restart. Read HANDOFF.md and continue the task from there. "
     "Do not declare readiness until you have done new work and validated it."
+)
+# A plain run after a complete run whose saved settings changed starts anew by itself.
+SETTINGS_CHANGED_NEW_RUN_NOTICE = (
+    "The previous run is complete and the saved settings have changed: starting a new run with them "
+    "(the previous run's records are kept)."
+)
+# Sent once per idle episode when a coder turn ends without the marker.
+NO_MARKER_TURN_END_NUDGE = (
+    "Your last turn ended without the readiness marker. If the work is done, reply with a short summary "
+    f"and end with {READINESS_MARKER} on its own line; otherwise continue with the task."
 )
 LARGE_DIFF_CHANGED_LINES_THRESHOLD = 500
 LARGE_DIFF_CHANGED_FILES_THRESHOLD = 10
@@ -552,7 +563,6 @@ from supervisor.controller_parts.preflight import (
     _selected_model_availability,
     _readable_available_models,
     _extract_model_ids,
-    _sandbox_is_read_only,
     _sandbox_matches_mode,
 )
 from supervisor.controller_parts.event_protocol import (
@@ -612,6 +622,7 @@ class BelloController:
     _coder_snapshot = OwnedField('coder_lifecycle', '_coder_snapshot')
     _coder_started = OwnedField('coder_lifecycle', '_coder_started')
     _coder_watch = OwnedField('coder_lifecycle', '_coder_watch')
+    _coder_instruction_count = OwnedField('coder_lifecycle', '_coder_instruction_count')
     _current_turn_action_count = OwnedField('coder_lifecycle', '_current_turn_action_count')
     _generation_has_coder_turn = OwnedField('coder_lifecycle', '_generation_has_coder_turn')
     _idle_guard_fired_for_sequence = OwnedField('coder_lifecycle', '_idle_guard_fired_for_sequence')
@@ -631,6 +642,7 @@ class BelloController:
     workspace_task_path = OwnedField('coder_lifecycle', 'workspace_task_path')
     _active_workspace_root = service_method('coder_lifecycle', CoderLifecycle._active_workspace_root)
     _active_dependency_roots = service_method('coder_lifecycle', CoderLifecycle._active_dependency_roots)
+    _active_history_rewritten = service_method('coder_lifecycle', CoderLifecycle._active_history_rewritten)
     _active_task_path = service_method('coder_lifecycle', CoderLifecycle._active_task_path)
     _active_coder_plan_path = service_method('coder_lifecycle', CoderLifecycle._active_coder_plan_path)
     _canonical_task_text = service_method('coder_lifecycle', CoderLifecycle._canonical_task_text)
@@ -639,7 +651,6 @@ class BelloController:
     _runtime_integrity_issue = service_method('coder_lifecycle', CoderLifecycle._runtime_integrity_issue)
     _escalate_runtime_integrity_issue = service_method('coder_lifecycle', CoderLifecycle._escalate_runtime_integrity_issue)
     _repair_snapshot_runtime_controls = service_method('coder_lifecycle', CoderLifecycle._repair_snapshot_runtime_controls)
-    _uses_coder_snapshot = service_method('coder_lifecycle', CoderLifecycle._uses_coder_snapshot)
     _prepare_coder_workspace = service_method('coder_lifecycle', CoderLifecycle._prepare_coder_workspace)
     _coder_lifecycle_accepts_activity = service_method('coder_lifecycle', CoderLifecycle._coder_lifecycle_accepts_activity)
     _coder_activity_lock = service_method('coder_lifecycle', CoderLifecycle._coder_activity_lock)
@@ -714,6 +725,9 @@ class BelloController:
     _goal_runtime = service_method('settings', Settings._goal_runtime)
     _no_need_for_context_config = service_method('settings', Settings._no_need_for_context_config)
     _log_distiller_config = service_method('settings', Settings._log_distiller_config)
+    _describer_config = service_method('settings', Settings._describer_config)
+    _saved_describer_config = service_method('settings', Settings._saved_describer_config)
+    _saved_run_map = service_method('settings', Settings._saved_run_map)
     _windows_native_root_read_enabled = service_method('settings', Settings._windows_native_root_read_enabled)
     _effective_completion_review = service_method('settings', Settings._effective_completion_review)
     _adversary_enabled_for_config = service_method('settings', Settings._adversary_enabled_for_config)
@@ -798,6 +812,8 @@ class BelloController:
     _no_marker_completion_review_key = OwnedField('completion', '_no_marker_completion_review_key')
     _no_marker_idle_since = OwnedField('completion', '_no_marker_idle_since')
     _no_marker_idle_identity = OwnedField('completion', '_no_marker_idle_identity')
+    _no_marker_nudge_pending = OwnedField('completion', '_no_marker_nudge_pending')
+    _no_marker_nudge_episode = OwnedField('completion', '_no_marker_nudge_episode')
     _goal_auto_next_pending = OwnedField('completion', '_goal_auto_next_pending')
     _pending_adversary_report = OwnedField('completion', '_pending_adversary_report')
     _readiness_event_journal = OwnedField('completion', '_readiness_event_journal')
@@ -812,6 +828,7 @@ class BelloController:
     _handle_coder_turn_completed = service_method('completion', Completion._handle_coder_turn_completed)
     _arm_goal_auto_next = service_method('completion', Completion._arm_goal_auto_next)
     _resume_goal_auto_next = service_method('completion', Completion._resume_goal_auto_next)
+    _resume_no_marker_nudge = service_method('completion', Completion._resume_no_marker_nudge)
     _continue_after_readiness_marker = service_method('completion', Completion._continue_after_readiness_marker)
     _done_without_fresh_behavioral_validation = service_method('completion', Completion._done_without_fresh_behavioral_validation)
     _steer_for_marker = service_method('completion', Completion._steer_for_marker)
@@ -954,6 +971,7 @@ class BelloController:
         async_tools: bool | None = None,
         no_need_for_context: NoNeedForContextConfig | None = None,
         log_distiller: LogDistillerConfig | None = None,
+        describer: bool | None = None,
         goal: bool | None = None,
         goal_adversary_after_returns: int | None = None,
         goal_runtime: bool | None = None,
@@ -1013,6 +1031,9 @@ class BelloController:
         self.async_tools = async_tools
         self.no_need_for_context = no_need_for_context
         self.log_distiller = log_distiller
+        # One-run switch for the run map's describer (None = the saved config decides). It is
+        # shown in the settings line only: the describer runs next to the map, outside this process.
+        self.describer = describer
         # Goal override for this run (None = the saved project/run config decides). While
         # Goal is on, completion review is mandatory and goal_runtime decides runtime supervision.
         self.goal = goal
@@ -1032,7 +1053,9 @@ class BelloController:
         self.adv_report_controller: StatelessSupervisorAgent | None = None
         self.approvals: ApprovalManager | None = None
         self.runtime_triage_config: CheapRuntimeTriageConfig = runtime_triage_config_from_env(
-            enabled=project_config.cheap_runtime if project_config is not None else True
+            enabled=project_config.cheap_runtime if project_config is not None else True,
+            runtime_model=self.runtime_model,
+            run_models=(self.coder_model, self.runtime_model, self.completion_model, self.adversary_model),
         )
         self.runtime_triage_reviewer: CheapRuntimeReviewer | None = None
         self.coder: CoderSession | None = None
@@ -1082,6 +1105,10 @@ class BelloController:
         self._last_controller_activity_monotonic = time.monotonic()
         self._idle_guard_fired_for_sequence: int | None = None
         self._no_marker_completion_review_key: str | None = None
+        # Process-local: recovery starts the coder with a new instruction, i.e. a new episode.
+        self._coder_instruction_count = 0
+        self._no_marker_nudge_pending: tuple[int, str | None, int, int] | None = None
+        self._no_marker_nudge_episode: tuple[int, str | None, int, int] | None = None
         self._last_large_diff_signature: str | None = None
         self._last_restart_budget_signature: str | None = None
         self._last_suspicious_file_signature: str | None = None
@@ -1113,9 +1140,196 @@ class BelloController:
         self._active_provider_phase = "startup"
         self._active_supervisor_check: QueuedSupervisorCheck | None = None
         self._adversary_reservation_recovery_pending = False
+        # UI-only activity log. It is armed after the state directory is set up
+        # for this run and is never read by a model, a packet or recovery.
+        self._activity = ActivityLog(
+            self.store.state_dir / ACTIVITY,
+            private_filter=lambda value: self._exposes_review_private_input(value),
+        )
+
+
+    def _activity_on(self) -> bool:
+        activity = getattr(self, "_activity", None)
+        return bool(activity is not None and activity.active)
+
+
+    def _activity_event(self, kind: str, **fields: Any) -> None:
+        """Record one UI activity line; never raises and never changes control flow."""
+
+        activity = getattr(self, "_activity", None)
+        if activity is None or not activity.active:
+            return
+        try:
+            if kind == "review":
+                activity.review(fields.pop("phase"), fields.pop("use_case"), **fields)
+            elif kind == "bind":
+                activity.bind(fields.pop("role"), fields.pop("thread"), **fields)
+            elif kind == "mark":
+                activity.mark(fields.pop("what"), **fields)
+            elif kind == "approval":
+                activity.approval(**fields)
+        except Exception:
+            pass
+
+
+    def _bind_reviewer_thread(self, thread_id: str, role: str) -> None:
+        self._register_reviewer_thread(thread_id, role=role)
+        self._activity_event("bind", role=role, thread=thread_id)
+
+
+    def _record_harness_warning(self, params: dict[str, Any], *, thread_id: Any, turn_id: Any) -> None:
+        """Never silent: a tool the ACP harness ran itself bypassed Bello's tool host."""
+        payload = _bounded_subagent_event_payload("thread/harnessWarning", params)
+        identity = self._activity_thread_identity(thread_id) or {}
+        role = identity.get("role") or "agent"
+        label = params.get("harnessLabel") if isinstance(params.get("harnessLabel"), str) else payload.get("harness")
+        if payload.get("kind") == "settings_not_accepted":
+            line = (f"warning: {role}: {label} did not accept Bello's per-process permission settings; Bello's "
+                    "workspace hook still denies every tool but Bello's")
+        else:
+            line = (f"warning: {role}: {label} ran its own tool {payload.get('tool') or '(unnamed)'} outside Bello "
+                    "(no Bello sandbox, approval, log distiller, Smart Execution or evidence for it)")
+        try:
+            self.tui.render("SYSTEM", line)
+        except Exception:
+            pass
+        try:
+            self.store.append_text_locked(PROGRESS, f"- {line}\n")
+            self.store.append_raw_log({
+                "timestamp": datetime.now(timezone.utc).isoformat(), "type": "harness_warning",
+                "thread_id": thread_id if isinstance(thread_id, str) else None,
+                "turn_id": turn_id if isinstance(turn_id, str) else None, "role": role, **payload,
+            })
+        except Exception:
+            pass
+
+    def _record_compaction_pause(self, params: dict[str, Any], *, thread_id: Any, turn_id: Any) -> None:
+        """Never silent: No Need For Context stopped compacting a thread that kept compacting without room."""
+        payload = _bounded_subagent_event_payload("thread/contextCompactionFailed", params)
+        identity = self._activity_thread_identity(thread_id) or {}
+        role = identity.get("role") or "agent"
+        minutes = max(1, round((payload.get("paused_seconds") or 0) / 60))
+        line = (f"No Need For Context paused for the {role} for {minutes} min: its last compaction went from "
+                f"{payload.get('previous_checkpoint_tokens', '?')} to {payload.get('fresh_tokens', '?')} tokens "
+                f"(the new session's first request), against a threshold of "
+                f"{payload.get('configured_threshold_tokens', '?')}; compacting again would only repeat it (raise "
+                "no_need_for_context.threshold_tokens)")
+        try:
+            self.tui.render("SYSTEM", line)
+        except Exception:
+            pass
+        try:
+            self.store.append_text_locked(PROGRESS, f"- {line}\n")
+            self.store.append_raw_log({
+                "timestamp": datetime.now(timezone.utc).isoformat(), "type": "context_compaction_paused",
+                "thread_id": thread_id if isinstance(thread_id, str) else None,
+                "turn_id": turn_id if isinstance(turn_id, str) else None, "role": role, **payload,
+            })
+        except Exception:
+            pass
+
+    def _api_fallbacks(self) -> dict[tuple[str, str], str]:
+        """(belloRole, qualified model) -> the role's explicit API fallback, for this run's role models."""
+        config = getattr(self, "project_config", None)
+        saved = dict(getattr(config, "api_fallback", None) or {})
+        if not saved:
+            return {}
+        from supervisor.runtime.models import ModelSelectionError, parse_model_selection
+
+        def qualified(model: Any) -> str | None:
+            try:
+                return parse_model_selection(model).qualified if isinstance(model, str) else None
+            except ModelSelectionError:
+                return None
+
+        pairs: list[tuple[str, Any, str | None]] = [
+            # The revision coder first: on a shared model the coder's own fallback wins.
+            ("coder", self._revision_coder_model(), saved.get("revision_coder")),
+            ("coder", self._coder_model(), saved.get("coder")),
+            ("runtime", self._runtime_model(), saved.get("runtime")),
+            ("runtime", os.environ.get("BELLO_RUNTIME_TRIAGE_MODEL"), saved.get("runtime")),
+            ("completion_review", self._adversary_model(), saved.get("adversary")),
+            ("completion_review", self._completion_model(), saved.get("completion")),
+            ("adversary", self._adversary_model(), saved.get("adversary")),
+        ]
+        result: dict[tuple[str, str], str] = {}
+        for role, model, fallback in pairs:
+            key = qualified(model)
+            if key is not None and fallback:
+                result[(role, key)] = fallback
+        return result
+
+    def _record_billing_switch(self, params: dict[str, Any], *, thread_id: Any, turn_id: Any) -> None:
+        """Never silent: a switch from a subscription route to an API fallback is in every run log."""
+        payload = _bounded_subagent_event_payload("thread/billingRouteChanged", params)
+        identity = self._activity_thread_identity(thread_id) or {}
+        role = identity.get("role") or "agent"
+        reason = {"sign_in": "the subscription is not signed in",
+                  "subscription_limit": "the subscription reported a limit"}.get(payload.get("reason"), "the route failed")
+        line = (f"{role}: billing switch, {payload.get('from_model')} (subscription) -> API fallback "
+                f"{payload.get('to_model')} (billed to the API provider), because {reason}")
+        try:
+            self.tui.render("SYSTEM", line)
+        except Exception:
+            pass
+        try:
+            self.store.append_text_locked(PROGRESS, f"- {line}\n")
+            self.store.append_raw_log({
+                "timestamp": datetime.now(timezone.utc).isoformat(), "type": "billing_route_switch",
+                "thread_id": thread_id if isinstance(thread_id, str) else None,
+                "turn_id": turn_id if isinstance(turn_id, str) else None, "role": role, **payload,
+            })
+        except Exception:
+            pass
+
+    def _activity_thread_identity(self, thread_id: Any) -> dict[str, Any] | None:
+        identity = getattr(self.client, "thread_identity", None)
+        if not callable(identity) or not isinstance(thread_id, str):
+            return None
+        try:
+            return identity(thread_id)
+        except Exception:
+            return None
+
+
+    def _arm_activity_log(self) -> None:
+        activity = getattr(self, "_activity", None)
+        if activity is None or not activity.enabled:
+            return
+        owner = getattr(self, "_durable_run", None)
+        restored = bool(owner is not None and getattr(owner, "restored", False))
+        # Bello initializes every start without --overwrite in "resume" mode, the first run of a
+        # project too; only a run that continues recorded events is a resume for the map.
+        resumed = not self.overwrite_state and getattr(self, "_sequence", 0) > 0
+        try:
+            activity.arm(
+                run_id=getattr(owner, "run_id", None),
+                mode="restored" if restored else ("resume" if resumed else "fresh"),
+                generation=self.store.get_bello_config().generation,
+                first_seq=self._sequence,
+            )
+            observer = getattr(self.client, "set_activity_observer", None)
+            if callable(observer):
+                observer(activity.client_event)
+        except Exception:
+            pass
+
+
+    def _run_map_hint(self) -> str:
+        from supervisor.ui.cli import UI_ENV_OPEN, open_in_browser
+
+        url = os.environ.pop("BELLO_UI_URL", None)
+        open_wanted = os.environ.pop(UI_ENV_OPEN, None) == "1"
+        if url and url.startswith("http://127.0.0.1:"):
+            # Once per `bello`: the run has started; a restart after a crash keeps the page it had.
+            if open_wanted and not getattr(self._durable_run, "restored", False):
+                open_in_browser(url, report=lambda line: print(line, file=sys.stderr, flush=True))
+            return f"run map: {url}"
+        return f"run map: open it with `bello ui {self.project_root}`, or start Bello with --ui"
 
 
     async def run(self) -> None:
+        coder_sandbox_mode()  # Refuse a removed BELLO_CODER_SANDBOX before any run state exists.
         with RunOwner(self.project_root, controller=True):
             # Even an explicitly nonrecovering run records its disposition so
             # the next invocation cannot silently reset unfinished work.
@@ -1126,6 +1340,7 @@ class BelloController:
     async def _run_owned(self) -> None:
         self.initialize_state()
         self._write_run_checkpoint("startup", state="active")
+        self._arm_activity_log()
         try:
             configure_run = getattr(self.client, "configure_run", None)
             if callable(configure_run):
@@ -1135,12 +1350,14 @@ class BelloController:
                     no_need_for_context=self._no_need_for_context_config(),
                     windows_native_root_read=self._windows_native_root_read_enabled(),
                     log_distiller=self._log_distiller_config(),
+                    **({"api_fallbacks": fallbacks} if (fallbacks := self._api_fallbacks()) else {}),
                 )
             await self.client.start()
             await self.client.initialize()
             await self.tui.start()
             self.running = True
             self.tui.render("SYSTEM", self._runtime_settings_summary())
+            self.tui.render("SYSTEM", self._run_map_hint())
             if self._durable_run is None or not self._durable_run.restored:
                 self._prepare_coder_workspace()
             self._write_run_checkpoint("coder_workspace", state="stable")
@@ -1157,10 +1374,7 @@ class BelloController:
                 model=self._runtime_model(),
                 fast=self._fast_mode(),
                 intelligence=self._runtime_intelligence(),
-                on_thread_start=lambda thread_id: self._register_reviewer_thread(
-                    thread_id,
-                    role="runtime",
-                ),
+                on_thread_start=lambda thread_id: self._bind_reviewer_thread(thread_id, "runtime"),
             ) if self._runtime_enabled() else None
             self.completion_supervisor = StatelessSupervisorAgent(
                 self.client,
@@ -1175,10 +1389,7 @@ class BelloController:
                 completion_source_snapshot=getattr(self, "_coder_snapshot", None),
                 completion_multi_agent=self._completion_multi_agent_config(),
                 before_completion_thread_cleanup=self._cleanup_completion_reviewer_descendants,
-                on_thread_start=lambda thread_id: self._register_reviewer_thread(
-                    thread_id,
-                    role="completion_review",
-                ),
+                on_thread_start=lambda thread_id: self._bind_reviewer_thread(thread_id, "completion_review"),
                 goal=self._goal_enabled(),
             ) if self._effective_completion_review() else None
             self.adv_report_controller = StatelessSupervisorAgent(
@@ -1191,10 +1402,7 @@ class BelloController:
                 fast=self._fast_mode(),
                 intelligence=self._completion_intelligence() if self._effective_completion_review() else self._adversary_intelligence(),
                 completion_source_snapshot=getattr(self, "_coder_snapshot", None),
-                on_thread_start=lambda thread_id: self._register_reviewer_thread(
-                    thread_id,
-                    role="adv_report_controller",
-                ),
+                on_thread_start=lambda thread_id: self._bind_reviewer_thread(thread_id, "adv_report_controller"),
             ) if self._adversary_model_required_for_preflight() else None
             self.approvals = ApprovalManager(
                 self._active_workspace_root(),
@@ -1214,12 +1422,15 @@ class BelloController:
                 plan_path=self._active_coder_plan_path(),
                 readonly_roots=self._active_dependency_roots(),
                 goal=self._goal_enabled(),
+                history_rewritten=self._active_history_rewritten(),
             )
             if self._durable_run is not None and self._durable_run.restored:
                 await resume_coder(self)
             else:
                 await self.coder.start_thread()
                 self._coder_started = True
+                self._activity_event("bind", role="coder", thread=self.store.get_bello_config().coder_thread_id,
+                                     generation=self.store.get_bello_config().generation)
                 await self.coder.start_initial_turn()
             self.store.update_bello_config(lambda cfg: cfg.model_copy(update={"status": BelloStatus.RUNNING}))
             self._active_provider_phase = "coder"
@@ -1331,9 +1542,13 @@ class BelloController:
             no_need_for_context=self._no_need_for_context_config().to_json_data(),
             windows_native_root_read=self._windows_native_root_read_enabled(),
             log_distiller=self._log_distiller_config().to_json_data(),
+            # The saved describer choice; a one-run --no-describer is never written.
+            describer=self._saved_describer_config().to_json_data(),
+            run_map=self._saved_run_map(),
             multi_agent=project_config.multi_agent.to_json_data(),
             completion_multi_agent=project_config.completion_multi_agent.to_json_data(),
             adversary_multi_agent=project_config.adversary_multi_agent.to_json_data(),
+            api_fallback=dict(project_config.api_fallback),
         )
         mode = "fresh" if self.overwrite_state else "resume"
         owner = self._durable_run
@@ -1349,6 +1564,13 @@ class BelloController:
             self.store.initialize_bello(config, mode=mode)
             if owner is not None:
                 owner.reset_new_run()
+                if owner.settings_changed_after_complete:
+                    self.tui.render("SYSTEM", SETTINGS_CHANGED_NEW_RUN_NOTICE)
+                    self.store.append_raw_log({
+                        "timestamp": datetime.now(timezone.utc).isoformat(),
+                        "type": "new_run_after_settings_change",
+                        "reason": SETTINGS_CHANGED_NEW_RUN_NOTICE,
+                    })
         self._sequence = self.store.max_event_sequence()
         _ensure_internal_runtime_git_excluded(self.project_root)
 
@@ -1465,9 +1687,12 @@ class BelloController:
                     "no_need_for_context": self._no_need_for_context_config().to_json_data(),
                     "windows_native_root_read": self._windows_native_root_read_enabled(),
                     "log_distiller": self._log_distiller_config().to_json_data(),
+                    "describer": self._saved_describer_config().to_json_data(),
+                    "run_map": self._saved_run_map(),
                     "multi_agent": project_config.multi_agent.to_json_data(),
                     "completion_multi_agent": project_config.completion_multi_agent.to_json_data(),
                     "adversary_multi_agent": project_config.adversary_multi_agent.to_json_data(),
+                    "api_fallback": dict(project_config.api_fallback),
                 }
             )
         )
@@ -1498,6 +1723,10 @@ class BelloController:
                     await self.handle_controller_event(completed)
                 elif isinstance(completed, UserCommand):
                     await self.handle_user_command(completed)
+            # A readiness reminder that waited only for queued events (or a
+            # review, approval or pause that just ended) goes out now.
+            if getattr(self, "_no_marker_nudge_pending", None) is not None:
+                await self._send_pending_no_marker_nudge()
             # Quota/status notifications must not indefinitely postpone the
             # active-turn diagnostic just because the event queue stays busy.
             now = time.monotonic()
@@ -1505,6 +1734,17 @@ class BelloController:
                 self._last_active_guard_tick = now
                 await self._handle_controller_idle_guard(now=now)
                 self._maybe_schedule_goal_progress_review()
+
+
+    @durable_transition
+    async def _send_pending_no_marker_nudge(self) -> None:
+        """The event loop's retry of a pending readiness reminder, sealed like a handled event."""
+        try:
+            await self._resume_no_marker_nudge()
+        except AppServerError as exc:
+            # As for handled events: a transport failure is recovered there.
+            if not getattr(self, "_transport_error_pending", False):
+                await self.fail_provider(f"app-server RPC failed while sending the readiness reminder: {exc}")
 
 
     @durable_transition
@@ -1603,6 +1843,12 @@ class BelloController:
             item_id=context.item_id,
             reason=context.command or context.grant_root or context.request_type.value,
         )
+        approval_started = perf_ms()
+        self._activity_event(
+            "approval", phase="requested", request=context.server_request_id, thread=context.thread_id,
+            turn=context.turn_id, item=context.item_id, method=context.server_request_method,
+            command=context.command or context.grant_root, seq=self._sequence,
+        )
         is_adversary_request = self._is_adversary_approval_context(context)
         if not self._runtime_enabled():
             # The runtime grants network inside each assigned filesystem sandbox.
@@ -1640,6 +1886,12 @@ class BelloController:
         await self.client.respond(context.server_request_id, response)
         is_denial = _approval_resolution_is_denial(resolution.decision)
         decision_key = _approval_resolution_metric_key(resolution.decision)
+        self._activity_event(
+            "approval", phase="resolved", request=context.server_request_id, thread=context.thread_id,
+            item=context.item_id, decision=decision_key, denied=is_denial, reason=resolution.reason,
+            by="runtime" if resolution.from_supervisor else "policy",
+            latency_ms=elapsed_ms(approval_started),
+        )
         self._record_approval_metric(decision=decision_key, from_supervisor=resolution.from_supervisor)
         self.tui.render("DENIED" if is_denial else "APPROVAL", f"{resolution.decision}: {resolution.reason}")
         if resolution.persistent_decision:
@@ -1790,6 +2042,21 @@ class BelloController:
             reason=event_payload.get("error", {}).get("message") if method == "error" else None,
             payload=event_payload,
         )
+        activity = getattr(self, "_activity", None)
+        if activity is not None and activity.active:
+            try:
+                activity.notification(
+                    method, params, seq=self._sequence, thread_id=thread_id, turn_id=turn_id, item_id=item_id,
+                    identity=self._activity_thread_identity(thread_id) if method == "thread/started" else None,
+                )
+            except Exception:
+                pass
+        if method == "thread/billingRouteChanged":
+            self._record_billing_switch(params, thread_id=thread_id, turn_id=turn_id)
+        if method == "thread/harnessWarning":
+            self._record_harness_warning(params, thread_id=thread_id, turn_id=turn_id)
+        if method == "thread/contextCompactionFailed" and params.get("category") == "compaction_loop":
+            self._record_compaction_pause(params, thread_id=thread_id, turn_id=turn_id)
         if method == "item/completed" and thread_id == cfg.coder_thread_id and isinstance(turn_id, str):
             item = params.get("item")
             if isinstance(item, dict) and isinstance(item.get("id"), str):

@@ -1,0 +1,47 @@
+/* The New Year dress of the run view (festive.js, mascot.js Holiday). Decoration only: it changes no data, and none of
+   it is in a pointer's way. All of it is on only while the mood is: `.festive` is on #app then, and the mood's own
+   elements (.holiday…) exist only then. Without the mood the page is exactly as it is without this file. */
+
+/* ---- the snow: thin lines and soft lights, drawn smooth ---- */
+.holidaySnow { image-rendering: auto; }
+
+/* ---- snow caps on the two floating panels and the terminal's top edge (none on the rail's tiles). These and the
+   candy-cane border are on while all of the dress is (.festiveAll; a variant of it leaves them out) ---- */
+.festiveAll .gCaps::before, .festiveAll .gControls::before, .festiveAll .term::before {
+  content: ""; position: absolute; left: -3px; right: -3px; top: -7px; height: 12px; pointer-events: none; z-index: 2;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='44' height='12' viewBox='0 0 44 12'%3E%3Cpath d='M0 3 Q11 0 22 2 T44 3 V7 Q40 12 35 8 Q31 5 27 9 Q22 12 18 7 Q14 4 9 9 Q4 12 0 7 Z' fill='%23f1f7ff'/%3E%3C/svg%3E") repeat-x 0 0 / 44px 12px;
+  filter: drop-shadow(0 1px 0 rgba(148, 180, 210, .55)); border-radius: 8px 8px 0 0; }
+.festiveAll .term::before { left: 0; right: 0; top: -6px; border-radius: 0; }
+/* the captions switch cuts what does not fit its width (graph.js): still at its sides and its rounded bottom, never
+   above it, where its snow stands. A clip-path does that in every browser; with an overflow clip on one axis, a browser
+   that does not take it kept overflow: hidden, made visible beside it auto and cut the snow's top flat at the edge */
+.festiveAll .gCaps { overflow: visible; clip-path: inset(-8px 0 0 0 round 0 0 11px 11px); }
+.festiveAll .gCaps::before { left: 0; right: 0; }
+
+/* ---- the stage "Done" waits under a gold star instead of its ring ---- */
+.festive .step[data-stage="Done"] .stepDot { border-color: transparent; background-color: transparent; }
+.festive .step[data-stage="Done"] .stepDot > * { visibility: hidden; }
+.festive .step[data-stage="Done"] .stepDot::after { content: ""; position: absolute; inset: -3px;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 1L14.8 8.1L22.5 8.6L16.6 13.5L18.5 20.9L12 16.8L5.5 20.9L7.4 13.5L1.5 8.6L9.2 8.1Z' fill='%23fbbf24'/%3E%3C/svg%3E") center / contain no-repeat;
+  filter: drop-shadow(0 0 5px rgba(251, 191, 36, .65)); }
+
+/* ---- a candy-cane border around the status of a run that goes on (the status keeps its size) ---- */
+.festiveAll .status.live { border: 2px solid transparent; padding: 2px 9px;
+  background: linear-gradient(#2c1f0d, #2c1f0d) padding-box, repeating-linear-gradient(45deg, #e5484d 0 6px, #fdf2f2 6px 12px) border-box !important; }
+
+/* ---- a few small pixel trees, presents and a snowman on the terminal's snow, under the graph ---- */
+.holidayForest { position: absolute; left: 0; right: 0; bottom: 0; height: 70px; overflow: hidden; pointer-events: none; }
+.holidayForest svg { display: block; overflow: visible; }
+.holidayForest svg, .holidayForest svg * { stroke: none; }
+.holidayTreeStar { animation: holidayTreeStar 2.2s ease-in-out infinite; }
+@keyframes holidayTreeStar { 50% { opacity: .55; } }
+
+/* ---- on the graph: a star on top of the now line ---- */
+.holidayStar { pointer-events: none; }
+
+/* ---- the quieter look (festive.js LOOKS): the snow on the terminal's top edge and on the two floating panels half as
+   tall (M, 2026-12-15; the switch's clip-path leaves it room above it) ---- */
+.festiveQuiet .gCaps::before, .festiveQuiet .gControls::before { top: -4px; border-radius: 4px 4px 0 0; }
+.festiveQuiet .term::before { top: -3px; }
+.festiveQuiet .gCaps::before, .festiveQuiet .gControls::before, .festiveQuiet .term::before { height: 6px;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='44' height='6' viewBox='0 0 44 6' preserveAspectRatio='none'%3E%3Cpath d='M0 1.5 Q11 0 22 1 T44 1.5 V3.5 Q40 6 35 4 Q31 2.5 27 4.5 Q22 6 18 3.5 Q14 2 9 4.5 Q4 6 0 3.5 Z' fill='%23f1f7ff'/%3E%3C/svg%3E") repeat-x 0 0 / 44px 6px; }

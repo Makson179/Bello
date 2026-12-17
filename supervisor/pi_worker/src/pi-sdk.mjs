@@ -14,7 +14,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { Check, Errors } from "typebox/value";
 
-export const PI_SDK_VERSION = "1.0.4";
+export const PI_SDK_VERSION = "1.10.0";
 const DIRECT_OPENAI_RESPONSE_ROUTES = new Set([
   "openai/openai-responses",
   "openai-codex/openai-codex-responses",
@@ -32,13 +32,16 @@ const OPENAI_SERVICE_TIERS = ["auto", "default", "flex", "scale", "priority"];
 // explicitly requested `off`.
 const PI_DEFAULT_EFFORT_ORDER = ["medium", "high", "xhigh", "max", "low", "minimal", "off"];
 // Older Pi catalogs predate `ultra` in their ModelThinkingLevel metadata. These are
-// the exact Codex routes for which Bello 0.5.2 already allowed ultra.  Keep the
-// compatibility supplement deliberately provider-qualified: similarly named
-// API-key, gateway, Bedrock, or Copilot routes must use their own catalog.
+// the exact Codex routes that accept ultra: GPT-6 Astra, allowed since Bello
+// 0.5.2, and the newest Astra, Sol and Terra, which OpenAI's Codex catalog lists
+// with ultra (GPT-6 Luna stops at max).  Keep the compatibility supplement
+// deliberately provider-qualified: similarly named API-key, gateway, Bedrock, or
+// Copilot routes must use their own catalog.
 const BELLO_CODEX_ULTRA_MODELS = new Set([
+  "openai-codex/gpt-6.3-astra",
+  "openai-codex/gpt-6.2-sol",
+  "openai-codex/gpt-6.1-terra",
   "openai-codex/gpt-6-astra",
-  "openai-codex/gpt-5.6-sol",
-  "openai-codex/gpt-5.6-terra",
 ]);
 
 function qualifiedModelId(model) {

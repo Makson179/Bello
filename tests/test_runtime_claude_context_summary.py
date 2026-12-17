@@ -561,6 +561,20 @@ async def configured_thread(instance, tmp_path, policy=None, *, tools=False, asy
     })
 
 
+def flag_value(command, flag):
+    """An option's value, whether the SDK sends it as two arguments or as one ``--flag=value``."""
+    for index, argument in enumerate(command):
+        if argument == flag:
+            return command[index + 1]
+        if argument.startswith(flag + "="):
+            return argument[len(flag) + 1:]
+    raise AssertionError(f"{flag} not in command")
+
+
+def has_flag(command, flag):
+    return any(argument == flag or argument.startswith(flag + "=") for argument in command)
+
+
 async def test_summarizer_cli_contract_is_plain_text_without_tools_schema_or_replay(tmp_path):
     instance = backend(tmp_path, FakeFactory(), [])
     try:
@@ -568,14 +582,14 @@ async def test_summarizer_cli_contract_is_plain_text_without_tools_schema_or_rep
         record = instance._record("thread-1")
         summary = instance._summary_options(record, {"effort": "max"})
         command = SubprocessCLITransport(prompt="", options=summary)._build_command()
-        assert summary.output_format is None and "--json-schema" not in command
-        assert command[command.index("--tools") + 1] == "" and "--allowedTools" not in command
-        assert command[command.index("--max-turns") + 1] == "1"
-        assert "--mcp-config" not in command and "--strict-mcp-config" in command
+        assert summary.output_format is None and not has_flag(command, "--json-schema")
+        assert flag_value(command, "--tools") == "" and not has_flag(command, "--allowedTools")
+        assert flag_value(command, "--max-turns") == "1"
+        assert not has_flag(command, "--mcp-config") and "--strict-mcp-config" in command
         assert "--replay-user-messages" not in command  # injected user turns are CLI-authored
-        assert command[command.index("--model") + 1] == "sonnet"
-        assert command[command.index("--effort") + 1] == "max"  # the role's requested effort
-        assert command[command.index("--system-prompt") + 1] == claude_context.SUMMARY_SYSTEM
+        assert flag_value(command, "--model") == "sonnet"
+        assert flag_value(command, "--effort") == "max"  # the role's requested effort
+        assert flag_value(command, "--system-prompt") == claude_context.SUMMARY_SYSTEM
         # Forwarded verbatim as max_tokens by the managed CLI; adaptive
         # thinking shares it with the visible handoff.
         assert summary.env["CLAUDE_CODE_MAX_OUTPUT_TOKENS"] == "64000"
@@ -583,8 +597,8 @@ async def test_summarizer_cli_contract_is_plain_text_without_tools_schema_or_rep
         # Role turns that request a verdict still use the CLI's tool-based JSON schema.
         role = instance._options(record, {"effort": "max", "outputSchema": {"type": "object"}})
         role_command = SubprocessCLITransport(prompt="", options=role)._build_command()
-        assert json.loads(role_command[role_command.index("--json-schema") + 1]) == {"type": "object"}
-        assert "bello" in json.loads(role_command[role_command.index("--mcp-config") + 1])["mcpServers"]
+        assert json.loads(flag_value(role_command, "--json-schema")) == {"type": "object"}
+        assert "bello" in json.loads(flag_value(role_command, "--mcp-config"))["mcpServers"]
     finally:
         await instance.stop()
 
@@ -624,7 +638,8 @@ def test_bundled_cli_contains_the_observed_continuation_notices():
     except Exception:
         pytest.skip("this SDK wheel has no bundled CLI")
     with open(path, "rb") as handle, mmap.mmap(handle.fileno(), 0, access=mmap.ACCESS_READ) as data:
-        for needle in (b"Output token limit hit. Resume directly", b"stopped by a safety classifier",
+        # Bello matches the notice's stable prefix; CLI 2.1.3xx reworded the rest.
+        for needle in (b"Output token limit hit", b"stopped by a safety classifier",
                        b"exceeded the output token limit", b"cut off mid-stream", b"had no visible output",
                        b"Return structured output in the requested format"):
             assert data.find(needle) >= 0, needle
@@ -644,15 +659,15 @@ def test_managed_cli_contains_the_notices_and_deadlines_this_contract_relies_on(
         pytest.skip("no managed Claude Code build is pinned for this platform")
     assert cli.cli_version in {release.cli_version for release in MANAGED_RELEASES.values()}
     with open(cli.path, "rb") as handle, mmap.mmap(handle.fileno(), 0, access=mmap.ACCESS_READ) as data:
-        for needle in (b"Output token limit hit. Resume directly", b"exceeded the output token limit",
-                       b"cut off mid-stream", b"had no visible output",
-                       b"Your response above was stopped by a safety classifier"):
-            assert data.find(needle) >= 0, needle
-        # Nested deadlines: none is shorter than the 500-second summary
-        # deadline for an active stream.
-        assert re.search(rb"CLAUDE_STREAM_IDLE_TIMEOUT_MS\)\|\|0,300000\)", data)
-        assert re.search(rb"API_TIMEOUT_MS,600000\)", data)
-        assert re.search(rb"maxOutputTokensRecoveryCount:0,", data)
+        # Every injected-notice prefix Bello matches is still what the CLI writes.
+        for needle, _kind, _label in claude_context._INJECTED_NOTICES:
+            assert data.find(needle.encode()) >= 0, needle
+        # CLI 2.1.3xx ships compiled code, so its deadlines are read from the
+        # CLI's own guidance: the stream idle limit (600 s by default) is not
+        # shorter than the 500-second summary deadline for an active stream.
+        match = re.search(rb"CLAUDE_STREAM_IDLE_TIMEOUT_MS above the limit in force \((\d+) by default\)", data)
+        assert match and int(match.group(1)) >= 500_000
+        assert data.find(b"maxOutputTokensRecoveryCount") >= 0
 
 
 # --- Backend integration (fake SDK clients) ----------------------------------

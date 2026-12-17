@@ -12,8 +12,8 @@ from supervisor.main import _resolve_run_settings, cli
 from supervisor.project_config import (
     MODEL_GPT_5_5,
     MODEL_GPT_5_6_LUNA,
-    MODEL_GPT_5_6_SOL,
-    MODEL_GPT_6_ASTRA,
+    MODEL_GPT_6_2_SOL,
+    MODEL_GPT_6_3_ASTRA,
     LogDistillerConfig,
     ProjectConfig,
     project_config_path,
@@ -23,12 +23,12 @@ from supervisor.project_config import (
 def test_new_role_models_default_to_verified_astra() -> None:
     settings = _resolve_run_settings(project_config=ProjectConfig())
 
-    assert DEFAULT_MODEL == MODEL_GPT_6_ASTRA
+    assert DEFAULT_MODEL == MODEL_GPT_6_3_ASTRA
     assert settings.plan_path is None
-    assert settings.coder_model == MODEL_GPT_6_ASTRA
-    assert settings.runtime_model == MODEL_GPT_6_ASTRA
-    assert settings.completion_model == MODEL_GPT_6_ASTRA
-    assert settings.adversary_model == MODEL_GPT_6_ASTRA
+    assert settings.coder_model == MODEL_GPT_6_3_ASTRA
+    assert settings.runtime_model == MODEL_GPT_6_3_ASTRA
+    assert settings.completion_model == MODEL_GPT_6_3_ASTRA
+    assert settings.adversary_model == MODEL_GPT_6_3_ASTRA
 
 
 def test_shared_model_flag_is_not_registered() -> None:
@@ -51,6 +51,8 @@ def test_cli_runtime_and_distiller_boolean_pairs(monkeypatch, tmp_path, enabled)
 
     monkeypatch.setattr("supervisor.main._run_bello", fake_run)
     monkeypatch.setattr("supervisor.main._run_async_cleanly", asyncio.run)
+    # The distiller's packages are optional (absent in a `.[test]` environment); a run would install them.
+    monkeypatch.setattr("supervisor.runtime.dependency_install.ensure_distiller_packages", lambda echo: False)
     result = CliRunner().invoke(cli, [
         "--runtime" if enabled else "--no-runtime",
         "--log-distiller" if enabled else "--no-log-distiller",
@@ -130,13 +132,13 @@ def test_cli_passes_independent_role_models_and_efforts_to_runner(monkeypatch: p
             "--plan",
             str(plan),
             "--coder-mod",
-            MODEL_GPT_5_6_SOL,
+            MODEL_GPT_6_2_SOL,
             "--runtime-mod",
             MODEL_GPT_5_5,
             "--completion-mod",
-            MODEL_GPT_5_6_SOL,
+            MODEL_GPT_6_2_SOL,
             "--adversary-mod",
-            MODEL_GPT_5_6_SOL,
+            MODEL_GPT_6_2_SOL,
             "--coder-intelligence",
             "ultra",
             "--runtime-intelligence",
@@ -152,10 +154,10 @@ def test_cli_passes_independent_role_models_and_efforts_to_runner(monkeypatch: p
     assert len(captured) == 1
     settings = captured[0]
     assert settings.plan_path == plan
-    assert settings.coder_model == MODEL_GPT_5_6_SOL
+    assert settings.coder_model == MODEL_GPT_6_2_SOL
     assert settings.runtime_model == MODEL_GPT_5_5
-    assert settings.completion_model == MODEL_GPT_5_6_SOL
-    assert settings.adversary_model == MODEL_GPT_5_6_SOL
+    assert settings.completion_model == MODEL_GPT_6_2_SOL
+    assert settings.adversary_model == MODEL_GPT_6_2_SOL
     assert settings.coder_intelligence == "ultra"
     assert settings.runtime_intelligence == "xhigh"
     assert settings.completion_intelligence == "ultra"
@@ -173,15 +175,15 @@ def test_legacy_super_flags_set_both_supervisor_roles() -> None:
     assert settings.completion_model == MODEL_GPT_5_5
     assert settings.runtime_intelligence == "high"
     assert settings.completion_intelligence == "high"
-    assert settings.coder_model == MODEL_GPT_6_ASTRA
-    assert settings.adversary_model == MODEL_GPT_6_ASTRA
+    assert settings.coder_model == MODEL_GPT_6_3_ASTRA
+    assert settings.adversary_model == MODEL_GPT_6_3_ASTRA
 
 
 @pytest.mark.parametrize(
     ("overrides", "message"),
     [
         (
-            {"legacy_supervisor_model": MODEL_GPT_5_5, "completion_model": MODEL_GPT_5_6_SOL},
+            {"legacy_supervisor_model": MODEL_GPT_5_5, "completion_model": MODEL_GPT_6_2_SOL},
             "--super-mod cannot be combined",
         ),
         (
@@ -224,10 +226,10 @@ def test_run_settings_use_independent_project_config_defaults() -> None:
 def test_run_settings_accept_ultra_independently_for_gpt_56_sol() -> None:
     settings = _resolve_run_settings(
         project_config=ProjectConfig(
-            coder_mod=MODEL_GPT_5_6_SOL,
-            runtime_mod=MODEL_GPT_5_6_SOL,
-            completion_mod=MODEL_GPT_5_6_SOL,
-            adversary_mod=MODEL_GPT_5_6_SOL,
+            coder_mod=MODEL_GPT_6_2_SOL,
+            runtime_mod=MODEL_GPT_6_2_SOL,
+            completion_mod=MODEL_GPT_6_2_SOL,
+            adversary_mod=MODEL_GPT_6_2_SOL,
             coder_intelligence="ultra",
             runtime_intelligence="xhigh",
             completion_intelligence="ultra",
@@ -412,6 +414,7 @@ def test_controller_runtime_settings_summary_uses_all_effective_role_values(tmp_
         "no-need-for-context=false "
         "windows-native-root-read=false "
         "log-distiller=false "
+        "describer=off(no-map) "
         "cheap-runtime=true "
         "multi-agent=off "
         "completion-multi-agent=off "
@@ -495,8 +498,8 @@ def _resolve(project_config: ProjectConfig, **overrides):
 def test_fresh_project_uses_everyday_defaults() -> None:
     settings = _resolve(ProjectConfig())
 
-    assert settings.coder_model == MODEL_GPT_6_ASTRA
-    assert settings.runtime_model == MODEL_GPT_6_ASTRA
+    assert settings.coder_model == MODEL_GPT_6_3_ASTRA
+    assert settings.runtime_model == MODEL_GPT_6_3_ASTRA
     assert settings.coder_intelligence == "xhigh"
     assert settings.runtime_intelligence == "xhigh"
     assert settings.start_over is False

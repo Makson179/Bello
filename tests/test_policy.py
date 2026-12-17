@@ -271,6 +271,58 @@ def test_declared_grading_root_relative_cwd_read_is_denied(workspace: Path, tmp_
     assert "declared grading/hidden path access denied" in decision.reason
 
 
+@pytest.mark.parametrize(
+    ("cwd", "command"),
+    [
+        (".", "git show HEAD^:contracts/schema_v2.json"),
+        (".", "git show 'HEAD^:contracts/schema_v2.json' | head -30"),
+        (".", "git show HEAD''^:contracts/schema_v2.json > dist/validation/contracts/schema_v2.json"),
+        (".", "git show :contracts/schema_v2.json"),
+        (".", "git show :0:contracts/schema_v2.json"),
+        (".", "git cat-file -p 'main@{2026-12-16 01:40}:contracts/schema_v2.json'"),
+        ("src", "git show HEAD:contracts/schema_v2.json"),
+        ("contracts", "git show HEAD:./schema_v2.json"),
+        # Native Codex reports each command wrapped in a login shell.
+        (".", "/bin/zsh -lc 'cat contracts/schema_v2.json'"),
+        (".", "/bin/zsh -lc 'git diff --name-status HEAD''^ HEAD; git show HEAD''^:contracts/schema_v2.json | head -30'"),
+    ],
+)
+def test_declared_grading_file_read_from_git_history_is_denied(workspace: Path, cwd: str, command: str) -> None:
+    # The coder snapshot omits the declared file, but its Git history keeps it.
+    (workspace / "contracts").mkdir()
+    (workspace / "src").mkdir()
+    engine = _policy_engine(workspace, declared_grading_roots=["contracts/schema_v2.json"])
+
+    decision = engine.evaluate({"command": command, "cwd": str(workspace / cwd)})
+
+    assert decision.kind == PolicyDecisionKind.DENY
+    assert "declared grading/hidden path access denied" in decision.reason
+
+
+@pytest.mark.parametrize(
+    ("cwd", "command"),
+    [
+        (".", "git show HEAD^:contracts/other.json"),
+        (".", "git show HEAD^:contracts/schema_v2.json.bak"),
+        (".", "git show HEAD^:dist/contracts/schema_v2.json"),
+        ("src", "git show HEAD:./contracts/schema_v2.json"),
+        (".", "git log ':/contracts/schema_v2.json'"),
+        (".", "curl -s http://localhost:8080/contracts/schema_v2.json"),
+        (".", "/bin/zsh -lc 'git show HEAD''^:contracts/other.json | head -30'"),
+    ],
+)
+def test_git_revision_path_outside_declared_grading_root_is_not_a_grading_hit(
+    workspace: Path, cwd: str, command: str,
+) -> None:
+    (workspace / "contracts").mkdir()
+    (workspace / "src").mkdir()
+    engine = _policy_engine(workspace, declared_grading_roots=["contracts/schema_v2.json"])
+
+    decision = engine.evaluate({"command": command, "cwd": str(workspace / cwd)})
+
+    assert "declared grading/hidden path" not in decision.reason
+
+
 def test_fast_path_allows_codex_nested_task_read(workspace: Path) -> None:
     decision = _policy_engine(workspace).evaluate(
         {"tool_name": "Bash", "tool_input": {"command": "sed -n '1,220p' TASK.md"}, "command": "sed -n '1,220p' TASK.md"}

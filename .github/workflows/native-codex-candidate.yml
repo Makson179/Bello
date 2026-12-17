@@ -1,4 +1,4 @@
-name: Native Codex 0.161 candidate qualification
+name: Native Codex 0.177 candidate qualification
 
 on:
   push:
@@ -9,7 +9,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: native-codex-candidate-0161-${{ github.ref }}
+  group: native-codex-candidate-0177-${{ github.ref }}
   cancel-in-progress: false
 
 # CI-only candidate: no release upload, installer pin, or provider credentials.
@@ -18,9 +18,10 @@ concurrency:
 # own build job verified against THIS commit's recipe (fresh or exact-cache hit).
 # Artifacts use this run/attempt's exact name, never another run or artifact ID;
 # nothing is published or pinned. Editing this file changes the build identity.
+# A push runs it on ci/0.8.1-rc only; started by hand it runs on any branch.
 jobs:
   linux-build:
-    if: github.ref == 'refs/heads/ci/0.8.1-rc'
+    if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/ci/0.8.1-rc'
     runs-on: ubuntu-22.04
     timeout-minutes: 150
     outputs:
@@ -35,39 +36,39 @@ jobs:
       CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
       CARGO_NET_GIT_FETCH_WITH_CLI: 'true'
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: Require the exact pushed commit
         run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.13'
-      - name: Identify exact 0.161 candidate build inputs
+      - name: Identify exact 0.177 candidate build inputs
         id: identity
         run: |
           key=$(python scripts/build_native_codex_candidate.py build-key --target linux-x64)
           [[ "$key" =~ ^[0-9a-f]{64}$ ]]
           echo "key=$key" >> "$GITHUB_OUTPUT"
-          echo "artifact-name=native-codex-candidate-0161-linux-x64-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache/restore@v4
+          echo "artifact-name=native-codex-candidate-0177-linux-x64-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@v6
         id: candidate
         with:
           path: native-candidate
-          key: native-codex-candidate-0161-linux-x64-ready-v1-${{ steps.identity.outputs.key }}
+          key: native-codex-candidate-0177-linux-x64-ready-v1-${{ steps.identity.outputs.key }}
       - name: Validate exact cached receipt and every binary before reuse
         if: steps.candidate.outputs.cache-hit == 'true'
         run: python scripts/build_native_codex_candidate.py verify-build --target linux-x64 --candidate native-candidate
       - name: Configure isolated native build paths
         if: steps.candidate.outputs.cache-hit != 'true'
         run: |
-          echo "CARGO_TARGET_DIR=$RUNNER_TEMP/bello-candidate-0161-target" >> "$GITHUB_ENV"
-          echo "CARGO_HOME=$RUNNER_TEMP/bello-candidate-0161-cargo" >> "$GITHUB_ENV"
-      - uses: actions/checkout@v4
+          echo "CARGO_TARGET_DIR=$RUNNER_TEMP/bello-candidate-0177-target" >> "$GITHUB_ENV"
+          echo "CARGO_HOME=$RUNNER_TEMP/bello-candidate-0177-cargo" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v7
         if: steps.candidate.outputs.cache-hit != 'true'
         with:
           repository: openai/codex
-          ref: 979011409de0a60b52f179721948e65531d26144
+          ref: 50c90d2e9294930c2a5ee77eb106498f1e2a096e
           path: native-source
           persist-credentials: false
       - name: Install Linux native build dependencies
@@ -75,38 +76,38 @@ jobs:
         run: |
           sudo apt-get update -y
           sudo apt-get install -y --no-install-recommends binutils pkg-config libcap-dev libssl-dev clang cmake
-      - uses: dtolnay/rust-toolchain@e081816240890017053eacbb1bdf337761dc5582 # 1.95.0
+      - uses: dtolnay/rust-toolchain@d7828c2ed39c218db364800868e9ed9d0a58324c # 1.99.1
         if: steps.candidate.outputs.cache-hit != 'true'
         with:
-          toolchain: '1.95.0'
+          toolchain: '1.99.1'
           targets: x86_64-unknown-linux-gnu
-      - uses: actions/cache/restore@v4
+      - uses: actions/cache/restore@v6
         if: steps.candidate.outputs.cache-hit != 'true'
         id: cargo_cache
         with:
           path: |
-            ${{ runner.temp }}/bello-candidate-0161-cargo/registry
-            ${{ runner.temp }}/bello-candidate-0161-cargo/git
-            ${{ runner.temp }}/bello-candidate-0161-target
-          key: native-codex-candidate-0161-linux-x64-cargo-v1-${{ steps.identity.outputs.key }}
+            ${{ runner.temp }}/bello-candidate-0177-cargo/registry
+            ${{ runner.temp }}/bello-candidate-0177-cargo/git
+            ${{ runner.temp }}/bello-candidate-0177-target
+          key: native-codex-candidate-0177-linux-x64-cargo-v1-${{ steps.identity.outputs.key }}
           # Cargo revalidates changed source; ready binaries never use fallback.
-          restore-keys: native-codex-candidate-0161-linux-x64-cargo-v1-
-      - name: Apply only the pinned 0.161 candidate patch
+          restore-keys: native-codex-candidate-0177-linux-x64-cargo-v1-
+      - name: Apply only the pinned 0.177 candidate patch
         if: steps.candidate.outputs.cache-hit != 'true'
         run: python scripts/prepare_native_codex_candidate.py prepare --source native-source
-      - name: Download and verify pinned V8 v150.4 artifacts
+      - name: Download and verify pinned V8 v152.2 artifacts
         if: steps.candidate.outputs.cache-hit != 'true'
         run: |
-          mkdir -p "$RUNNER_TEMP/bello-candidate-0161-v8"
-          base=https://github.com/openai/codex/releases/download/rusty-v8-v150.4.0
+          mkdir -p "$RUNNER_TEMP/bello-candidate-0177-v8"
+          base=https://github.com/openai/codex/releases/download/rusty-v8-v152.2.0
           archive=librusty_v8_ptrcomp_sandbox_release_x86_64-unknown-linux-gnu.a.gz
           binding=src_binding_ptrcomp_sandbox_release_x86_64-unknown-linux-gnu.rs
           for name in "$archive" "$binding"; do
-            curl --fail --location --retry 3 "$base/$name" -o "$RUNNER_TEMP/bello-candidate-0161-v8/$name"
+            curl --fail --location --retry 3 "$base/$name" -o "$RUNNER_TEMP/bello-candidate-0177-v8/$name"
           done
-          python scripts/prepare_native_codex_linux.py verify-v8 --directory "$RUNNER_TEMP/bello-candidate-0161-v8"
-          echo "RUSTY_V8_ARCHIVE=$RUNNER_TEMP/bello-candidate-0161-v8/$archive" >> "$GITHUB_ENV"
-          echo "RUSTY_V8_SRC_BINDING_PATH=$RUNNER_TEMP/bello-candidate-0161-v8/$binding" >> "$GITHUB_ENV"
+          python scripts/prepare_native_codex_candidate.py verify-v8 --target linux-x64 --directory "$RUNNER_TEMP/bello-candidate-0177-v8"
+          echo "RUSTY_V8_ARCHIVE=$RUNNER_TEMP/bello-candidate-0177-v8/$archive" >> "$GITHUB_ENV"
+          echo "RUSTY_V8_SRC_BINDING_PATH=$RUNNER_TEMP/bello-candidate-0177-v8/$binding" >> "$GITHUB_ENV"
       - name: Finalize bwrap before compiling its digest into Codex
         if: steps.candidate.outputs.cache-hit != 'true'
         working-directory: native-source/codex-rs
@@ -136,12 +137,12 @@ jobs:
       - name: Preserve the exact successful Cargo build
         if: steps.candidate.outputs.cache-hit != 'true' && steps.cargo_cache.outputs.cache-hit != 'true'
         continue-on-error: true
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: |
-            ${{ runner.temp }}/bello-candidate-0161-cargo/registry
-            ${{ runner.temp }}/bello-candidate-0161-cargo/git
-            ${{ runner.temp }}/bello-candidate-0161-target
+            ${{ runner.temp }}/bello-candidate-0177-cargo/registry
+            ${{ runner.temp }}/bello-candidate-0177-cargo/git
+            ${{ runner.temp }}/bello-candidate-0177-target
           key: ${{ steps.cargo_cache.outputs.cache-primary-key }}
       - name: Snapshot all binaries and immutable build receipt independently of proof
         if: steps.candidate.outputs.cache-hit != 'true'
@@ -151,12 +152,12 @@ jobs:
       - name: Preserve exact verified candidate cache
         if: steps.candidate.outputs.cache-hit != 'true'
         continue-on-error: true
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: native-candidate
           key: ${{ steps.candidate.outputs.cache-primary-key }}
       - name: Preserve CI-only binaries before proof jobs
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ${{ steps.identity.outputs.artifact-name }}
           path: native-candidate/
@@ -165,7 +166,7 @@ jobs:
           retention-days: 14
 
   windows-build:
-    if: github.ref == 'refs/heads/ci/0.8.1-rc'
+    if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/ci/0.8.1-rc'
     runs-on: windows-2025
     timeout-minutes: 240
     outputs:
@@ -181,79 +182,79 @@ jobs:
       CARGO_NET_GIT_FETCH_WITH_CLI: 'true'
       LIBSQLITE3_FLAGS: SQLITE_DISABLE_INTRINSIC
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: Require the exact pushed commit
         run: |
           $head = (git rev-parse HEAD).Trim()
           if ($LASTEXITCODE -ne 0 -or $head -ne $env:GITHUB_SHA) { throw 'Checkout is not the exact pushed commit' }
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.13'
-      - name: Identify exact 0.161 candidate build inputs
+      - name: Identify exact 0.177 candidate build inputs
         id: identity
         run: |
           $key = python scripts/build_native_codex_candidate.py build-key --target windows-x64
           if ($LASTEXITCODE -ne 0 -or $key -notmatch '^[0-9a-f]{64}$') { throw 'Invalid candidate build identity' }
           "key=$key" >> $env:GITHUB_OUTPUT
-          "artifact-name=native-codex-candidate-0161-windows-x64-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}" >> $env:GITHUB_OUTPUT
-      - uses: actions/cache/restore@v4
+          "artifact-name=native-codex-candidate-0177-windows-x64-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}" >> $env:GITHUB_OUTPUT
+      - uses: actions/cache/restore@v6
         id: candidate
         with:
           path: native-candidate
-          key: native-codex-candidate-0161-windows-x64-ready-v1-${{ steps.identity.outputs.key }}
+          key: native-codex-candidate-0177-windows-x64-ready-v1-${{ steps.identity.outputs.key }}
       - name: Validate exact cached receipt and every binary before reuse
         if: steps.candidate.outputs.cache-hit == 'true'
         run: python scripts/build_native_codex_candidate.py verify-build --target windows-x64 --candidate native-candidate
       - name: Configure isolated native build paths
         if: steps.candidate.outputs.cache-hit != 'true'
         run: |
-          "CARGO_TARGET_DIR=$(Join-Path $env:RUNNER_TEMP 'bello-candidate-0161-target')" >> $env:GITHUB_ENV
-          "CARGO_HOME=$(Join-Path $env:RUNNER_TEMP 'bello-candidate-0161-cargo')" >> $env:GITHUB_ENV
+          "CARGO_TARGET_DIR=$(Join-Path $env:RUNNER_TEMP 'bello-candidate-0177-target')" >> $env:GITHUB_ENV
+          "CARGO_HOME=$(Join-Path $env:RUNNER_TEMP 'bello-candidate-0177-cargo')" >> $env:GITHUB_ENV
           git config --global core.longpaths true
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         if: steps.candidate.outputs.cache-hit != 'true'
         with:
           repository: openai/codex
-          ref: 979011409de0a60b52f179721948e65531d26144
+          ref: 50c90d2e9294930c2a5ee77eb106498f1e2a096e
           path: native-source
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@e081816240890017053eacbb1bdf337761dc5582 # 1.95.0
+      - uses: dtolnay/rust-toolchain@d7828c2ed39c218db364800868e9ed9d0a58324c # 1.99.1
         if: steps.candidate.outputs.cache-hit != 'true'
         with:
-          toolchain: '1.95.0'
+          toolchain: '1.99.1'
           targets: x86_64-pc-windows-msvc
       - uses: ./native-source/.github/actions/setup-msvc-env
         if: steps.candidate.outputs.cache-hit != 'true'
         with:
           target: x86_64-pc-windows-msvc
-      - uses: actions/cache/restore@v4
+      - uses: actions/cache/restore@v6
         if: steps.candidate.outputs.cache-hit != 'true'
         id: cargo_cache
         with:
           path: |
-            ${{ runner.temp }}/bello-candidate-0161-cargo/registry
-            ${{ runner.temp }}/bello-candidate-0161-cargo/git
-            ${{ runner.temp }}/bello-candidate-0161-target
-          key: native-codex-candidate-0161-windows-x64-cargo-v1-${{ steps.identity.outputs.key }}
+            ${{ runner.temp }}/bello-candidate-0177-cargo/registry
+            ${{ runner.temp }}/bello-candidate-0177-cargo/git
+            ${{ runner.temp }}/bello-candidate-0177-target
+          key: native-codex-candidate-0177-windows-x64-cargo-v1-${{ steps.identity.outputs.key }}
           # Cargo revalidates changed source; ready binaries never use fallback.
-          restore-keys: native-codex-candidate-0161-windows-x64-cargo-v1-
-      - name: Apply only the pinned 0.161 candidate patch
+          restore-keys: native-codex-candidate-0177-windows-x64-cargo-v1-
+      - name: Apply only the pinned 0.177 candidate patch
         if: steps.candidate.outputs.cache-hit != 'true'
         run: python scripts/prepare_native_codex_candidate.py prepare --source native-source
-      - name: Download and verify pinned V8 v150.4 artifacts
+      - name: Download and verify pinned V8 v152.2 artifacts
         if: steps.candidate.outputs.cache-hit != 'true'
         run: |
-          $v8 = Join-Path $env:RUNNER_TEMP 'bello-candidate-0161-v8'
+          $v8 = Join-Path $env:RUNNER_TEMP 'bello-candidate-0177-v8'
           New-Item -ItemType Directory -Path $v8 -Force | Out-Null
-          $base = 'https://github.com/openai/codex/releases/download/rusty-v8-v150.4.0'
+          $base = 'https://github.com/openai/codex/releases/download/rusty-v8-v152.2.0'
           $archive = 'rusty_v8_ptrcomp_sandbox_release_x86_64-pc-windows-msvc.lib.gz'
           $binding = 'src_binding_ptrcomp_sandbox_release_x86_64-pc-windows-msvc.rs'
           foreach ($name in @($archive, $binding)) {
             Invoke-WebRequest "$base/$name" -OutFile (Join-Path $v8 $name)
           }
-          python scripts/prepare_native_codex_windows.py verify-v8 --directory $v8
+          python scripts/prepare_native_codex_candidate.py verify-v8 --target windows-x64 --directory $v8
           if ($LASTEXITCODE -ne 0) { throw 'Pinned V8 verification failed' }
           "RUSTY_V8_ARCHIVE=$(Join-Path $v8 $archive)" >> $env:GITHUB_ENV
           "RUSTY_V8_SRC_BINDING_PATH=$(Join-Path $v8 $binding)" >> $env:GITHUB_ENV
@@ -276,12 +277,12 @@ jobs:
       - name: Preserve the exact successful Cargo build
         if: steps.candidate.outputs.cache-hit != 'true' && steps.cargo_cache.outputs.cache-hit != 'true'
         continue-on-error: true
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: |
-            ${{ runner.temp }}/bello-candidate-0161-cargo/registry
-            ${{ runner.temp }}/bello-candidate-0161-cargo/git
-            ${{ runner.temp }}/bello-candidate-0161-target
+            ${{ runner.temp }}/bello-candidate-0177-cargo/registry
+            ${{ runner.temp }}/bello-candidate-0177-cargo/git
+            ${{ runner.temp }}/bello-candidate-0177-target
           key: ${{ steps.cargo_cache.outputs.cache-primary-key }}
       - name: Snapshot all binaries and immutable build receipt independently of proof
         if: steps.candidate.outputs.cache-hit != 'true'
@@ -291,12 +292,12 @@ jobs:
       - name: Preserve exact verified candidate cache
         if: steps.candidate.outputs.cache-hit != 'true'
         continue-on-error: true
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: native-candidate
           key: ${{ steps.candidate.outputs.cache-primary-key }}
       - name: Preserve CI-only binaries before proof jobs
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ${{ steps.identity.outputs.artifact-name }}
           path: native-candidate/
@@ -305,7 +306,7 @@ jobs:
           retention-days: 14
 
   linux-proof:
-    if: github.ref == 'refs/heads/ci/0.8.1-rc'
+    if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/ci/0.8.1-rc'
     needs: linux-build
     runs-on: ubuntu-22.04
     timeout-minutes: 150
@@ -313,15 +314,15 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: Require the exact pushed commit
         run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.13'
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: ${{ needs.linux-build.outputs.artifact-name }}
           path: native-candidate
@@ -329,7 +330,7 @@ jobs:
         run: python scripts/build_native_codex_candidate.py verify-build --target linux-x64 --candidate native-candidate --restore-executable-modes
       - name: Install CPU inference and local proof dependencies
         run: |
-          python -m pip install "torch>=2.6,<3" --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install "torch>=2.15.0,<3" --index-url https://download.pytorch.org/whl/cpu
           python -m pip install -e ".[log-distiller,test]"
       - name: Validate build, qualifier, packaging and branch routing contracts
         run: python -m pytest -q tests/test_native_codex_candidate.py tests/test_build_native_codex_candidate.py tests/test_verify_native_codex_candidate.py tests/test_verify_native_codex_context.py tests/test_native_context_release_binding.py tests/test_release_native_codex_candidate.py tests/test_native_codex_candidate_workflow.py tests/test_native_codex_release_workflow.py tests/test_github_branch_workflow.py --junitxml=native-candidate-tests.xml
@@ -338,7 +339,7 @@ jobs:
       - name: Package only this job's qualified exact candidate
         run: python scripts/release_native_codex_candidate.py package --target linux-x64 --candidate native-candidate --qualification candidate-proof --output "$RUNNER_TEMP/native-release"
       - name: Cold-install that archive through the production private cache and repeat every proof
-        run: python scripts/release_native_codex_candidate.py install-local --target linux-x64 --artifact "$RUNNER_TEMP/native-release" --runtime-root "$RUNNER_TEMP/bello-0161-release-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" --output "$RUNNER_TEMP/release-receipts/installed" --modernbert
+        run: python scripts/release_native_codex_candidate.py install-local --target linux-x64 --artifact "$RUNNER_TEMP/native-release" --runtime-root "$RUNNER_TEMP/bello-0177-release-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" --output "$RUNNER_TEMP/release-receipts/installed" --modernbert
       - name: Bind commit, binary, qualification, archive and installed proof together
         shell: python
         env:
@@ -400,7 +401,7 @@ jobs:
           artifact = os.environ["BELLO_CANDIDATE_ARTIFACT"]
           attempt = os.environ["GITHUB_RUN_ATTEMPT"]
           require(re.fullmatch(r"[1-9][0-9]*", attempt) is not None, "the workflow attempt is not numeric")
-          require(artifact == f"native-codex-candidate-0161-{target}-{source}-{run_id}-{attempt}",
+          require(artifact == f"native-codex-candidate-0177-{target}-{source}-{run_id}-{attempt}",
                   "the candidate artifact was not produced for this commit and run")
 
           candidate, proof = Path("native-candidate"), Path("candidate-proof")
@@ -498,9 +499,9 @@ jobs:
           print(json.dumps({"bound": True, "source_sha": source, "target": target,
                             "binary_sha256": binary, "archive_sha256": archive_sha256}))
       - name: Preserve qualified archive and its checksums without publishing
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
-          name: native-codex-release-0161-linux-x64-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          name: native-codex-release-0177-linux-x64-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             ${{ runner.temp }}/native-release/*.tar.gz
             ${{ runner.temp }}/native-release/checksums.json
@@ -511,9 +512,9 @@ jobs:
           retention-days: 14
       - name: Preserve bounded synthetic receipts even when proof fails
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
-          name: native-codex-candidate-0161-linux-proof-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          name: native-codex-candidate-0177-linux-proof-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             native-candidate/native-build-receipt.json
             native-candidate/BUILD-INFO
@@ -527,9 +528,9 @@ jobs:
           retention-days: 14
       - name: Preserve bounded installed-proof receipts and the source binding even on failure
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
-          name: native-codex-installed-proof-0161-linux-x64-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          name: native-codex-installed-proof-0177-linux-x64-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             ${{ runner.temp }}/release-receipts/source-binding.json
             ${{ runner.temp }}/release-receipts/installed/installed-proof.json
@@ -541,7 +542,7 @@ jobs:
           retention-days: 14
 
   windows-proof:
-    if: github.ref == 'refs/heads/ci/0.8.1-rc'
+    if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/ci/0.8.1-rc'
     needs: windows-build
     runs-on: ${{ matrix.os }}
     timeout-minutes: 180
@@ -557,17 +558,17 @@ jobs:
       run:
         shell: pwsh
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: Require the exact pushed commit
         run: |
           $head = (git rev-parse HEAD).Trim()
           if ($LASTEXITCODE -ne 0 -or $head -ne $env:GITHUB_SHA) { throw 'Checkout is not the exact pushed commit' }
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python }}
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: ${{ needs.windows-build.outputs.artifact-name }}
           path: native-candidate
@@ -575,7 +576,7 @@ jobs:
         run: python scripts/build_native_codex_candidate.py verify-build --target windows-x64 --candidate native-candidate
       - name: Install CPU inference and local proof dependencies
         run: |
-          python -m pip install "torch>=2.6,<3" --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install "torch>=2.15.0,<3" --index-url https://download.pytorch.org/whl/cpu
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m pip install -e ".[log-distiller,test]"
           exit $LASTEXITCODE
@@ -590,7 +591,7 @@ jobs:
       - name: Cold-install that archive on this OS through the production private cache and repeat every proof
         run: |
           # The private per-user anchor, not the shared runner temp, holds the native cache.
-          $runtimeRoot = Join-Path $env:LOCALAPPDATA "bello-0161-release-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          $runtimeRoot = Join-Path $env:LOCALAPPDATA "bello-0177-release-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
           python scripts/release_native_codex_candidate.py install-local --target windows-x64 --artifact "$env:RUNNER_TEMP/native-release" --runtime-root "$runtimeRoot" --output "$env:RUNNER_TEMP/release-receipts/installed" --modernbert
           exit $LASTEXITCODE
       - name: Bind commit, binary, qualification, archive and installed proof together
@@ -654,7 +655,7 @@ jobs:
           artifact = os.environ["BELLO_CANDIDATE_ARTIFACT"]
           attempt = os.environ["GITHUB_RUN_ATTEMPT"]
           require(re.fullmatch(r"[1-9][0-9]*", attempt) is not None, "the workflow attempt is not numeric")
-          require(artifact == f"native-codex-candidate-0161-{target}-{source}-{run_id}-{attempt}",
+          require(artifact == f"native-codex-candidate-0177-{target}-{source}-{run_id}-{attempt}",
                   "the candidate artifact was not produced for this commit and run")
 
           candidate, proof = Path("native-candidate"), Path("candidate-proof")
@@ -752,9 +753,9 @@ jobs:
           print(json.dumps({"bound": True, "source_sha": source, "target": target,
                             "binary_sha256": binary, "archive_sha256": archive_sha256}))
       - name: Preserve qualified archive and its checksums without publishing
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
-          name: native-codex-release-0161-${{ matrix.os }}-py${{ matrix.python }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          name: native-codex-release-0177-${{ matrix.os }}-py${{ matrix.python }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             ${{ runner.temp }}/native-release/*.tar.gz
             ${{ runner.temp }}/native-release/checksums.json
@@ -765,9 +766,9 @@ jobs:
           retention-days: 14
       - name: Preserve bounded synthetic receipts even when proof fails
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
-          name: native-codex-candidate-0161-${{ matrix.os }}-py${{ matrix.python }}-proof-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          name: native-codex-candidate-0177-${{ matrix.os }}-py${{ matrix.python }}-proof-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             native-candidate/native-build-receipt.json
             native-candidate/BUILD-INFO
@@ -781,9 +782,9 @@ jobs:
           retention-days: 14
       - name: Preserve bounded installed-proof receipts and the source binding even on failure
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
-          name: native-codex-installed-proof-0161-${{ matrix.os }}-py${{ matrix.python }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          name: native-codex-installed-proof-0177-${{ matrix.os }}-py${{ matrix.python }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             ${{ runner.temp }}/release-receipts/source-binding.json
             ${{ runner.temp }}/release-receipts/installed/installed-proof.json

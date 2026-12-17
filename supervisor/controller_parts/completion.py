@@ -11,6 +11,7 @@ from typing import Any, Literal
 from supervisor.quiescence import execution_queue_clear
 
 from . import compat
+from supervisor.activity import elapsed_ms, perf_ms
 from .interfaces import CoordinatorPort
 from .defaults import NO_MARKER_IDLE_NUDGE, NO_MARKER_IDLE_REVIEW_SUMMARY
 
@@ -28,6 +29,8 @@ class CompletionState:
     _no_marker_completion_review_key: str | None
     _no_marker_idle_since: float | None
     _no_marker_idle_identity: tuple[int, str | None, int] | None
+    _no_marker_nudge_pending: tuple[int, str | None, int, int] | None
+    _no_marker_nudge_episode: tuple[int, str | None, int, int] | None
     _goal_auto_next_pending: tuple[int, str | None, int, object] | None
     _pending_adversary_report: compat.AdversaryReport | None
     _readiness_event_journal: compat.deque[compat._ReadinessJournalEvent]
@@ -45,6 +48,7 @@ class CompletionPort(CoordinatorPort):
     __slots__ = ()
     reads = frozenset({
         '_active_coder_subagents',
+        '_activity_event',
         '_active_workspace_root',
         '_adv_report_controller_agent',
         '_adv_report_controller_staleness_reason',
@@ -56,6 +60,7 @@ class CompletionPort(CoordinatorPort):
         '_append_completion_anchor_log',
         '_append_event',
         '_cleanup_adversary_reviewer_descendants',
+        '_coder_instruction_count',
         '_coder_lifecycle_accepts_activity',
         '_complete_after_adversary_unavailable',
         '_completion_knowledge',
@@ -83,7 +88,9 @@ class CompletionPort(CoordinatorPort):
         '_goal_enabled',
         '_goal_adversary_after_returns',
         '_handle_no_marker_idle',
+        '_is_coder_descendant',
         '_resume_goal_auto_next',
+        '_resume_no_marker_nudge',
         '_mark_adversary_thread_done',
         '_mark_adversary_thread_started',
         '_no_message_backoff_seconds',
@@ -105,6 +112,7 @@ class CompletionPort(CoordinatorPort):
         '_reserve_adversary_run',
         '_return_completion_to_coder',
         '_review_private_relative_paths',
+        '_reviewer_role_for_thread',
         '_revision_coder_active',
         '_revision_coder_enabled',
         '_revision_switch_context_is_current',
@@ -114,6 +122,9 @@ class CompletionPort(CoordinatorPort):
         '_schedule_supervisor_check',
         '_should_run_adversary_before_complete',
         '_steer_for_marker',
+        '_supervisor_next_completion_summary',
+        '_supervisor_next_runtime_summary',
+        '_supervisor_task',
         '_switch_to_revision_coder',
         '_task_integrity_issue',
         '_transport_error_pending',
@@ -175,6 +186,9 @@ class Completion:
         if message is not None and compat._has_readiness_marker(message.text):
             self.state._goal_auto_next_pending = None
             if self.state._last_completion_marker_sequence != message.sequence:
+                # A new marker ends the idle episode and any reminder it was waiting for.
+                self.state._no_marker_nudge_pending = None
+                self.state._no_marker_nudge_episode = None
                 await self.ports._refresh_coder_subagents()
                 active_subagents = self.ports._active_coder_subagents()
                 if active_subagents:
@@ -196,7 +210,7 @@ class Completion:
                     await self.ports._steer_for_marker(reason, sequence=message.sequence, message=reason)
                     return
                 self.state._last_completion_marker_sequence = message.sequence
-                self.state.no_marker_idle_nudge_count = 0
+                self.ports._activity_event("mark", what="ready", seq=message.sequence, item=item_id)
                 done_gap = await self.ports._done_without_fresh_behavioral_validation() if self.ports._runtime_enabled() else None
                 if done_gap is not None:
                     self.ports._record_runtime_trigger_trace(
@@ -237,6 +251,7 @@ class Completion:
             self._arm_goal_auto_next()
             await self.ports._resume_goal_auto_next()
             return
+        self._arm_no_marker_nudge()
         if not self.ports._runtime_enabled():
             await self.ports._handle_no_marker_idle()
             return
@@ -295,13 +310,114 @@ class Completion:
             # handoff and readiness protocol), as start_restart_turn would.
             from supervisor.prompts.supervisor import build_restart_prompt
             task = getattr(coder, "task_read_path", None)
-            message = (build_restart_prompt(task, plan_path=getattr(coder, "plan_path", None), goal=True)
+            message = (build_restart_prompt(task, plan_path=getattr(coder, "plan_path", None), goal=True,
+                                            history_rewritten=getattr(coder, "history_rewritten", False))
                        if task is not None else compat.POST_RESTART_CONTINUE_NUDGE)
         delivered, _ = await self.ports._deliver_coder_message(message, before_send=claim)
         if delivered:
             self.ports._append_event(compat.AppEventSource.SUPERVISOR,
                 "goal/auto_next", reason="successful coder turn continued without a readiness marker")
         return delivered
+
+    def _no_marker_episode(self) -> tuple[int, str | None, int, int]:
+        """The coder lifecycle and its latest instruction; readiness reminders are not instructions."""
+        cfg = self.ports.store.get_bello_config()
+        return (cfg.generation, cfg.coder_thread_id, id(self.ports.coder),
+                getattr(self.ports, "_coder_instruction_count", 0))
+
+    def _arm_no_marker_nudge(self) -> None:
+        """Owe this idle episode its one readiness reminder, unless it already had it.
+
+        The reminder's own reply stays in the episode, so a second no-marker
+        turn end keeps the ordinary idle policy (the 40-minute review, or the
+        immediate steer when completion review is off).
+        """
+        episode = self._no_marker_episode()
+        if getattr(self.state, "_no_marker_nudge_episode", None) != episode:
+            self.state._no_marker_nudge_pending = episode
+
+    def _no_marker_nudge_ready(self) -> bool:
+        # A running or queued review decides first: a message it sends is a new
+        # instruction, and its noop resumes the reminder from its own task.
+        task = getattr(self.ports, "_supervisor_task", None)
+        if ((task is not None and not task.done() and task is not compat.asyncio.current_task())
+                or getattr(self.ports, "_supervisor_next_runtime_summary", None) is not None
+                or getattr(self.ports, "_supervisor_next_completion_summary", None) is not None
+                or getattr(self.ports, "_deferred_completion_check", None) is not None):
+            return False
+        cfg = self.ports.store.get_bello_config()
+        coder = getattr(self.ports, "coder", None)
+        if (not self.ports._coder_lifecycle_accepts_activity(cfg) or coder is None
+                or cfg.active_coder_turn_id or getattr(coder, "active_turn_id", None)
+                or self.ports.pending_approvals or cfg.pending_server_request_ids
+                or self.ports._active_coder_subagents()):
+            return False
+
+        def reviewer_notification(row: Any) -> bool:
+            # A reviewer closes its own thread after deciding; that notice can
+            # still be queued here and says nothing about the coder.
+            message = getattr(row, "message", None)
+            if getattr(row, "kind", None) != "notification" or message is None:
+                return False
+            thread_id = compat._notification_thread_id(message.method or "", message.params)
+            return bool(isinstance(thread_id, str) and thread_id != cfg.coder_thread_id
+                        and not self.ports._is_coder_descendant(thread_id, cfg=cfg)
+                        and self.ports._reviewer_role_for_thread(thread_id) is not None)
+
+        return execution_queue_clear(getattr(self.ports, "event_queue", None), ignore=reviewer_notification)
+
+    async def _resume_no_marker_nudge(self, *, subagents_refreshed: bool = False) -> bool:
+        """Send the episode's one readiness reminder as soon as the coder is idle.
+
+        Blockers (a running or queued review, approvals, subagents, a pause or
+        queued coder events) keep it armed: the controller retries after each
+        handled event, when a review ends and on the idle guard tick. A new
+        instruction, a marker or a new coder lifecycle supersedes it.
+        """
+        pending = getattr(self.state, "_no_marker_nudge_pending", None)
+        if pending is None:
+            return False
+        if (self.ports._goal_enabled() or not getattr(self.ports, "_generation_has_coder_turn", True)
+                or pending != self._no_marker_episode()):
+            self.state._no_marker_nudge_pending = None
+            return False
+        if not self._no_marker_nudge_ready():
+            return False
+        if not subagents_refreshed:
+            await self.ports._refresh_coder_subagents()
+
+        def claim() -> bool:
+            # Under the delivery lock, after any message that was queued before this one.
+            if (getattr(self.state, "_no_marker_nudge_pending", None) != pending
+                    or pending != self._no_marker_episode() or not self._no_marker_nudge_ready()):
+                return False
+            self.state._no_marker_nudge_pending = None
+            self.state._no_marker_nudge_episode = pending
+            return True
+
+        delivered, _ = await self.ports._deliver_coder_message(compat.NO_MARKER_TURN_END_NUDGE, before_send=claim)
+        if not delivered:
+            return False
+        reason = "coder turn ended without the readiness marker; sent one reminder"
+        cfg = self.ports.store.get_bello_config()
+        message = self.ports.last_coder_message
+        self.state.no_marker_idle_nudge_count = getattr(self.state, "no_marker_idle_nudge_count", 0) + 1
+        self.ports.prior_interventions.append(compat.PriorIntervention(
+            reason=reason, message_to_coder=compat.NO_MARKER_TURN_END_NUDGE,
+            sequence=message.sequence if message is not None else cfg.last_event_sequence,
+        ))
+        self.ports.prior_interventions = self.ports.prior_interventions[-20:]
+        compat.patch_health(self.ports.store, compat.HealthDelta(generation=cfg.generation, interventions=1))
+        self.ports.tui.render("SUPERVISOR", reason)
+        self.ports.store.append_raw_log({
+            "timestamp": compat.datetime.now(compat.timezone.utc).isoformat(),
+            "type": "no_marker_nudge",
+            "sequence": cfg.last_event_sequence,
+            "reason": reason,
+            "nudge_count": self.state.no_marker_idle_nudge_count,
+        })
+        self.ports._append_event(compat.AppEventSource.SUPERVISOR, "completion/no_marker_nudge", reason=reason)
+        return True
 
     async def _continue_after_readiness_marker(
         self,
@@ -400,6 +516,9 @@ class Completion:
             return
         if not subagents_refreshed:
             await self.ports._refresh_coder_subagents()
+        if await self.ports._resume_no_marker_nudge(subagents_refreshed=True):
+            return
+        nudge_due = getattr(self.state, "_no_marker_nudge_pending", None) is not None
         # Read the current lifecycle after the await, not a stale pre-refresh config.
         if not self.ports._no_marker_idle_ready(wait=False):
             return
@@ -418,6 +537,8 @@ class Completion:
         if getattr(self.state, "_no_marker_completion_review_key", None) == review_key:
             return
         if not self.ports._post_coder_review_enabled():
+            if nudge_due:
+                return  # The episode's reminder, once unblocked, replaces this steer.
             self.state._no_marker_completion_review_key = review_key
             # No review gate to force: nudge the coder to finish and emit the marker,
             # which is the only terminal signal in this mode.
@@ -692,6 +813,11 @@ class Completion:
         adversary_run_count, max_adversary_runs = self.ports._reserve_adversary_run()
         self.state._adversary_reservation_recovery_pending = False
         self.ports._write_run_checkpoint("adversary", state="active")
+        adversary_started = perf_ms()
+        self.ports._activity_event(
+            "review", phase="started", use_case="adversary", run=adversary_run_count, max_runs=max_adversary_runs,
+            wake=decision.wake_sequence if decision is not None else packet.wake_sequence,
+            model=self.ports._adversary_model())
         run_reason = (
             "coder readiness" if not self.ports._effective_completion_review()
             else "completion review budget" if decision is None else "completion accept"
@@ -741,6 +867,10 @@ class Completion:
         try:
             result = await agent.run(packet, previous_adversary_report=previous_report_payload)
         except compat.AdversaryAgentError as exc:
+            self.ports._activity_event(
+                "review", phase="finished", use_case="adversary", status="error", error=str(exc),
+                run=adversary_run_count, max_runs=max_adversary_runs,
+                latency_ms=elapsed_ms(adversary_started))
             if getattr(self.ports, "_transport_error_pending", False):
                 return
             if not self.ports._completion_packet_lifecycle_is_current(packet):
@@ -796,6 +926,12 @@ class Completion:
             created_at=compat.datetime.now(compat.timezone.utc).isoformat(),
         )
         self.state._pending_adversary_report = report
+        self.ports._activity_event(
+            "review", phase="finished", use_case="adversary", status="decision", thread=report.thread_id,
+            findings=report.candidate_finding, report_chars=len(report.report_text),
+            run=adversary_run_count, max_runs=max_adversary_runs,
+            wake=report.completion_wake_sequence,
+            latency_ms=elapsed_ms(adversary_started))
         self.ports._write_run_checkpoint("adversary_report", state="stable")
         self.ports.store.append_raw_log(
             {
@@ -862,9 +998,21 @@ class Completion:
             "ADVERSARY", "normalizing adversary findings and observations"
         )
         self.ports._write_run_checkpoint("adversary_report_review", state="active")
+        normalizer_started = perf_ms()
+        self.ports._activity_event("review", phase="started", use_case="adv_report",
+                                   wake=report.completion_wake_sequence, model=getattr(agent, "model", None))
         try:
             normalized = await agent.decide_adv_report(review_packet)
+            self.ports._activity_event(
+                "review", phase="finished", use_case="adv_report", status="decision",
+                wake=report.completion_wake_sequence, forward=normalized.forward_to_coder,
+                reason=normalized.reason, message=normalized.report_to_coder,
+                latency_ms=elapsed_ms(normalizer_started))
         except compat.SupervisorAgentError:
+            self.ports._activity_event(
+                "review", phase="finished", use_case="adv_report", status="error",
+                wake=report.completion_wake_sequence,
+                latency_ms=elapsed_ms(normalizer_started))
             if getattr(self.ports, "_transport_error_pending", False):
                 return
             if not self.ports._completion_packet_lifecycle_is_current(packet):
@@ -1355,6 +1503,7 @@ class Completion:
     def _mark_adversary_thread_started(self, thread_id: str) -> None:
         self.state._active_adversary_thread_id = thread_id
         self.ports._register_reviewer_thread(thread_id, role="adversary")
+        self.ports._activity_event("bind", role="adversary", thread=thread_id)
 
     def _mark_adversary_thread_done(self, thread_id: str) -> None:
         if getattr(self.state, "_active_adversary_thread_id", None) == thread_id:
