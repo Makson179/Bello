@@ -2,7 +2,9 @@
 
 The native distiller and Smart Execution paths call this module. Downloads happen
 before starting app-server and outside its RPC deadlines. Explicit host overrides
-remain supported and go through the existing native capability validation.
+remain supported and go through the existing native capability validation. Model
+discovery passes install=False: it starts an installed helper only and reports one
+that is not installed yet, never downloading it.
 """
 
 from __future__ import annotations
@@ -95,6 +97,15 @@ _WINDOWS_FILES = (_FILES - {"bin/codex", "bin/codex-code-mode-host"}) | frozense
     "bin/codex-windows-sandbox-setup.exe",
 })
 _LINUX_FILES = _FILES | frozenset({"bin/codex-resources/bwrap"})
+NOT_INSTALLED = ("Bello's pinned Codex helper is not installed yet: `bello runtime install codex` "
+                 "or the first run that uses Codex installs it.")
+
+
+class NativeCodexNotInstalled(RuntimeError):
+    """Model discovery's pinned helper is not installed yet; nothing was downloaded."""
+
+    def __init__(self) -> None:
+        super().__init__(NOT_INSTALLED)
 
 
 def _bundle_files(system: str) -> frozenset[str]:
@@ -454,9 +465,20 @@ def _platform_key() -> tuple[str, str]:
     return platform.system(), machine
 
 
+def _runtime_root() -> Path:
+    return Path(os.environ.get("BELLO_RUNTIME_DIR", str(Path.home() / ".bello" / "runtime"))).expanduser().absolute()
+
+
+def _require_installed(bundle: NativeBundle) -> None:
+    """Model discovery starts an installed helper only: it creates and downloads nothing."""
+    destination = _runtime_root() / "native-codex" / bundle.archive_sha256
+    if not (destination.exists() or is_link_or_reparse(destination)):
+        raise NativeCodexNotInstalled()
+
+
 def _ensure_native_bundle(bundle: NativeBundle, *, system: str) -> tuple[list[str], Path]:
     """Install a pinned capability bundle using the shared verified private cache."""
-    base = Path(os.environ.get("BELLO_RUNTIME_DIR", str(Path.home() / ".bello" / "runtime"))).expanduser().absolute()
+    base = _runtime_root()
     _reject_windows_reparse_ancestors(base)
     if _IS_WINDOWS:
         _private_directory(base, parents=True)
@@ -492,8 +514,11 @@ def _ensure_native_bundle(bundle: NativeBundle, *, system: str) -> tuple[list[st
             destination / "selection-manifest.json")
 
 
-def ensure_native_selection() -> tuple[list[str], Path | None]:
-    """Return native app-server command + manifest, without changing user config."""
+def ensure_native_selection(*, install: bool = True) -> tuple[list[str], Path | None]:
+    """Return native app-server command + manifest, without changing user config.
+
+    With install False a pinned helper that is not installed yet raises NativeCodexNotInstalled.
+    """
     override = os.environ.get("BELLO_CODEX_BINARY")
     explicit_manifest = os.environ.get("BELLO_CODEX_SELECTION_MANIFEST")
     if override or explicit_manifest:
@@ -507,16 +532,19 @@ def ensure_native_selection() -> tuple[list[str], Path | None]:
             "Set BELLO_CODEX_BINARY and BELLO_CODEX_SELECTION_MANIFEST to a compatible build; "
             "see docs/native-codex-selection.md. Other engines and distiller-off runs do not need it."
         )
+    if not install:
+        _require_installed(bundle)
     return _ensure_native_bundle(bundle, system=key[0])
 
 
-def ensure_native_async() -> tuple[list[str], Path | None]:
+def ensure_native_async(*, install: bool = True) -> tuple[list[str], Path | None]:
     """Prepare Smart Execution from an override, compatible pin, or host binary.
 
     Never download a selection-only bundle for this mode. Until an async-capable
     bundle is published for the platform, retain support for compatible host
     builds. The backend checks the advertised capability before any model turn;
-    a distiller-enabled run additionally validates the selection manifest.
+    a distiller-enabled run additionally validates the selection manifest. With
+    install False a pinned helper that is not installed yet raises NativeCodexNotInstalled.
     """
     override = os.environ.get("BELLO_CODEX_BINARY", "").strip()
     manifest = os.environ.get("BELLO_CODEX_SELECTION_MANIFEST", "").strip()
@@ -526,5 +554,20 @@ def ensure_native_async() -> tuple[list[str], Path | None]:
     key = _platform_key()
     bundle = ASYNC_BUNDLES.get(key)
     if bundle is not None:
+        if not install:
+            _require_installed(bundle)
         return _ensure_native_bundle(bundle, system=key[0])
     return ["codex", "app-server", "--listen", "stdio://"], None
+
+
+def install_pinned_helpers() -> list[str]:
+    """`bello runtime install codex`: install now what a run's first Codex start installs.
+
+    Through the same functions, for the helpers pinned for this platform only (with
+    BELLO_CODEX_BINARY or BELLO_CODEX_SELECTION_MANIFEST set, they install nothing).
+    Returns their executables; none where Bello pins no helper.
+    """
+    key = _platform_key()
+    prepare = [function for function, pins in ((ensure_native_async, ASYNC_BUNDLES), (ensure_native_selection, BUNDLES))
+               if key in pins]
+    return list(dict.fromkeys(function()[0][0] for function in prepare))

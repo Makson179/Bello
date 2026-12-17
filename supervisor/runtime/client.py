@@ -13,7 +13,7 @@ from copy import deepcopy
 import json
 import os
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 from supervisor.appserver import AppServerClient, AppServerError, AppServerMessage, AppServerTimeoutError
@@ -26,6 +26,9 @@ from supervisor.runtime.codex_permissions import validate_windows_native_scope
 from supervisor.runtime.sandbox import SandboxPolicy
 from supervisor.runtime.tools import ToolHost, ToolScope, tool_result, tool_definitions
 from supervisor.runtime.transport import WorkerTransport
+
+if TYPE_CHECKING:
+    from supervisor.project_config import ProjectConfig
 
 
 _IS_WINDOWS = os.name == "nt"
@@ -48,6 +51,19 @@ def _route_failure_text(text: str) -> str | None:
     if "reported a subscription limit" in text:
         return "subscription_limit"
     return None
+
+
+def codex_launcher(*, async_tools: bool, no_need_for_context: bool, log_distiller: bool) -> str:
+    """Which Codex app-server a run with these switches starts (RuntimeClient._load_engine).
+
+    "async": the pinned Smart Execution helper (Smart Execution or No Need For Context on);
+    "selection": the pinned selection helper (only the log distiller on); "host": CodexBackend's
+    own default, BELLO_CODEX_BINARY or `codex` on PATH. BELLO_CODEX_BINARY and
+    BELLO_CODEX_SELECTION_MANIFEST override both helpers (native_codex_install).
+    """
+    if async_tools or no_need_for_context:
+        return "async"
+    return "selection" if log_distiller else "host"
 
 
 def _goal_map_path(value: Any, cwd: str | Path) -> str | None:
@@ -101,6 +117,9 @@ class RuntimeClient(AppServerClient):
         self._distiller = None
         self._distiller_path: Path | None = None
         self._distiller_auto = False
+        # Model discovery (configure_discovery): the saved log-distiller switch, and no installation.
+        self._discovery_distiller = False
+        self._discovery_only = False
         # UI-only observer (supervisor/activity.py). Never part of any model input.
         self._activity_observer = None
 
@@ -187,6 +206,20 @@ class RuntimeClient(AppServerClient):
         self.windows_native_root_read = windows_native_root_read
         self._distiller_auto = automatic
 
+    def configure_discovery(self, config: ProjectConfig) -> None:
+        """Model discovery (`bello config`, `bello runtime models`) with a project's saved settings.
+
+        It starts the Codex a run with these settings starts, through the same selection, but
+        installs nothing: a pinned helper that is not installed yet is reported instead. Only the
+        switches that choose the executable apply; the log distiller itself is not loaded.
+        """
+        if self._started:
+            raise AppServerError("discovery settings require stopping the runtime first")
+        self.async_tools = config.async_tools
+        self.no_need_for_context = config.no_need_for_context
+        self._discovery_distiller = config.log_distiller.enabled
+        self._discovery_only = True
+
     async def start(self, **_kwargs) -> None:
         if self._started:
             return
@@ -266,12 +299,15 @@ class RuntimeClient(AppServerClient):
         elif name == "codex":
             from supervisor.runtime.codex import CodexBackend
             command, manifest = None, None
-            if self._distiller is not None or self.async_tools or self.no_need_for_context.enabled:
+            launcher = codex_launcher(async_tools=self.async_tools, no_need_for_context=self.no_need_for_context.enabled,
+                                      log_distiller=self._distiller is not None or self._discovery_distiller)
+            if launcher != "host":
                 from supervisor.runtime.native_codex_install import ensure_native_async, ensure_native_selection
                 # Installation is not an app-server request and can take longer
                 # than an RPC deadline on the first run. Never change global Codex.
                 command, manifest = await asyncio.to_thread(
-                    ensure_native_async if self.async_tools or self.no_need_for_context.enabled else ensure_native_selection)
+                    ensure_native_async if launcher == "async" else ensure_native_selection,
+                    install=not self._discovery_only)
             backend = CodexBackend(state_dir=self.state_dir / "codex",
                                    emit=lambda raw: self._emit(raw, engine="codex"),
                                    tool_handler=self._call_tool,

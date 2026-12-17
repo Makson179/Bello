@@ -923,6 +923,42 @@ def test_the_terminal_lists_the_reviewers_own_reads_commands_and_messages(browse
         assert "git status" in page.eval(PANEL_TEXT)
 
 
+REMINDER = "Bello's reminder: finish with the readiness marker or continue"
+
+
+def test_bellos_readiness_reminder_is_a_named_message_to_the_coder(browser: Browser, tmp_path: Path) -> None:
+    from supervisor.controller import NO_MARKER_TURN_END_NUDGE
+
+    reason = "coder turn ended without the readiness marker; sent one reminder"
+    run = RealRun(tmp_path / "reminded")
+    run.at(5).write("textkit/slug.py")
+    run.at(8).note("turn/completed", {"threadId": run.coder, "turnId": run.turn, "turn": {"id": run.turn, "status": "completed"}},
+                   thread=run.coder, turn=run.turn)
+    # completion.py: the delivery, the log row and the event of Bello's one reminder.
+    run.at(13).deliver(NO_MARKER_TURN_END_NUDGE)
+    run.log({"type": "no_marker_nudge", "sequence": run.seq, "reason": reason, "nudge_count": 1})
+    run.event("completion/no_marker_nudge", reason=reason)
+    run.at(16).write("textkit/test_slug.py")
+    run.at(20).ready()
+    run.at(24).completion_review("accept")
+    run.at(30).finish("complete", "accepted by completion_review: done", accepted=True)
+    with serving(run.project) as url, opened(browser, url) as page:
+        page.wait_for("document.getElementById('statusText').textContent === 'Finished'", message="the finished run")
+        lines = page.eval(TERMINAL)
+        # One line under the coder's name, as Bello's other messages to the coder: not an event the map does not know.
+        assert [line for line in lines if "remind" in line[0].lower() or "no_marker" in line[0]] == [[REMINDER, "coder", ""]], lines
+        assert page.eval("window.__belloMap.model.rows.filter((r) => r.k === 'unknown').length") == 0
+        line = _line_for(page, REMINDER)
+        assert page.eval(f"[...document.querySelector({_js(line)}).children].map((e) => e.textContent)")[1:4] == ["Coder", "", REMINDER]
+        page.eval(MARK_PANEL)
+        page.click(line)
+        page.wait_for(f"{PANEL_OPEN} && {PANEL_REDRAWN} && {PANEL_TITLE} === {_js(REMINDER)}", message="the reminder's details")
+        text = page.eval(PANEL_TEXT)
+        # In Bello's words, with the message itself; it is not a helper reporting back.
+        assert "Bello reminded the coder once after a turn that ended without the readiness marker" in text, text
+        assert NO_MARKER_TURN_END_NUDGE in text and "helper" not in text, text
+
+
 def _assert_only_checking(page: Browser) -> None:
     """The completion review runs: the graph, the terminal, the card and the panel say only that it checks."""
     page.wait_for(f"{GEO}.rows.some((r) => r.role === 'completion')", message="the review's row")

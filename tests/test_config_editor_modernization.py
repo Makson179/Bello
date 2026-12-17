@@ -63,6 +63,9 @@ def test_live_refresh_owns_replaced_maps_and_preserves_prior_catalog(tmp_path: P
         def __init__(self, *, cwd):
             assert cwd == tmp_path
 
+        def configure_discovery(self, config):
+            calls.append(("configure_discovery", config))
+
         async def start(self):
             calls.append("start")
 
@@ -100,7 +103,8 @@ def test_live_refresh_owns_replaced_maps_and_preserves_prior_catalog(tmp_path: P
     assert "sensitive" not in repr(failed.catalog)
     assert efforts == scratch == {}
     assert choices.catalog.get(choices[0]).efforts == ()
-    lifecycle = ["start", "initialize", ("model/list", {
+    # A new project: the Codex a run with the default settings starts.
+    lifecycle = [("configure_discovery", ProjectConfig()), "start", "initialize", ("model/list", {
         "engines": ["codex", "pi", "claude-code", "acp"], "optionalEngines": True,
     }), "stop"]
     assert calls == lifecycle * 2

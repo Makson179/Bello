@@ -20,6 +20,9 @@ def runtime_catalog(monkeypatch):
             def __init__(self, **kwargs):
                 pass
 
+            def configure_discovery(self, config):
+                pass
+
             async def start(self):
                 pass
 
@@ -46,6 +49,9 @@ def test_editor_uses_both_engines_and_exact_advertised_efforts(monkeypatch, tmp_
 
     class Client:
         def __init__(self, **kwargs):
+            pass
+
+        def configure_discovery(self, config):
             pass
 
         async def start(self):
