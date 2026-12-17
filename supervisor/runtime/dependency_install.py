@@ -1,9 +1,9 @@
 """Install an optional feature's pinned packages into Bello's own environment on first use.
 
-The ``claude`` extra still installs its packages up front. Otherwise a run whose roles use Claude Code,
-``bello runtime install claude-code`` and ``bello runtime login claude-code`` install what is
-missing, with the requirement specifiers of this installed release's own metadata (the pins
-live in pyproject only).
+The ``claude`` and ``log-distiller`` extras still install them up front. Otherwise a run whose
+roles use Claude Code, a run with the log distiller on, ``bello runtime install claude-code``
+and ``bello runtime login claude-code`` install what is missing, with the requirement
+specifiers of this installed release's own metadata (the pins live in pyproject only).
 
 The installer is this environment's own: pip when this Python can import it (pipx
 environments import pip from pipx's shared libraries), else uv (uv tool environments have no
@@ -35,7 +35,12 @@ from supervisor.executables import resolve_trusted_executable
 
 DISTRIBUTION_NAME = "bello"
 CLAUDE_EXTRA = "claude"
+DISTILLER_EXTRA = "log-distiller"
 SDK_DISTRIBUTION = "claude-agent-sdk"
+# PyPI's Linux torch wheels are CUDA builds (539 MB on x86_64, 484 MB on aarch64) that pull about
+# 2.5 GB of NVIDIA packages. The distiller runs on the CPU only (distiller_worker), so Linux takes
+# PyTorch's CPU build; PyPI's macOS and Windows wheels are CPU builds already.
+CPU_TORCH_INDEX = "https://download.pytorch.org/whl/cpu"
 _OUTPUT_TAIL_LINES = 20
 
 # Download sizes in MB, measured on PyPI for this release's pin (cp311-cp314). The SDK's wheels
@@ -47,6 +52,13 @@ _SDK_MEASURED_VERSION = "0.2.193"
 _SDK_SOURCE_MB = 0.4
 _SDK_DEPENDENCIES_MB = {("Darwin", "arm64"): 6, ("Darwin", "x86_64"): 10, ("Linux", "arm64"): 6,
                         ("Linux", "x86_64"): 6, ("Windows", "x86_64"): 12}
+# torch 2.15 and 2.16 (on Linux their CPU builds; PyPI has no build for Intel Macs), then everything
+# else the distiller needs: transformers, tokenizers, safetensors, huggingface-hub, numpy and
+# torch's own dependencies.
+_TORCH_MB = {("Darwin", "arm64"): 139, ("Linux", "arm64"): 175, ("Linux", "x86_64"): 220,
+             ("Windows", "x86_64"): 127}
+_DISTILLER_OTHERS_MB = {("Darwin", "arm64"): 43, ("Darwin", "x86_64"): 45, ("Linux", "arm64"): 55,
+                        ("Linux", "x86_64"): 56, ("Windows", "x86_64"): 51}
 
 
 class DependencyInstallError(RuntimeError):
@@ -81,13 +93,26 @@ def ensure_claude_sdk(echo: Callable[[str], None]) -> bool:
     return _ensure(_claude_plan, echo)
 
 
+def distiller_plan() -> str | None:
+    """What the log distiller installs into Bello's environment, with its size; None when installed."""
+    try:
+        plan = _distiller_plan()
+    except DependencyInstallError:
+        return "torch, transformers, safetensors and huggingface-hub"
+    return None if plan is None else plan.describe()
+
+
+def ensure_distiller_packages(echo: Callable[[str], None]) -> bool:
+    """Install the log distiller's missing packages; True when this call installed them."""
+    return _ensure(_distiller_plan, echo)
+
+
 def install_refusal(extra: str) -> str | None:
     """Why Bello cannot install an extra's missing packages itself, naming the command to run; else None."""
-    plan = {CLAUDE_EXTRA: _claude_plan}[extra]()
-    if plan is None:
-        return None
     try:
-        _installer(plan)
+        plan = {CLAUDE_EXTRA: _claude_plan, DISTILLER_EXTRA: _distiller_plan}[extra]()
+        if plan is not None:
+            _installer(plan)
     except DependencyInstallError as exc:
         return str(exc)
     return None
@@ -116,6 +141,43 @@ def _claude_plan() -> _Plan | None:
         if pinned == [_SDK_MEASURED_VERSION] and dependencies is not None:
             size = f"source package {_SDK_SOURCE_MB} MB plus about {dependencies} MB of dependencies"
     return _Plan(CLAUDE_EXTRA, label, "for Claude Code", size, (requirement,), ((options, (requirement,)),))
+
+
+def _distiller_plan() -> _Plan | None:
+    from supervisor.runtime.distiller import require_dependencies
+
+    try:
+        require_dependencies()
+    except RuntimeError:
+        pass
+    else:
+        return None
+    requirements = _extra_requirements(DISTILLER_EXTRA)
+    # What is missing or too old; when all are there but one cannot be imported, every one is named.
+    missing = tuple(item for item in requirements if not _satisfied(item)) or requirements
+    torch = tuple(item for item in missing if canonicalize_name(item.name) == "torch")
+    others = tuple(item for item in missing if canonicalize_name(item.name) != "torch")
+    key = _platform()
+    cpu_build = key[0] == "Linux"
+    if cpu_build and torch:
+        # torch alone from PyTorch's CPU index, then the others from the usual index.
+        steps = tuple(step for step in ((("--index-url", CPU_TORCH_INDEX), torch), ((), others)) if step[1])
+    else:
+        steps = (((), missing),)
+    torch_mb = _TORCH_MB.get(key) if torch else 0
+    others_mb = _DISTILLER_OTHERS_MB.get(key) if others else 0
+    size = None
+    if torch_mb is not None and others_mb is not None:
+        build = "torch's CPU build" if cpu_build else "torch"
+        if torch and others:
+            size = f"about {torch_mb + others_mb} MB, of which {build} is about {torch_mb} MB"
+        elif torch and cpu_build:
+            size = f"{build}, about {torch_mb} MB"
+        else:
+            size = f"about {torch_mb + others_mb} MB"
+    names = [item.name for item in missing]
+    label = names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
+    return _Plan(DISTILLER_EXTRA, label, "for the log distiller", size, missing, steps)
 
 
 def _extra_requirements(extra: str) -> tuple[Requirement, ...]:
@@ -188,7 +250,7 @@ def _ensure(make_plan: Callable[[], _Plan | None], echo: Callable[[str], None]) 
             raise DependencyInstallError(
                 f"The installer finished, but {', '.join(unmatched) or plan.label} "
                 f"{'are' if len(unmatched) > 1 else 'is'} still not installed {plan.purpose}. "
-                f"Install it yourself with: {_manual_command(plan.extra)}"
+                f"Install {_them(plan)} yourself with: {_manual_command(plan.extra)}"
             )
     finally:
         lock.__exit__(None, None, None)
@@ -213,9 +275,12 @@ def _installer(plan: _Plan) -> list[str]:
 
 
 def _refusal(plan: _Plan, reason: str) -> str:
-    many = len(plan.requirements) > 1
-    return (f"{plan.label} {plan.purpose} {'are' if many else 'is'} not installed, and Bello cannot install "
-            f"{'them' if many else 'it'} itself: {reason}. Run: {_manual_command(plan.extra)}")
+    return (f"{plan.label} {plan.purpose} {'are' if len(plan.requirements) > 1 else 'is'} not installed, and Bello "
+            f"cannot install {_them(plan)} itself: {reason}. Run: {_manual_command(plan.extra)}")
+
+
+def _them(plan: _Plan) -> str:
+    return "them" if len(plan.requirements) > 1 else "it"
 
 
 def _manual_command(extra: str) -> str:
@@ -257,5 +322,5 @@ def _run_installer(command: list[str], plan: _Plan) -> None:
         tail = "\n".join(output[-_OUTPUT_TAIL_LINES:])
         raise DependencyInstallError(
             f"Installing {plan.label} {plan.purpose} failed (exit code {completed.returncode}). "
-            f"Install it yourself with: {_manual_command(plan.extra)}" + (f"\n\n{tail}" if tail else "")
+            f"Install {_them(plan)} yourself with: {_manual_command(plan.extra)}" + (f"\n\n{tail}" if tail else "")
         )

@@ -490,15 +490,19 @@ def validate_project_config(
             ))
 
     if config.log_distiller.enabled:
-        # Run start checks the same optional packages (by presence only) and
-        # stops before any model work when they are missing.
-        from supervisor.runtime.distiller import require_dependencies
+        # Run start installs the missing optional packages before any model work; it stops only
+        # where Bello cannot install into its environment.
+        from supervisor.runtime.dependency_install import DISTILLER_EXTRA, distiller_plan, install_refusal
 
-        try:
-            require_dependencies()
-        except RuntimeError as exc:
-            issues.append(ConfigIssue("error", "dependency", "Distiller dependencies missing", str(exc),
+        plan = distiller_plan()
+        refusal = install_refusal(DISTILLER_EXTRA) if plan is not None else None
+        if refusal is not None:
+            issues.append(ConfigIssue("error", "dependency", "Distiller dependencies missing", refusal,
                                       ("log_distiller_enabled",)))
+        elif plan is not None:
+            issues.append(ConfigIssue("warning", "dependency", "Distiller packages install on first use",
+                                      f"The first run with the log distiller installs {plan} into Bello's "
+                                      "environment.", ("log_distiller_enabled",)))
 
     if config.effective_cheap_runtime and catalog.discovered:
         model = triage_model or _default_triage_model(config.runtime_mod, [use.model for use in uses])

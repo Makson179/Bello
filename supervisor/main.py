@@ -601,6 +601,11 @@ def _ensure_run_dependencies(settings: RunSettings, project_config: ProjectConfi
             dependency_install.ensure_claude_sdk(echo)
         except dependency_install.DependencyInstallError as exc:
             echo(f"{exc}\nThe run continues; cheap triage and the run map's describer cannot use Claude Code.")
+    if settings.log_distiller.enabled:
+        try:
+            dependency_install.ensure_distiller_packages(echo)
+        except dependency_install.DependencyInstallError as exc:
+            raise StoppedBeforeRun(str(exc)) from exc
 
 
 def _run_models(settings: RunSettings, project_config: ProjectConfig) -> tuple[list[str | None], list[str | None]]:

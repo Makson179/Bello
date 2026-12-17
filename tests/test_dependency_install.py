@@ -9,6 +9,7 @@ import asyncio
 import importlib.metadata
 import importlib.util
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -23,7 +24,14 @@ import pytest
 
 from supervisor import update_check
 from supervisor.main import _resolve_run_settings, _run_models, cli
-from supervisor.project_config import DescriberConfig, MultiAgentConfig, ProjectConfig, SubagentDefaultConfig
+from supervisor.project_config import (
+    DescriberConfig,
+    LogDistillerConfig,
+    MultiAgentConfig,
+    ProjectConfig,
+    SubagentDefaultConfig,
+    save_project_config,
+)
 from supervisor.runtime import claude_cli, dependency_install
 from supervisor.runtime.claude_cli import OfficialCli
 from supervisor.runtime.dependency_install import DependencyInstallError
@@ -46,16 +54,24 @@ REQUIRES = [
     f'claude-agent-sdk=={PIN}; extra == "test"',
 ]
 FAKED = {"claude-agent-sdk", "torch", "transformers", "safetensors", "huggingface-hub"}
+# The modules the distiller checks, by the distribution that provides each.
+DISTILLER_MODULES = {"torch": "torch", "transformers": "transformers", "safetensors": "safetensors",
+                     "huggingface_hub": "huggingface-hub"}
 # conftest stops every test from starting an installer; these tests fake subprocess.run instead.
 RUN_INSTALLER = dependency_install._run_installer
 
 
 @pytest.fixture
 def env(monkeypatch, tmp_path):
-    """A pipx environment with pip on a platform where Bello runs its managed CLI; no SDK yet."""
+    """A pipx environment with pip on a platform where Bello runs its managed CLI; no optional packages yet.
+
+    The fake installer installs each requested package at the version in ``installs``.
+    """
     state = SimpleNamespace(
         mode="pipx", pip=True, uv=None, managed=True, platform=("Darwin", "arm64"), installed={},
-        installs={"claude-agent-sdk": PIN}, returncode=0, output="", commands=[], events=[], messages=[],
+        installs={"claude-agent-sdk": PIN, "torch": "2.16.0+cpu", "transformers": "5.27.1", "safetensors": "0.8.0",
+                  "huggingface-hub": "2.7.0"},
+        returncode=0, output="", commands=[], events=[], messages=[],
     )
     prefix = tmp_path / "env"
     prefix.mkdir()
@@ -84,6 +100,8 @@ def env(monkeypatch, tmp_path):
     def find_spec(name, *args):
         if name == "pip":
             return object() if state.pip else None
+        if name in DISTILLER_MODULES:
+            return object() if DISTILLER_MODULES[name] in state.installed else None
         return real_find_spec(name, *args)
 
     def which(name, *args, **kwargs):
@@ -92,8 +110,11 @@ def env(monkeypatch, tmp_path):
     def run(command, **kwargs):
         state.commands.append((command, kwargs))
         state.events.append("installer")
+        requested = {canonicalize_name(re.split(r"[<>=!~\[]", item, maxsplit=1)[0])
+                     for item in command if re.search(r"[<>=!~]", item)}
         if state.returncode == 0:
-            state.installed.update({key: value for key, value in state.installs.items() if value is not None})
+            state.installed.update({key: value for key, value in state.installs.items()
+                                    if key in requested and value is not None})
         return subprocess.CompletedProcess(command, state.returncode, stdout=state.output, stderr="")
 
     monkeypatch.setattr(importlib.metadata, "version", version)
@@ -272,6 +293,100 @@ def test_discovery_points_a_missing_sdk_to_the_install_command():
     assert "pipx install" not in failure.text()
 
 
+# --- The log distiller's packages -------------------------------------------------------------
+
+
+PIP = [PYTHON, "-I", "-m", "pip", "install", "--no-input", "--prefer-binary"]
+TORCH = "torch<3,>=2.15.0"
+DISTILLER_OTHERS = ["transformers<6,>=5.27.1", "safetensors<1,>=0.8.0", "huggingface-hub<3,>=2.7.0"]
+DISTILLER_ALL = "torch, transformers, safetensors and huggingface-hub"
+
+
+@pytest.mark.parametrize("arch,size", [
+    ("x86_64", "about 276 MB, of which torch's CPU build is about 220 MB"),
+    ("arm64", "about 230 MB, of which torch's CPU build is about 175 MB"),
+])
+def test_linux_installs_torchs_cpu_build_alone_then_the_rest_from_the_usual_index(env, arch, size):
+    env.platform = ("Linux", arch)
+
+    assert dependency_install.ensure_distiller_packages(env.echo) is True
+
+    # PyPI's Linux torch is a CUDA build that pulls NVIDIA packages; the distiller runs on the CPU.
+    assert [command for command, _ in env.commands] == [
+        [*PIP, "--index-url", "https://download.pytorch.org/whl/cpu", TORCH],
+        [*PIP, *DISTILLER_OTHERS],
+    ]
+    assert env.messages == [
+        f"Installing {DISTILLER_ALL} for the log distiller into Bello's environment ({size}; once)...",
+        f"Installed {DISTILLER_ALL}.",
+    ]
+    assert env.events == ["echo", "installer", "installer", "echo"]
+    assert dependency_install.distiller_plan() is None
+
+
+@pytest.mark.parametrize("platform,size", [
+    (("Darwin", "arm64"), "about 182 MB, of which torch is about 139 MB"),
+    (("Windows", "x86_64"), "about 178 MB, of which torch is about 127 MB"),
+])
+def test_macos_and_windows_take_pypis_cpu_builds_in_one_step(env, platform, size):
+    env.platform = platform
+
+    dependency_install.ensure_distiller_packages(env.echo)
+
+    assert [command for command, _ in env.commands] == [[*PIP, TORCH, *DISTILLER_OTHERS]]
+    assert env.messages[0].endswith(f"({size}; once)...")
+
+
+@pytest.mark.parametrize("present,commands,label,size", [
+    ({"torch": "2.15.0"}, [[*PIP, *DISTILLER_OTHERS]], "transformers, safetensors and huggingface-hub",
+     "about 56 MB"),
+    ({"transformers": "5.27.1", "safetensors": "0.8.0", "huggingface-hub": "2.7.0"},
+     [[*PIP, "--index-url", "https://download.pytorch.org/whl/cpu", TORCH]], "torch",
+     "torch's CPU build, about 220 MB"),
+])
+def test_only_the_missing_distiller_packages_are_installed(env, present, commands, label, size):
+    env.platform = ("Linux", "x86_64")
+    env.installed.update(present)
+
+    dependency_install.ensure_distiller_packages(env.echo)
+
+    assert [command for command, _ in env.commands] == commands
+    assert env.messages[0] == f"Installing {label} for the log distiller into Bello's environment ({size}; once)..."
+
+
+def test_installed_distiller_packages_need_nothing(env):
+    env.installed.update({"torch": "2.15.0", "transformers": "5.27.1", "safetensors": "0.8.0",
+                          "huggingface-hub": "2.7.0"})
+
+    assert dependency_install.ensure_distiller_packages(env.echo) is False
+    assert dependency_install.distiller_plan() is None
+    assert dependency_install.install_refusal("log-distiller") is None
+    assert env.commands == [] and env.messages == []
+
+
+def test_the_distiller_plan_names_packages_and_size_for_doctor(env):
+    env.platform = ("Linux", "x86_64")
+    assert dependency_install.distiller_plan() == (
+        f"{DISTILLER_ALL} (about 276 MB, of which torch's CPU build is about 220 MB)")
+    env.platform = ("Darwin", "x86_64")  # PyPI has no torch 2.15 or newer for Intel Macs: no size is claimed
+    assert dependency_install.distiller_plan() == DISTILLER_ALL
+
+
+def test_distiller_failures_name_the_extra_to_install(env):
+    env.mode = "system"
+    assert dependency_install.install_refusal("log-distiller") == (
+        f"{DISTILLER_ALL} for the log distiller are not installed, and Bello cannot install them itself: this "
+        f"Python is not a pipx or virtual environment. Run: {PYTHON} -m pip install 'bello[log-distiller]'")
+
+    env.mode, env.installs = "pipx", {}
+    with pytest.raises(DependencyInstallError) as error:
+        dependency_install.ensure_distiller_packages(env.echo)
+
+    assert str(error.value) == (
+        f"The installer finished, but {TORCH}, {', '.join(DISTILLER_OTHERS)} are still not installed for the log "
+        "distiller. Install them yourself with: pipx install 'bello[log-distiller]' --force")
+
+
 # --- The run installs before its controller starts -------------------------------------------
 
 
@@ -289,6 +404,8 @@ def run(monkeypatch, tmp_path):
     monkeypatch.setattr("supervisor.main._run_bello", fake_run)
     monkeypatch.setattr("supervisor.main._run_async_cleanly", asyncio.run)
     monkeypatch.setattr(dependency_install, "ensure_claude_sdk", lambda echo: events.append("claude-sdk") or True)
+    monkeypatch.setattr(dependency_install, "ensure_distiller_packages",
+                        lambda echo: events.append("distiller") or True)
 
     def invoke(*args):
         result = CliRunner().invoke(cli, list(args))
@@ -330,6 +447,53 @@ def test_the_describer_never_stops_a_run_it_cannot_install_for(run, monkeypatch)
     assert result.exit_code == 0, result.output
     assert "cannot use Claude Code" in result.output
     assert events == ["run"]
+
+
+@pytest.mark.parametrize("args,saved,expected", [
+    (["--log-distiller"], False, ["distiller", "run"]),
+    ([], True, ["distiller", "run"]),
+    (["--no-log-distiller"], True, ["run"]),
+    ([], False, ["run"]),
+])
+def test_the_log_distiller_installs_its_packages_before_the_run_starts(run, tmp_path, args, saved, expected):
+    if saved:
+        save_project_config(tmp_path, ProjectConfig(log_distiller=LogDistillerConfig(enabled=True)))
+    result, events = run(*args)
+    assert result.exit_code == 0, result.output
+    assert events == expected
+
+
+def test_a_distiller_install_failure_stops_the_run_before_it_starts(run, monkeypatch):
+    def refuse(echo):
+        raise DependencyInstallError("torch for the log distiller is not installed. "
+                                     "Run: pipx install 'bello[log-distiller]' --force")
+
+    monkeypatch.setattr(dependency_install, "ensure_distiller_packages", refuse)
+    result, events = run("--log-distiller")
+    # 2: stopped before any run state, which the watchdog passes through without a recovery message.
+    assert result.exit_code == 2
+    assert "Run: pipx install 'bello[log-distiller]' --force" in result.output
+    assert events == []
+
+
+def test_a_run_with_the_distiller_on_installs_its_missing_packages_first(env, monkeypatch, tmp_path):
+    env.platform = ("Linux", "x86_64")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("supervisor.main._startup_update_gate", lambda: None)
+    started_with = []
+
+    async def fake_run(settings):
+        started_with.append(sorted(env.installed))
+        return 0
+
+    monkeypatch.setattr("supervisor.main._run_bello", fake_run)
+    monkeypatch.setattr("supervisor.main._run_async_cleanly", asyncio.run)
+    result = CliRunner().invoke(cli, ["--log-distiller"])
+
+    assert result.exit_code == 0, result.output
+    assert started_with == [["huggingface-hub", "safetensors", "torch", "transformers"]]
+    assert [command[-1] for command, _ in env.commands] == [TORCH, DISTILLER_OTHERS[-1]]
+    assert f"Installing {DISTILLER_ALL} for the log distiller" in result.output
 
 
 def _claude_roles(config, **flags):

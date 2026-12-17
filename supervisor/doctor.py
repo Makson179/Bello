@@ -307,9 +307,19 @@ def _distiller_result() -> DoctorResult:
 
 
 def _distiller_packages_missing_result(error: Exception) -> DoctorResult:
-    """The log distiller's Python packages are missing (one place, so the text can follow how they get installed)."""
-    return DoctorResult("info", "Log distiller (optional, off unless turned on): its Python packages are not "
-                        "installed", str(error))
+    """The log distiller's Python packages are missing: the first run with it on installs them, unless this
+    Python cannot."""
+    from supervisor.runtime import dependency_install
+
+    refusal = dependency_install.install_refusal(dependency_install.DISTILLER_EXTRA)
+    if refusal:
+        return DoctorResult("info", "Log distiller (optional, off unless turned on): its Python packages are not "
+                            "installed", refusal)
+    plan = dependency_install.distiller_plan() or "its packages"
+    return DoctorResult("info", "Log distiller (optional, off unless turned on): its Python packages "
+                        f"({plan}) will be fetched automatically on first use",
+                        f"{error}. The first run with the distiller on installs them, then fetches its model "
+                        f"({_DISTILLER_MODEL_MB} MB).")
 
 
 def _sandbox_dependency_result() -> DoctorResult:

@@ -266,22 +266,47 @@ def test_ready_means_only_offline_checks(discover):
     assert "Codex: not signed in" in output  # other engines' reasons stay visible
 
 
-@pytest.mark.parametrize("installed", [False, True])
-def test_enabled_distiller_without_its_packages_is_not_ready(discover, monkeypatch, installed):
-    from supervisor.project_config import LogDistillerConfig
-    from supervisor.runtime import distiller
+@pytest.mark.parametrize("installed,installer", [(True, True), (False, True), (False, False)])
+def test_enabled_distiller_without_its_packages_installs_them_on_first_use(discover, monkeypatch, installed,
+                                                                          installer):
+    import importlib.util
+    import shutil
 
-    monkeypatch.setattr(distiller.importlib.util, "find_spec",
-                        lambda name: object() if installed else None)
+    from supervisor.project_config import LogDistillerConfig
+
+    real_find_spec, real_which = importlib.util.find_spec, shutil.which
+
+    def find_spec(name, *args):
+        if name == "pip":
+            return object() if installer else None
+        if name in {"torch", "transformers", "safetensors", "huggingface_hub"}:
+            return object() if installed else None
+        return real_find_spec(name, *args)
+
+    monkeypatch.setattr(importlib.util, "find_spec", find_spec)
+    monkeypatch.setattr(shutil, "which", lambda name, *args, **kwargs: (
+        None if name == "uv" else real_which(name, *args, **kwargs)))
+    monkeypatch.setattr("supervisor.update_check.detect_install_mode", lambda: "pipx")
+    monkeypatch.setattr("supervisor.runtime.native_codex_install._platform_key", lambda: ("Darwin", "arm64"))
     choices = discover(AUTHENTICATED)
     config = claude_only(log_distiller=LogDistillerConfig(enabled=True))
-    errors = validate_project_config(config, choices.catalog).errors
+    report = validate_project_config(config, choices.catalog)
+    issues = [issue for issue in report.issues if "log_distiller_enabled" in issue.settings]
     if installed:
-        assert errors == ()
+        assert issues == []
+    elif installer:
+        # Not a blocker: `bello config --apply` saves it, and the first run installs the packages.
+        assert report.errors == ()
+        assert [(issue.level, issue.title) for issue in issues] == [
+            ("warning", "Distiller packages install on first use")]
+        assert issues[0].message == (
+            "The first run with the log distiller installs torch, transformers, safetensors and huggingface-hub "
+            "(about 182 MB, of which torch is about 139 MB) into Bello's environment.")
+        assert params(config, choices)["log_distiller_enabled"].issue_level == "warning"
     else:
-        assert [issue.title for issue in errors] == ["Distiller dependencies missing"]
+        assert [issue.title for issue in report.errors] == ["Distiller dependencies missing"]
         assert params(config, choices)["log_distiller_enabled"].issue_level == "error"
-        assert "Bello[log-distiller]" in errors[0].message
+        assert report.errors[0].message.endswith("Run: pipx install 'bello[log-distiller]' --force")
 
 
 def test_cheap_runtime_route_is_a_visible_warning_not_an_error(discover):

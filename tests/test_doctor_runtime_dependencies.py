@@ -364,11 +364,26 @@ def distiller_result() -> doctor.DoctorResult:
     return next(result for result in doctor._runtime_dependency_results() if "Log distiller" in result.message)
 
 
-def test_distiller_without_its_packages_is_a_neutral_note_with_the_install_hint() -> None:
+def test_distiller_without_its_packages_is_a_neutral_note_that_the_first_use_installs_them(monkeypatch) -> None:
+    from supervisor.runtime import dependency_install
+    monkeypatch.setattr(dependency_install, "install_refusal", lambda _extra: None)
+    monkeypatch.setattr(dependency_install, "distiller_plan", lambda: "torch and 3 more packages (about 182 MB)")
     result = distiller_result()
     assert result.level == "info"
+    assert result.message == ("Log distiller (optional, off unless turned on): its Python packages "
+                              "(torch and 3 more packages (about 182 MB)) will be fetched automatically on first use")
+    assert result.detail.startswith("Log distiller dependencies are missing: torch.")
+
+
+def test_distiller_packages_this_python_cannot_install_name_the_command(monkeypatch) -> None:
+    from supervisor.runtime import dependency_install
+    monkeypatch.setattr(dependency_install, "install_refusal",
+                        lambda _extra: "torch for the log distiller is not installed, and Bello cannot install it "
+                                       "itself: this Python is not a pipx or virtual environment. Run: "
+                                       "python -m pip install 'bello[log-distiller]'")
+    result = distiller_result()
     assert result.message == "Log distiller (optional, off unless turned on): its Python packages are not installed"
-    assert result.detail == "Log distiller dependencies are missing: torch"
+    assert "Run: python -m pip install 'bello[log-distiller]'" in result.detail
 
 
 def test_distiller_model_is_fetched_automatically_on_first_use(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
