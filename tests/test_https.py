@@ -222,8 +222,11 @@ def _authority(tmp_path):
 
 
 @pytest.fixture
-def server(tmp_path):
+def server(tmp_path, monkeypatch):
     authority, chain = _authority(tmp_path)
+    # Straight to this local server, whatever proxy the environment or the system settings name.
+    monkeypatch.setenv("no_proxy", "*")
+    monkeypatch.setenv("NO_PROXY", "*")
 
     class Handler(http.server.BaseHTTPRequestHandler):
         def do_GET(self):
