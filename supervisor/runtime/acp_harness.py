@@ -64,6 +64,8 @@ class AuthStatus:
     detail: str = ""
     # Provider ids (OpenCode) whose stored sign-in is a subscription (OAuth) login.
     subscription_providers: frozenset[str] = frozenset()
+    # False when the status itself could not be read (timeout, failed start, unreadable answer).
+    known: bool = True
 
 
 @dataclass(frozen=True)
@@ -235,14 +237,19 @@ def check_sign_in(spec: HarnessSpec, env: Mapping[str, str], *, timeout: float =
         return AuthStatus(completed.returncode == 0, "Google AI subscription" if completed.returncode == 0 else None,
                           detail="" if completed.returncode == 0 else "not signed in")
     except (OSError, subprocess.SubprocessError) as exc:
-        return AuthStatus(False, detail=f"the sign-in status could not be read ({type(exc).__name__})")
+        return AuthStatus(False, detail=f"the sign-in status could not be read ({type(exc).__name__})", known=False)
 
 
 def _claude_status(stdout: str) -> AuthStatus:
     try:
         data = json.loads(stdout)
     except (TypeError, json.JSONDecodeError):
-        return AuthStatus(False, detail="the sign-in status could not be read")
+        return AuthStatus(False, detail="the sign-in status could not be read", known=False)
+    return claude_auth_status(data)
+
+
+def claude_auth_status(data: object) -> AuthStatus:
+    """Claude Code's `auth status --json` answer read the way Bello's Claude routes require it."""
     if not isinstance(data, dict) or data.get("loggedIn") is not True:
         return AuthStatus(False, detail="not signed in")
     if data.get("apiProvider") != "firstParty" or data.get("authMethod") != "claude.ai":
