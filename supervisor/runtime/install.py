@@ -12,6 +12,7 @@ import subprocess
 from packaging.version import InvalidVersion, Version
 
 from supervisor.executables import require_trusted_executable
+from supervisor.runtime.runtime_versions import after_install, mark_in_use
 from supervisor.state import FileLock
 
 
@@ -66,6 +67,8 @@ def worker_command() -> list[str]:
     if not entry.is_file() or not (directory / "node_modules").is_dir():
         raise RuntimeError("Pi dependencies are not installed. Run `bello runtime install`.")
     _verify_installed_version(directory)
+    if directory != source_worker_directory():
+        mark_in_use(directory)
     return [node, str(entry)]
 
 
@@ -145,7 +148,8 @@ def ensure_worker() -> Path:
 
     This is the update path. Unlike an explicit runtime reinstall, it must not
     run npm ci in a working runtime that an active Bello run may still use.
-    Previous release fingerprints are never removed or changed.
+    Previous release fingerprints are never changed; after a fresh install, those
+    no Bello can be using are removed (supervisor.runtime.runtime_versions).
     """
     node, source, destination = _installation_inputs()
     with _installation_lock(destination):
@@ -154,10 +158,13 @@ def ensure_worker() -> Path:
         _install_worker(node, source, destination)
         if not _worker_ready(node, destination):
             raise RuntimeError("Pi runtime is not ready after installation. Run `bello runtime install` to retry.")
-        return destination
+    after_install("pi", destination)
+    return destination
 
 
 def install_worker() -> Path:
     node, source, destination = _installation_inputs()
     with _installation_lock(destination):
-        return _install_worker(node, source, destination)
+        installed = _install_worker(node, source, destination)
+    after_install("pi", installed)
+    return installed

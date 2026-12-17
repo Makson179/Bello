@@ -41,6 +41,7 @@ from urllib.request import Request, urlopen
 
 from supervisor.appserver import AppServerError
 from supervisor.filesystem_safety import is_link_or_reparse
+from supervisor.runtime.runtime_versions import after_install, mark_in_use
 from supervisor.state import FileLock
 
 
@@ -307,6 +308,7 @@ def _verified(release: OfficialCliRelease) -> Path:
         cache._reject_windows_reparse_ancestors(directory)
         cache._owned(base, directory=True)
         cache._owned(directory.parent, directory=True, private=True)
+        mark_in_use(directory)
         _verify_directory(directory, release)
     except (OSError, ValueError) as exc:
         raise _invalid_cache(directory, exc) from exc
@@ -380,6 +382,7 @@ def _install(release: OfficialCliRelease, download: Callable[[OfficialCliRelease
         if present:
             # Never repair or replace an executable a running Bello may use.
             try:
+                mark_in_use(destination)
                 _verify_directory(destination, release)
             except (OSError, ValueError) as exc:
                 raise _invalid_cache(destination, exc) from exc
@@ -404,6 +407,8 @@ def _install(release: OfficialCliRelease, download: Callable[[OfficialCliRelease
                 "Nothing was installed; no other executable is used instead",
                 kind="download",
             ) from exc
+        mark_in_use(destination)
+    after_install("claude-code", destination)
     return destination / release.binary
 
 

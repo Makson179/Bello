@@ -117,7 +117,7 @@ def test_prepare_installs_once_into_the_private_cache_and_reuses_it(windows):
     assert ClaudeBackend._official_cli_path() == first.path
     assert len(windows.downloads) == 1
     assert sorted(path.name for path in windows.root.iterdir()) == sorted(
-        [windows.release.sha256, f".{windows.release.sha256}.lock"])
+        [windows.release.sha256, f".{windows.release.sha256}.lock", f".{windows.release.sha256}.last-used"])
 
 
 def test_concurrent_preparation_downloads_once(windows):

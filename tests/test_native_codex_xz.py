@@ -107,7 +107,8 @@ def _installed(helper):
     assert command[0] == str(directory / "bin" / "codex") and manifest == directory / "selection-manifest.json"
     install._verify(directory, bundle)
     assert {name: (directory / name).read_bytes() for name in contents} == contents
-    assert {path.name for path in root.iterdir()} == {bundle.archive_sha256, f".{bundle.archive_sha256}.lock"}
+    assert {path.name for path in root.iterdir()} == {
+        bundle.archive_sha256, f".{bundle.archive_sha256}.lock", f".{bundle.archive_sha256}.last-used"}
     return directory
 
 

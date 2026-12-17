@@ -643,6 +643,27 @@ def _prepare_claude_cli():
     return ClaudeBackend._official_cli(prepare=True)
 
 
+@runtime_group.command("clean")
+def runtime_clean_command() -> None:
+    """Remove old Codex helper, Claude Code and Pi versions that no Bello can be using.
+
+    A version stays while a Bello process uses it, while it is being installed, and
+    for 7 days after its last use; this Bello's own versions always stay. Bello also
+    does this by itself after it installs a new version.
+    """
+    from supervisor.runtime.runtime_versions import megabytes, remove_unused_versions
+    outcomes = remove_unused_versions()
+    freed = sum(outcome.size for outcome in outcomes if outcome.removed)
+    if not outcomes:
+        click.echo("Nothing to remove; freed 0.0 MB.")
+        return
+    for outcome in outcomes:
+        verb = "Removed" if outcome.removed else "Kept"
+        click.echo(f"{verb} {outcome.component} {outcome.label} ({megabytes(outcome.size)})"
+                   + (f": {outcome.reason}" if outcome.reason else ""))
+    click.echo(f"Freed {megabytes(freed)}.")
+
+
 @runtime_group.group("windows-sandbox")
 def runtime_windows_sandbox_group() -> None:
     """Inspect or explicitly prepare fixed Windows sandbox host permissions."""

@@ -23,6 +23,7 @@ from urllib.request import Request, urlopen
 
 from supervisor.filesystem_safety import is_link_or_reparse
 from supervisor.runtime.native_codex_archives import ARCHIVES
+from supervisor.runtime.runtime_versions import after_install, mark_in_use
 from supervisor.state import FileLock
 
 try:
@@ -537,10 +538,12 @@ def _ensure_native_bundle(bundle: NativeBundle, *, system: str) -> tuple[list[st
         raise ValueError("Native Codex installation lock must not be a symbolic link or reparse point")
     if lock_path.exists():
         _owned(lock_path)
+    fresh = False
     with FileLock(lock_path):
         _owned(lock_path)
         if destination.exists() or is_link_or_reparse(destination):
             # Never repair/replace a changed or active executable underneath a run.
+            mark_in_use(destination)
             _verify(destination, bundle, system=system)
         else:
             with tempfile.TemporaryDirectory(prefix=".download-", dir=root) as temporary:
@@ -553,6 +556,10 @@ def _ensure_native_bundle(bundle: NativeBundle, *, system: str) -> tuple[list[st
                 _unpack(archive, unpacked, system=system)
                 _verify(unpacked, bundle, system=system)
                 unpacked.rename(destination)
+            mark_in_use(destination)
+            fresh = True
+    if fresh:
+        after_install("native-codex", destination)
     executable = "codex.exe" if system == "Windows" else "codex"
     return ([str(destination / "bin" / executable), "app-server", "--listen", "stdio://"],
             destination / "selection-manifest.json")
