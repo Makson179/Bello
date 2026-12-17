@@ -4941,7 +4941,9 @@ def test_the_input_line_and_the_answer_are_wholly_on_screen_wherever_the_mascot_
         assert _visible(page, ".askInput .askField") and _visible(page, ".askInput .askHint"), "the field M types in is on screen"
         page.type("What did the helpers do?")
         page.key("Enter")
-        page.wait_for(f"{THE_MASCOT}.asking === 'ready'", timeout=30, message="the answer")
+        # (clicked where it stands: on its way it goes on between the frame that finds it and the one the click comes in,
+        # the farther the more slowly the machine draws)
+        page.wait_for(f"{THE_MASCOT}.asking === 'ready' && {THE_MASCOT}.mode === 'sit'", timeout=30, message="the answer, by its step")
         page.click(".mascotHit")
         page.wait_for("!!document.querySelector('.askPanel')", message="the panel")
         assert _visible(page, ".askPanel h4") and _visible(page, ".askPanel .askField"), "the answer panel is on screen, top to bottom"
