@@ -31,3 +31,12 @@ def store(workspace: Path) -> StateStore:
     state = StateStore(workspace)
     state.initialize_bello(config, overwrite=True)
     return state
+
+
+@pytest.fixture(autouse=True)
+def _release_runtime_version_marks():
+    """Installing or starting a runtime version marks it in use until the process exits; end that per test."""
+    yield
+    from supervisor.runtime import runtime_versions
+
+    runtime_versions.release_all()

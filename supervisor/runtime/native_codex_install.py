@@ -22,7 +22,16 @@ import tempfile
 from urllib.request import Request, urlopen
 
 from supervisor.filesystem_safety import is_link_or_reparse
+from supervisor.runtime.native_codex_archives import ARCHIVES
+from supervisor.runtime.runtime_versions import after_install, mark_in_use
 from supervisor.state import FileLock
+
+try:
+    import lzma  # noqa: F401  (tarfile's .tar.xz support; absent from some self-built Pythons)
+except ImportError:
+    _HAS_LZMA = False
+else:
+    _HAS_LZMA = True
 
 
 @dataclass(frozen=True)
@@ -36,23 +45,23 @@ class NativeBundle:
 BUNDLES: dict[tuple[str, str], NativeBundle] = {
     ("Linux", "x86_64"): NativeBundle(
         url=("https://github.com/Makson179/Bello/releases/download/"
-             "native-codex-0.177.4-20261217/"
-             "bello-native-codex-0.177.4-x86_64-unknown-linux-gnu.tar.gz"),
-        archive_sha256="95501b0f4c7735861b6c86e97c8edd2ed593cddb0a586a3d20a71e02ada3848c",
+             "native-codex-0.177.4-20261217-xz/"
+             "bello-native-codex-0.177.4-x86_64-unknown-linux-gnu.tar.xz"),
+        archive_sha256="187cc54cfcd175444594b9efa0bfebad2a391ad8c9ba07f2246a5ff6cb22931d",
         manifest_sha256="10bb2a9e328fccf1e30e3f79687a4e536bd8738ba567751cac99f48fc86bbbff",
     ),
     ("Darwin", "arm64"): NativeBundle(
         url=("https://github.com/Makson179/Bello/releases/download/"
-             "native-codex-0.177.4-20261217/"
-             "bello-native-codex-0.177.4-aarch64-apple-darwin.tar.gz"),
-        archive_sha256="a43d0ac6b9faa1878bb2f3297e13064382b1d208f74b0c654fff54539d860b9e",
+             "native-codex-0.177.4-20261217-xz/"
+             "bello-native-codex-0.177.4-aarch64-apple-darwin.tar.xz"),
+        archive_sha256="64a2f8031580fe0c0dc78d7171e0116c63a72af5e4971106fe52e2c621ac5142",
         manifest_sha256="71f82c335fe08db9d9547876c162c2b5724510e4552f130078dd276fb217a68f",
     ),
     ("Windows", "x86_64"): NativeBundle(
         url=("https://github.com/Makson179/Bello/releases/download/"
-             "native-codex-0.177.4-20261217/"
-             "bello-native-codex-0.177.4-x86_64-pc-windows-msvc.tar.gz"),
-        archive_sha256="0c6d3ecefa88fe03a0aa73067c6d4c178a2177d72532be3d6a0fe66759873055",
+             "native-codex-0.177.4-20261217-xz/"
+             "bello-native-codex-0.177.4-x86_64-pc-windows-msvc.tar.xz"),
+        archive_sha256="530a54abb3b903a03497bae59296ec5e2530377757efe87bde5c564c6d80bc39",
         manifest_sha256="4ee6d2b2b236a0ef132f0e0c7e9b7feb3b21d94e91642d7efa1892b8f7ae1b2e",
     ),
 }
@@ -64,23 +73,23 @@ BUNDLES: dict[tuple[str, str], NativeBundle] = {
 ASYNC_BUNDLES: dict[tuple[str, str], NativeBundle] = {
     ("Linux", "x86_64"): NativeBundle(
         url=("https://github.com/Makson179/Bello/releases/download/"
-             "native-codex-0.177.4-20261217/"
-             "bello-native-codex-0.177.4-x86_64-unknown-linux-gnu.tar.gz"),
-        archive_sha256="95501b0f4c7735861b6c86e97c8edd2ed593cddb0a586a3d20a71e02ada3848c",
+             "native-codex-0.177.4-20261217-xz/"
+             "bello-native-codex-0.177.4-x86_64-unknown-linux-gnu.tar.xz"),
+        archive_sha256="187cc54cfcd175444594b9efa0bfebad2a391ad8c9ba07f2246a5ff6cb22931d",
         manifest_sha256="10bb2a9e328fccf1e30e3f79687a4e536bd8738ba567751cac99f48fc86bbbff",
     ),
     ("Darwin", "arm64"): NativeBundle(
         url=("https://github.com/Makson179/Bello/releases/download/"
-             "native-codex-0.177.4-20261217/"
-             "bello-native-codex-0.177.4-aarch64-apple-darwin.tar.gz"),
-        archive_sha256="a43d0ac6b9faa1878bb2f3297e13064382b1d208f74b0c654fff54539d860b9e",
+             "native-codex-0.177.4-20261217-xz/"
+             "bello-native-codex-0.177.4-aarch64-apple-darwin.tar.xz"),
+        archive_sha256="64a2f8031580fe0c0dc78d7171e0116c63a72af5e4971106fe52e2c621ac5142",
         manifest_sha256="71f82c335fe08db9d9547876c162c2b5724510e4552f130078dd276fb217a68f",
     ),
     ("Windows", "x86_64"): NativeBundle(
         url=("https://github.com/Makson179/Bello/releases/download/"
-             "native-codex-0.177.4-20261217/"
-             "bello-native-codex-0.177.4-x86_64-pc-windows-msvc.tar.gz"),
-        archive_sha256="0c6d3ecefa88fe03a0aa73067c6d4c178a2177d72532be3d6a0fe66759873055",
+             "native-codex-0.177.4-20261217-xz/"
+             "bello-native-codex-0.177.4-x86_64-pc-windows-msvc.tar.xz"),
+        archive_sha256="530a54abb3b903a03497bae59296ec5e2530377757efe87bde5c564c6d80bc39",
         manifest_sha256="4ee6d2b2b236a0ef132f0e0c7e9b7feb3b21d94e91642d7efa1892b8f7ae1b2e",
     ),
 }
@@ -403,22 +412,57 @@ def _verify(directory: Path, bundle: NativeBundle, *, system: str = "Darwin") ->
 
 
 def _download(bundle: NativeBundle, destination: Path) -> None:
-    if not bundle.url.startswith("https://github.com/Makson179/Bello/releases/download/"):
+    """Fetch the pinned archive, or its same-content .tar.gz where .tar.xz cannot be used."""
+    details = ARCHIVES.get(bundle.archive_sha256)
+    sources = [(bundle.url, bundle.archive_sha256, None if details is None else details.size)]
+    if details is not None and details.gzip is not None:
+        fallback = (details.gzip.url, details.gzip.sha256, details.gzip.size)
+        sources = [*sources, fallback] if _HAS_LZMA else [fallback]
+    for index, (url, sha256, size) in enumerate(sources):
+        try:
+            _fetch(url, sha256, size, destination)
+            return
+        except Exception:
+            destination.unlink(missing_ok=True)
+            if index == len(sources) - 1:
+                raise
+
+
+def _fetch(url: str, sha256: str, size: int | None, destination: Path) -> None:
+    if not url.startswith("https://github.com/Makson179/Bello/releases/download/"):
         raise ValueError("Native Codex download must use the pinned Bello release")
-    request = Request(bundle.url, headers={"User-Agent": "Bello-native-codex-installer"})
+    request = Request(url, headers={"User-Agent": "Bello-native-codex-installer"})
     digest = hashlib.sha256()
-    size = 0
+    received = 0
+    limit = _MAX_DOWNLOAD if size is None else size
     with urlopen(request, timeout=60) as response, destination.open("xb") as output:
         if not response.geturl().startswith("https://"):
             raise ValueError("Native Codex download was redirected to an insecure URL")
+        headers = getattr(response, "headers", None)
+        declared = None if headers is None else headers.get("Content-Length")
+        if size is not None and declared is not None and declared.strip().isdigit() and int(declared) != size:
+            raise ValueError("Native Codex download does not have the pinned size")
         while chunk := response.read(1024 * 1024):
-            size += len(chunk)
-            if size > _MAX_DOWNLOAD:
+            received += len(chunk)
+            if received > limit:
                 raise ValueError("Native Codex download exceeds its size limit")
             digest.update(chunk)
             output.write(chunk)
-    if digest.hexdigest() != bundle.archive_sha256:
+    if digest.hexdigest() != sha256 or size is not None and received != size:
         raise ValueError("Native Codex archive checksum mismatch")
+
+
+def _tar_mode(archive: Path) -> str:
+    """Pick the decompressor from the verified archive's own header, not its name."""
+    with archive.open("rb") as stream:
+        magic = stream.read(6)
+    if magic.startswith(b"\x1f\x8b"):
+        return "r:gz"
+    if magic == b"\xfd7zXZ\x00":
+        if not _HAS_LZMA:
+            raise ValueError("Native Codex archive is .tar.xz, but this Python has no lzma module")
+        return "r:xz"
+    raise ValueError("Native Codex archive is neither .tar.gz nor .tar.xz")
 
 
 def _unpack(archive: Path, destination: Path, *, system: str = "Darwin") -> None:
@@ -427,6 +471,7 @@ def _unpack(archive: Path, destination: Path, *, system: str = "Darwin") -> None
     size = 0
     expected_files = _bundle_files(system)
     expected_directories = _bundle_directories(system)
+    mode = _tar_mode(archive)
     _owned(destination, directory=True)
     # Create every allowlisted directory explicitly: mkdir(parents=True) only
     # applies mode=0700 to the leaf, leaving a nested archive's bin/ public when
@@ -434,7 +479,7 @@ def _unpack(archive: Path, destination: Path, *, system: str = "Darwin") -> None
     for relative in sorted(expected_directories - {"."},
                            key=lambda value: (len(PurePosixPath(value).parts), value)):
         _private_directory(destination / relative)
-    with tarfile.open(archive, "r:gz") as source:
+    with tarfile.open(archive, mode) as source:
         for member in source:
             name = member.name.removeprefix("./")
             if member.isdir() and name.rstrip("/") in expected_directories:
@@ -493,22 +538,28 @@ def _ensure_native_bundle(bundle: NativeBundle, *, system: str) -> tuple[list[st
         raise ValueError("Native Codex installation lock must not be a symbolic link or reparse point")
     if lock_path.exists():
         _owned(lock_path)
+    fresh = False
     with FileLock(lock_path):
         _owned(lock_path)
         if destination.exists() or is_link_or_reparse(destination):
             # Never repair/replace a changed or active executable underneath a run.
+            mark_in_use(destination)
             _verify(destination, bundle, system=system)
         else:
             with tempfile.TemporaryDirectory(prefix=".download-", dir=root) as temporary:
                 staging = Path(temporary)
                 _owned(staging, directory=True, private=True)
-                archive = staging / "bundle.tar.gz"
+                archive = staging / "bundle.archive"
                 _download(bundle, archive)
                 unpacked = staging / "unpacked"
                 unpacked.mkdir(mode=0o700)
                 _unpack(archive, unpacked, system=system)
                 _verify(unpacked, bundle, system=system)
                 unpacked.rename(destination)
+            mark_in_use(destination)
+            fresh = True
+    if fresh:
+        after_install("native-codex", destination)
     executable = "codex.exe" if system == "Windows" else "codex"
     return ([str(destination / "bin" / executable), "app-server", "--listen", "stdio://"],
             destination / "selection-manifest.json")
