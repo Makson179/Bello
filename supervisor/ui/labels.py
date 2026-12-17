@@ -89,6 +89,19 @@ def short_path(path: str, project_root: str | None = None) -> str:
     return parts[-1] if parts else text
 
 
+# A path outside the working folder as any platform's shells write it: /..., ~..., C:\... (or C:/...), \\server\...
+# and \... . The map reads commands recorded on any platform, so this is no question for os.path: Windows' Python
+# takes /tmp/x for a relative path since 3.13, and POSIX's takes C:\x for one.
+_ROOTED = re.compile(r"[/\\~]|[A-Za-z]:[/\\]")
+
+
+def _outside_name(path: str) -> str | None:
+    """The file name of a path outside the working folder, or None for a path inside it."""
+    if not _ROOTED.match(path):
+        return None
+    return re.split(r"[/\\]", path.rstrip("/\\"))[-1] or path
+
+
 # --- task -----------------------------------------------------------------
 
 def task_title(task_text: str | None, fallback: str | None = None) -> Label:
@@ -344,8 +357,7 @@ def command_title(command: str | None, *, rerun: bool = False) -> Label:
         names = [short_path(target) for target in shape.targets if target]
         return Label(f"Write {_join_names(names)}" if names else "Write a file", "template:write-command")
     if shape.kind == "read":
-        names = [os.path.basename(target) if os.path.isabs(target) or target.startswith("~") else short_path(target)
-                 for target in shape.targets if target]
+        names = [_outside_name(target) or short_path(target) for target in shape.targets if target]
         names = list(dict.fromkeys(names))
         return Label(f"Read {_join_names(names)}" if names else "Read a file", "template:read-command")
     if shape.kind == "search":

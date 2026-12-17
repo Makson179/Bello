@@ -22,11 +22,14 @@ from __future__ import annotations
 
 import copy
 import json
+import ntpath
+import posixpath
 import warnings
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -1363,6 +1366,28 @@ def test_savings_texts_for_a_single_event(tmp_path: Path) -> None:
     ("npm test 2>/dev/null", "Run npm test"),
 ])
 def test_command_title(command: str, title: str) -> None:
+    assert L.command_title(command).title == title
+
+
+# A file outside the working folder is named by its file name, in either platform's spelling of its path.
+READS_OUTSIDE = [
+    ("cat /tmp/tally-ref/rfc4180.txt", "Read rfc4180.txt"),
+    ("/bin/zsh -lc \"sed -n '1,40p' /tmp/tally-ref/stopwords.txt\"", "Read stopwords.txt"),
+    ("cat ~/notes/todo.md", "Read todo.md"),
+    ("cat src/app.py /etc/hosts", "Read src/app.py and hosts"),
+    ("powershell -Command \"Get-Content 'C:\\Users\\me\\notes.txt'\"", "Read notes.txt"),
+    ("type D:/ref/spec.md", "Read spec.md"),
+    ("cat '\\\\server\\share\\doc.txt'", "Read doc.txt"),
+    ("cat '\\tmp\\x.txt'", "Read x.txt"),
+]
+
+
+@pytest.mark.parametrize(("command", "title"), READS_OUTSIDE)
+@pytest.mark.parametrize("platform_path", [posixpath, ntpath], ids=["posix", "windows"])
+def test_a_read_outside_the_project_has_the_same_title_on_every_platform(monkeypatch: pytest.MonkeyPatch, platform_path: Any,
+                                                                         command: str, title: str) -> None:
+    # (the map on Windows: there Python takes /tmp/x for a relative path since 3.13, and C:\x is one for POSIX's Python)
+    monkeypatch.setattr(L, "os", SimpleNamespace(path=platform_path))
     assert L.command_title(command).title == title
 
 
