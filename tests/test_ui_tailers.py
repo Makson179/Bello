@@ -430,7 +430,7 @@ def test_special_files_are_refused_without_blocking(run: SimpleNamespace) -> Non
 
 def test_read_task_file_stays_inside_the_project_and_out_of_the_state_dir(run: SimpleNamespace, tmp_path: Path) -> None:
     project, state, files = run.project, run.state, run.files
-    (project / "TASK.md").write_text("# Task\n", encoding="utf-8")
+    (project / "TASK.md").write_bytes(b"# Task\n")
     (project / "docs").mkdir()
     (project / "docs" / "task.md").write_text("docs task", encoding="utf-8")
     (state / "PROGRESS.md").write_text("state file", encoding="utf-8")
@@ -1191,8 +1191,8 @@ def test_engine_keeps_the_map_across_a_resume(tmp_path: Path) -> None:
 def _decorate(project: Path, state: Path) -> None:
     """Every other document kind the map reads."""
 
-    (project / "GOAL_MAP.md").write_text("# Goal map\n\n- [ ] ship\n", encoding="utf-8")
-    (state / "PROGRESS.md").write_text("# Progress\n\n- one step\n", encoding="utf-8")
+    (project / "GOAL_MAP.md").write_text("# Goal map\n\n- [ ] ship\n", encoding="utf-8", newline="\n")
+    (state / "PROGRESS.md").write_text("# Progress\n\n- one step\n", encoding="utf-8", newline="\n")
     (state / "engines" / "claude").mkdir(parents=True, exist_ok=True)
     (state / "engines" / "claude" / "threads.json").write_text(json.dumps({"threads": {activity_story.SUB1: {
         "model": "claude-sonnet-5", "turns": [{"items": [{"type": "agentMessage", "id": "s1-final", "text": "done"}]}]}}}),
@@ -1222,7 +1222,7 @@ def test_the_ui_never_writes_into_the_run_folder(tmp_path: Path, private_tmp: Pa
     state = project / ".supervisor"
     snapshot_root = tmp_path / "snapshot-root"
     snapshot_root.mkdir()
-    (snapshot_root / "GOAL_MAP.md").write_text("# Snapshot goal map\n", encoding="utf-8")
+    (snapshot_root / "GOAL_MAP.md").write_text("# Snapshot goal map\n", encoding="utf-8", newline="\n")
     connection = None
     if scenario == "finished":
         write_run(project)

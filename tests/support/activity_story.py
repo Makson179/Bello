@@ -54,7 +54,7 @@ class Writer:
     def __init__(self, project: Path) -> None:
         self.project = project
         project.mkdir(parents=True, exist_ok=True)
-        (project / "TASK.md").write_text(TASK, encoding="utf-8")
+        (project / "TASK.md").write_text(TASK, encoding="utf-8", newline="\n")  # the same bytes on every platform
         self.store = StateStore(project)
         config = BelloConfig(
             project_root=str(project), task="TASK.md", task_path="TASK.md",

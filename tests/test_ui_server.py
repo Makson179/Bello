@@ -1019,6 +1019,24 @@ def test_run_documents_carry_the_files_text(live):
     assert text("goal_map") is None  # this run has no GOAL_MAP.md
 
 
+def test_a_task_file_with_windows_line_ends_is_carried_as_it_is_and_titled_as_any(tmp_path):
+    """A TASK.md saved on Windows ends its lines with CR LF: the map serves the file's text as it is (the page reads
+    either line end) and titles the run and its task step as for the same words with LF."""
+
+    seen = {}
+    for name, newline in (("lf", "\n"), ("crlf", "\r\n")):
+        project = make_run(tmp_path / name / "proj")
+        (project / "TASK.md").write_bytes(TASK.replace("\n", newline).encode("utf-8"))
+        engine = Engine(RunFiles.for_project(project))
+        for _ in range(6):
+            engine.step()
+        snapshot = engine.snapshot()
+        task_step = next(row for row in snapshot["rows"] if row["k"] == "task")
+        seen[name] = (engine.run_file("task")["text"], snapshot["run"]["task"], task_step["t"])
+    assert seen["lf"][0] == TASK and seen["crlf"][0] == TASK.replace("\n", "\r\n")
+    assert seen["crlf"][1:] == seen["lf"][1:] and seen["lf"][1] and seen["lf"][2].startswith("Task: ")
+
+
 FILE_MISSES = ["config", "config.json", "events", "events.jsonl", "log", "activity", "run_checkpoint", "PROGRESS.md",
                "TASK.md", "task.md", "Progress", "progress/", "progress%00", "../../etc/passwd",
                "..%2f..%2fetc%2fpasswd", "%2e%2e%2fconfig.json", "codex-home", "engines/codex/codex-home",
