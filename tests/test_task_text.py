@@ -438,7 +438,8 @@ def test_the_map_shows_a_task_text_that_appears_after_it_started(tmp_path):
     # A project TASK.md is still the task when the run's task is no task text.
     other = tmp_path / "other"
     (other / ".supervisor").mkdir(parents=True)
-    (other / "TASK.md").write_text("# File task\n", encoding="utf-8")
+    # The map shows the file as it is: written in text mode on Windows, it would end in \r\n.
+    (other / "TASK.md").write_bytes(b"# File task\n")
     plain = Engine(RunFiles.for_project(other))
     assert plain.builder.task_text == "# File task\n" and plain.builder.task_from_command is False
 
