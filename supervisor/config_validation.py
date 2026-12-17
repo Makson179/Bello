@@ -490,18 +490,22 @@ def validate_project_config(
             ))
 
     if config.log_distiller.enabled:
-        # Run start checks the same optional packages (by presence only) and
-        # stops before any model work when they are missing.
-        from supervisor.runtime.distiller import require_dependencies
+        # Run start installs the missing optional packages before any model work; it stops only
+        # where Bello cannot install into its environment.
+        from supervisor.runtime.dependency_install import DISTILLER_EXTRA, distiller_plan, install_refusal
 
-        try:
-            require_dependencies()
-        except RuntimeError as exc:
-            issues.append(ConfigIssue("error", "dependency", "Distiller dependencies missing", str(exc),
+        plan = distiller_plan()
+        refusal = install_refusal(DISTILLER_EXTRA) if plan is not None else None
+        if refusal is not None:
+            issues.append(ConfigIssue("error", "dependency", "Distiller dependencies missing", refusal,
                                       ("log_distiller_enabled",)))
+        elif plan is not None:
+            issues.append(ConfigIssue("warning", "dependency", "Distiller packages install on first use",
+                                      f"The first run with the log distiller installs {plan} into Bello's "
+                                      "environment.", ("log_distiller_enabled",)))
 
     if config.effective_cheap_runtime and catalog.discovered:
-        model = triage_model or _default_triage_model()
+        model = triage_model or _default_triage_model(config.runtime_mod, [use.model for use in uses])
         if model and not catalog.available(model):
             issues.append(ConfigIssue(
                 "warning", "triage", "Cheap triage route not connected",
@@ -677,8 +681,8 @@ def _effort_issues(model: str, engine: str, entry: CatalogModel | None,
     return issues
 
 
-def _default_triage_model() -> str | None:
-    from supervisor.approval_triage import RUNTIME_TRIAGE_MODEL_ENV, DEFAULT_TRIAGE_MODEL
+def _default_triage_model(runtime_model: str | None = None, run_models: Iterable[str] = ()) -> str | None:
+    from supervisor.approval_triage import RUNTIME_TRIAGE_MODEL_ENV, default_triage_model
 
     value = os.environ.get(RUNTIME_TRIAGE_MODEL_ENV, "").strip()
-    return value or DEFAULT_TRIAGE_MODEL
+    return value or default_triage_model(runtime_model, run_models)

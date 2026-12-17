@@ -51,6 +51,8 @@ def test_cli_runtime_and_distiller_boolean_pairs(monkeypatch, tmp_path, enabled)
 
     monkeypatch.setattr("supervisor.main._run_bello", fake_run)
     monkeypatch.setattr("supervisor.main._run_async_cleanly", asyncio.run)
+    # The distiller's packages are optional (absent in a `.[test]` environment); a run would install them.
+    monkeypatch.setattr("supervisor.runtime.dependency_install.ensure_distiller_packages", lambda echo: False)
     result = CliRunner().invoke(cli, [
         "--runtime" if enabled else "--no-runtime",
         "--log-distiller" if enabled else "--no-log-distiller",

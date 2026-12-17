@@ -57,6 +57,7 @@ from supervisor.project_config import (
     ProjectConfig,
     SubagentDefaultConfig,
     changed_project_config_fields,
+    ensure_runtime_state_initialized,
     intelligence_choices_for_model as _fallback_intelligence_choices,
     load_project_config,
     project_config_path,
@@ -64,6 +65,7 @@ from supervisor.project_config import (
     sync_runtime_config_fields,
 )
 from supervisor.review_limits import UNLIMITED_REVIEW_LIMIT, format_review_limit
+from supervisor.subscription_defaults import initial_project_config
 
 
 # Compatibility exports also form the late-bound dependency namespace for the
@@ -271,7 +273,10 @@ def run_config_editor(project_root: Path) -> ProjectConfig:
     except ImportError as exc:
         raise RuntimeError("bello config requires prompt_toolkit; reinstall Bello with project dependencies") from exc
 
-    config = load_project_config(project_root, create=True)
+    config = load_project_config(project_root, create=False)
+    # A project's first configuration takes the signed-in subscription's models.
+    config = initial_project_config(project_root, config)
+    ensure_runtime_state_initialized(project_root, config)
     model_choices = available_model_choices(project_root)
     path = project_config_path(project_root)
     state = EditorState()

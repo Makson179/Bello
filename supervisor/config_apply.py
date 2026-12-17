@@ -28,6 +28,7 @@ from supervisor.project_config import (
     project_config_path,
     sync_runtime_config_fields,
 )
+from supervisor.subscription_defaults import initial_project_config
 
 
 # The keys the editor saves; api_fallback and run_map are written only once they are set.
@@ -87,7 +88,8 @@ def apply_project_config(project_root: Path, data: dict[str, Any], *, check: boo
                 owner = _own(root)
         except RecoveryBlocked as exc:
             return ApplyOutcome(None, (_active_run(root, exc),))
-        before = load_project_config(root, create=False)
+        # A project's first configuration takes the signed-in subscription's models for what `data` omits.
+        before = initial_project_config(root, load_project_config(root, create=False))
         with tempfile.TemporaryDirectory(prefix="bello-config-") as engines:
             # The editor's discovery, with the engines' private state outside the project, of the
             # Codex a run with the settings being saved starts.

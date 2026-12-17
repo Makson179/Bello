@@ -580,10 +580,10 @@ def test_login_uses_the_same_prepared_official_cli(windows, monkeypatch):
 def test_doctor_reports_readiness_without_downloading(windows, monkeypatch):
     monkeypatch.setattr(claude_cli, "_download", lambda *_: pytest.fail("doctor must never download"))
     before = doctor._claude_dependency_result(ClaudeBackend, AppServerError)
-    assert before.level == "warn"
-    assert "not ready" in before.message
-    assert "bello runtime install claude-code" in before.detail
-    assert "standalone claude on PATH does not replace" in before.detail
+    # Not a problem: the first run that uses Claude Code fetches it, so no install command is shown.
+    assert before.level == "ok"
+    assert "CLI 2.1.284 will be fetched automatically on first use" in before.message
+    assert "bello runtime install" not in before.detail
 
     monkeypatch.setattr(claude_cli, "_download", lambda spec, destination: destination.write_bytes(PAYLOAD))
     claude_cli.resolve_official_cli(prepare=True)

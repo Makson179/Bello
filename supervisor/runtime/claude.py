@@ -159,10 +159,68 @@ def _observe_outcome(future: asyncio.Future[Any]) -> None:
         future.exception()
 
 
+def subscription_environment_blocks(environment: Mapping[str, str]) -> set[str]:
+    """Names of the set environment variables that would move Claude Code off the subscription login."""
+    blocked = {name for name in _DIRECT_CREDENTIAL_ENV if str(environment.get(name, "")).strip()}
+    blocked.update(
+        name
+        for name in _PROVIDER_SWITCH_ENV
+        if str(environment.get(name, "")).strip().lower() not in _FALSE_ENV_VALUES
+    )
+    return blocked
+
+
 class ClaudeCliError(AppServerError):
     """Claude Code CLI output carried in full: never truncated or redacted."""
 
     bello_full_text = True
+
+
+async def official_auth_status(cli: Path | str, environment: Mapping[str, str] | None, *, timeout: float = 15,
+                               on_stderr: Callable[[str], None] | None = None) -> dict[str, Any]:
+    """The official CLI's own `auth status --json` answer, whole (callers keep only the fields they need).
+
+    Runs no model request and reads no credential: the CLI reports its own login state.
+    """
+    process = await create_subprocess_exec(
+        str(cli),
+        "auth",
+        "status",
+        "--json",
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+        env=None if environment is None else dict(environment),
+    )
+    try:
+        stdout, stderr = await asyncio.wait_for(process.communicate(), timeout)
+    except asyncio.TimeoutError:
+        process.kill()
+        await process.wait()
+        raise ClaudeCliError("official Claude Code auth status timed out")
+    error_text = stderr.decode("utf-8", errors="replace").strip()
+    if on_stderr is not None:
+        for line in error_text.splitlines():
+            on_stderr(line)
+
+    def failure(reason: str) -> ClaudeCliError:
+        # The CLI's own output, whole: auth problems are usually explained there.
+        output = stdout.decode("utf-8", errors="replace").strip()
+        parts = [f"official Claude Code auth status {reason} (exit code {process.returncode})"]
+        if error_text:
+            parts.append("Claude Code CLI stderr:\n" + error_text)
+        if output:
+            parts.append("Claude Code CLI stdout:\n" + output)
+        return ClaudeCliError("\n".join(parts))
+
+    if len(stdout) > 1024 * 1024:
+        raise ClaudeCliError("official Claude Code auth status response was unexpectedly large")
+    try:
+        data = json.loads(stdout)
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise failure("returned invalid JSON") from exc
+    if not isinstance(data, dict):
+        raise failure("returned invalid JSON")
+    return data
 
 
 class _ContextCancelled(Exception):
@@ -337,8 +395,8 @@ class ClaudeBackend:
         raw = await self._run_auth_probe()
         if raw.get("loggedIn") is not True:
             raise AppServerError(
-                "Claude Code is not signed in. Run `claude` interactively and sign in with the "
-                "Claude subscription account before starting Bello. `claude -p` cannot perform login."
+                "Claude Code is not signed in. Sign in with: bello runtime login claude-code (Claude Code's own "
+                "sign-in, with your Claude subscription account; Bello never signs in for you)."
             )
         if raw.get("apiProvider") != "firstParty" or raw.get("authMethod") != "claude.ai":
             raise AppServerError(
@@ -2463,45 +2521,8 @@ class ClaudeBackend:
         }
 
     async def _official_auth_status(self) -> dict[str, Any]:
-        cli = self._cli_path or self._official_cli_path()
-        process = await create_subprocess_exec(
-            str(cli),
-            "auth",
-            "status",
-            "--json",
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-            env=self._environment,
-        )
-        try:
-            stdout, stderr = await asyncio.wait_for(process.communicate(), 15)
-        except asyncio.TimeoutError:
-            process.kill()
-            await process.wait()
-            raise ClaudeCliError("official Claude Code auth status timed out")
-        error_text = stderr.decode("utf-8", errors="replace").strip()
-        for line in error_text.splitlines():
-            self._log_cli_stderr(None, line)
-
-        def failure(reason: str) -> ClaudeCliError:
-            # The CLI's own output, whole: auth problems are usually explained there.
-            output = stdout.decode("utf-8", errors="replace").strip()
-            parts = [f"official Claude Code auth status {reason} (exit code {process.returncode})"]
-            if error_text:
-                parts.append("Claude Code CLI stderr:\n" + error_text)
-            if output:
-                parts.append("Claude Code CLI stdout:\n" + output)
-            return ClaudeCliError("\n".join(parts))
-
-        if len(stdout) > 1024 * 1024:
-            raise ClaudeCliError("official Claude Code auth status response was unexpectedly large")
-        try:
-            data = json.loads(stdout)
-        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-            raise failure("returned invalid JSON") from exc
-        if not isinstance(data, dict):
-            raise failure("returned invalid JSON")
-        return data
+        return await official_auth_status(self._cli_path or self._official_cli_path(), self._environment,
+                                          on_stderr=lambda line: self._log_cli_stderr(None, line))
 
     @staticmethod
     def _bundled_cli_path() -> Path:
@@ -2523,16 +2544,7 @@ class ClaudeBackend:
         return ClaudeBackend._official_cli().path
 
     def _assert_subscription_environment(self) -> None:
-        blocked = {
-            name
-            for name in _DIRECT_CREDENTIAL_ENV
-            if str(self._environment.get(name, "")).strip()
-        }
-        blocked.update(
-            name
-            for name in _PROVIDER_SWITCH_ENV
-            if str(self._environment.get(name, "")).strip().lower() not in _FALSE_ENV_VALUES
-        )
+        blocked = subscription_environment_blocks(self._environment)
         if blocked:
             raise AppServerError(
                 "claude-code subscription mode refuses environment-based API/provider auth; "

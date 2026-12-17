@@ -9,7 +9,8 @@ import pytest
 
 from supervisor import doctor
 from supervisor.appserver import AppServerError
-from supervisor.runtime import claude_cli, install, sandbox, windows_sandbox
+from supervisor.runtime import (claude_cli, distiller, distiller_download, install, native_codex_install, sandbox,
+                                subscriptions, windows_sandbox)
 from supervisor.runtime.claude import ClaudeBackend
 
 
@@ -26,6 +27,17 @@ def isolated_dependencies(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Si
     monkeypatch.setattr(doctor.platform, "system", lambda: "Linux")
     monkeypatch.setattr(sandbox, "_linux_launcher", lambda: Path("/usr/bin/bwrap"))
     monkeypatch.setattr(doctor.platform, "freedesktop_os_release", lambda: {"ID": "ubuntu"})
+    # Bello's private runtime folder and the log distiller's cache stay inside the test.
+    monkeypatch.setenv("BELLO_RUNTIME_DIR", str(tmp_path / "runtime"))
+    monkeypatch.delenv("BELLO_CODEX_BINARY", raising=False)
+
+    def packages_missing() -> None:
+        raise RuntimeError("Log distiller dependencies are missing: torch")
+
+    monkeypatch.setattr(distiller, "require_dependencies", packages_missing)
+    monkeypatch.setattr(distiller_download, "default_bundle_path", lambda: tmp_path / "hub" / "snapshot")
+    monkeypatch.setattr(distiller_download, "ensure_default_bundle",
+                        lambda: pytest.fail("doctor must never download the log-distiller model"))
 
     readiness = SimpleNamespace(
         cli=claude_cli.OfficialCli(tmp_path / "verified-managed" / "claude", "managed-download", "2.1.347"),
@@ -193,25 +205,57 @@ def test_official_claude_is_detected_without_path(monkeypatch: pytest.MonkeyPatc
         assert "CLI 2.1.347" in result.message
         assert "Bello-verified download" in result.message
         assert str(isolated_dependencies.cli.path) in result.message
-    assert "bello runtime login claude-code" in result.detail
+    # Whether Claude Code is signed in is its own line, from the official CLI's answer.
+    assert "runtime login" not in result.detail
 
 
-def test_standalone_claude_does_not_replace_missing_sdk(monkeypatch: pytest.MonkeyPatch, isolated_dependencies) -> None:
+def test_missing_sdk_is_fetched_automatically_on_first_use(monkeypatch: pytest.MonkeyPatch, isolated_dependencies) -> None:
+    from supervisor.runtime import dependency_install
     monkeypatch.setattr(doctor, "_doctor_executable", lambda _name: "/standalone/claude")
+    monkeypatch.setattr(dependency_install, "install_refusal", lambda _extra: None)
+    monkeypatch.setattr(dependency_install, "claude_sdk_plan",
+                        lambda: "claude-agent-sdk 0.2.193 (source package 0.4 MB plus about 6 MB of dependencies)")
+    isolated_dependencies.error = claude_cli.ClaudeCliError(
+        "Claude Code support requires the pinned claude-agent-sdk package", kind="missing-sdk")
+    result = claude_result()
+    assert result.level == "ok"
+    assert result.message == ("Claude Code support (claude-agent-sdk 0.2.193 (source package 0.4 MB plus about 6 MB "
+                              "of dependencies)) will be fetched automatically on first use")
+    assert "runtime login" not in result.message
+
+
+def test_missing_sdk_this_python_cannot_install_names_the_command(monkeypatch: pytest.MonkeyPatch,
+                                                                  isolated_dependencies) -> None:
+    from supervisor.runtime import dependency_install
+    monkeypatch.setattr(dependency_install, "install_refusal",
+                        lambda _extra: "claude-agent-sdk 0.2.193 for Claude Code is not installed, and Bello cannot "
+                                       "install it itself: its environment has neither pip nor uv. Run: "
+                                       "uv tool install 'bello[claude]' --force")
     isolated_dependencies.error = claude_cli.ClaudeCliError(
         "Claude Code support requires the pinned claude-agent-sdk package", kind="missing-sdk")
     result = claude_result()
     assert result.level == "warn"
-    assert "pinned claude-agent-sdk" in result.detail
-    assert "standalone claude on PATH does not replace" in result.detail
+    assert "Run: uv tool install 'bello[claude]' --force" in result.detail
     assert "Not required for Pi/API providers" in result.detail
 
 
-@pytest.mark.parametrize("kind", ["missing-bundle", "not-prepared", "sdk-mismatch", "invalid-cache"])
+@pytest.mark.parametrize("platform_key", [("Darwin", "arm64"), ("Linux", "x86_64"), ("Windows", "x86_64")])
+def test_unprepared_official_cli_is_fetched_automatically_on_first_use(
+        monkeypatch: pytest.MonkeyPatch, isolated_dependencies, platform_key) -> None:
+    monkeypatch.setattr(native_codex_install, "_platform_key", lambda: platform_key)
+    release = claude_cli.MANAGED_RELEASES[platform_key]
+    isolated_dependencies.error = claude_cli._not_prepared(release)
+    result = claude_result()
+    assert result.level == "ok"
+    assert result.message == (f"Official Claude Code CLI 2.1.347 will be fetched automatically on first use "
+                              f"(about {release.size // 1_000_000} MB)")
+    assert "bello runtime install" not in result.detail and "runtime login" not in result.detail
+
+
+@pytest.mark.parametrize("kind", ["missing-bundle", "sdk-mismatch", "invalid-cache"])
 def test_incomplete_official_cli_is_optional_warning(isolated_dependencies, kind) -> None:
     message = {
         "missing-bundle": "the official CLI bundled with claude-agent-sdk is missing",
-        "not-prepared": f"official Claude Code CLI 2.1.347 is not prepared; run {claude_cli.INSTALL_COMMAND}",
         "sdk-mismatch": "installed SDK does not match the pinned SDK/CLI pair",
         "invalid-cache": "cached Claude Code CLI checksum does not match the pinned official build",
     }[kind]
@@ -266,3 +310,92 @@ def test_macos_uses_trusted_sandbox_exec(monkeypatch: pytest.MonkeyPatch) -> Non
     result = sandbox_result()
     assert result.level == "ok"
     assert observed == [(Path("/usr/bin/sandbox-exec"), "macOS sandbox-exec")]
+
+
+def codex_result() -> doctor.DoctorResult:
+    return next(result for result in doctor._runtime_dependency_results() if "Codex executable" in result.message)
+
+
+def test_installed_pinned_codex_helper_is_the_codex_executable(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    helper = tmp_path / "runtime" / "native-codex" / "fixture" / "bin" / "codex"
+    monkeypatch.setattr(subscriptions, "installed_codex_helper", lambda: helper)
+    monkeypatch.setattr(doctor, "_doctor_executable", lambda _name: None)
+    assert codex_result() == doctor.DoctorResult("ok", f"Codex executable (Bello's pinned helper): {helper}")
+
+
+@pytest.mark.parametrize("on_path", [None, "/usr/local/bin/codex"])
+def test_pinned_codex_helper_is_fetched_on_first_use_without_a_warning(
+        monkeypatch: pytest.MonkeyPatch, on_path: str | None) -> None:
+    monkeypatch.setattr(native_codex_install, "_platform_key", lambda: ("Darwin", "arm64"))
+    monkeypatch.setattr(doctor, "_doctor_executable", lambda _name: on_path)
+    result = codex_result()
+    assert result == doctor.DoctorResult(
+        "ok", "Codex executable: Bello's pinned helper will be fetched automatically on first use",
+        f"Also found on PATH: {on_path}" if on_path else None)
+
+
+def test_codex_on_path_is_used_where_no_helper_is_pinned(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(native_codex_install, "_platform_key", lambda: ("Linux", "riscv64"))
+    monkeypatch.setattr(doctor, "_doctor_executable", lambda name: f"/usr/local/bin/{name}")
+    assert codex_result() == doctor.DoctorResult("ok", "Codex executable (on PATH): /usr/local/bin/codex")
+
+
+def test_codex_warning_only_when_nothing_can_run_and_it_names_no_sign_in(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(native_codex_install, "_platform_key", lambda: ("Linux", "riscv64"))
+    monkeypatch.setattr(doctor, "_doctor_executable", lambda _name: None)
+    result = codex_result()
+    assert (result.level, result.message) == ("warn", "Codex executable not found")
+    assert "Bello pins no Codex helper for this platform" in result.detail and "login" not in result.detail
+
+
+def test_codex_override_binary_is_reported_first(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(native_codex_install, "_platform_key", lambda: ("Darwin", "arm64"))
+    monkeypatch.setattr(subscriptions, "installed_codex_helper", lambda: Path("/runtime/helper/codex"))
+    monkeypatch.setenv("BELLO_CODEX_BINARY", "/opt/codex-build/codex")
+    monkeypatch.setattr(doctor, "_doctor_executable", lambda name: name if name.startswith("/opt/") else None)
+    assert codex_result() == doctor.DoctorResult("ok", "Codex executable (BELLO_CODEX_BINARY): /opt/codex-build/codex")
+
+    monkeypatch.setattr(doctor, "_doctor_executable", lambda _name: None)
+    result = codex_result()
+    assert result.level == "warn" and "BELLO_CODEX_BINARY" in result.message and "login" not in result.detail
+
+
+def distiller_result() -> doctor.DoctorResult:
+    return next(result for result in doctor._runtime_dependency_results() if "Log distiller" in result.message)
+
+
+def test_distiller_without_its_packages_is_a_neutral_note_that_the_first_use_installs_them(monkeypatch) -> None:
+    from supervisor.runtime import dependency_install
+    monkeypatch.setattr(dependency_install, "install_refusal", lambda _extra: None)
+    monkeypatch.setattr(dependency_install, "distiller_plan", lambda: "torch and 3 more packages (about 182 MB)")
+    result = distiller_result()
+    assert result.level == "info"
+    assert result.message == ("Log distiller (optional, off unless turned on): its Python packages "
+                              "(torch and 3 more packages (about 182 MB)) will be fetched automatically on first use")
+    assert result.detail.startswith("Log distiller dependencies are missing: torch.")
+
+
+def test_distiller_packages_this_python_cannot_install_name_the_command(monkeypatch) -> None:
+    from supervisor.runtime import dependency_install
+    monkeypatch.setattr(dependency_install, "install_refusal",
+                        lambda _extra: "torch for the log distiller is not installed, and Bello cannot install it "
+                                       "itself: this Python is not a pipx or virtual environment. Run: "
+                                       "python -m pip install 'bello[log-distiller]'")
+    result = distiller_result()
+    assert result.message == "Log distiller (optional, off unless turned on): its Python packages are not installed"
+    assert "Run: python -m pip install 'bello[log-distiller]'" in result.detail
+
+
+def test_distiller_model_is_fetched_automatically_on_first_use(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setattr(distiller, "require_dependencies", lambda: None)
+    result = distiller_result()
+    assert result == doctor.DoctorResult(
+        "ok", "Log distiller (optional, off unless turned on): its model will be fetched automatically on first use "
+        "(599 MB)")
+
+    snapshot = tmp_path / "hub" / "snapshot"
+    snapshot.mkdir(parents=True)
+    for name in distiller_download.MODEL_FILES:
+        (snapshot / name).write_text("fixture")
+    assert distiller_result() == doctor.DoctorResult(
+        "ok", f"Log distiller (optional, off unless turned on): model downloaded: {snapshot}")
