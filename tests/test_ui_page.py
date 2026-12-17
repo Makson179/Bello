@@ -50,7 +50,7 @@ from supervisor.ui.sources import ReplayReader
 from tests.support import fanout_run
 from tests.support import narration as NS
 from tests.support.activity_story import write_run
-from tests.support.browser import LESS_MOTION, MOTION, Browser, BrowserUnavailable, find_browser
+from tests.support.browser import LESS_MOTION, MOTION, SLOWER, Browser, BrowserUnavailable, find_browser
 from tests.support.real_run import CODER, REVIEW_MODEL, WORK, RealRun
 from tests.support.scripted_runs import write
 from tests.test_ui_graph_builder import finish_queued_run, queued_run
@@ -94,8 +94,12 @@ def _js(value: object) -> str:
 # needs it off, says so and gets its day (_dated).
 TODAY = (7, 1)
 _DAYS: dict[Browser, tuple[str, tuple[int, int]]] = {}
-# What a replay plays by (serving): the clock of the pages the tests' browser opens.
+# What a replay plays by (serving): the clock of the pages the tests' browser opens, in steps of POLL. The map server's
+# engine looks for what is new every POLL of the real time: by the real clock a replay goes a step of POLL each time, a
+# message for the page; by the page's clock in steps of POLL of the page's time, so however slowly the machine draws,
+# the page gets as many steps of the run's time for each second of its own.
 _REPLAY_CLOCK: Callable[[], float] = time.monotonic
+POLL = 0.05
 
 
 @pytest.fixture(scope="module")
@@ -107,7 +111,8 @@ def browser() -> Iterator[Browser]:
             instance = stack.enter_context(Browser(CHROME))
         except BrowserUnavailable as exc:
             pytest.skip(f"the browser {CHROME} could not start: {exc}")
-        _REPLAY_CLOCK = instance.frame_clock()
+        clock = instance.frame_clock()
+        _REPLAY_CLOCK = lambda: math.floor(clock() / POLL) * POLL  # noqa: E731
         _day(instance, *TODAY)
         try:
             yield instance
@@ -153,7 +158,7 @@ def serving(project: Path, *, sample: bool = False, until: float | None = None, 
     replay = None if live else ReplayReader(files, speed=speed, until=until, clock=_REPLAY_CLOCK)
     if replay is not None and readers is not None:
         readers.append(replay)
-    engine = Engine(files, replay=replay, poll_seconds=0.05, sample_layout=sample)
+    engine = Engine(files, replay=replay, poll_seconds=POLL, sample_layout=sample)
     engine.start()
     server = MapServer(engine, port=0, asker=asker(engine) if asker else None)
     server.start()
@@ -379,6 +384,31 @@ def test_the_pages_clock_goes_by_the_frames_drawn_however_slowly_the_machine_dra
         steps = [round(b - a, 4) for a, b in zip(fade, fade[1:]) if 0 < b < 1]
         assert fade[0] == 0 and fade[-1] == 1 and len(steps) >= 15, fade
         assert all(abs(step - 1000 / 60 / 300) < 1e-3 for step in steps), fade
+
+
+# From now on every frame keeps the page's main thread busy for 50 ms of real time (told by Date.now(): the page's own
+# time stands meanwhile), as on a machine that draws slowly; until window.__slow is false.
+SLOW_FRAMES = """window.__slow = true;
+    (function spin() { if (!window.__slow) return; const end = Date.now() + 50; while (Date.now() < end); requestAnimationFrame(spin); })(); 0"""
+
+
+def test_a_wait_counts_the_pages_own_time_however_slowly_the_machine_draws_frames(browser: Browser, tmp_path: Path) -> None:
+    project, sample = _project("activity-story", tmp_path)
+    with serving(project, sample=sample) as url, opened(browser, url) as page:
+        page.wait_for(AT_REST, message="the page at rest")
+        page.eval(SLOW_FRAMES)
+        try:
+            # 0.6 s of the page's time (36 frames) is within a wait of 1 s, though the machine takes about 2 s for it
+            began, start = time.monotonic(), page.eval("performance.now()")
+            page.wait_for(f"performance.now() >= {start} + 600", timeout=1, message="0.6 s of the page's time")
+            assert time.monotonic() - began > 1, "the frames came as slowly as they were made to"
+            # and a wait for what does not come still ends: 0.3 s of the page's time later
+            began = time.monotonic()
+            with pytest.raises(AssertionError, match="timed out waiting for nothing"):
+                page.wait_for("false", timeout=0.3, message="nothing")
+            assert time.monotonic() - began < 0.3 * SLOWER
+        finally:
+            page.eval("window.__slow = false; 0")
 
 
 def test_a_page_left_on_a_map_server_that_is_gone_reports_nothing_into_the_next_page(browser: Browser, tmp_path: Path) -> None:
@@ -4761,7 +4791,8 @@ def _ask_runner(jobs: list[dict[str, Any]], gate: threading.Event | None = None,
     def runner(job: dict[str, Any]) -> dict[str, Any]:
         jobs.append(job)
         if gate is not None:
-            gate.wait(20)
+            # (until the test lets the answer go, or as long as its waits may take: they go by the page's time)
+            gate.wait(20 * SLOWER)
         if replies:
             return replies.pop(0)
         refs = [step["id"] for step in job["steps"] if step["kind"] in {"spawn", "spawned"}][:3]
@@ -4946,7 +4977,9 @@ def test_the_input_line_and_the_answer_are_wholly_on_screen_wherever_the_mascot_
         assert _visible(page, ".askInput .askField") and _visible(page, ".askInput .askHint"), "the field M types in is on screen"
         page.type("What did the helpers do?")
         page.key("Enter")
-        page.wait_for(f"{THE_MASCOT}.asking === 'ready'", timeout=30, message="the answer")
+        # (clicked where it stands: on its way it goes on between the frame that finds it and the one the click comes in,
+        # the farther the more slowly the machine draws)
+        page.wait_for(f"{THE_MASCOT}.asking === 'ready' && {THE_MASCOT}.mode === 'sit'", timeout=30, message="the answer, by its step")
         page.click(".mascotHit")
         page.wait_for("!!document.querySelector('.askPanel')", message="the panel")
         assert _visible(page, ".askPanel h4") and _visible(page, ".askPanel .askField"), "the answer panel is on screen, top to bottom"
@@ -5062,7 +5095,7 @@ def test_the_mascot_goes_to_the_drawn_step_that_stands_for_the_step_a_question_i
 
     def runner(job: dict[str, Any]) -> dict[str, Any]:
         if picked["first"]:
-            gate.wait(20)
+            gate.wait(20 * SLOWER)
         return {"ok": True, "answer": "Four checks ran at once.", "refs": [], "facts": [], "where": picked["rows"][1], "usage": {}, "ms": 900}
 
     with serving(run.project, asker=_asks(run.project, runner)) as url, opened(browser, url) as page:
@@ -5089,7 +5122,7 @@ def test_the_mascot_goes_to_the_drawn_step_that_stands_for_the_step_a_question_i
 def _wait_through_errors(page: Browser, expression: str, *, timeout: float, message: str) -> None:
     """wait_for, while the page's requests to a server that is gone fail on purpose (they are what the test makes happen)."""
 
-    deadline = time.monotonic() + timeout
+    limit = page.limit(timeout)
     while True:
         page.errors.clear()
         try:
@@ -5098,7 +5131,7 @@ def _wait_through_errors(page: Browser, expression: str, *, timeout: float, mess
                 return
         except RuntimeError:
             pass
-        if time.monotonic() > deadline:
+        if limit.over():
             raise AssertionError(f"timed out waiting for {message}")
         time.sleep(0.1)
 

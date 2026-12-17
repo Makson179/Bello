@@ -8,7 +8,8 @@ error and CSP violation the page reports is collected in ``Browser.errors``.
 A browser that cannot be run, or exits while it starts, raises ``BrowserUnavailable``;
 one that runs but does not open its page in time is an error. The pages never take the
 host's motion setting (``MOTION``), and ``Browser.frame_clock`` puts them on a clock that
-goes by the frames drawn, not by how fast the machine draws them (``FRAME_CLOCK``).
+goes by the frames drawn, not by how fast the machine draws them (``FRAME_CLOCK``). A wait on
+such a page counts its timeout in the page's time (``Limit``).
 """
 from __future__ import annotations
 
@@ -142,6 +143,11 @@ FRAME_CLOCK = r"""(() => {
   for (const name of ['animationstart', 'transitionrun']) window.addEventListener(name, ask, true);
   window.__frameClock = { now, frames: () => frames, step: STEP, late: (ms) => { late += Math.max(0, Number(ms) || 0); } };
 })();"""
+# How much longer than its timeout a wait on such a page may take by the wall clock (``Limit``): its timeout goes by
+# the page's time, which a machine that draws frames slowly makes far slower than the real one; a page that draws no
+# frame at all fails after this many times the timeout. A DevTools call may take as long: what the page is asked to
+# evaluate may itself wait for the page's time.
+SLOWER = 20
 
 
 class BrowserUnavailable(RuntimeError):
@@ -290,6 +296,29 @@ class PageClock:
             self.ws = None
 
 
+class Limit:
+    """How long a wait of ``timeout`` seconds goes on: on pages that run on the frame clock (``clock``) until the page's
+    time has gone that far, which takes as many frames on a slow machine as on a fast one, and at most ``SLOWER`` times
+    as long by the wall clock; on other pages that long by the wall clock."""
+
+    def __init__(self, timeout: float, clock: PageClock | None = None):
+        self.timeout, self.clock = timeout, clock
+        self.started = time.monotonic()
+        self.most = timeout * (SLOWER if clock is not None else 1)
+        self.page = clock() if clock is not None else 0.0
+
+    def left(self) -> float:
+        """The wall-clock time the wait may still take."""
+
+        return max(0.0, self.started + self.most - time.monotonic())
+
+    def over(self) -> bool:
+        if not self.left():
+            return True
+        gone = self.clock() - self.page if self.clock is not None else time.monotonic() - self.started
+        return gone > self.timeout
+
+
 class Browser:
     """One headless browser with one page. Use as a context manager."""
 
@@ -416,18 +445,30 @@ class Browser:
                 self.errors.append(f"{entry.get('source')}: {entry.get('text')} {entry.get('url', '')}".strip())
 
     def call(self, method: str, **params: Any) -> dict[str, Any]:
+        return self._call(method, params)
+
+    def _call(self, method: str, params: dict[str, Any], wait: float | None = None) -> dict[str, Any]:
+        """``wait``: how long the browser may take to answer, when that is longer than the DevTools timeout."""
+
         assert self.ws is not None
         self.next_id += 1
         my_id = self.next_id
         self.ws.send(json.dumps({"id": my_id, "method": method, "params": params}))
-        while True:
-            message = json.loads(self.ws.recv())
-            if message.get("id") == my_id:
-                if "error" in message:
-                    raise RuntimeError(f"{method}: {message['error']}")
-                return message.get("result", {})
-            if "method" in message:
-                self._event(message)
+        longer = wait is not None and wait > self.timeout
+        if longer:
+            self.ws.sock.settimeout(wait)
+        try:
+            while True:
+                message = json.loads(self.ws.recv())
+                if message.get("id") == my_id:
+                    if "error" in message:
+                        raise RuntimeError(f"{method}: {message['error']}")
+                    return message.get("result", {})
+                if "method" in message:
+                    self._event(message)
+        finally:
+            if longer:
+                self.ws.sock.settimeout(self.timeout)
 
     def frame_clock(self) -> PageClock:
         """Every page opened from now on runs on ``FRAME_CLOCK`` (the page open now too); returns the clock to play a
@@ -446,8 +487,14 @@ class Browser:
     def goto(self, url: str) -> None:
         self.call("Page.navigate", url=url)
 
-    def eval(self, expression: str) -> Any:
-        result = self.call("Runtime.evaluate", expression=expression, awaitPromise=True, returnByValue=True)
+    def eval(self, expression: str, *, wait: float | None = None) -> Any:
+        """The value of ``expression``; a promise it gives is awaited. On a page that runs on the frame clock the
+        browser may take ``SLOWER`` times the DevTools timeout to answer (the promise may wait for the page's time);
+        ``wait`` says how long instead, if longer than the DevTools timeout."""
+
+        if wait is None and self.clock is not None:
+            wait = SLOWER * self.timeout
+        result = self._call("Runtime.evaluate", {"expression": expression, "awaitPromise": True, "returnByValue": True}, wait)
         if result.get("exceptionDetails"):
             details = result["exceptionDetails"]
             raise RuntimeError((details.get("exception") or {}).get("description") or details.get("text"))
@@ -458,33 +505,38 @@ class Browser:
 
         self.eval("0")
 
+    def limit(self, timeout: float) -> Limit:
+        """The limit of a wait of ``timeout`` seconds: of the page's time while the pages run on the frame clock."""
+
+        return Limit(timeout, self.clock)
+
     def wait_for(self, expression: str, *, timeout: float = 10.0, message: str = "") -> Any:
-        deadline = time.monotonic() + timeout
+        limit = self.limit(timeout)
         last_error = ""
         while True:
             try:
-                value = self.eval(expression)
+                value = self.eval(expression, wait=limit.left())
                 if value:
                     return value
             except RuntimeError as exc:
                 last_error = str(exc)
             if self.errors:
                 raise AssertionError(f"the page reported errors while waiting for {message or expression}: {self.errors}")
-            if time.monotonic() > deadline:
+            if limit.over():
                 raise AssertionError(f"timed out waiting for {message or expression}" + (f" ({last_error})" if last_error else ""))
             time.sleep(0.03)
 
     def until(self, check: Callable[[], T], *, timeout: float = 10.0, message: str = "", page_errors_fail: bool = True) -> T:
         """Run ``check`` until it stops raising AssertionError (or RuntimeError from ``eval``) and return its result."""
 
-        deadline = time.monotonic() + timeout
+        limit = self.limit(timeout)
         while True:
             try:
                 return check()
             except (AssertionError, RuntimeError) as exc:
                 if page_errors_fail and self.errors:
                     raise AssertionError(f"the page reported errors while waiting for {message or check}: {self.errors}") from exc
-                if time.monotonic() > deadline:
+                if limit.over():
                     raise AssertionError(f"timed out waiting for {message or check}: {exc}") from exc
             time.sleep(0.03)
 
