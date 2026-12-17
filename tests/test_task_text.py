@@ -284,9 +284,12 @@ def test_the_coder_gets_a_read_only_copy_that_is_never_exported(tmp_path):
         snapshot.cleanup()
 
 
-def test_a_changed_copy_is_restored_and_reported(tmp_path):
+def test_a_changed_copy_is_restored_and_reported(tmp_path, monkeypatch):
+    from supervisor import workspace_snapshot
     from supervisor.workspace_snapshot import create_workspace_snapshot
 
+    # Windows also holds the copy open against writes; these checks are for a write that gets through.
+    monkeypatch.setattr(workspace_snapshot, "_native_windows_runtime_controls_enabled", lambda: False)
     _init_repo(tmp_path)
     source = write_task_text(tmp_path, TEXT)
     snapshot = create_workspace_snapshot(tmp_path, source)
@@ -309,9 +312,12 @@ def test_a_changed_copy_is_restored_and_reported(tmp_path):
         snapshot.cleanup()
 
 
-def test_the_copy_cannot_be_patched_into_the_project(tmp_path):
+def test_the_copy_cannot_be_patched_into_the_project(tmp_path, monkeypatch):
+    from supervisor import workspace_snapshot
     from supervisor.workspace_snapshot import SnapshotPatchError, apply_snapshot_patch, create_workspace_snapshot
 
+    # As above: Windows' own guard would refuse the forged write before the patch could carry it.
+    monkeypatch.setattr(workspace_snapshot, "_native_windows_runtime_controls_enabled", lambda: False)
     _init_repo(tmp_path)
     snapshot = create_workspace_snapshot(tmp_path, write_task_text(tmp_path, TEXT))
     try:
