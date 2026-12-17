@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
+import threading
 import unicodedata
 from pathlib import Path
 from types import SimpleNamespace
@@ -68,7 +70,8 @@ def _git(
 def _write(root: Path, relative: str, text: str) -> None:
     path = root / relative
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding="utf-8")
+    # Exact bytes: Windows text mode would write "\r\n" and change every blob id.
+    path.write_bytes(text.encode("utf-8"))
 
 
 def _commit(root: Path, message: bytes, *, when: int, config: tuple[str, ...] = (), **kwargs) -> str:
@@ -565,10 +568,13 @@ def test_recovery_authority_restores_the_history_flag_and_reads_older_records(
         restored = snapshot_recovery.restore_snapshot_authority(
             authority, run_id=run_id, expected_digest=digest, project_root=project
         )
-        assert restored.history_rewritten is True
-        assert snapshot_recovery._authority_signature(restored) == snapshot_recovery._authority_signature(
-            snapshot
-        )
+        try:
+            assert restored.history_rewritten is True
+            assert snapshot_recovery._authority_signature(restored) == snapshot_recovery._authority_signature(
+                snapshot
+            )
+        finally:
+            restored.close_windows_runtime_controls()
 
         # A record written before this field existed still restores.
         record = json.loads(authority.read_bytes())
@@ -581,7 +587,10 @@ def test_recovery_authority_restores_the_history_flag_and_reads_older_records(
             expected_digest=snapshot_recovery._digest(data),
             project_root=project,
         )
-        assert older.history_rewritten is False
+        try:
+            assert older.history_rewritten is False
+        finally:
+            older.close_windows_runtime_controls()
     finally:
         snapshot.cleanup()
 
@@ -630,6 +639,43 @@ def test_interrupted_history_stream_fails_closed_and_removes_the_snapshot(
         create_workspace_snapshot(project, project / "TASK.md", declared_grading_roots=PROTECTED)
     assert len(temp_roots) == 1
     assert not temp_roots[0].exists()
+
+
+@pytest.mark.skipif(
+    os.name == "nt", reason="Windows' git is Git for Windows' launcher already; the test above runs through it"
+)
+def test_interrupted_history_stream_also_stops_git_behind_a_launcher(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Like Git for Windows' launcher: git runs as its child, and killing the
+    # launcher leaves the real git holding the pipes.
+    launcher = tmp_path / "bin" / "git"
+    launcher.parent.mkdir()
+    launcher.write_text(f'#!/bin/sh\n"{shutil.which("git")}" "$@"\nstatus=$?\nexit $status\n', encoding="utf-8")
+    launcher.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{launcher.parent}{os.pathsep}{os.environ['PATH']}")
+    project = tmp_path / "project"
+    _build_project(project)
+
+    def broken_blob(self):
+        raise snapshot_history._StreamError("injected stream failure")
+
+    monkeypatch.setattr(snapshot_history._FastExportFilter, "_blob", broken_blob)
+    outcome: list[BaseException] = []
+
+    def create() -> None:
+        try:
+            create_workspace_snapshot(project, project / "TASK.md", declared_grading_roots=PROTECTED)
+        except BaseException as exc:
+            outcome.append(exc)
+
+    worker = threading.Thread(target=create, daemon=True)
+    worker.start()
+    worker.join(120)
+    assert not worker.is_alive(), "the snapshot waited for git behind its launcher"
+    [error] = outcome
+    assert isinstance(error, WorkspaceSnapshotError)
+    assert "history stream was interrupted: injected" in str(error)
 
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="macOS precomposes Unicode file names")
