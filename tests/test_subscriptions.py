@@ -78,11 +78,11 @@ def clean_environment(monkeypatch, tmp_path):
     monkeypatch.setenv("CODEX_HOME", str(tmp_path / "codex-home"))
     (tmp_path / "codex-home").mkdir()
     monkeypatch.setenv("BELLO_RUNTIME_DIR", str(tmp_path / "runtime"))
-    for name in ("BELLO_CODEX_BINARY", "BELLO_CODEX_SELECTION_MANIFEST", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN",
-                 "ANTHROPIC_BASE_URL", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX"):
-        monkeypatch.delenv(name, raising=False)
+    from supervisor.runtime.claude import _DIRECT_CREDENTIAL_ENV, _PROVIDER_SWITCH_ENV, ClaudeBackend
 
-    from supervisor.runtime.claude import ClaudeBackend
+    # Every variable that would move Claude Code off the subscription sign-in, not only the common ones.
+    for name in ("BELLO_CODEX_BINARY", "BELLO_CODEX_SELECTION_MANIFEST", *_DIRECT_CREDENTIAL_ENV, *_PROVIDER_SWITCH_ENV):
+        monkeypatch.delenv(name, raising=False)
 
     def not_prepared(**_kwargs):
         raise RuntimeError("not prepared")
