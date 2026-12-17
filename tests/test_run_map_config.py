@@ -78,20 +78,30 @@ def test_the_editor_offers_it_and_saves_the_choice():
 
 
 
-@pytest.mark.parametrize(("environment", "saved", "level", "text"), [
-    ({}, None, "ok", "Run map: starts with every run, prints its link and opens it once in the browser"),
-    ({"BELLO_UI": "0"}, None, "info", "Run map: off (BELLO_UI turns it off)"),
-    ({}, "off", "info", "Run map: off (this folder's saved run_map is off)"),
-    ({}, "link", "ok", "Run map: starts with every run and prints its link (this folder's saved run_map is link)"),
-    ({"CI": "true"}, None, "ok", "Run map: starts with every run and prints its link; no browser is opened here (CI)"),
+@pytest.mark.parametrize(("environment", "platform", "saved", "level", "text"), [
+    ({}, "darwin", None, "ok", "Run map: starts with every run, prints its link and opens it once in the browser"),
+    ({"DISPLAY": ":0"}, "linux", None, "ok",
+     "Run map: starts with every run, prints its link and opens it once in the browser"),
+    ({}, "linux", None, "ok",
+     "Run map: starts with every run and prints its link; no browser is opened here (no display)"),
+    ({"BELLO_UI": "0"}, "linux", None, "info", "Run map: off (BELLO_UI turns it off)"),
+    ({}, "linux", "off", "info", "Run map: off (this folder's saved run_map is off)"),
+    ({}, "linux", "link", "ok",
+     "Run map: starts with every run and prints its link (this folder's saved run_map is link)"),
+    ({"CI": "true"}, "darwin", None, "ok",
+     "Run map: starts with every run and prints its link; no browser is opened here (CI)"),
 ])
-def test_doctor_says_what_a_run_here_does_with_its_map(monkeypatch, tmp_path, environment, saved, level, text):
+def test_doctor_says_what_a_run_here_does_with_its_map(monkeypatch, tmp_path, environment, platform, saved, level,
+                                                       text):
     from supervisor import doctor
+    from supervisor.ui import cli as ui_cli
     monkeypatch.chdir(tmp_path)
-    for name in ("BELLO_UI", "CI", "BROWSER", "SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY"):
+    # The browser rule reads these variables and the platform, so the machine running the test decides nothing.
+    for name in ("BELLO_UI", "CI", "BROWSER", "DISPLAY", "WAYLAND_DISPLAY", "SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY"):
         monkeypatch.delenv(name, raising=False)
     for name, value in environment.items():
         monkeypatch.setenv(name, value)
+    monkeypatch.setattr(ui_cli.sys, "platform", platform)
     if saved is not None:
         (tmp_path / ".supervisor").mkdir()
         (tmp_path / ".supervisor" / "config.json").write_text(json.dumps({"run_map": saved}), encoding="utf-8")
