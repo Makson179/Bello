@@ -94,8 +94,12 @@ def _js(value: object) -> str:
 # needs it off, says so and gets its day (_dated).
 TODAY = (7, 1)
 _DAYS: dict[Browser, tuple[str, tuple[int, int]]] = {}
-# What a replay plays by (serving): the clock of the pages the tests' browser opens.
+# What a replay plays by (serving): the clock of the pages the tests' browser opens, in steps of POLL. The map server's
+# engine looks for what is new every POLL of the real time: by the real clock a replay goes a step of POLL each time, a
+# message for the page; by the page's clock in steps of POLL of the page's time, so however slowly the machine draws,
+# the page gets as many steps of the run's time for each second of its own.
 _REPLAY_CLOCK: Callable[[], float] = time.monotonic
+POLL = 0.05
 
 
 @pytest.fixture(scope="module")
@@ -107,7 +111,8 @@ def browser() -> Iterator[Browser]:
             instance = stack.enter_context(Browser(CHROME))
         except BrowserUnavailable as exc:
             pytest.skip(f"the browser {CHROME} could not start: {exc}")
-        _REPLAY_CLOCK = instance.frame_clock()
+        clock = instance.frame_clock()
+        _REPLAY_CLOCK = lambda: math.floor(clock() / POLL) * POLL  # noqa: E731
         _day(instance, *TODAY)
         try:
             yield instance
@@ -153,7 +158,7 @@ def serving(project: Path, *, sample: bool = False, until: float | None = None, 
     replay = None if live else ReplayReader(files, speed=speed, until=until, clock=_REPLAY_CLOCK)
     if replay is not None and readers is not None:
         readers.append(replay)
-    engine = Engine(files, replay=replay, poll_seconds=0.05, sample_layout=sample)
+    engine = Engine(files, replay=replay, poll_seconds=POLL, sample_layout=sample)
     engine.start()
     server = MapServer(engine, port=0, asker=asker(engine) if asker else None)
     server.start()
