@@ -69,6 +69,7 @@ class SettingsPort(CoordinatorPort):
         '_runtime_model',
         '_runtime_preflight',
         '_saved_describer_config',
+        '_saved_run_map',
         '_structured_output_self_test',
         '_windows_native_root_read_enabled',
         'adv_report_controller',
@@ -287,6 +288,16 @@ class Settings:
         except (AttributeError, FileNotFoundError, TypeError, ValueError):
             return compat.DescriberConfig()
 
+    def _saved_run_map(self) -> str:
+        """The project's saved run map setting; the run never changes it (its switches are for one run)."""
+        config = getattr(self.ports, "project_config", None)
+        if config is not None:
+            return config.run_map
+        try:
+            return self.ports.store.get_bello_config().run_map
+        except Exception:  # noqa: BLE001 - no saved state yet: the default
+            return "open"
+
     def _describer_config(self) -> compat.DescriberConfig:
         """This run's describer: the saved settings with the one-run --describer/--no-describer applied."""
         saved = self.ports._saved_describer_config()
@@ -356,6 +367,7 @@ class Settings:
             runtime_enabled=self.ports._runtime_choice(),
             log_distiller=self.ports._log_distiller_config(),
             describer=self.ports._saved_describer_config(),
+            run_map=self.ports._saved_run_map(),
             async_tools=self.ports._async_tools_enabled(),
             no_need_for_context=self.ports._no_need_for_context_config(),
             windows_native_root_read=self.ports._windows_native_root_read_enabled(),
@@ -388,7 +400,7 @@ class Settings:
         describer_summary = (f"on({describer.effective_model(self.ports._runtime_model() or compat.DEFAULT_MODEL)}"
                              f"/{describer.effort})" if describer.enabled else "off")
         if describer.enabled and not compat.os.environ.get("BELLO_UI_URL"):
-            # It runs only next to the run map (--ui or BELLO_UI=1).
+            # It runs only next to the run map (on unless --no-ui, BELLO_UI=0 or run_map off).
             describer_summary = "off(no-map)"
         goal_checkpoint_summary = ""
         if self.ports._goal_enabled() and (checkpoint := self.ports._goal_adversary_after_returns()):

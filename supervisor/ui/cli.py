@@ -3,14 +3,17 @@ from __future__ import annotations
 
 import json
 import os
+import queue
 import re
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import webbrowser
 from pathlib import Path
+from typing import Callable, Mapping
 
 import click
 
@@ -20,6 +23,15 @@ from .server import MapServer
 from .sources import ReplayReader
 
 UI_ENV_URL = "BELLO_UI_URL"
+# Set by the outermost `bello` when its run map should open in the browser once the run has started.
+UI_ENV_OPEN = "BELLO_UI_OPEN"
+# How long a run waits at most for its map to announce its link; a slower map is left out.
+START_SECONDS = 10.0
+# How long the run listens for a failed browser start (it never waits for it).
+BROWSER_REPORT_SECONDS = 20.0
+_ON = {"1", "true", "on", "yes"}
+_OFF = {"0", "false", "off", "no"}
+_OPEN_SCRIPT = "import sys, webbrowser; sys.exit(0 if webbrowser.open(sys.argv[1]) else 1)"
 
 
 def _parse_until(value: str | None) -> float | None:
@@ -36,7 +48,7 @@ def _parse_until(value: str | None) -> float | None:
 
 
 def _watch_parent(pid: int, on_exit) -> None:
-    """Stop when the process that started us is gone (for ``bello --ui``)."""
+    """Stop when the process that started us is gone (for the map of a run)."""
 
     from .engine import pid_alive
 
@@ -141,13 +153,110 @@ def ui_command(project: Path | None, port: int, no_open: bool, replay_dir: Path 
           announce_json=announce_json, exit_with_parent=exit_with_parent)
 
 
-def start_with_run(project: Path) -> subprocess.Popen | None:
-    """Start the map server next to a run (``bello --ui``); return the process.
+def saved_run_map(project: Path) -> str:
+    """The project's saved ``run_map`` setting; never raises: anything unreadable means the default, open."""
 
-    The server runs as a child process so it never competes with the
-    controller, never opens a browser and stops when this process exits.
-    The link is handed to the controller through an environment variable that
-    the controller removes before it starts any agent.
+    from supervisor.project_config import RUN_MAP_CHOICES, project_config_path
+
+    try:
+        data = json.loads(project_config_path(Path(project)).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return "open"
+    value = data.get("run_map") if isinstance(data, dict) else None
+    value = value.strip().lower() if isinstance(value, str) else value
+    return value if value in RUN_MAP_CHOICES else "open"
+
+
+def run_map_switches(project: Path, *, ui: bool | None, no_open: bool,
+                     environ: Mapping[str, str] | None = None) -> tuple[bool, bool]:
+    """Whether this run starts its map, and whether it asks to open it in the browser.
+
+    The map is on by default. ``--ui``/``--no-ui`` decide for one run; without them
+    ``BELLO_UI`` (1/true/on/yes or 0/false/off/no) does, then the saved ``run_map``
+    setting. The browser is asked for unless ``--no-open`` or the saved setting is
+    ``link``; whether one can be opened here is :func:`browser_unavailable`'s call.
+    """
+
+    environ = os.environ if environ is None else environ
+    saved = saved_run_map(project)
+    if ui is not None:
+        start = ui
+    else:
+        value = environ.get("BELLO_UI", "").strip().lower()
+        start = True if value in _ON else False if value in _OFF else saved != "off"
+    return start, start and not no_open and saved != "link"
+
+
+def _truthy(value: str | None) -> bool:
+    return bool(value and value.strip() and value.strip().lower() not in _OFF)
+
+
+def browser_unavailable(environ: Mapping[str, str] | None = None, platform: str | None = None) -> str | None:
+    """Why no browser should be opened in this session; None when a desktop session is likely.
+
+    No browser under CI. A set ``BROWSER`` says how this session opens links (an
+    editor's remote helper, ``wslview``, a script), so it is used even over SSH.
+    Otherwise an SSH session without a display gets none, and neither does Linux
+    or another Unix without ``DISPLAY`` or ``WAYLAND_DISPLAY``. macOS and Windows
+    have a desktop.
+    """
+
+    environ = os.environ if environ is None else environ
+    platform = sys.platform if platform is None else platform
+    if _truthy(environ.get("CI")):
+        return "CI"
+    if (environ.get("BROWSER") or "").strip():
+        return None
+    display = bool((environ.get("DISPLAY") or "").strip() or (environ.get("WAYLAND_DISPLAY") or "").strip())
+    if not display and any((environ.get(name) or "").strip() for name in ("SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY")):
+        return "an SSH session without a display"
+    if platform == "darwin" or platform.startswith(("win", "cygwin")):
+        return None
+    return None if display else "no display"
+
+
+def open_in_browser(url: str, *, report: Callable[[str], None] | None = None) -> None:
+    """Open the link once in the default browser, through Python's webbrowser (so ``$BROWSER`` applies).
+
+    It runs in a short-lived process of its own, with no terminal: a run never waits
+    for it, and a console browser cannot take the run's terminal. When it fails within
+    a few seconds, ``report`` gets one line.
+    """
+
+    command = [sys.executable, "-I", "-c", _OPEN_SCRIPT, url]
+    try:
+        process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                   stderr=subprocess.DEVNULL, cwd=tempfile.gettempdir(),
+                                   start_new_session=(os.name != "nt"))
+    except OSError:
+        process = None
+    if report is None:
+        return
+    message = "run map: could not open a browser; open the link above by hand"
+    if process is None:
+        report(message)
+        return
+
+    def wait() -> None:
+        try:
+            failed = process.wait(timeout=BROWSER_REPORT_SECONDS) != 0
+        except subprocess.TimeoutExpired:
+            return
+        if failed:
+            report(message)
+
+    threading.Thread(target=wait, name="bello-map-browser", daemon=True).start()
+
+
+def start_with_run(project: Path) -> subprocess.Popen | None:
+    """Start the map server next to a run; return the process, or None when it could not start.
+
+    The server runs as a child process so it never competes with the controller
+    and stops when this process exits. It opens no browser itself: the controller
+    does once the run has started (see ``UI_ENV_OPEN``). The link is handed to the
+    controller through an environment variable that the controller removes before
+    it starts any agent. A map that has not announced its link within
+    ``START_SECONDS`` is stopped: the run never waits longer for it.
     """
 
     command = [sys.executable, "-m", "supervisor.ui.cli", str(project), "--no-open", "--announce-json",
@@ -157,18 +266,28 @@ def start_with_run(project: Path) -> subprocess.Popen | None:
                                    text=True, start_new_session=(os.name != "nt"))
     except OSError:
         return None
-    deadline = time.monotonic() + 20
-    line = ""
-    while time.monotonic() < deadline:
-        line = process.stdout.readline() if process.stdout else ""
-        if line or process.poll() is not None:
-            break
+    lines: queue.Queue[str] = queue.Queue()
+
+    def read() -> None:
+        # Reads every line, so the pipe never fills up; ends with the process.
+        try:
+            for text in process.stdout or ():
+                lines.put(text)
+        except (OSError, ValueError):
+            pass
+        lines.put("")
+
+    threading.Thread(target=read, name="bello-map-announce", daemon=True).start()
+    try:
+        line = lines.get(timeout=START_SECONDS)
+    except queue.Empty:
+        line = ""
     try:
         url = json.loads(line).get("url") if line else None
-    except ValueError:
+    except (ValueError, AttributeError):
         url = None
-    if not url:
-        process.terminate()
+    if not isinstance(url, str) or not url:
+        stop_with_run(process)
         return None
     os.environ[UI_ENV_URL] = url
     return process

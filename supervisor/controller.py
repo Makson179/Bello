@@ -9,6 +9,7 @@ import shlex
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
 import time
 from collections import OrderedDict, deque
@@ -726,6 +727,7 @@ class BelloController:
     _log_distiller_config = service_method('settings', Settings._log_distiller_config)
     _describer_config = service_method('settings', Settings._describer_config)
     _saved_describer_config = service_method('settings', Settings._saved_describer_config)
+    _saved_run_map = service_method('settings', Settings._saved_run_map)
     _windows_native_root_read_enabled = service_method('settings', Settings._windows_native_root_read_enabled)
     _effective_completion_review = service_method('settings', Settings._effective_completion_review)
     _adversary_enabled_for_config = service_method('settings', Settings._adversary_enabled_for_config)
@@ -1312,8 +1314,14 @@ class BelloController:
 
 
     def _run_map_hint(self) -> str:
+        from supervisor.ui.cli import UI_ENV_OPEN, open_in_browser
+
         url = os.environ.pop("BELLO_UI_URL", None)
+        open_wanted = os.environ.pop(UI_ENV_OPEN, None) == "1"
         if url and url.startswith("http://127.0.0.1:"):
+            # Once per `bello`: the run has started; a restart after a crash keeps the page it had.
+            if open_wanted and not getattr(self._durable_run, "restored", False):
+                open_in_browser(url, report=lambda line: print(line, file=sys.stderr, flush=True))
             return f"run map: {url}"
         return f"run map: open it with `bello ui {self.project_root}`, or start Bello with --ui"
 
@@ -1534,6 +1542,7 @@ class BelloController:
             log_distiller=self._log_distiller_config().to_json_data(),
             # The saved describer choice; a one-run --no-describer is never written.
             describer=self._saved_describer_config().to_json_data(),
+            run_map=self._saved_run_map(),
             multi_agent=project_config.multi_agent.to_json_data(),
             completion_multi_agent=project_config.completion_multi_agent.to_json_data(),
             adversary_multi_agent=project_config.adversary_multi_agent.to_json_data(),
@@ -1677,6 +1686,7 @@ class BelloController:
                     "windows_native_root_read": self._windows_native_root_read_enabled(),
                     "log_distiller": self._log_distiller_config().to_json_data(),
                     "describer": self._saved_describer_config().to_json_data(),
+                    "run_map": self._saved_run_map(),
                     "multi_agent": project_config.multi_agent.to_json_data(),
                     "completion_multi_agent": project_config.completion_multi_agent.to_json_data(),
                     "adversary_multi_agent": project_config.adversary_multi_agent.to_json_data(),

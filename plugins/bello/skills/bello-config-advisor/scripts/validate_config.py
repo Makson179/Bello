@@ -65,6 +65,9 @@ API_FALLBACK_ROLES = {"coder", "revision_coder", "runtime", "completion", "adver
 # The run map's describer: on by default, the runtime model unless chosen. It never blocks a run.
 DESCRIBER_DEFAULT = {"enabled": True, "model": None, "effort": "low"}
 OPTIONAL_INTEGER_KEYS = {"goal_adversary_after_returns"}
+# The run map with each run: open (default), link (only print it) or off.
+RUN_MAP_CHOICES = ("open", "link", "off")
+OPTIONAL_CHOICE_KEYS = {"run_map"}
 
 
 def _is_int(value: Any, *, minimum: int = 0) -> bool:
@@ -266,7 +269,8 @@ def validate(
     except ValueError as exc:
         return [f"catalog: {exc}; supply a current catalog from inspect_models.py"]
     missing = REQUIRED_KEYS - config.keys()
-    extra = config.keys() - REQUIRED_KEYS - OPTIONAL_BOOLEAN_KEYS - OPTIONAL_OBJECT_KEYS - OPTIONAL_INTEGER_KEYS
+    extra = (config.keys() - REQUIRED_KEYS - OPTIONAL_BOOLEAN_KEYS - OPTIONAL_OBJECT_KEYS - OPTIONAL_INTEGER_KEYS
+             - OPTIONAL_CHOICE_KEYS)
     if missing:
         errors.append(f"root: missing keys {sorted(missing)}")
     if extra:
@@ -274,6 +278,8 @@ def validate(
     for field in sorted(OPTIONAL_BOOLEAN_KEYS):
         if type(config.get(field, OPTIONAL_BOOLEAN_DEFAULTS[field])) is not bool:
             errors.append(f"{field}: expected boolean")
+    if config.get("run_map", "open") not in RUN_MAP_CHOICES:
+        errors.append(f"run_map: expected one of {', '.join(RUN_MAP_CHOICES)}")
     for field in sorted(OPTIONAL_INTEGER_KEYS):
         if not _is_int(config.get(field, 0)):
             errors.append(f"{field}: expected a non-negative integer")

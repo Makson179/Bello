@@ -7,5 +7,5 @@
 * :mod:`supervisor.ui.mapbuilder` – UI events to the map model and its operations;
 * :mod:`supervisor.ui.labels` – every title on the map, by fixed rules;
 * :mod:`supervisor.ui.server` / :mod:`supervisor.ui.security` – loopback HTTP + SSE;
-* :mod:`supervisor.ui.cli` – the ``bello ui`` command and ``bello --ui``.
+* :mod:`supervisor.ui.cli` – the ``bello ui`` command and the map started with each run.
 """

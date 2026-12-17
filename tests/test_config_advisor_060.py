@@ -385,6 +385,31 @@ class AdvisorValidationTests(unittest.TestCase):
             self.assertEqual(inspected["current_project_config"], actual)
             self.assertEqual(validate(inspected["current_project_config"]), [])
 
+    def test_run_map_setting_roundtrips_and_is_checked(self):
+        from supervisor.project_config import _config_from_payload
+        for run_map in ("open", "link", "off"):
+            candidate = config()
+            candidate["run_map"] = run_map
+            actual = _config_from_payload(candidate, path=Path("synthetic.json")).to_json_data()
+            with tempfile.TemporaryDirectory() as name:
+                root = Path(name)
+                path = root / ".supervisor/config.json"
+                path.parent.mkdir()
+                path.write_text(json.dumps(actual))
+                inspected = INSPECTOR.inspect(root, include_bello_version=False, timeout_seconds=1)
+            self.assertTrue(inspected["source_config_valid"])
+            self.assertEqual(inspected["current_project_config"], actual)
+            self.assertEqual(validate(inspected["current_project_config"]), [])
+            # A run writes the default too (its state mirror): read as Bello reads it.
+            written = {**actual, "run_map": run_map}
+            self.assertEqual(INSPECTOR._normalize(written, config_exists=True).get("run_map", "open"), run_map)
+        candidate = config()
+        candidate["run_map"] = "sometimes"
+        self.assertIn("run_map: expected one of open, link, off", validate(candidate))
+        current = INSPECTOR._normalize(candidate, config_exists=True)
+        self.assertIn("run_map must be 'open', 'link' or 'off'",
+                      INSPECTOR._source_config_errors(candidate, current, config_exists=True))
+
     def test_mixed_c_a_and_children_pass(self):
         candidate = config()
         for field in ("multi_agent", "completion_multi_agent", "adversary_multi_agent"):

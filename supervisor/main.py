@@ -241,7 +241,7 @@ class BelloClickGroup(click.Group):
     "describer_enabled",
     default=None,
     help=("Turn the run map's describer on or off for this run only (default: the saved describer setting, "
-          "on). It runs only with the map (--ui or BELLO_UI=1): a cheap model, the runtime model by default, "
+          "on). It runs only with the run map (on by default): a cheap model, the runtime model by default, "
           "gives the map's key steps short plain titles and descriptions."),
 )
 @click.option(
@@ -280,11 +280,19 @@ class BelloClickGroup(click.Group):
     help="Restore a previously fenced interrupted run; never starts a fresh task.",
 )
 @click.option(
-    "--ui",
-    "start_ui",
+    "--ui/--no-ui",
+    "ui_choice",
+    default=None,
+    help="Start the live run map (local, read-only) with this run, print its link and open it in the browser "
+         "once the run has started: on by default. --no-ui runs without it; BELLO_UI=0 and the saved "
+         "run_map setting (open, link or off) turn it off too.",
+)
+@click.option(
+    "--no-open",
+    "no_open",
     is_flag=True,
-    help="Also start the live run map (local, read-only) and print its link. Never opens a browser. "
-         "BELLO_UI=1 does the same.",
+    help="Start the run map and print its link, but do not open a browser (the saved run_map=link does the "
+         "same). A browser is never opened under CI or over SSH without a display.",
 )
 @click.option(
     "--version",
@@ -330,7 +338,8 @@ def cli(
     adversary_runs: int | None,
     auto_recover: bool,
     recover: bool,
-    start_ui: bool,
+    ui_choice: bool | None,
+    no_open: bool,
 ) -> None:
     if ctx.invoked_subcommand is not None:
         return
@@ -354,17 +363,23 @@ def cli(
     # controller restarts; a watchdog worker reuses the link it inherited.
     ui_process = None
     describer_process = None
-    if (start_ui or os.environ.get("BELLO_UI", "").strip() == "1") and not is_watchdog_worker:
-        from supervisor.ui.cli import start_with_run
-        ui_process = start_with_run(Path.cwd())
-        if ui_process is None:
-            click.echo("run map: could not start; open it later with `bello ui`", err=True)
-        else:
-            # The describer runs next to the map, in its own process: it never blocks the run.
-            from supervisor.describer import start_with_run as start_describer
-            describer_process = start_describer(Path.cwd(), enabled=describer_enabled,
-                                                runtime_model=runtime_model or legacy_supervisor_model,
-                                                async_tools=async_tools)
+    if not is_watchdog_worker:
+        from supervisor.ui.cli import UI_ENV_OPEN, browser_unavailable, run_map_switches, start_with_run
+        os.environ.pop(UI_ENV_OPEN, None)
+        start_map, open_map = run_map_switches(Path.cwd(), ui=ui_choice, no_open=no_open)
+        if start_map:
+            ui_process = start_with_run(Path.cwd())
+            if ui_process is None:
+                click.echo("run map: could not start; open it later with `bello ui`", err=True)
+            else:
+                if open_map and browser_unavailable() is None:
+                    # The controller opens the link once the run has started (never for a refused run).
+                    os.environ[UI_ENV_OPEN] = "1"
+                # The describer runs next to the map, in its own process: it never blocks the run.
+                from supervisor.describer import start_with_run as start_describer
+                describer_process = start_describer(Path.cwd(), enabled=describer_enabled,
+                                                    runtime_model=runtime_model or legacy_supervisor_model,
+                                                    async_tools=async_tools)
     try:
         _run_cli_body(ctx, is_watchdog_worker=is_watchdog_worker, recover=recover, auto_recover=auto_recover,
                       watch_cli=watch_cli, PERMIT_ENV=PERMIT_ENV, task_path=task_path, plan_path=plan_path,
@@ -388,7 +403,8 @@ def cli(
             from supervisor.describer import stop_with_run as stop_describer
             stop_describer(describer_process)
         if ui_process is not None:
-            from supervisor.ui.cli import stop_with_run
+            from supervisor.ui.cli import UI_ENV_OPEN, stop_with_run
+            os.environ.pop(UI_ENV_OPEN, None)
             stop_with_run(ui_process)
 
 
@@ -974,6 +990,7 @@ def _echo_config_summary(config: ProjectConfig) -> None:
     if config.log_distiller.enabled:
         click.echo(f"distiller-model: {config.log_distiller.model_path or 'published model (automatic cache)'}")
     click.echo(f"describer: {str(config.describer.enabled).lower()} (runs with the run map)")
+    click.echo(f"run-map: {config.run_map}")
     if config.describer.enabled:
         default = 'default (' + config.describer.effective_model(config.runtime_mod) + ')'
         click.echo(f"describer-mod: {config.describer.model or default}")
