@@ -29,6 +29,10 @@ dependencies = [
   "prompt-toolkit>=3.0.53",
   "wcwidth>=0.9.6",
   "jsonschema>=4.26.0,<5",
+  # Python 3.14's compression.zstd for 3.11-3.13, so Claude Code downloads as Anthropic's zstd copy
+  # (115-128 MB) there too, instead of the npm package (153-163 MB). Only where Bello pins a managed
+  # Claude Code build (supervisor/runtime/claude_cli.py) and CPython gets a wheel: no compiler needed.
+  "backports.zstd>=1.9; python_version < '3.14' and platform_python_implementation == 'CPython' and ((sys_platform == 'darwin' and (platform_machine == 'arm64' or platform_machine == 'x86_64')) or (sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')) or (sys_platform == 'win32' and platform_machine == 'AMD64'))",
 ]
 
 [project.urls]

@@ -280,3 +280,47 @@ def test_the_prepare_message_names_the_actual_download(monkeypatch):
     message = _prepare_claude_cli_message()
     assert f"~{claude_cli.download_size(release) // 1_000_000} MB" in message
     assert "from Anthropic" in message and "~313 MB" not in message
+
+
+# Where each managed platform's Python reports itself in dependency markers.
+MARKER_PLATFORMS = {("Darwin", "arm64"): ("darwin", "arm64"), ("Darwin", "x86_64"): ("darwin", "x86_64"),
+                    ("Linux", "arm64"): ("linux", "aarch64"), ("Linux", "x86_64"): ("linux", "x86_64"),
+                    ("Windows", "x86_64"): ("win32", "AMD64")}
+
+
+def _zstd_backport_selected(sys_platform, machine, python, implementation="CPython"):
+    from pathlib import Path
+    import tomllib
+
+    from packaging.markers import default_environment
+    from packaging.requirements import Requirement
+
+    project = tomllib.loads((Path(__file__).resolve().parents[1] / "pyproject.toml").read_text(encoding="utf-8"))
+    found = [Requirement(raw) for raw in project["project"]["dependencies"] if Requirement(raw).name == "backports.zstd"]
+    assert len(found) == 1 and str(found[0].specifier) == ">=1.9"
+    environment = {**default_environment(), "sys_platform": sys_platform, "platform_machine": machine,
+                   "python_version": python, "python_full_version": f"{python}.0",
+                   "platform_python_implementation": implementation}
+    return found[0].marker.evaluate(environment)
+
+
+@pytest.mark.parametrize("python", ["3.11", "3.12", "3.13"])
+def test_older_pythons_get_the_zstd_decoder_on_every_managed_platform(python):
+    # backports.zstd 1.9.0 publishes CPython 3.11-3.13 wheels for each of these: nothing is compiled.
+    assert set(MARKER_PLATFORMS) == set(claude_cli.MANAGED_RELEASES)
+    for sys_platform, machine in MARKER_PLATFORMS.values():
+        assert _zstd_backport_selected(sys_platform, machine, python)
+
+
+@pytest.mark.parametrize(("sys_platform", "machine", "python", "implementation"), [
+    ("darwin", "arm64", "3.14", "CPython"),  # the standard library has compression.zstd
+    ("linux", "x86_64", "3.15", "CPython"),
+    ("linux", "armv7l", "3.13", "CPython"),  # no managed build there, and no wheel
+    ("linux", "ppc64le", "3.12", "CPython"),
+    ("win32", "ARM64", "3.13", "CPython"),
+    ("freebsd14", "amd64", "3.12", "CPython"),
+    ("linux", "x86_64", "3.11", "PyPy"),  # musl's PyPy has no wheel; a marker cannot tell musl from glibc
+])
+def test_the_zstd_decoder_is_never_installed_where_it_is_unused_or_would_be_compiled(
+        sys_platform, machine, python, implementation):
+    assert not _zstd_backport_selected(sys_platform, machine, python, implementation)

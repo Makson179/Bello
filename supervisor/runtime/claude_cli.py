@@ -413,7 +413,8 @@ def _install(release: OfficialCliRelease, download: Callable[[OfficialCliRelease
 
 
 def _zstd():
-    """Python 3.14's zstd module, or its API-identical backport when installed; else None."""
+    """Python 3.14's zstd module, or its API-identical backport (a dependency on Python 3.11-3.13
+    where Bello pins a managed build); else None."""
     try:
         from compression import zstd
     except ImportError:
