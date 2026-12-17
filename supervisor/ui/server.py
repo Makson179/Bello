@@ -11,6 +11,7 @@ import gzip
 import json
 import re
 import socket
+import socketserver
 import sys
 import threading
 import time
@@ -391,6 +392,12 @@ class _LoopbackServer(ThreadingHTTPServer):
     def __init__(self, *args: Any, **kwargs: Any):
         self.closing = threading.Event()  # set by MapServer.stop(): open streams end
         super().__init__(*args, **kwargs)
+
+    def server_bind(self) -> None:
+        # Not HTTPServer's own: it asks DNS for the address's host name (socket.getfqdn), which takes half a minute
+        # on some machines, longer than a run waits for its map. The map never uses that name.
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
 
     def handle_error(self, request: Any, client_address: Any) -> None:
         # Clients that go away mid-response are normal; anything else is still reported.

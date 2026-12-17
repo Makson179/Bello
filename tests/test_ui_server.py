@@ -995,6 +995,18 @@ def test_the_ipv6_loopback_listener_serves_the_same_map(stub):
     assert reply.status == 200 and reply.json()["epoch"] == stub.engine.epoch
 
 
+def test_the_listeners_start_without_asking_dns_for_a_host_name(monkeypatch):
+    # HTTPServer's own bind looks each address up (socket.getfqdn): half a minute per address on some machines,
+    # longer than a run waits for its map to announce its link.
+    def lookup(*_args, **_kwargs):
+        raise AssertionError("the map asked DNS for a host name")
+
+    monkeypatch.setattr(socket, "getfqdn", lookup)
+    monkeypatch.setattr(socket, "gethostbyaddr", lookup)
+    with serving(StubEngine(wait_cap=0.1)) as server:
+        assert call(server, "GET", "/").status == 200
+
+
 # --------------------------------------------------------------------------- 9. run documents and details
 def test_only_the_six_run_documents_are_on_the_list():
     assert set(RUN_FILES) == set(DOCUMENTS)
