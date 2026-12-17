@@ -763,3 +763,127 @@ def test_git_status_does_not_launch_project_path_executable(
 
     assert launcher._git_status(project) == ""
     assert not marker.exists()
+
+
+def _install_task_text_fake_bello(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, supports_text: bool) -> Path:
+    """A fake Bello that records each command line it gets; an old one refuses --task-text as click would."""
+    executable = _install_pipx_fake_bello(tmp_path, monkeypatch)
+    body = executable.read_text(encoding="utf-8")
+    executable.write_text(
+        body.replace(
+            "import json\n",
+            "import json, sys\n"
+            "from pathlib import Path as _P\n"
+            f"with open({str(tmp_path / 'calls.jsonl')!r}, 'a', encoding='utf-8') as _log:\n"
+            "    _log.write(json.dumps(sys.argv[1:]) + '\\n')\n"
+            + ("" if supports_text else
+               "if '--task-text' in sys.argv:\n"
+               "    print(\"Error: No such option: --task-text\", file=sys.stderr)\n"
+               "    raise SystemExit(2)\n")
+            + "if '--help' in sys.argv:\n"
+            "    print('Usage: bello [OPTIONS]')\n"
+            "    raise SystemExit(0)\n",
+            1,
+        ),
+        encoding="utf-8",
+    )
+    return executable
+
+
+def _calls(tmp_path: Path) -> list[list[str]]:
+    path = tmp_path / "calls.jsonl"
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()] if path.exists() else []
+
+
+def test_task_text_is_handed_to_bello_as_its_task_text_form(tmp_path: Path) -> None:
+    launcher = _load_launcher()
+    project = tmp_path / "project"
+    project.mkdir()
+    executable = tmp_path / "bello"
+    executable.write_text("placeholder", encoding="utf-8")
+    executable = executable.resolve()
+    (project / "fix").write_text("a file named like the text", encoding="utf-8")
+
+    for text in ("fix the login", "fix", 'say "hi" twice\nthen stop'):
+        assert launcher._build_bello_command(project, task_text=text, executable=executable) == [
+            str(executable), "--task-text", text]
+    command = launcher._build_bello_command(project, task_text="fix the login", executable=executable)
+    assert launcher._validate_saved_command(project, {"command": command, "executable": command[0]}) == command
+
+
+@pytest.mark.parametrize(("arguments", "message"), [
+    ({"task_text": "  \n"}, "the task text is empty"),
+    ({"task_text": "fix\x00it"}, "NUL"),
+    ({"task_text": "x" * 16_001}, "longer than 16000 characters"),
+    ({"task_text": "fix the login", "task": "TASK.md"}, "not both"),
+])
+def test_a_task_text_bello_cannot_take_is_refused_before_anything_starts(tmp_path: Path, arguments, message) -> None:
+    launcher = _load_launcher()
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / "TASK.md").write_text("task", encoding="utf-8")
+    with pytest.raises(launcher.LauncherError, match=message):
+        launcher._build_bello_command(project, executable=tmp_path / "bello", **arguments)
+
+
+@pytest.mark.parametrize("command_tail", [
+    ["--task-text", "fix the login", "--task-text", "again"],
+    ["--task-text", "fix the login", "--task", "TASK.md"],
+    ["--task-text", ""],
+    ["--task-text"],
+])
+def test_a_saved_launch_with_a_changed_task_text_is_refused(tmp_path: Path, command_tail) -> None:
+    launcher = _load_launcher()
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / "TASK.md").write_text("task", encoding="utf-8")
+    executable = tmp_path / "bello"
+    executable.write_text("placeholder", encoding="utf-8")
+    command = [str(executable.resolve()), *command_tail]
+    with pytest.raises(launcher.LauncherError):
+        launcher._validate_saved_command(project, {"command": command, "executable": command[0]})
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the test fixture uses a POSIX shebang")
+def test_start_with_task_text_runs_bello_with_it_and_writes_no_task_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    launcher = _load_launcher()
+    project = tmp_path / "project"
+    project.mkdir()
+    executable = _install_task_text_fake_bello(tmp_path, monkeypatch, supports_text=True)
+
+    initial = launcher.start(project, task_text="fix the login")
+    assert initial["launcher"]["status"] in {"launching", "running", "exited"}
+    deadline = time.monotonic() + 5
+    while (observed := launcher.status(project))["launcher"]["status"] not in launcher.TERMINAL_STATES:
+        assert time.monotonic() < deadline, observed
+        time.sleep(0.05)
+
+    assert observed["launcher"]["exitCode"] == 0
+    assert observed["launcher"]["command"] == [str(executable.resolve()), "--task-text", "fix the login"]
+    assert _calls(tmp_path) == [["--task-text", "check", "--help"], ["--task-text", "fix the login"]]
+    assert not any(path.suffix == ".md" for path in project.iterdir())
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the test fixture uses a POSIX shebang")
+def test_start_with_task_text_and_an_older_bello_says_so_and_creates_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    launcher = _load_launcher()
+    project = tmp_path / "project"
+    project.mkdir()
+    _install_task_text_fake_bello(tmp_path, monkeypatch, supports_text=False)
+
+    with pytest.raises(launcher.LauncherError, match="needs Bello 0.9.0 or later"):
+        launcher.start(project, task_text="fix the login")
+    assert _calls(tmp_path) == [["--task-text", "check", "--help"]]
+    assert list(project.iterdir()) == []
+
+
+def test_the_start_command_line_takes_task_text(monkeypatch: pytest.MonkeyPatch, capsys) -> None:
+    launcher = _load_launcher()
+    seen = {}
+    monkeypatch.setattr(launcher, "start", lambda project, **kwargs: seen.update(kwargs) or {"ok": True})
+    assert launcher.main(["start", "--project", ".", "--task-text", "fix the login"]) == 0
+    assert seen == {"task": None, "task_text": "fix the login", "plan": None}

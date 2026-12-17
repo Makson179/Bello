@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Small, dependency-free background launcher and status reader for Bello."""
+"""Small, dependency-free background launcher and status reader for Bello.
+
+``start --task FILE`` hands Bello a task file; ``start --task-text TEXT`` hands it the request
+as text, as ``bello "TEXT"`` does (Bello keeps the text in its own state folder), so an agent
+need not write a task file first.
+"""
 
 from __future__ import annotations
 
@@ -34,6 +39,11 @@ STDERR_NAME = "bello.err.log"
 MAX_JSON_BYTES = 256 * 1024
 TAIL_BYTES = 12 * 1024
 TAIL_LINES = 80
+# A task given as text travels on Bello's command line, which Windows caps at 32,767 characters even
+# when every character must be escaped; a longer task goes in a file (--task).
+MAX_TASK_TEXT_CHARACTERS = 16_000
+# How long the check that the installed Bello takes a task as text may take.
+PROBE_SECONDS = 60
 
 
 class LauncherError(RuntimeError):
@@ -356,19 +366,58 @@ def _find_bello(project: Path) -> Path:
     return path
 
 
+def _checked_task_text(text: str) -> str:
+    if not text.strip():
+        raise LauncherError("the task text is empty")
+    if "\x00" in text:
+        raise LauncherError("the task text contains a NUL character")
+    if len(text) > MAX_TASK_TEXT_CHARACTERS:
+        raise LauncherError(f"the task text is longer than {MAX_TASK_TEXT_CHARACTERS} characters; write it to a "
+                            "task file inside the project and pass --task instead")
+    return text
+
+
 def _build_bello_command(
     project: Path,
     *,
     task: str | None = None,
+    task_text: str | None = None,
     plan: str | None = None,
     executable: Path | None = None,
 ) -> list[str]:
+    if task is not None and task_text is not None:
+        raise LauncherError("give the task either as a file (--task) or as text (--task-text), not both")
     command = [str(executable or _find_bello(project))]
     if task is not None:
         command.extend(("--task", str(_resolve_input_file(project, task, "task"))))
+    if task_text is not None:
+        # The form `bello "TEXT"` maps to; as an option, one word or a file's name stays text too.
+        command.extend(("--task-text", _checked_task_text(task_text)))
     if plan is not None:
         command.extend(("--plan", str(_resolve_input_file(project, plan, "plan"))))
     return command
+
+
+def _require_task_text_support(command: list[str], project: Path) -> None:
+    """Bello before 0.9.0 takes no task as text: say so before launching, not in a failed run's log."""
+    if "--task-text" not in command:
+        return
+    try:
+        # An older Bello refuses the unknown option before it reads --help; offline either way.
+        result = subprocess.run(
+            [command[0], "--task-text", "check", "--help"],
+            cwd=project,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+            timeout=PROBE_SECONDS,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise LauncherError(f"could not check that the installed Bello takes a task as text: {exc}") from exc
+    if result.returncode != 0:
+        raise LauncherError("the installed Bello takes no task as text (that needs Bello 0.9.0 or later): "
+                            "update it with `bello update`, or write the task to a file and pass --task")
 
 
 def _validate_saved_command(project: Path, launch: dict[str, Any]) -> list[str]:
@@ -397,9 +446,14 @@ def _validate_saved_command(project: Path, launch: dict[str, Any]) -> list[str]:
     seen: set[str] = set()
     while index < len(command):
         option = command[index]
-        if option not in {"--task", "--plan"} or option in seen or index + 1 >= len(command):
+        if (option not in {"--task", "--task-text", "--plan"} or option in seen or index + 1 >= len(command)
+                or {option, *seen} >= {"--task", "--task-text"}):
             raise LauncherError("saved Bello command contains unsupported options")
         seen.add(option)
+        if option == "--task-text":
+            _checked_task_text(command[index + 1])
+            index += 2
+            continue
         label = option.removeprefix("--")
         expected = _resolve_input_file(project, command[index + 1], label)
         if str(expected) != command[index + 1]:
@@ -630,6 +684,7 @@ def start(
     project_value: str | os.PathLike[str] = ".",
     *,
     task: str | None = None,
+    task_text: str | None = None,
     plan: str | None = None,
 ) -> dict[str, Any]:
     project = _project_path(project_value)
@@ -648,7 +703,8 @@ def start(
         )
 
     # Everything the launch needs is resolved before anything is created in the project.
-    command = _build_bello_command(project, task=task, plan=plan)
+    command = _build_bello_command(project, task=task, task_text=task_text, plan=plan)
+    _require_task_text_support(command, project)
     created_supervisor = not os.path.lexists(project / RUN_DIRECTORY.parts[0])
     run_dir = _run_directory(project, create=True)
     if created_supervisor:
@@ -770,7 +826,8 @@ def _parser() -> argparse.ArgumentParser:
         command = subparsers.add_parser(name)
         command.add_argument("--project", default=".")
         if name == "start":
-            command.add_argument("--task")
+            command.add_argument("--task", help="the task as a file inside the project")
+            command.add_argument("--task-text", help='the task as text, as `bello "TEXT"` takes it')
             command.add_argument("--plan")
     worker = subparsers.add_parser("_run", help=argparse.SUPPRESS)
     worker.add_argument("--project", required=True)
@@ -784,7 +841,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "_run":
             return _run_worker(args.project, args.token)
         result = (
-            start(args.project, task=args.task, plan=args.plan)
+            start(args.project, task=args.task, task_text=args.task_text, plan=args.plan)
             if args.command == "start"
             else status(args.project)
         )
