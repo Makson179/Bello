@@ -2650,7 +2650,12 @@ def test_a_burst_of_changes_takes_what_moves_on_from_where_it_is_and_ends_as_the
             assert ended and all(abs(frame["left"] - min(frame["goal"], frame["end"])) <= 1 for frame in ended), ended
         if kind == "fanout" and not rows:
             assert frames[-1]["left"] > 300 and abs(frames[-1]["left"] - frames[-1]["end"]) <= 1, "the view went with the run"
-        # The page that was watched is the page drawn at once.
+        # The page that was watched is the page drawn at once. (The mascot is no part of the run: a stroll that a paused
+        # replay ends leaves it on the step nearest to a spot picked at random, and the words of a top-row step it sits on
+        # rise over it. It sits first where a page drawn at once seats it.)
+        page.eval("(() => { const m = window.__belloMap.mascot(), g = window.__belloMap.graph; m.halt(); "
+                  "m.settle(m.target(g.geo) || g.geo.nodes[0].id, true); })(); 0")
+        page.wait_for(AT_REST, message="the mascot where a page drawn at once seats it")
         played, left = page.eval(CANON), page.eval("document.getElementById('gScroll').scrollLeft")
         _reload(page)
         page.wait_for(f"{STATUS} === {_js(status)} && {AT_REST}", message="the page drawn at once")
