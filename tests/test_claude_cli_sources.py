@@ -9,11 +9,13 @@ from __future__ import annotations
 from dataclasses import replace
 import hashlib
 import io
+import ssl
 import tarfile
 import urllib.error
 
 import pytest
 
+from supervisor.https import CertificateError
 from supervisor.runtime import claude_cli
 
 PAYLOAD = b"official managed Claude CLI fixture, not executable code\n" * 64
@@ -276,6 +278,37 @@ def test_all_sources_failing_installs_nothing_and_names_each_failure(network, tm
     assert "registry.npmjs.org: unreachable (temporary failure in name resolution" in message
     assert "downloads.claude.ai: timed out" in message and "no other executable is used" in message
     assert [path.name for path in _root(tmp_path).iterdir()] == [f".{_release().sha256}.lock"]
+
+
+def test_a_certificate_failure_is_named_with_its_fix_not_as_an_unavailable_service(network, monkeypatch, tmp_path):
+    served, requests = network
+    monkeypatch.setattr(claude_cli, "_zstd", lambda: None)
+    for url, host in ((NPM_URL, "registry.npmjs.org"), (RAW_URL, "downloads.claude.ai")):
+        failure = ssl.SSLCertVerificationError(1, "[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed")
+        failure.verify_message = "unable to get local issuer certificate"
+        served[url] = CertificateError(host, failure)
+    with pytest.raises(claude_cli.ClaudeCliError) as caught:
+        _install(_release(npm=_npm_package()))
+    message = str(caught.value)
+    assert caught.value.kind == "download" and requests == [NPM_URL, RAW_URL]
+    assert ("(registry.npmjs.org: certificate verification failed (unable to get local issuer certificate); "
+            "downloads.claude.ai: certificate verification failed (unable to get local issuer certificate)). "
+            'This is a certificate problem: run "Install Certificates.command" for a python.org Python') in message
+    assert "SSL_CERT_FILE" in message and message.endswith("Nothing was installed; no other executable is used instead")
+    assert "region" not in message and "unreachable" not in message
+    assert [path.name for path in _root(tmp_path).iterdir()] == [f".{_release().sha256}.lock"]
+
+
+def test_an_unreachable_source_keeps_its_own_message(network, monkeypatch):
+    served, _ = network
+    monkeypatch.setattr(claude_cli, "_zstd", lambda: None)
+    served[RAW_URL] = urllib.error.URLError("temporary failure in name resolution")
+    with pytest.raises(claude_cli.ClaudeCliError) as caught:
+        _install(_release())
+    message = str(caught.value)
+    assert ("downloads.claude.ai: unreachable (temporary failure in name resolution; "
+            "the service can be unavailable in some regions)") in message
+    assert "certificate" not in message
 
 
 @pytest.mark.parametrize("field,url", [

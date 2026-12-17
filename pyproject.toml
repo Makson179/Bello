@@ -33,6 +33,10 @@ dependencies = [
   # (115-128 MB) there too, instead of the npm package (153-163 MB). Only where Bello pins a managed
   # Claude Code build (supervisor/runtime/claude_cli.py) and CPython gets a wheel: no compiler needed.
   "backports.zstd>=1.9; python_version < '3.14' and platform_python_implementation == 'CPython' and ((sys_platform == 'darwin' and (platform_machine == 'arm64' or platform_machine == 'x86_64')) or (sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')) or (sys_platform == 'win32' and platform_machine == 'AMD64'))",
+  # The operating system's trust store for Bello's downloads where Python has no CA certificates
+  # (python.org's macOS Python before "Install Certificates.command") or one fails verification
+  # (supervisor/https.py). Pure Python, for every Python truststore supports: 3.10 and later.
+  "truststore>=0.10.5; python_version >= '3.10'",
 ]
 
 [project.urls]

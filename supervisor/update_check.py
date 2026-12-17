@@ -19,6 +19,7 @@ from packaging.version import InvalidVersion, Version
 
 from supervisor import __version__
 from supervisor.executables import resolve_trusted_executable
+from supervisor.https import CertificateError, urlopen
 
 
 DISTRIBUTION_NAME = "bello"
@@ -125,12 +126,14 @@ def latest_pypi_version(
     url = f"{base_url.rstrip('/')}/{quoted_name}/json"
     request = urllib.request.Request(url, headers={"Accept": "application/json"})
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
+        with urlopen(request, timeout=timeout) as response:
             raw = response.read()
     except urllib.error.HTTPError as exc:
         if exc.code == 404:
             raise UpdateCheckError(f"package {package_name!r} was not found on PyPI") from exc
         raise UpdateCheckError(f"PyPI returned HTTP {exc.code} while checking for updates") from exc
+    except CertificateError as exc:
+        raise UpdateCheckError(f"could not check PyPI for updates: {exc}") from exc
     except urllib.error.URLError as exc:
         reason = getattr(exc, "reason", exc)
         raise UpdateCheckError(f"could not reach PyPI while checking for updates: {reason}") from exc

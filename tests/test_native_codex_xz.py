@@ -10,12 +10,14 @@ import hashlib
 import io
 import json
 import lzma
+import ssl
 import tarfile
 from urllib.error import HTTPError, URLError
 
 import pytest
 
 from scripts import release_native_codex_candidate as release_tooling
+from supervisor.https import CertificateError
 from supervisor.runtime import native_codex_archives as archives
 from supervisor.runtime import native_codex_install as install
 
@@ -174,6 +176,25 @@ def test_when_both_archives_fail_nothing_is_installed(helper):
     served[GZ_URL] = b"not the pinned archive"
     with pytest.raises(ValueError, match="Native Codex download does not have the pinned size"):
         install.ensure_native_selection()
+    assert requests == [XZ_URL, GZ_URL]
+    assert [path.name for path in root.iterdir()] == [f".{bundle.archive_sha256}.lock"]
+
+
+def test_a_certificate_failure_is_reported_as_a_certificate_problem_with_its_fix(helper):
+    from click import ClickException
+    from supervisor.main import _install_codex_helper
+
+    bundle, *_, served, requests, root = helper
+    for url in (XZ_URL, GZ_URL):
+        failure = ssl.SSLCertVerificationError(1, "[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed")
+        failure.verify_message = "unable to get local issuer certificate"
+        served[url] = CertificateError("github.com", failure)
+    with pytest.raises(ClickException) as caught:  # bello runtime install codex
+        _install_codex_helper()
+    message = caught.value.message
+    assert message.startswith("certificate problem: the HTTPS certificate of github.com could not be verified "
+                              '(unable to get local issuer certificate); to fix it, run "Install Certificates.command"')
+    assert "SSL_CERT_FILE" in message and "region" not in message
     assert requests == [XZ_URL, GZ_URL]
     assert [path.name for path in root.iterdir()] == [f".{bundle.archive_sha256}.lock"]
 

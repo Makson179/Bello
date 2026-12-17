@@ -38,10 +38,11 @@ import tarfile
 import tempfile
 from typing import Callable, Literal
 import urllib.error
-from urllib.request import Request, urlopen
+from urllib.request import Request
 
 from supervisor.appserver import AppServerError
 from supervisor.filesystem_safety import is_link_or_reparse
+from supervisor.https import CERTIFICATE_FIX, CertificateError, urlopen
 from supervisor.runtime.runtime_versions import after_install, mark_in_use
 from supervisor.state import FileLock
 
@@ -463,6 +464,7 @@ def _download(release: OfficialCliRelease, destination: Path) -> None:
             or release.npm is not None and release.npm.url != npm):
         raise ValueError("the Claude Code CLI download must use Anthropic's official release host or npm package")
     failures: list[str] = []
+    certificate = False
     for label, archive in _sources(release):
         if failures:
             # The size first announced was the first source's: say what is downloaded instead.
@@ -486,6 +488,9 @@ def _download(release: OfficialCliRelease, destination: Path) -> None:
             return
         except urllib.error.HTTPError as exc:
             failures.append(f"{label}: HTTP {exc.code}")
+        except CertificateError as exc:
+            certificate = True
+            failures.append(f"{label}: certificate verification failed ({exc.detail})")
         except urllib.error.URLError as exc:
             failures.append(f"{label}: unreachable ({exc.reason}; the service can be unavailable in some regions)")
         except TimeoutError:
@@ -493,9 +498,10 @@ def _download(release: OfficialCliRelease, destination: Path) -> None:
         except Exception as exc:
             failures.append(f"{label}: {exc}")
         destination.unlink(missing_ok=True)
+    fix = f"This is a certificate problem: {CERTIFICATE_FIX}. " if certificate else ""
     raise ClaudeCliError(
         f"could not download the official Claude Code CLI {release.cli_version} ({'; '.join(failures)}). "
-        "Nothing was installed; no other executable is used instead",
+        f"{fix}Nothing was installed; no other executable is used instead",
         kind="download",
     )
 

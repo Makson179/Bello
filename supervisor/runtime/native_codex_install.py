@@ -20,9 +20,10 @@ import stat
 import sys
 import tarfile
 import tempfile
-from urllib.request import Request, urlopen
+from urllib.request import Request
 
 from supervisor.filesystem_safety import is_link_or_reparse
+from supervisor.https import urlopen
 from supervisor.runtime.native_codex_archives import ARCHIVES
 from supervisor.runtime.runtime_versions import after_install, mark_in_use
 from supervisor.state import FileLock
