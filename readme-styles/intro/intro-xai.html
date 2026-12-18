@@ -72,7 +72,7 @@ const FONTS = {
   sora:       ["Sora", 300, 164, -9, "Sora:wght@300"],
   bricolage:  ["Bricolage Grotesque", 300, 176, -9, "Bricolage+Grotesque:opsz,wght@96,300"],
 };
-const FONT_DEFAULT = "fraunces_e";
+const FONT_DEFAULT = "fraunces";
 const FONT = FONTS[new URLSearchParams(location.search).get("font") || FONT_DEFAULT] || FONTS.geist;
 if (FONT[4]) { const l = document.createElement("link"); l.rel = "stylesheet"; l.href = "https://fonts.googleapis.com/css2?family=" + FONT[4] + "&display=block"; document.head.appendChild(l); }
 { const w = document.getElementById("word"); w.style.fontFamily = `"${FONT[0]}", Geist, sans-serif`; w.style.fontWeight = FONT[1]; w.style.fontSize = FONT[2] + "px";
