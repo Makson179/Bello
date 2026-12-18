@@ -65,14 +65,19 @@ const FONTS = {
   spacegrot:  ["Space Grotesk", 400, 168, -9, "Space+Grotesk:wght@400"],
   unbounded:  ["Unbounded", 300, 138, -6, "Unbounded:wght@300"],
   syne:       ["Syne", 500, 168, -8, "Syne:wght@500"],
-  fraunces:   ["Fraunces", 300, 180, -6, "Fraunces:opsz,wght@144,300"],
+  // Fraunces at its display size (opsz 144) draws the e's bar as a hairline that vanishes at this size and reads "Bcllo";
+  // [5] sets the word's axes, [6] the e's: the e alone at opsz 72 gets a bar you can see, the rest stays at 144
+  fraunces:   ["Fraunces", 300, 180, -6, "Fraunces:opsz,wght,SOFT@9..144,100..900,0..100", "'opsz' 144", ""],
+  fraunces_e: ["Fraunces", 300, 180, -6, "Fraunces:opsz,wght,SOFT@9..144,100..900,0..100", "'opsz' 144", "'opsz' 72"],
   sora:       ["Sora", 300, 164, -9, "Sora:wght@300"],
   bricolage:  ["Bricolage Grotesque", 300, 176, -9, "Bricolage+Grotesque:opsz,wght@96,300"],
 };
-const FONT_DEFAULT = "instrument";
+const FONT_DEFAULT = "fraunces_e";
 const FONT = FONTS[new URLSearchParams(location.search).get("font") || FONT_DEFAULT] || FONTS.geist;
 if (FONT[4]) { const l = document.createElement("link"); l.rel = "stylesheet"; l.href = "https://fonts.googleapis.com/css2?family=" + FONT[4] + "&display=block"; document.head.appendChild(l); }
-{ const w = document.getElementById("word"); w.style.fontFamily = `"${FONT[0]}", Geist, sans-serif`; w.style.fontWeight = FONT[1]; w.style.fontSize = FONT[2] + "px"; }
+{ const w = document.getElementById("word"); w.style.fontFamily = `"${FONT[0]}", Geist, sans-serif`; w.style.fontWeight = FONT[1]; w.style.fontSize = FONT[2] + "px";
+  if (FONT[5]) w.style.fontVariationSettings = FONT[5];
+  if (FONT[6]) w.innerHTML = `B<span style="font-variation-settings:${FONT[6]}">e</span>llo`; }
 const LOOP = 12;
 const STATEMENTS = [
   // [start, end] seconds, text
