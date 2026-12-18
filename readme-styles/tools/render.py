@@ -2,6 +2,7 @@
 """Render a style-gallery section to PNG with the snap Chromium.
 
     python3 render.py ../src/07-vite.html            -> ../img/07-vite.png (2x, transparent page)
+    python3 render.py PAGE.html --out /some/where.png [--query t=3.2] -> render elsewhere (scratch), a moment of a GIF page
     python3 render.py ../src/07-vite.html --frame    -> also ../img/_frame/07-vite.png, the PNG
                                                        inside a mock of GitHub's dark repo page
 
@@ -61,7 +62,10 @@ def main():
     m = re.search(r'<meta\s+name="shot"\s+content="(\d+)x(\d+)"', html)
     w, h = (int(m.group(1)), int(m.group(2))) if m else (838, 900)
     out = ROOT / "img" / (src.stem + ".png")
-    shoot(src.as_uri(), out, w, h, 2)
+    if "--out" in sys.argv:
+        out = pathlib.Path(sys.argv[sys.argv.index("--out") + 1]).resolve()
+    url = src.as_uri() + ("?" + sys.argv[sys.argv.index("--query") + 1] if "--query" in sys.argv else "")
+    shoot(url, out, w, h, 2)
     print(f"{out}  ({w}x{h} css, 2x)")
     if "--frame" in sys.argv:
         fout = ROOT / "img" / "_frame" / (src.stem + ".png")

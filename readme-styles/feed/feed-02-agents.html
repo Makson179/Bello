@@ -1,15 +1,16 @@
 <!DOCTYPE html>
 <html><head><meta charset="utf-8">
-<meta name="shot" content="838x310">
+<meta name="shot" content="838x392">
 <title>Feed 02: supported coding agents (GIF)</title>
 <link rel="stylesheet" href="feed.css">
 <style>
   /* A GIF: the ground is opaque #0d1117. Every 2 s the row slides one place to the left (0.5 s) and the agent in the
      middle lights up; the still frames between slides cost almost nothing in the GIF. */
-  .s { height: 310px; }
+  .s { height: 392px; }
   .eb { position: absolute; left: 0; right: 0; top: 40px; text-align: center; }
-  .lead { position: absolute; left: 99px; right: 99px; top: 66px; text-align: center; }
-  .track { position: absolute; left: 0; right: 0; top: 104px; height: 160px;
+  .h2 { position: absolute; left: 0; right: 0; top: 66px; text-align: center; }
+  .lead { position: absolute; left: 60px; right: 60px; top: 128px; text-align: center; }
+  .track { position: absolute; left: 0; right: 0; top: 168px; height: 160px;
     -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 110px, #000 728px, transparent 838px);
             mask-image: linear-gradient(90deg, transparent 0, #000 110px, #000 728px, transparent 838px); }
   .row { position: absolute; left: 0; top: 36px; display: flex; will-change: transform; }
@@ -25,37 +26,49 @@
       radial-gradient(circle at 50% 30%, #161b23, #0e1218 70%);
     border: 1px solid rgba(255,255,255,.16);
     box-shadow: 0 10px 34px -10px color-mix(in srgb, var(--a) 70%, transparent), inset 0 -1px 0 color-mix(in srgb, var(--a) 70%, transparent);
-    display: grid; place-items: center; font-size: 21px; letter-spacing: -.6px; color: #fff; }
-  .orb.pi { font-size: 27px; letter-spacing: 0; padding-bottom: 3px; }
+    display: grid; place-items: center; color: #fff; }
+  .orb svg, .orb img { width: var(--lw, 28px); height: var(--lw, 28px); display: block; }
   .nm { margin-top: 12px; font-size: 15.5px; line-height: 20px; color: #fff; letter-spacing: -.2px; }
   .rt { margin-top: 5px; font-size: 10.5px; line-height: 14px; color: #7d8187; }
-  .foot { position: absolute; left: 0; right: 0; top: 268px; text-align: center; font-size: 14px; line-height: 20px; color: #7d8187; }
-  .foot b { font-weight: 400; color: #dadbdf; }
+  .foot { position: absolute; left: 0; right: 0; top: 340px; display: flex; justify-content: center; align-items: center; gap: 7px;
+          font-size: 14px; line-height: 20px; color: #7d8187; }
+  .foot b { font-weight: 400; color: #dadbdf; display: inline-flex; align-items: center; gap: 6px; }
+  .foot b img { width: 15px; height: 15px; filter: invert(1) brightness(.86); }
 </style></head>
 <body>
 <div class="s" id="s">
   <div class="eb eyebrow mono">Supported coding agents</div>
-  <div class="lead">Every role runs on its own model: a Codex or Claude Code subscription,<br>your subscription in an ACP harness, or an API provider.</div>
+  <h2 class="h2">Any model, in its own harness</h2>
+  <div class="lead">GPT runs in Codex and Claude in Claude Code, each with its own tools and loop.</div>
   <div class="track"><div class="row" id="row"></div></div>
-  <div class="foot">API providers through Pi: <b>OpenAI</b> · <b>Anthropic</b> · <b>OpenRouter</b> · and other Pi providers</div>
+  <div class="foot">API models through Pi: <b><img src="logos/openai.svg" alt="">OpenAI</b> · <b><img src="logos/anthropic.svg" alt="">Anthropic</b> · <b><img src="logos/openrouter.svg" alt="">OpenRouter</b> · and more</div>
 </div>
 <script>
 // The engines Bello runs roles on (docs/runtime.md and `bello doctor`): native Codex, Claude Code through its
-// official Agent SDK, three ACP harnesses, and Pi for API providers.
+// official Agent SDK, three ACP harnesses, and Pi for API providers. Each shows its maker's mark (logos/): OpenAI for
+// Codex, Claude for Claude Code, Anthropic for Claude Agent (Zed's Claude Code adapter), and the harnesses' own logos.
+const MARK = {
+  openai: '<img src="logos/openai.svg" alt="" style="filter:invert(1)">',
+  claude: '<img src="logos/claude.svg" alt="" style="filter:invert(56%) sepia(46%) saturate(728%) hue-rotate(327deg) brightness(92%) contrast(88%)">',
+  anthropic: '<img src="logos/anthropic.svg" alt="" style="filter:invert(95%) sepia(6%) saturate(320%) hue-rotate(10deg)">',
+  opencode: '<img src="logos/opencode.svg" alt="" style="filter:invert(1);--lw:24px;width:24px;height:24px">',
+  antigravity: '<img src="logos/antigravity.svg" alt="" style="width:32px;height:32px">',
+  pi: '<img src="logos/pi.svg" alt="" style="width:38px;height:38px">',
+};
 const AGENTS = [
-  ["Cx", "Codex", "subscription", "#a0c3ec"],
-  ["CC", "Claude Code", "subscription", "#ff7a17"],
-  ["CA", "Claude Agent", "ACP", "#ffc285"],
-  ["OC", "OpenCode", "ACP", "#c4b5fd"],
-  ["AG", "Antigravity", "ACP", "#7c3aed"],
-  ["Pi", "Pi", "API providers", "#dadbdf"],
+  ["openai", "Codex", "subscription", "#a0c3ec"],
+  ["claude", "Claude Code", "subscription", "#d97757"],
+  ["anthropic", "Claude Agent", "ACP", "#d4a27f"],
+  ["opencode", "OpenCode", "ACP", "#c4b5fd"],
+  ["antigravity", "Antigravity", "ACP", "#3186ff"],
+  ["pi", "Pi", "API providers", "#f1be58"],
 ];
 const STEP = 150, CYCLE = AGENTS.length * STEP;   // 900 CSS px per loop
 const row = document.getElementById("row");
-for (let k = 0; k < 3; k++) for (const [mono, name, route, accent] of AGENTS) {
+for (let k = 0; k < 3; k++) for (const [mark, name, route, accent] of AGENTS) {
   const it = document.createElement("div"); it.className = "it";
   it.style.setProperty("--a", accent);
-  it.innerHTML = `<div class="halo"></div><div class="orb">${mono}</div><div class="nm">${name}</div><div class="rt mono">${route}</div>`;
+  it.innerHTML = `<div class="halo"></div><div class="orb">${MARK[mark]}</div><div class="nm">${name}</div><div class="rt mono">${route}</div>`;
   row.appendChild(it);
 }
 const HOLD = 2, SLIDE = 0.5, LOOP = AGENTS.length * HOLD;   // 12 s

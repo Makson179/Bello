@@ -1,88 +1,141 @@
 <!DOCTYPE html>
 <html><head><meta charset="utf-8">
 <meta name="shot" content="838x470">
-<title>Feed 03: starred by people from</title>
+<title>Feed 03: starred by people from (GIF)</title>
 <link rel="stylesheet" href="feed.css">
 <style>
+  /* A GIF, 10 s loop. The stars light up from the top of the sky down: the best-known names are the highest and
+     brightest. Lines join them as they appear, the bright ones twinkle, a meteor crosses, and the sky clears again. */
   .s { height: 470px; }
   .eb { position: absolute; left: 0; right: 0; top: 46px; text-align: center; }
   .hd { position: absolute; left: 0; right: 0; top: 70px; text-align: center; }
-  .nebula { position: absolute; left: 119px; top: 130px; width: 600px; height: 300px; border-radius: 50%;
+  .nebula { position: absolute; left: 119px; top: 120px; width: 600px; height: 300px; border-radius: 50%;
     background: radial-gradient(closest-side, rgba(124,58,237,.10), rgba(124,58,237,.04) 55%, rgba(124,58,237,0)); }
   .dawn { position: absolute; left: 169px; top: 400px; width: 500px; height: 140px; border-radius: 50%;
     background: radial-gradient(closest-side, rgba(255,170,90,.10), rgba(214,84,120,.05) 50%, rgba(13,17,23,0)); }
   svg { position: absolute; left: 0; top: 0; }
   .nm { position: absolute; transform: translateX(-50%); white-space: nowrap; text-align: center; }
-  .t1 { font-size: 31px; line-height: 34px; letter-spacing: -1.1px;
+  .t1 { font-size: 32px; line-height: 36px; letter-spacing: -1.1px;
         background: linear-gradient(180deg, #fff 60%, rgba(255,255,255,.8)); -webkit-background-clip: text; background-clip: text; color: transparent; }
   .t2 { font-size: 22px; line-height: 26px; letter-spacing: -.6px; color: #dadbdf; }
-  .t3 { font-size: 17px; line-height: 22px; letter-spacing: -.2px; color: #a3a7ae; }
-  .t3 small { font-size: 13.5px; color: #7d8187; letter-spacing: 0; }
-  .note { position: absolute; left: 0; right: 0; top: 418px; text-align: center; font-size: 13.5px; line-height: 20px; color: #7d8187; }
+  .t3 { font-size: 16.5px; line-height: 22px; letter-spacing: -.2px; color: #a3a7ae; }
+  .t3 small { font-size: 13px; color: #7d8187; letter-spacing: 0; }
+  .note { position: absolute; left: 0; right: 0; top: 424px; text-align: center; font-size: 13px; line-height: 19px; color: #6e7378; }
 </style></head>
 <body>
-<div class="s">
+<div class="s" id="s">
   <div class="nebula"></div><div class="dawn"></div>
   <svg id="sky" width="838" height="470" viewBox="0 0 838 470"></svg>
   <div class="eb eyebrow mono">Stargazers</div>
   <div class="hd"><h2 class="h2">Starred by people from</h2></div>
   <div id="names"></div>
-  <div class="note">Among Bello&rsquo;s stargazers are people who work or have worked at these companies.<br>This does not imply an endorsement by the companies.</div>
+  <div class="note">People who work or have worked at these companies starred Bello. Not an endorsement by the companies.</div>
 </div>
 <script>
-// Stars of three magnitudes. The brightest are the names best known in AI.
+// Three magnitudes, top to bottom: the names best known to developers highest and brightest.
 const STARS = [
   // [name, tier, x, y]  (x, y: the star; the name sits under it)
-  ["Sinovation Ventures", 1, 212, 176],
-  ["NAVER / LINE", 1, 628, 186],
-  ["D. E. Shaw", 1, 420, 238],
-  ["PayPal", 2, 96, 262],
-  ["Coinbase", 2, 744, 270],
-  ["Accenture", 2, 262, 312],
-  ["Intuit", 2, 584, 318],
-  ["Infosys", 3, 112, 350],
-  ["Lowe’s", 3, 728, 352],
-  ["APC <small>now Schneider Electric</small>", 3, 420, 352],
+  ["PayPal", 1, 132, 170],
+  ["Coinbase", 1, 326, 188],
+  ["Intuit", 1, 512, 164],
+  ["Accenture", 1, 706, 184],
+  ["D. E. Shaw", 2, 210, 270],
+  ["NAVER / LINE", 2, 420, 284],
+  ["Infosys", 2, 628, 268],
+  ["Sinovation Ventures", 3, 150, 352],
+  ["APC <small>now Schneider Electric</small>", 3, 420, 362],
+  ["Lowe’s", 3, 690, 352],
 ];
-const LINKS = [[3, 0], [0, 2], [2, 1], [1, 4], [2, 5], [2, 6], [5, 7], [6, 8], [5, 9], [6, 9]];
+const LINKS = [[0, 1], [1, 2], [2, 3], [0, 4], [1, 5], [2, 5], [3, 6], [4, 7], [5, 8], [6, 9]];
 const NS = "http://www.w3.org/2000/svg";
 const sky = document.getElementById("sky");
 const el = (tag, attrs, parent = sky) => { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); parent.appendChild(e); return e; };
 
-// a glow for each magnitude
 const defs = el("defs", {});
 const g = el("radialGradient", { id: "glow" }, defs);
 el("stop", { offset: "0", "stop-color": "#fff", "stop-opacity": ".9" }, g);
 el("stop", { offset: ".18", "stop-color": "#ffe9d2", "stop-opacity": ".45" }, g);
 el("stop", { offset: ".5", "stop-color": "#c4b5fd", "stop-opacity": ".12" }, g);
 el("stop", { offset: "1", "stop-color": "#7c3aed", "stop-opacity": "0" }, g);
+const mg = el("linearGradient", { id: "meteor", x1: "0", y1: "0", x2: "1", y2: "0" }, defs);
+el("stop", { offset: "0", "stop-color": "#fff", "stop-opacity": "0" }, mg);
+el("stop", { offset: ".75", "stop-color": "#ffd9b0", "stop-opacity": ".35" }, mg);
+el("stop", { offset: "1", "stop-color": "#fff", "stop-opacity": ".95" }, mg);
 
-// background star dust, seeded so every render is the same
+// background star dust, seeded so every render is the same; a few of them twinkle
 let seed = 7;
 const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+const dust = [];
 for (let i = 0; i < 170; i++) {
-  const x = rnd() * 838, y = 20 + rnd() * 380, r = 0.35 + rnd() * rnd() * 1.1, a = 0.12 + rnd() * 0.45;
-  el("circle", { cx: x.toFixed(1), cy: y.toFixed(1), r: r.toFixed(2), fill: "#fff", "fill-opacity": a.toFixed(2) });
+  const x = rnd() * 838, y = 20 + rnd() * 380, r = 0.35 + rnd() * rnd() * 1.1, a = 0.12 + rnd() * 0.45, tw = rnd() < 0.12, ph = rnd() * 6.283;
+  dust.push([el("circle", { cx: x.toFixed(1), cy: y.toFixed(1), r: r.toFixed(2), fill: "#fff", "fill-opacity": a.toFixed(2) }), a, tw, ph]);
 }
-// the constellation
-for (const [a, b] of LINKS) {
-  const [, , x1, y1] = STARS[a], [, , x2, y2] = STARS[b];
-  el("line", { x1, y1, x2, y2, stroke: "#fff", "stroke-opacity": ".085", "stroke-width": "1" });
-}
-const SIZE = { 1: [30, 2.6], 2: [20, 1.9], 3: [13, 1.4] };
+const LABEL_H = { 1: 36, 2: 26, 3: 22 };
+const lines = LINKS.map(([a, b]) => {
+  let [, ta, x1, y1] = STARS[a]; const [, , x2, y2] = STARS[b];
+  // a line down to a lower row starts under the upper star's name, so it never crosses the text
+  if (y2 - y1 > 40) { const y = y1 + { 1: 12, 2: 10, 3: 8 }[ta] + LABEL_H[ta] + 5; x1 = x1 + (x2 - x1) * (y - y1) / (y2 - y1); y1 = y; }
+  const len = Math.hypot(x2 - x1, y2 - y1);
+  const ln = el("line", { x1, y1, x2, y2, stroke: "#fff", "stroke-opacity": ".1", "stroke-width": "1", "stroke-dasharray": `${len} ${len}`, "stroke-dashoffset": len });
+  return [ln, len, a, b];
+});
+const meteor = el("line", { x1: 0, y1: 0, x2: 0, y2: 0, stroke: "url(#meteor)", "stroke-width": "1.4", "stroke-linecap": "round", opacity: 0 });
+const SIZE = { 1: [32, 2.7], 2: [20, 1.9], 3: [13, 1.4] };
 const LABEL_DY = { 1: 12, 2: 10, 3: 8 };
 const names = document.getElementById("names");
-for (const [name, tier, x, y] of STARS) {
+const stars = STARS.map(([name, tier, x, y], i) => {
   const [glow, core] = SIZE[tier];
-  el("circle", { cx: x, cy: y, r: glow, fill: "url(#glow)" });
-  // a four-point sparkle on the brightest
+  const grp = el("g", { transform: `translate(${x} ${y})` });
+  const halo = el("circle", { cx: 0, cy: 0, r: glow, fill: "url(#glow)" }, grp);
+  const spark = el("g", {}, grp);
   if (tier === 1) for (const [dx, dy] of [[1, 0], [0, 1]])
-    el("line", { x1: x - dx * 15, y1: y - dy * 15, x2: x + dx * 15, y2: y + dy * 15, stroke: "#fff", "stroke-opacity": ".55", "stroke-width": ".8" });
-  el("circle", { cx: x, cy: y, r: core, fill: "#fff" });
+    el("line", { x1: -dx * 16, y1: -dy * 16, x2: dx * 16, y2: dy * 16, stroke: "#fff", "stroke-opacity": ".55", "stroke-width": ".8" }, spark);
+  el("circle", { cx: 0, cy: 0, r: core, fill: "#fff" }, grp);
   const n = document.createElement("div");
   n.className = "nm t" + tier; n.innerHTML = name;
   n.style.left = x + "px"; n.style.top = (y + LABEL_DY[tier]) + "px";
   names.appendChild(n);
-}
+  // the moment it lights: the top row first, left to right, then each lower row
+  const at = 0.5 + i * 0.3 + (tier - 1) * 0.25;
+  return { grp, halo, spark, n, tier, at, ph: i * 1.7 };
+});
+
+const LOOP = 10, OUT = 9.35;
+const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+const seg = (t, a, b) => clamp((t - a) / (b - a));
+const easeOut = x => 1 - Math.pow(1 - x, 3);
+window.renderAt = function (t) {
+  const fade = 1 - easeOut(seg(t, OUT, LOOP - 0.05));        // everything but the dust clears at the end of the loop
+  for (const s of stars) {
+    const p = seg(t, s.at, s.at + 0.6), e = easeOut(p);
+    const flash = p > 0 && p < 1 ? Math.sin(p * Math.PI) : 0;  // a brief bloom as it lights
+    const tw = t > s.at + 0.6 ? 0.5 + 0.5 * Math.sin(t * 2.4 + s.ph) : 0.5;
+    const scale = e * (1 + 0.45 * flash + (s.tier === 1 ? 0.06 * (tw - 0.5) : 0));
+    s.grp.setAttribute("opacity", (e * fade).toFixed(3));
+    s.halo.setAttribute("transform", `scale(${scale.toFixed(3)})`);
+    s.spark.setAttribute("transform", `rotate(${(s.tier === 1 ? 8 * Math.sin(t * 0.9 + s.ph) : 0).toFixed(2)}) scale(${(0.7 + 0.3 * tw + 0.5 * flash).toFixed(3)})`);
+    const ln = easeOut(seg(t, s.at + 0.15, s.at + 0.75));
+    s.n.style.opacity = (ln * fade).toFixed(3);
+    s.n.style.transform = `translate(-50%, ${((1 - ln) * 6).toFixed(2)}px)`;
+  }
+  for (const [ln, len, a, b] of lines) {
+    const start = Math.max(stars[a].at, stars[b].at) + 0.2;   // a line draws once both its stars are lit
+    const p = easeOut(seg(t, start, start + 0.7));
+    ln.setAttribute("stroke-dashoffset", (len * (1 - p)).toFixed(1));
+    ln.setAttribute("opacity", fade.toFixed(3));
+  }
+  for (const [c, a, tw, ph] of dust) if (tw) c.setAttribute("fill-opacity", (a * (0.45 + 0.55 * (0.5 + 0.5 * Math.sin(t * 3.1 + ph)))).toFixed(3));
+  // a meteor across the upper sky
+  const m = seg(t, 6.1, 6.9);
+  if (m > 0 && m < 1) {
+    const x2 = 560 + 230 * easeOut(m), y2 = 112 + 64 * easeOut(m), tail = 90 * Math.sin(m * Math.PI);
+    meteor.setAttribute("x1", (x2 - tail * 0.96).toFixed(1)); meteor.setAttribute("y1", (y2 - tail * 0.27).toFixed(1));
+    meteor.setAttribute("x2", x2.toFixed(1)); meteor.setAttribute("y2", y2.toFixed(1));
+    meteor.setAttribute("opacity", Math.sin(m * Math.PI).toFixed(3));
+  } else meteor.setAttribute("opacity", 0);
+  return new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+};
+const q = new URLSearchParams(location.search);
+document.fonts.ready.then(() => window.renderAt(q.has("t") ? +q.get("t") : 6.5));
 </script>
 </body></html>

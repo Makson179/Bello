@@ -1,37 +1,32 @@
 <!DOCTYPE html>
 <html><head><meta charset="utf-8">
-<meta name="shot" content="838x690">
+<meta name="shot" content="838x640">
 <title>Feed 06: the run map</title>
 <link rel="stylesheet" href="feed.css">
 <style>
   /* The screenshot is a real run (bello-big-demo, Claude Code, recorded by Bello 0.8.1) served by `bello ui`
-     and taken at 1040x640, 2x, on 2026-12-18. Nothing in it is edited. */
-  .s { height: 690px; }
+     and taken at 1120x660, 2x, on 2026-12-19, in the map's New Year dress (lights, snow, the mascot's hat; it is
+     worn from November 15 to January 15; img/runmap/map.png is the same map without it). Nothing in it is edited.
+     At this width the header shows "Saved" before the amount; the note above it says what the amount is, in the
+     words of the badge's own tooltip (stats.js). */
+  .s { height: 640px; }
   .eb { position: absolute; left: 48px; top: 46px; }
   .hd { position: absolute; left: 48px; top: 70px; }
-  .side { position: absolute; right: 48px; top: 86px; width: 330px; text-align: right; font-size: 14.5px; line-height: 22px; color: #9a9ea6; }
-  .side b { font-weight: 400; color: #dadbdf; }
-  .story { position: absolute; left: 48px; right: 48px; top: 160px; display: flex; gap: 6px; flex-wrap: nowrap; }
-  .story .pill { height: 30px; font-size: 12.5px; padding: 0 11px; color: #dadbdf; }
-  .story .ar { color: #4d5158; align-self: center; font-size: 12px; }
-  .story .pill .x { color: #7d8187; margin-right: 7px; font-family: "Geist Mono", monospace; font-size: 11px; }
-  .panel { left: 48px; top: 212px; width: 820px; height: 520px; --hx: 0%; --hy: 30%; }
-  .map { left: 78px; top: 248px; width: 760px; border-radius: 10px 0 0 0; border-right: 0; }
+  .panel { left: 48px; top: 126px; width: 820px; height: 560px; --hx: 0%; --hy: 30%; }
+  .map { left: 78px; top: 160px; width: 760px; border-radius: 10px 0 0 0; border-right: 0; }
+  .note { position: absolute; right: 18px; top: 72px; width: 300px; text-align: right; font-size: 13px; line-height: 19px; color: #9a9ea6; }
+  .note b { font-weight: 400; color: #fff; }
+  .lead { position: absolute; left: 772px; top: 114px; width: 1px; height: 46px; background: linear-gradient(180deg, rgba(255,255,255,.0), rgba(255,255,255,.55)); }
+  .lead::after { content: ""; position: absolute; left: -2.5px; bottom: -3px; width: 6px; height: 6px; border-radius: 50%; background: #fff; }
 </style></head>
 <body>
 <div class="s">
   <div class="eb eyebrow mono">Run map</div>
-  <div class="hd"><h2 class="h2">Watch the run</h2></div>
-  <div class="side">Every run starts its own map and prints the link. <b>One row per agent, its steps left to right.</b></div>
-  <div class="story">
-    <div class="pill"><span class="x">00:57</span>ready</div>
-    <div class="pill"><span class="x">01:24</span>review accepts</div>
-    <div class="pill"><span class="x">01:50</span>adversary: 3 defects</div>
-    <div class="pill"><span class="x">01:59</span>checker keeps 2</div>
-    <div class="pill"><span class="x">02:38</span>fixed, accepted</div>
-  </div>
+  <div class="hd"><h2 class="h2">Watch the run live</h2></div>
   <div class="panel" data-seed="23"><div class="sky"></div></div>
-  <div class="shot map"><img src="../img/runmap/map.png" alt=""></div>
+  <div class="shot map"><img src="../img/runmap/winter-map.png" alt=""></div>
+  <div class="note"><b>Saved $0.172:</b> 33% of what this run<br>would have cost without Bello</div>
+  <div class="lead"></div>
 </div>
 <script src="lit.js"></script>
 </body></html>

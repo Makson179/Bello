@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8">
+<meta name="shot" content="838x560">
+<title>Feed 08: the main result</title>
+<link rel="stylesheet" href="feed.css">
+<style>
+  /* The main result (README "Results", Efficient Budget): the same mean score as Raw GPT-5.6 Sol XHigh for a third
+     of the weekly Codex limit. Drawn as a sketch on graph paper: x is the weekly limit used, y the mean score, and
+     the two configurations are the only points; nothing between them is plotted. 15.63 / 5.27 = 2.97, "3x". */
+  .s { height: 560px; }
+  .eb { position: absolute; left: 0; right: 0; top: 42px; text-align: center; }
+  .h2 { position: absolute; left: 0; right: 0; top: 66px; text-align: center; font-size: 50px; line-height: 56px; letter-spacing: -2.1px; }
+  .sub { position: absolute; left: 0; right: 0; top: 132px; text-align: center; font-size: 14.5px; color: #8d9197; }
+  .sub b { font-weight: 400; color: #dadbdf; }
+  svg.chart { position: absolute; left: 0; top: 0; }
+  .mascot { position: absolute; left: 248px; top: 300px; width: 92px; image-rendering: pixelated; }
+</style></head>
+<body>
+<div class="s">
+  <div class="paper"></div>
+  <div class="eb eyebrow mono">Results</div>
+  <h2 class="h2">3&times; more usage. Same quality.</h2>
+  <div class="sub"><b>Efficient Budget</b> against Raw GPT-5.6 Sol XHigh &middot; ProgramBench, 4 tasks &times; 3 runs</div>
+  <svg class="chart" width="838" height="560" viewBox="0 0 838 560">
+    <defs>
+      <filter id="rough" x="-5%" y="-5%" width="110%" height="110%">
+        <feTurbulence type="fractalNoise" baseFrequency=".04" numOctaves="2" seed="5"/>
+        <feDisplacementMap in="SourceGraphic" scale="2.4" xChannelSelector="R" yChannelSelector="G"/>
+      </filter>
+      <radialGradient id="warm"><stop offset="0" stop-color="#fff3e2" stop-opacity=".95"/><stop offset=".35" stop-color="#ffc285" stop-opacity=".5"/><stop offset="1" stop-color="#ff7a17" stop-opacity="0"/></radialGradient>
+    </defs>
+    <g id="ink" filter="url(#rough)" fill="none" stroke-linecap="round" stroke-linejoin="round"></g>
+    <g id="txt"></g>
+  </svg>
+  <img class="mascot" src="logos/mascot-happy.svg" alt="">
+</div>
+<script>
+// plot area: weekly limit 0..18 % on x 200..760, mean score 40..52 % on y 470..230
+const X = v => 200 + v / 18 * 560, Y = v => 470 - (v - 40) / 12 * 240;
+const RAW = [15.63, 48.10], BELLO = [5.27, 48.80];
+const NS = "http://www.w3.org/2000/svg";
+const ink = document.getElementById("ink"), txt = document.getElementById("txt");
+const el = (tag, a, p) => { const e = document.createElementNS(NS, tag); for (const k in a) e.setAttribute(k, a[k]); p.appendChild(e); return e; };
+const text = (x, y, s, a = {}) => { const t = el("text", { x, y, ...a }, txt); t.textContent = s; return t; };
+const W = "rgba(255,246,232,.82)", G = "#7d8590", O = "#ff9a4a";
+// axes, with arrowheads
+el("path", { d: `M${X(0)} ${Y(40) + 6} L${X(0)} ${Y(52) - 14}`, stroke: W, "stroke-width": 1.6 }, ink);
+el("path", { d: `M${X(0) - 5} ${Y(52) - 6} L${X(0)} ${Y(52) - 15} L${X(0) + 5} ${Y(52) - 6}`, stroke: W, "stroke-width": 1.6 }, ink);
+el("path", { d: `M${X(0) - 6} ${Y(40)} L${X(18) + 14} ${Y(40)}`, stroke: W, "stroke-width": 1.6 }, ink);
+el("path", { d: `M${X(18) + 6} ${Y(40) - 5} L${X(18) + 15} ${Y(40)} L${X(18) + 6} ${Y(40) + 5}`, stroke: W, "stroke-width": 1.6 }, ink);
+for (const v of [5, 10, 15]) { el("path", { d: `M${X(v)} ${Y(40) - 4} L${X(v)} ${Y(40) + 4}`, stroke: W, "stroke-width": 1.2 }, ink); text(X(v), Y(40) + 22, v + "%", { class: "hand", fill: G, "font-size": 18, "text-anchor": "middle" }); }
+for (const v of [44, 48]) { el("path", { d: `M${X(0) - 4} ${Y(v)} L${X(0) + 4} ${Y(v)}`, stroke: W, "stroke-width": 1.2 }, ink); text(X(0) - 10, Y(v) + 5, v + "%", { class: "hand", fill: G, "font-size": 18, "text-anchor": "end" }); }
+text(X(18) + 14, Y(40) + 44, "weekly Codex limit used", { class: "hand", fill: "#c9cdd2", "font-size": 21, "text-anchor": "end" });
+text(X(0) + 12, Y(52) - 6, "mean score", { class: "hand", fill: "#c9cdd2", "font-size": 21 });
+// the same score: a dashed guide through both points
+el("path", { d: `M${X(0) + 4} ${(Y(RAW[1]) + Y(BELLO[1])) / 2} L${X(18)} ${(Y(RAW[1]) + Y(BELLO[1])) / 2}`, stroke: "rgba(255,255,255,.2)", "stroke-width": 1.1, "stroke-dasharray": "5 7" }, ink);
+// the move from Raw to Bello: an arc over the top
+const [rx, ry] = [X(RAW[0]), Y(RAW[1])], [bx, by] = [X(BELLO[0]), Y(BELLO[1])];
+el("path", { d: `M${rx - 10} ${ry - 16} C ${rx - 60} ${ry - 120}, ${bx + 80} ${by - 124}, ${bx + 16} ${by - 20}`, stroke: O, "stroke-width": 2 }, ink);
+el("path", { d: `M${bx + 13} ${by - 33} L${bx + 15} ${by - 19} L${bx + 28} ${by - 25}`, stroke: O, "stroke-width": 2 }, ink);
+text((rx + bx) / 2 + 6, ry - 114, "66.3% less of the limit", { class: "hand", fill: O, "font-size": 30, "text-anchor": "middle", "font-weight": 600 });
+// the points
+el("circle", { cx: bx, cy: by, r: 30, fill: "url(#warm)" }, txt);
+el("circle", { cx: rx, cy: ry, r: 8, stroke: G, "stroke-width": 2.2, fill: "#0d1117" }, ink);
+el("circle", { cx: bx, cy: by, r: 8.5, stroke: "#fff", "stroke-width": 2, fill: "#ffe2c0" }, ink);
+text(rx, ry + 34, "Raw GPT-5.6 Sol XHigh", { class: "hand", fill: G, "font-size": 21, "text-anchor": "middle" });
+text(rx, ry + 56, "15.63% of the limit · 48.10%", { class: "hand", fill: G, "font-size": 18, "text-anchor": "middle" });
+text(bx + 6, by + 36, "Bello, Efficient Budget", { class: "hand", fill: "#fff", "font-size": 23, "text-anchor": "start", "font-weight": 600 });
+text(bx + 6, by + 58, "5.27% of the limit · 48.80%", { class: "hand", fill: "#e9dccb", "font-size": 18, "text-anchor": "start" });
+</script>
+</body></html>

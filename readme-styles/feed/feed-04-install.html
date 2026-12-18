@@ -1,24 +1,19 @@
 <!DOCTYPE html>
 <html><head><meta charset="utf-8">
-<meta name="shot" content="838x640">
+<meta name="shot" content="838x430">
 <title>Feed 04: install (GIF)</title>
 <link rel="stylesheet" href="feed.css">
 <style>
   /* A GIF. A terminal window floats over a lit dusk panel that the card's right and bottom edges crop
      (the idea of the Cohere reference, in the colours of the intro). Everything the terminal prints is the real
      output of `pipx install bello` and `bello doctor` in a clean python:3.13-slim container (2026-12-18),
-     shown at its real pace except the 15 s install, which is shortened. */
-  .s { height: 640px; }
-  .eb { position: absolute; left: 48px; top: 46px; }
-  .hd { position: absolute; left: 48px; top: 70px; }
-  .req { position: absolute; right: 48px; top: 92px; width: 400px; text-align: right; font-size: 14.5px; line-height: 22px; color: #9a9ea6; }
-  .req b { font-weight: 400; color: #dadbdf; }
-  .then { position: absolute; left: 48px; top: 152px; font-size: 11px; color: #9a9ea6; }
-  .pills { position: absolute; left: 48px; top: 174px; display: flex; gap: 8px; }
-  .pills .pill { height: 32px; font-size: 13px; padding: 0 14px; }
+     shown at its real pace except the 15 s install, which is shortened.
+     The heading is its own picture above (feed-04-install-head.html) and the two commands sit between them as a code
+     block, so a reader can copy them. */
+  .s { height: 430px; }
 
   /* the lit panel: dusk light rising from a planet rim below the card, grain over it */
-  .panel { position: absolute; left: 48px; top: 236px; width: 820px; height: 440px; border-radius: 14px 0 0 0; overflow: hidden;
+  .panel { position: absolute; left: 48px; top: 20px; width: 820px; height: 440px; border-radius: 14px 0 0 0; overflow: hidden;
     background: #0b0e14; border: 1px solid rgba(255,255,255,.08); }
   .panel .sky { position: absolute; inset: 0;
     background:
@@ -33,7 +28,7 @@
   .panel .grain { position: absolute; inset: 0; opacity: .5; mix-blend-mode: overlay; }
   .panel .streaks { position: absolute; inset: 0; opacity: 1; }
 
-  .term { left: 96px; top: 290px; width: 604px; height: 420px; background: rgba(9,11,16,.86); backdrop-filter: blur(8px); }
+  .term { left: 96px; top: 64px; width: 604px; height: 420px; background: rgba(9,11,16,.86); backdrop-filter: blur(8px); }
   .term .title { color: #7d8187; }
   .screen { position: absolute; left: 0; right: 0; top: 30px; bottom: 0; overflow: hidden; }
   .lines { position: absolute; left: 16px; right: 12px; top: 10px; font-family: "Geist Mono", monospace; font-size: 11.5px; line-height: 17px;
@@ -45,16 +40,6 @@
 </style></head>
 <body>
 <div class="s" id="s">
-  <div class="eb eyebrow mono">Install</div>
-  <div class="hd"><h2 class="h2">Two commands</h2></div>
-  <div class="req"><b>Python 3.11+</b>, git, and macOS, Linux with <b>bubblewrap</b>,<br>or 64-bit Windows 11 or Server 2022/2025</div>
-  <div class="then eyebrow mono">Then add a model source &middot; any one is enough</div>
-  <div class="pills">
-    <div class="pill"><span class="code">codex login</span></div>
-    <div class="pill"><span class="code">bello runtime login claude-code</span></div>
-    <div class="pill"><span class="code">bello runtime login &lt;provider&gt;</span></div>
-  </div>
-
   <div class="panel">
     <div class="sky"></div>
     <svg class="streaks" id="streaks" width="820" height="440"></svg>
@@ -154,7 +139,7 @@ window.renderAt = function (t) {
   const blink = (t % 1) < 0.55;
   lines.innerHTML = out.map(l => l === "" ? " " : l).join("\n") + (prompt && blink ? '<span class="caret"></span>' : '<span class="caret" style="opacity:0"></span>');
   // the window's lower part is cropped by the card, so the screen scrolls once its visible part is full
-  const visible = 640 - 290 - 30 - 10 - 14;
+  const visible = 430 - 64 - 30 - 10 - 14;
   lines.style.transform = `translateY(${-Math.max(0, lines.offsetHeight - visible)}px)`;
   return new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
 };

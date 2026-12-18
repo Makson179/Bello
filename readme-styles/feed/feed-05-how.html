@@ -1,80 +1,142 @@
 <!DOCTYPE html>
 <html><head><meta charset="utf-8">
-<meta name="shot" content="838x720">
-<title>Feed 05: how Bello runs a task</title>
+<meta name="shot" content="838x520">
+<title>Feed 05: how a task runs (GIF)</title>
 <link rel="stylesheet" href="feed.css">
 <style>
-  .s { height: 720px; }
-  .eb { position: absolute; left: 0; right: 0; top: 46px; text-align: center; }
-  .hd { position: absolute; left: 0; right: 0; top: 70px; text-align: center; }
-  .lead { position: absolute; left: 109px; right: 109px; top: 134px; text-align: center; }
-
-  /* four parts in a 2x2 grid; the coder is a planet in the middle, the cards' inner corners curve round it */
-  .grid { position: absolute; left: 48px; right: 48px; top: 214px; height: 404px; display: grid;
-          grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; gap: 14px; }
-  .part { padding: 22px 24px 0; overflow: hidden; }
-  .part.tl { -webkit-mask-image: radial-gradient(circle 96px at calc(100% + 7px) calc(100% + 7px), transparent 95px, #000 96px); mask-image: radial-gradient(circle 96px at calc(100% + 7px) calc(100% + 7px), transparent 95px, #000 96px); }
-  .part.tr { -webkit-mask-image: radial-gradient(circle 96px at -7px calc(100% + 7px), transparent 95px, #000 96px); mask-image: radial-gradient(circle 96px at -7px calc(100% + 7px), transparent 95px, #000 96px); text-align: right; }
-  .part.bl { -webkit-mask-image: radial-gradient(circle 96px at calc(100% + 7px) -7px, transparent 95px, #000 96px); mask-image: radial-gradient(circle 96px at calc(100% + 7px) -7px, transparent 95px, #000 96px); padding-top: 26px; }
-  .part.br { -webkit-mask-image: radial-gradient(circle 96px at -7px -7px, transparent 95px, #000 96px); mask-image: radial-gradient(circle 96px at -7px -7px, transparent 95px, #000 96px); text-align: right; padding-top: 26px; }
-  .part .n { font-size: 11px; color: #7d8187; }
-  .part .n i { font-style: normal; color: #ffc285; }
-  .part h3 { margin: 8px 0 0; font-size: 25px; line-height: 30px; font-weight: 400; letter-spacing: -.7px; }
-  .part p { margin: 9px 0 0; font-size: 14.5px; line-height: 21px; color: #a9adb4; }
-  .part.tl p, .part.bl p { padding-right: 70px; }
-  .part.tr p, .part.br p { padding-left: 70px; }
-
-  .core { position: absolute; left: 339px; top: 336px; width: 160px; height: 160px; border-radius: 50%; }
-  .core .halo { position: absolute; inset: -60px; border-radius: 50%;
-    background: radial-gradient(closest-side, rgba(255,194,133,.20), rgba(255,122,23,.10) 45%, rgba(124,58,237,.06) 70%, rgba(124,58,237,0)); }
-  .core .ball { position: absolute; inset: 0; border-radius: 50%;
-    background:
-      radial-gradient(circle at 50% 128%, rgba(255,240,222,.95) 0, rgba(255,194,133,.75) 16%, rgba(255,122,23,.45) 30%, rgba(214,84,120,.22) 44%, rgba(124,58,237,.10) 56%, rgba(13,17,23,0) 68%),
-      radial-gradient(circle at 50% 35%, #151a22, #0d1117 72%);
-    border: 1px solid rgba(255,255,255,.18); box-shadow: 0 0 0 7px #0d1117; }
-  .core .t { position: absolute; left: 0; right: 0; top: 58px; text-align: center; font-size: 32px; line-height: 36px; letter-spacing: -1.2px; }
-  .core .u { position: absolute; left: 0; right: 0; top: 92px; text-align: center; font-size: 10px; color: #dadbdf; }
-
-  .flow { position: absolute; left: 48px; right: 48px; top: 644px; display: flex; justify-content: center; align-items: center; gap: 10px; }
-  .flow .pill { height: 32px; font-size: 13.5px; }
-  .flow .arr { color: #7d8187; font-size: 14px; }
-  .flow .pill .code { font-size: 12.5px; }
+  /* A GIF, 10 s loop. One row per part, time left to right, the way the run map draws a run: the coder works with
+     the supervisor watching and the distiller shortening its tool output; the reviewer checks, the adversary attacks,
+     confirmed problems go back, and the patch goes to your project. A "now" line sweeps right and the run appears
+     behind it. The order of events is the one of Bello's real demo run (the run map card below). */
+  .s { height: 520px; }
+  .eb { position: absolute; left: 0; right: 0; top: 40px; text-align: center; }
+  .h2 { position: absolute; left: 0; right: 0; top: 64px; text-align: center; }
+  .lead { position: absolute; left: 0; right: 0; top: 126px; text-align: center; font-size: 15.5px; color: #9a9ea6; }
+  .lane { position: absolute; left: 40px; width: 236px; }
+  .lane .n { font-size: 15.5px; line-height: 20px; color: #fff; letter-spacing: -.2px; white-space: nowrap; }
+  .lane .n i { font-style: normal; font-family: "Geist Mono", monospace; font-size: 9.5px; letter-spacing: .12em; color: #ffc285; margin-left: 8px; vertical-align: 2px; }
+  .lane .d { font-size: 12.5px; line-height: 17px; color: #8d9197; white-space: nowrap; }
+  svg { position: absolute; left: 0; top: 0; }
+  .tag { font-family: "Geist Mono", monospace; font-size: 10px; letter-spacing: .1em; text-transform: uppercase; }
 </style></head>
 <body>
-<div class="s">
-  <div class="eb eyebrow mono">How Bello runs a task</div>
-  <div class="hd"><h2 class="h2">A coder, and four parts around it</h2></div>
-  <div class="lead">The coder implements the task in a disposable workspace and runs its own checks. Each part around it is optional and runs on its own model.</div>
-
-  <div class="grid">
-    <div class="part card tl">
-      <div class="n mono">01 &middot; <i>on by default</i></div>
-      <h3>Runtime supervisor</h3>
-      <p>Follows the live run, judges risky commands before they run, and redirects the coder when it drifts from the task.</p>
-    </div>
-    <div class="part card tr">
-      <div class="n mono">02</div>
-      <h3>Completion reviewer</h3>
-      <p>Starts with a fresh context, compares the result and its evidence with the task, returns the work when something is missing or unproven.</p>
-    </div>
-    <div class="part card bl">
-      <div class="n mono">03</div>
-      <h3>Adversary</h3>
-      <p>Gets the finished result without the development history and tries to break it. A separate check confirms its findings.</p>
-    </div>
-    <div class="part card br">
-      <div class="n mono">04</div>
-      <h3>Log distiller</h3>
-      <p>A fine-tuned ModernBERT on your machine shortens tool output before the coder reads it. Reviewers get the full output.</p>
-    </div>
-  </div>
-  <div class="core"><div class="halo"></div><div class="ball"></div><div class="t">Coder</div></div>
-
-  <div class="flow">
-    <div class="pill"><span class="code">TASK.md</span></div><span class="arr">&rarr;</span>
-    <div class="pill">confirmed problems go back to the coder</div><span class="arr">&rarr;</span>
-    <div class="pill fill">patch to your project</div><span class="arr">&rarr;</span>
-    <div class="pill"><span class="code">FINAL_REPORT.md</span></div>
-  </div>
+<div class="s" id="s">
+  <div class="eb eyebrow mono">How it works</div>
+  <h2 class="h2">A team around your coder</h2>
+  <div class="lead">Each part is optional and runs on its own model.</div>
+  <div id="lanes"></div>
+  <svg id="g" width="838" height="520" viewBox="0 0 838 520"></svg>
 </div>
+<script>
+// The parts (README, "How a task runs"), one row each, with a few words on what each one does.
+const LANES = [
+  ["Runtime supervisor", "watches the run, stops risky commands", "#a0c3ec", "on by default"],
+  ["Coder", "writes the code in a disposable copy", "#ffc285"],
+  ["Log distiller", "shortens tool output, on your machine", "#c4b5fd"],
+  ["Completion reviewer", "checks the result against the task", "#f2f2f2"],
+  ["Adversary", "tries to break the result", "#ff7a17"],
+];
+const Y0 = 206, DY = 58, X0 = 318, X1 = 810;
+const Y = LANES.map((_, i) => Y0 + i * DY);          // 206 264 322 380 438
+const [YS, YC, YD, YR, YA] = Y;
+const lanes = document.getElementById("lanes");
+LANES.forEach(([n, d, , tag], i) => {
+  const e = document.createElement("div"); e.className = "lane"; e.style.top = (Y[i] - 19) + "px";
+  e.innerHTML = `<div class="n">${n}${tag ? `<i>${tag.toUpperCase()}</i>` : ""}</div><div class="d">${d}</div>`;
+  lanes.appendChild(e);
+});
+
+const NS = "http://www.w3.org/2000/svg";
+const g = document.getElementById("g");
+const el = (tag, attrs, parent = g) => { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); parent.appendChild(e); return e; };
+const defs = el("defs", {});
+const clip = el("clipPath", { id: "seen" }, defs);
+const seen = el("rect", { x: 0, y: 0, width: 0, height: 520 }, clip);
+const glow = el("filter", { id: "glow", x: "-50%", y: "-50%", width: "200%", height: "200%" }, defs);
+el("feGaussianBlur", { stdDeviation: "3.2", result: "b" }, glow);
+const fm = el("feMerge", {}, glow); el("feMergeNode", { in: "b" }, fm); el("feMergeNode", { in: "SourceGraphic" }, fm);
+// userSpaceOnUse: a vertical line has a zero-width box, so a bounding-box gradient would not paint it
+const nl = el("linearGradient", { id: "now", gradientUnits: "userSpaceOnUse", x1: 0, y1: Y0 - 34, x2: 0, y2: YA + 34 }, defs);
+el("stop", { offset: 0, "stop-color": "#ffc285", "stop-opacity": 0 }, nl);
+el("stop", { offset: .2, "stop-color": "#ffc285", "stop-opacity": .75 }, nl);
+el("stop", { offset: 1, "stop-color": "#ffc285", "stop-opacity": .1 }, nl);
+
+// faint lane rules, always there
+for (const y of Y) el("line", { x1: X0 - 12, y1: y, x2: X1, y2: y, stroke: "#fff", "stroke-opacity": .06 });
+
+const run = el("g", { "clip-path": "url(#seen)" });
+const line = (x1, y1, x2, y2, c, w = 2, extra = {}) => el("line", { x1, y1, x2, y2, stroke: c, "stroke-width": w, "stroke-linecap": "round", ...extra }, run);
+const dot = (x, y, r, c, extra = {}) => el("circle", { cx: x, cy: y, r, fill: c, ...extra }, run);
+const ring = (x, y, r, c) => el("circle", { cx: x, cy: y, r, fill: "#0d1117", stroke: c, "stroke-width": 1.8 }, run);
+const label = (x, y, text, c, anchor = "middle") => { const t = el("text", { x, y, fill: c, "text-anchor": anchor, class: "tag" }, run); t.textContent = text; return t; };
+const arrowV = (x, y1, y2, c) => {   // a vertical hand-off between rows, arrowhead at y2
+  line(x, y1, x, y2 - Math.sign(y2 - y1) * 6, c, 1.3, { "stroke-dasharray": "3 4" });
+  const s = Math.sign(y2 - y1);
+  el("path", { d: `M${x - 4} ${y2 - s * 7} L${x} ${y2 - s * 1} L${x + 4} ${y2 - s * 7}`, fill: "none", stroke: c, "stroke-width": 1.3, "stroke-linecap": "round", "stroke-linejoin": "round" }, run);
+};
+const C = Object.fromEntries(LANES.map(([n, , c], i) => [i, c]));
+
+// the task comes in
+const tp = el("g", {}, run);
+el("rect", { x: X0 - 4, y: YC - 12, width: 62, height: 24, rx: 12, fill: "#0d1117", stroke: "#fff", "stroke-opacity": .35 }, tp);
+const tt = el("text", { x: X0 + 27, y: YC + 4, fill: "#dadbdf", "text-anchor": "middle", class: "tag" }, tp); tt.textContent = "TASK.md";
+
+// supervisor: watching the whole run, one nudge back to the task
+line(X0 + 64, YS, 742, YS, C[0], 1.6, { "stroke-dasharray": "2 5" });
+for (const x of [396, 446, 520, 600, 680]) dot(x, YS, 2.4, C[0]);
+arrowV(446, YS + 6, YC - 6, C[0]);
+label(452, YS + 30, "back to the task", C[0], "start");
+
+// coder: works, hands over, fixes, hands over again
+line(X0 + 58, YC, 512, YC, C[1], 2.4);
+line(604, YC, 690, YC, C[1], 2.4);
+const tools = [398, 430, 470, 500, 630, 662];
+for (const x of tools) {                      // each tool call's output goes through the distiller first
+  dot(x, YC, 3.2, C[1]);
+  line(x, YC + 6, x, YD - 7, C[2], 1, { "stroke-dasharray": "2 3", "stroke-opacity": .8 });
+  el("path", { d: `M${x - 6} ${YD - 5} L${x + 6} ${YD - 5} L${x + 1.5} ${YD + 1} L${x + 1.5} ${YD + 6} L${x - 1.5} ${YD + 6} L${x - 1.5} ${YD + 1} Z`, fill: C[2], "fill-opacity": .9 }, run);
+}
+// first hand-over: the reviewer accepts, the adversary attacks
+arrowV(522, YC + 8, YR - 10, "#dadbdf");
+ring(530, YR, 8, C[3]);
+el("path", { d: `M${526} ${YR} l3 3 l5 -6`, fill: "none", stroke: C[3], "stroke-width": 1.6, "stroke-linecap": "round", "stroke-linejoin": "round" }, run);
+line(538, YR, 556, YA - 6, "#dadbdf", 1.3, { "stroke-dasharray": "3 4" });
+ring(566, YA, 8, C[4]);
+for (const [dx, dy] of [[14, -9], [18, 2], [12, 11]]) dot(566 + dx, YA + dy, 2.2, C[4]);
+label(584, YA + 26, "finds defects", C[4], "middle");
+// a separate check keeps the confirmed ones, and they go back to the coder
+el("path", { d: `M582 ${YA - 4} C 600 ${YA - 4}, 596 ${YC + 40}, 598 ${YC + 9}`, fill: "none", stroke: C[4], "stroke-width": 1.3, "stroke-dasharray": "3 4", "stroke-linecap": "round" }, run);
+el("path", { d: `M594 ${YC + 15} L598 ${YC + 8} L602 ${YC + 15}`, fill: "none", stroke: C[4], "stroke-width": 1.3, "stroke-linecap": "round", "stroke-linejoin": "round" }, run);
+label(608, (YR + YA) / 2 + 4, "confirmed problems go back", C[4], "start");
+// second hand-over: accepted, and the patch goes to your project
+arrowV(700, YC + 8, YR - 10, "#dadbdf");
+ring(708, YR, 8, C[3]);
+el("path", { d: `M${704} ${YR} l3 3 l5 -6`, fill: "none", stroke: C[3], "stroke-width": 1.6, "stroke-linecap": "round", "stroke-linejoin": "round" }, run);
+line(716, YR - 4, 742, YC + 12, "#dadbdf", 1.3, { "stroke-dasharray": "3 4" });
+const pg = el("g", {}, run);
+el("rect", { x: 728, y: YC - 13, width: 92, height: 26, rx: 13, fill: "#fff" }, pg);
+const pt = el("text", { x: 774, y: YC + 4, fill: "#0a0a0a", "text-anchor": "middle", class: "tag" }, pg); pt.textContent = "patch";
+label(774, YC - 24, "to your project", "#dadbdf", "middle");
+
+// the now line, with a light at its head
+const now = el("g", {});
+el("line", { x1: 0, y1: Y0 - 34, x2: 0, y2: YA + 34, stroke: "url(#now)", "stroke-width": 1.4 }, now);
+el("circle", { cx: 0, cy: Y0 - 34, r: 3.4, fill: "#fff2e0", filter: "url(#glow)" }, now);
+
+const LOOP = 10, SWEEP = [0.4, 7.2], OUT = 9.3;
+const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+const seg = (t, a, b) => clamp((t - a) / (b - a));
+const ease = x => x < .5 ? 2 * x * x : 1 - Math.pow(-2 * x + 2, 2) / 2;
+window.renderAt = function (t) {
+  const p = ease(seg(t, SWEEP[0], SWEEP[1]));
+  const x = (X0 - 10) + (X1 + 14 - (X0 - 10)) * p;
+  seen.setAttribute("width", x.toFixed(1));
+  now.setAttribute("transform", `translate(${x.toFixed(1)} 0)`);
+  now.setAttribute("opacity", (seg(t, SWEEP[0], SWEEP[0] + 0.3) * (1 - seg(t, SWEEP[1] - 0.2, SWEEP[1] + 0.3))).toFixed(3));
+  run.setAttribute("opacity", (1 - seg(t, OUT, LOOP - 0.05)).toFixed(3));
+  return new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+};
+const q = new URLSearchParams(location.search);
+document.fonts.ready.then(() => window.renderAt(q.has("t") ? +q.get("t") : 8.5));
+</script>
 </body></html>

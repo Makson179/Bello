@@ -1,7 +1,7 @@
 /* Shared look of the README feed cards: the xAI style of the intro GIF.
    Ground #0d1117 (GitHub's dark page), Geist 400 with negative tracking for display,
    Geist Mono uppercase for labels, white outline pills, a dusk horizon for light. */
-@import url('https://fonts.googleapis.com/css2?family=Geist:wght@300;400;500&family=Geist+Mono:wght@400;500&display=block');
+@import url('https://fonts.googleapis.com/css2?family=Geist:wght@300;400;500&family=Geist+Mono:wght@400;500&family=Caveat:wght@400;500;600&display=block');
 
 html, body { margin: 0; background: #0d1117; }
 * { box-sizing: border-box; }
@@ -63,3 +63,12 @@ html, body { margin: 0; background: #0d1117; }
 .shot img { display: block; width: 100%; }
 .tagl { position: absolute; font-size: 11px; color: #dadbdf; display: flex; align-items: center; gap: 8px; }
 .tagl i { font-style: normal; display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: #fff; color: #0a0a0a; font-size: 10.5px; letter-spacing: 0; }
+
+/* the results pages: a sketchbook on graph paper (the Arcus reference), lines drawn with a slight tremor (the
+   "rough" SVG filter), notes in a hand (Caveat), the numbers and the headings still in the feed's type */
+.paper { position: absolute; inset: 0; pointer-events: none;
+  background-image: linear-gradient(rgba(255,255,255,.042) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,.042) 1px, transparent 1px);
+  background-size: 22px 22px; background-position: -1px -1px;
+  -webkit-mask-image: radial-gradient(ellipse 62% 66% at 50% 56%, #000 45%, transparent 100%);
+          mask-image: radial-gradient(ellipse 62% 66% at 50% 56%, #000 45%, transparent 100%); }
+.hand { font-family: Caveat, cursive; }

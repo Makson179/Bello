@@ -57,6 +57,22 @@
 </div>
 <script>
 // Everything shown here is quoted from Bello's README.
+
+// the wordmark's font: ?font=<key> (for comparing faces); FONT_DEFAULT is the one the GIF uses
+const FONTS = {
+  geist:      ["Geist", 400, 176, -8.5, ""],
+  instrument: ["Instrument Serif", 400, 200, -4, "Instrument+Serif"],
+  spacegrot:  ["Space Grotesk", 400, 168, -9, "Space+Grotesk:wght@400"],
+  unbounded:  ["Unbounded", 300, 138, -6, "Unbounded:wght@300"],
+  syne:       ["Syne", 500, 168, -8, "Syne:wght@500"],
+  fraunces:   ["Fraunces", 300, 180, -6, "Fraunces:opsz,wght@144,300"],
+  sora:       ["Sora", 300, 164, -9, "Sora:wght@300"],
+  bricolage:  ["Bricolage Grotesque", 300, 176, -9, "Bricolage+Grotesque:opsz,wght@96,300"],
+};
+const FONT_DEFAULT = "instrument";
+const FONT = FONTS[new URLSearchParams(location.search).get("font") || FONT_DEFAULT] || FONTS.geist;
+if (FONT[4]) { const l = document.createElement("link"); l.rel = "stylesheet"; l.href = "https://fonts.googleapis.com/css2?family=" + FONT[4] + "&display=block"; document.head.appendChild(l); }
+{ const w = document.getElementById("word"); w.style.fontFamily = `"${FONT[0]}", Geist, sans-serif`; w.style.fontWeight = FONT[1]; w.style.fontSize = FONT[2] + "px"; }
 const LOOP = 12;
 const STATEMENTS = [
   // [start, end] seconds, text
@@ -124,7 +140,7 @@ window.renderAt = function (t, frame = 0) {
   $("word").style.opacity = w;
   $("word").style.transform = `translateY(${(1 - w) * 22}px)`;
   $("word").style.filter = `blur(${(1 - w) * 14}px)`;
-  $("word").style.letterSpacing = (-2 - 6.5 * w) + "px";
+  $("word").style.letterSpacing = (FONT[3] * (0.25 + 0.75 * w)) + "px";
   const l = easeOut(seg(t, 1.35, 2.3));
   $("lead").style.opacity = l;
   $("lead").style.transform = `translateY(${(1 - l) * 10}px)`;
@@ -144,6 +160,6 @@ window.renderAt = function (t, frame = 0) {
 
 // static preview: intro-xai.html?t=6
 const q = new URLSearchParams(location.search);
-document.fonts.ready.then(() => window.renderAt(q.has("t") ? +q.get("t") : 6, 0));
+document.fonts.load(`${FONT[1]} 100px "${FONT[0]}"`).then(() => document.fonts.ready).then(() => window.renderAt(q.has("t") ? +q.get("t") : 6, 0));
 </script>
 </body></html>

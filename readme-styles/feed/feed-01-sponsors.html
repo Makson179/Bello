@@ -8,7 +8,7 @@
   .eb { position: absolute; left: 0; right: 0; top: 46px; text-align: center; }
   .row { position: absolute; left: 49px; right: 49px; top: 86px; display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
   .sp { height: 176px; border-radius: 10px; overflow: hidden; text-align: center; }
-  /* each sponsor sits above its own small planet rim: warm dusk for CloudRift, cool twilight for Neon */
+  /* each sponsor's own logo above a small planet rim lit in its brand colour: CloudRift blue #6694fd, Neon green #34d59a */
   .sp .glow { position: absolute; inset: 0; }
   .sp .arc { position: absolute; inset: 0;
     background: radial-gradient(circle 560px at 50% 600px,
@@ -17,16 +17,17 @@
     -webkit-mask-image: linear-gradient(90deg, transparent 2%, #000 34%, #000 66%, transparent 98%);
             mask-image: linear-gradient(90deg, transparent 2%, #000 34%, #000 66%, transparent 98%); }
   .sp .body { position: absolute; inset: 0; background: radial-gradient(circle 439px at 50% 600px, #0f1319 0, #0f1319 438.6px, rgba(15,19,25,0) 439.6px); }
-  .sp.cr { --c0: rgba(255,240,222,1); --c1: rgba(255,140,40,.10); --c2: rgba(255,170,90,.34); --c3: rgba(255,194,133,.8); --c4: rgba(255,122,23,.42);
-           --c5: rgba(214,84,120,.22); --c6: rgba(124,58,237,.10); }
-  .sp.ne { --c0: rgba(236,246,255,1); --c1: rgba(160,195,236,.10); --c2: rgba(160,195,236,.34); --c3: rgba(196,214,253,.8); --c4: rgba(160,195,236,.42);
-           --c5: rgba(124,58,237,.26); --c6: rgba(124,58,237,.12); }
+  .sp.cr { --c0: rgba(236,242,255,1); --c1: rgba(102,148,253,.10); --c2: rgba(140,172,255,.36); --c3: rgba(170,196,255,.85); --c4: rgba(102,148,253,.48);
+           --c5: rgba(102,110,240,.24); --c6: rgba(124,58,237,.12); }
+  .sp.ne { --c0: rgba(230,255,244,1); --c1: rgba(52,213,154,.10); --c2: rgba(52,213,154,.34); --c3: rgba(150,240,200,.82); --c4: rgba(52,213,154,.46);
+           --c5: rgba(30,150,140,.24); --c6: rgba(40,90,160,.12); }
   .sp .haze { position: absolute; left: 50%; top: 118px; width: 300px; height: 110px; transform: translateX(-50%); border-radius: 50%; }
-  .sp.cr .haze { background: radial-gradient(closest-side, rgba(255,214,170,.22), rgba(255,122,23,.08) 55%, rgba(255,122,23,0)); }
-  .sp.ne .haze { background: radial-gradient(closest-side, rgba(214,230,255,.2), rgba(124,58,237,.09) 55%, rgba(124,58,237,0)); }
+  .sp.cr .haze { background: radial-gradient(closest-side, rgba(190,210,255,.22), rgba(102,148,253,.09) 55%, rgba(102,148,253,0)); }
+  .sp.ne .haze { background: radial-gradient(closest-side, rgba(190,255,225,.2), rgba(52,213,154,.08) 55%, rgba(52,213,154,0)); }
   .sp .tag { position: absolute; left: 0; right: 0; top: 22px; font-size: 11px; color: #9a9ea6; }
-  .sp .name { position: absolute; left: 0; right: 0; top: 44px; font-size: 54px; line-height: 60px; letter-spacing: -2.2px;
-    background: linear-gradient(180deg, #fff 60%, rgba(255,255,255,.78)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .sp .logo { position: absolute; left: 0; right: 0; display: flex; justify-content: center; }
+  .sp.cr .logo { top: 54px; } .sp.cr .logo img { height: 37px; }
+  .sp.ne .logo { top: 50px; } .sp.ne .logo img { height: 45px; }
   .sp .what { position: absolute; left: 0; right: 0; top: 110px; font-size: 14px; line-height: 20px; color: #dadbdf; }
   .thanks { position: absolute; left: 0; right: 0; top: 286px; font-size: 14px; line-height: 20px; color: #7d8187; text-align: center; }
 </style></head>
@@ -36,12 +37,12 @@
   <div class="row">
     <div class="sp card cr"><div class="haze"></div><div class="arc"></div><div class="body"></div>
       <div class="tag mono">GPU grant</div>
-      <div class="name">CloudRift</div>
-      <div class="what">GPU compute for training Bello&rsquo;s log distiller</div>
+      <div class="logo"><img src="logos/cloudrift.png" alt="CloudRift"></div>
+      <div class="what">Compute for training the log distiller</div>
     </div>
     <div class="sp card ne"><div class="haze"></div><div class="arc"></div><div class="body"></div>
       <div class="tag mono">Sponsor</div>
-      <div class="name">Neon</div>
+      <div class="logo"><img src="logos/neon.svg" alt="Neon"></div>
       <div class="what">&nbsp;</div>
     </div>
   </div>
