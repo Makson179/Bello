@@ -272,6 +272,6 @@
   "hero": {
     "src": "./readme-styles/img/intro-xai.gif",
     "alt": "Bello: a supervisor, a reviewer, an adversary and a log distiller around your coder. Build a cheaper, more reliable, better coding team from the models you already have.",
-    "note": "↑ Интро-GIF в стиле xAI для самого верха README: 12 с по кругу, 1676×944 (2× от колонки), 7,2 МБ. Первый кадр — собранный hero, его видят и те, у кого автозапуск GIF выключен. Исходник — <a href=\"./readme-styles/intro/intro-xai.html\">intro/intro-xai.html</a>, сборка — <code>readme-styles/tools/make_gif.sh OUT.gif</code>."
+    "note": "↑ Интро-GIF в стиле xAI для самого верха README: 12 с по кругу, 1676×944 (2× от колонки), 7,2 МБ. Первый кадр — собранный hero, его видят и те, у кого автозапуск GIF выключен. Исходник — <a href=\"./readme-styles/intro/intro-xai.html\">intro/intro-xai.html</a>, сборка — <code>readme-styles/tools/make_gif.sh readme-styles/intro/intro-xai.html OUT.gif</code>."
   }
 }

@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8">
+<meta name="shot" content="838x310">
+<title>Feed 02: supported coding agents (GIF)</title>
+<link rel="stylesheet" href="feed.css">
+<style>
+  /* A GIF: the ground is opaque #0d1117. Every 2 s the row slides one place to the left (0.5 s) and the agent in the
+     middle lights up; the still frames between slides cost almost nothing in the GIF. */
+  .s { height: 310px; }
+  .eb { position: absolute; left: 0; right: 0; top: 40px; text-align: center; }
+  .lead { position: absolute; left: 99px; right: 99px; top: 66px; text-align: center; }
+  .track { position: absolute; left: 0; right: 0; top: 104px; height: 160px;
+    -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 110px, #000 728px, transparent 838px);
+            mask-image: linear-gradient(90deg, transparent 0, #000 110px, #000 728px, transparent 838px); }
+  .row { position: absolute; left: 0; top: 36px; display: flex; will-change: transform; }
+  .it { position: relative; width: 150px; text-align: center; }
+  .halo { position: absolute; left: 15px; top: -29px; width: 120px; height: 120px; border-radius: 50%; opacity: var(--on, 0);
+    background: radial-gradient(closest-side, color-mix(in srgb, var(--a) 34%, transparent), color-mix(in srgb, var(--a) 10%, transparent) 55%, transparent); }
+  .it .orb { transform: scale(var(--k, .86)); }
+  .it .nm { color: color-mix(in srgb, #fff calc(var(--on, 0) * 100%), #8d9197); }
+  .it .rt { color: color-mix(in srgb, #9a9ea6 calc(var(--on, 0) * 100%), #5d6168); }
+  .orb { position: relative; width: 62px; height: 62px; margin: 0 auto; border-radius: 50%;
+    background:
+      radial-gradient(circle at 50% 135%, var(--a) 0, color-mix(in srgb, var(--a) 40%, transparent) 38%, rgba(0,0,0,0) 66%),
+      radial-gradient(circle at 50% 30%, #161b23, #0e1218 70%);
+    border: 1px solid rgba(255,255,255,.16);
+    box-shadow: 0 10px 34px -10px color-mix(in srgb, var(--a) 70%, transparent), inset 0 -1px 0 color-mix(in srgb, var(--a) 70%, transparent);
+    display: grid; place-items: center; font-size: 21px; letter-spacing: -.6px; color: #fff; }
+  .orb.pi { font-size: 27px; letter-spacing: 0; padding-bottom: 3px; }
+  .nm { margin-top: 12px; font-size: 15.5px; line-height: 20px; color: #fff; letter-spacing: -.2px; }
+  .rt { margin-top: 5px; font-size: 10.5px; line-height: 14px; color: #7d8187; }
+  .foot { position: absolute; left: 0; right: 0; top: 268px; text-align: center; font-size: 14px; line-height: 20px; color: #7d8187; }
+  .foot b { font-weight: 400; color: #dadbdf; }
+</style></head>
+<body>
+<div class="s" id="s">
+  <div class="eb eyebrow mono">Supported coding agents</div>
+  <div class="lead">Every role runs on its own model: a Codex or Claude Code subscription,<br>your subscription in an ACP harness, or an API provider.</div>
+  <div class="track"><div class="row" id="row"></div></div>
+  <div class="foot">API providers through Pi: <b>OpenAI</b> · <b>Anthropic</b> · <b>OpenRouter</b> · and other Pi providers</div>
+</div>
+<script>
+// The engines Bello runs roles on (docs/runtime.md and `bello doctor`): native Codex, Claude Code through its
+// official Agent SDK, three ACP harnesses, and Pi for API providers.
+const AGENTS = [
+  ["Cx", "Codex", "subscription", "#a0c3ec"],
+  ["CC", "Claude Code", "subscription", "#ff7a17"],
+  ["CA", "Claude Agent", "ACP", "#ffc285"],
+  ["OC", "OpenCode", "ACP", "#c4b5fd"],
+  ["AG", "Antigravity", "ACP", "#7c3aed"],
+  ["Pi", "Pi", "API providers", "#dadbdf"],
+];
+const STEP = 150, CYCLE = AGENTS.length * STEP;   // 900 CSS px per loop
+const row = document.getElementById("row");
+for (let k = 0; k < 3; k++) for (const [mono, name, route, accent] of AGENTS) {
+  const it = document.createElement("div"); it.className = "it";
+  it.style.setProperty("--a", accent);
+  it.innerHTML = `<div class="halo"></div><div class="orb">${mono}</div><div class="nm">${name}</div><div class="rt mono">${route}</div>`;
+  row.appendChild(it);
+}
+const HOLD = 2, SLIDE = 0.5, LOOP = AGENTS.length * HOLD;   // 12 s
+const BASE = 44 - CYCLE + 2 * STEP;   // an item's centre sits at 419 (the middle) whenever the row rests; Codex first
+const ease = x => x < .5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
+const items = [...row.children];
+window.renderAt = function (t) {
+  const k = Math.floor(t / HOLD), p = ease(Math.min(1, Math.max(0, (t - k * HOLD) / SLIDE)));
+  const x = BASE - STEP * (k + p);
+  row.style.transform = `translateX(${Math.round(x * 2) / 2}px)`;
+  for (let i = 0; i < items.length; i++) {
+    const c = x + i * STEP + STEP / 2;                 // the item's centre on the card
+    const on = Math.max(0, 1 - Math.abs(c - 419) / STEP);
+    items[i].style.setProperty("--on", on.toFixed(3));
+    items[i].style.setProperty("--k", (0.86 + 0.18 * on).toFixed(3));
+  }
+  return new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+};
+const q = new URLSearchParams(location.search);
+document.fonts.ready.then(() => window.renderAt(q.has("t") ? +q.get("t") : 0));
+</script>
+</body></html>

@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8">
+<meta name="shot" content="838x690">
+<title>Feed 06: the run map</title>
+<link rel="stylesheet" href="feed.css">
+<style>
+  /* The screenshot is a real run (bello-big-demo, Claude Code, recorded by Bello 0.8.1) served by `bello ui`
+     and taken at 1040x640, 2x, on 2026-12-18. Nothing in it is edited. */
+  .s { height: 690px; }
+  .eb { position: absolute; left: 48px; top: 46px; }
+  .hd { position: absolute; left: 48px; top: 70px; }
+  .side { position: absolute; right: 48px; top: 86px; width: 330px; text-align: right; font-size: 14.5px; line-height: 22px; color: #9a9ea6; }
+  .side b { font-weight: 400; color: #dadbdf; }
+  .story { position: absolute; left: 48px; right: 48px; top: 160px; display: flex; gap: 6px; flex-wrap: nowrap; }
+  .story .pill { height: 30px; font-size: 12.5px; padding: 0 11px; color: #dadbdf; }
+  .story .ar { color: #4d5158; align-self: center; font-size: 12px; }
+  .story .pill .x { color: #7d8187; margin-right: 7px; font-family: "Geist Mono", monospace; font-size: 11px; }
+  .panel { left: 48px; top: 212px; width: 820px; height: 520px; --hx: 0%; --hy: 30%; }
+  .map { left: 78px; top: 248px; width: 760px; border-radius: 10px 0 0 0; border-right: 0; }
+</style></head>
+<body>
+<div class="s">
+  <div class="eb eyebrow mono">Run map</div>
+  <div class="hd"><h2 class="h2">Watch the run</h2></div>
+  <div class="side">Every run starts its own map and prints the link. <b>One row per agent, its steps left to right.</b></div>
+  <div class="story">
+    <div class="pill"><span class="x">00:57</span>ready</div>
+    <div class="pill"><span class="x">01:24</span>review accepts</div>
+    <div class="pill"><span class="x">01:50</span>adversary: 3 defects</div>
+    <div class="pill"><span class="x">01:59</span>checker keeps 2</div>
+    <div class="pill"><span class="x">02:38</span>fixed, accepted</div>
+  </div>
+  <div class="panel" data-seed="23"><div class="sky"></div></div>
+  <div class="shot map"><img src="../img/runmap/map.png" alt=""></div>
+</div>
+<script src="lit.js"></script>
+</body></html>

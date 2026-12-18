@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8">
+<meta name="shot" content="838x470">
+<title>Feed 03: starred by people from</title>
+<link rel="stylesheet" href="feed.css">
+<style>
+  .s { height: 470px; }
+  .eb { position: absolute; left: 0; right: 0; top: 46px; text-align: center; }
+  .hd { position: absolute; left: 0; right: 0; top: 70px; text-align: center; }
+  .nebula { position: absolute; left: 119px; top: 130px; width: 600px; height: 300px; border-radius: 50%;
+    background: radial-gradient(closest-side, rgba(124,58,237,.10), rgba(124,58,237,.04) 55%, rgba(124,58,237,0)); }
+  .dawn { position: absolute; left: 169px; top: 400px; width: 500px; height: 140px; border-radius: 50%;
+    background: radial-gradient(closest-side, rgba(255,170,90,.10), rgba(214,84,120,.05) 50%, rgba(13,17,23,0)); }
+  svg { position: absolute; left: 0; top: 0; }
+  .nm { position: absolute; transform: translateX(-50%); white-space: nowrap; text-align: center; }
+  .t1 { font-size: 31px; line-height: 34px; letter-spacing: -1.1px;
+        background: linear-gradient(180deg, #fff 60%, rgba(255,255,255,.8)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .t2 { font-size: 22px; line-height: 26px; letter-spacing: -.6px; color: #dadbdf; }
+  .t3 { font-size: 17px; line-height: 22px; letter-spacing: -.2px; color: #a3a7ae; }
+  .t3 small { font-size: 13.5px; color: #7d8187; letter-spacing: 0; }
+  .note { position: absolute; left: 0; right: 0; top: 418px; text-align: center; font-size: 13.5px; line-height: 20px; color: #7d8187; }
+</style></head>
+<body>
+<div class="s">
+  <div class="nebula"></div><div class="dawn"></div>
+  <svg id="sky" width="838" height="470" viewBox="0 0 838 470"></svg>
+  <div class="eb eyebrow mono">Stargazers</div>
+  <div class="hd"><h2 class="h2">Starred by people from</h2></div>
+  <div id="names"></div>
+  <div class="note">Among Bello&rsquo;s stargazers are people who work or have worked at these companies.<br>This does not imply an endorsement by the companies.</div>
+</div>
+<script>
+// Stars of three magnitudes. The brightest are the names best known in AI.
+const STARS = [
+  // [name, tier, x, y]  (x, y: the star; the name sits under it)
+  ["Sinovation Ventures", 1, 212, 176],
+  ["NAVER / LINE", 1, 628, 186],
+  ["D. E. Shaw", 1, 420, 238],
+  ["PayPal", 2, 96, 262],
+  ["Coinbase", 2, 744, 270],
+  ["Accenture", 2, 262, 312],
+  ["Intuit", 2, 584, 318],
+  ["Infosys", 3, 112, 350],
+  ["Lowe’s", 3, 728, 352],
+  ["APC <small>now Schneider Electric</small>", 3, 420, 352],
+];
+const LINKS = [[3, 0], [0, 2], [2, 1], [1, 4], [2, 5], [2, 6], [5, 7], [6, 8], [5, 9], [6, 9]];
+const NS = "http://www.w3.org/2000/svg";
+const sky = document.getElementById("sky");
+const el = (tag, attrs, parent = sky) => { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); parent.appendChild(e); return e; };
+
+// a glow for each magnitude
+const defs = el("defs", {});
+const g = el("radialGradient", { id: "glow" }, defs);
+el("stop", { offset: "0", "stop-color": "#fff", "stop-opacity": ".9" }, g);
+el("stop", { offset: ".18", "stop-color": "#ffe9d2", "stop-opacity": ".45" }, g);
+el("stop", { offset: ".5", "stop-color": "#c4b5fd", "stop-opacity": ".12" }, g);
+el("stop", { offset: "1", "stop-color": "#7c3aed", "stop-opacity": "0" }, g);
+
+// background star dust, seeded so every render is the same
+let seed = 7;
+const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+for (let i = 0; i < 170; i++) {
+  const x = rnd() * 838, y = 20 + rnd() * 380, r = 0.35 + rnd() * rnd() * 1.1, a = 0.12 + rnd() * 0.45;
+  el("circle", { cx: x.toFixed(1), cy: y.toFixed(1), r: r.toFixed(2), fill: "#fff", "fill-opacity": a.toFixed(2) });
+}
+// the constellation
+for (const [a, b] of LINKS) {
+  const [, , x1, y1] = STARS[a], [, , x2, y2] = STARS[b];
+  el("line", { x1, y1, x2, y2, stroke: "#fff", "stroke-opacity": ".085", "stroke-width": "1" });
+}
+const SIZE = { 1: [30, 2.6], 2: [20, 1.9], 3: [13, 1.4] };
+const LABEL_DY = { 1: 12, 2: 10, 3: 8 };
+const names = document.getElementById("names");
+for (const [name, tier, x, y] of STARS) {
+  const [glow, core] = SIZE[tier];
+  el("circle", { cx: x, cy: y, r: glow, fill: "url(#glow)" });
+  // a four-point sparkle on the brightest
+  if (tier === 1) for (const [dx, dy] of [[1, 0], [0, 1]])
+    el("line", { x1: x - dx * 15, y1: y - dy * 15, x2: x + dx * 15, y2: y + dy * 15, stroke: "#fff", "stroke-opacity": ".55", "stroke-width": ".8" });
+  el("circle", { cx: x, cy: y, r: core, fill: "#fff" });
+  const n = document.createElement("div");
+  n.className = "nm t" + tier; n.innerHTML = name;
+  n.style.left = x + "px"; n.style.top = (y + LABEL_DY[tier]) + "px";
+  names.appendChild(n);
+}
+</script>
+</body></html>

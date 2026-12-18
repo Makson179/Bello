@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8">
+<meta name="shot" content="838x720">
+<title>Feed 05: how Bello runs a task</title>
+<link rel="stylesheet" href="feed.css">
+<style>
+  .s { height: 720px; }
+  .eb { position: absolute; left: 0; right: 0; top: 46px; text-align: center; }
+  .hd { position: absolute; left: 0; right: 0; top: 70px; text-align: center; }
+  .lead { position: absolute; left: 109px; right: 109px; top: 134px; text-align: center; }
+
+  /* four parts in a 2x2 grid; the coder is a planet in the middle, the cards' inner corners curve round it */
+  .grid { position: absolute; left: 48px; right: 48px; top: 214px; height: 404px; display: grid;
+          grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; gap: 14px; }
+  .part { padding: 22px 24px 0; overflow: hidden; }
+  .part.tl { -webkit-mask-image: radial-gradient(circle 96px at calc(100% + 7px) calc(100% + 7px), transparent 95px, #000 96px); mask-image: radial-gradient(circle 96px at calc(100% + 7px) calc(100% + 7px), transparent 95px, #000 96px); }
+  .part.tr { -webkit-mask-image: radial-gradient(circle 96px at -7px calc(100% + 7px), transparent 95px, #000 96px); mask-image: radial-gradient(circle 96px at -7px calc(100% + 7px), transparent 95px, #000 96px); text-align: right; }
+  .part.bl { -webkit-mask-image: radial-gradient(circle 96px at calc(100% + 7px) -7px, transparent 95px, #000 96px); mask-image: radial-gradient(circle 96px at calc(100% + 7px) -7px, transparent 95px, #000 96px); padding-top: 26px; }
+  .part.br { -webkit-mask-image: radial-gradient(circle 96px at -7px -7px, transparent 95px, #000 96px); mask-image: radial-gradient(circle 96px at -7px -7px, transparent 95px, #000 96px); text-align: right; padding-top: 26px; }
+  .part .n { font-size: 11px; color: #7d8187; }
+  .part .n i { font-style: normal; color: #ffc285; }
+  .part h3 { margin: 8px 0 0; font-size: 25px; line-height: 30px; font-weight: 400; letter-spacing: -.7px; }
+  .part p { margin: 9px 0 0; font-size: 14.5px; line-height: 21px; color: #a9adb4; }
+  .part.tl p, .part.bl p { padding-right: 70px; }
+  .part.tr p, .part.br p { padding-left: 70px; }
+
+  .core { position: absolute; left: 339px; top: 336px; width: 160px; height: 160px; border-radius: 50%; }
+  .core .halo { position: absolute; inset: -60px; border-radius: 50%;
+    background: radial-gradient(closest-side, rgba(255,194,133,.20), rgba(255,122,23,.10) 45%, rgba(124,58,237,.06) 70%, rgba(124,58,237,0)); }
+  .core .ball { position: absolute; inset: 0; border-radius: 50%;
+    background:
+      radial-gradient(circle at 50% 128%, rgba(255,240,222,.95) 0, rgba(255,194,133,.75) 16%, rgba(255,122,23,.45) 30%, rgba(214,84,120,.22) 44%, rgba(124,58,237,.10) 56%, rgba(13,17,23,0) 68%),
+      radial-gradient(circle at 50% 35%, #151a22, #0d1117 72%);
+    border: 1px solid rgba(255,255,255,.18); box-shadow: 0 0 0 7px #0d1117; }
+  .core .t { position: absolute; left: 0; right: 0; top: 58px; text-align: center; font-size: 32px; line-height: 36px; letter-spacing: -1.2px; }
+  .core .u { position: absolute; left: 0; right: 0; top: 92px; text-align: center; font-size: 10px; color: #dadbdf; }
+
+  .flow { position: absolute; left: 48px; right: 48px; top: 644px; display: flex; justify-content: center; align-items: center; gap: 10px; }
+  .flow .pill { height: 32px; font-size: 13.5px; }
+  .flow .arr { color: #7d8187; font-size: 14px; }
+  .flow .pill .code { font-size: 12.5px; }
+</style></head>
+<body>
+<div class="s">
+  <div class="eb eyebrow mono">How Bello runs a task</div>
+  <div class="hd"><h2 class="h2">A coder, and four parts around it</h2></div>
+  <div class="lead">The coder implements the task in a disposable workspace and runs its own checks. Each part around it is optional and runs on its own model.</div>
+
+  <div class="grid">
+    <div class="part card tl">
+      <div class="n mono">01 &middot; <i>on by default</i></div>
+      <h3>Runtime supervisor</h3>
+      <p>Follows the live run, judges risky commands before they run, and redirects the coder when it drifts from the task.</p>
+    </div>
+    <div class="part card tr">
+      <div class="n mono">02</div>
+      <h3>Completion reviewer</h3>
+      <p>Starts with a fresh context, compares the result and its evidence with the task, returns the work when something is missing or unproven.</p>
+    </div>
+    <div class="part card bl">
+      <div class="n mono">03</div>
+      <h3>Adversary</h3>
+      <p>Gets the finished result without the development history and tries to break it. A separate check confirms its findings.</p>
+    </div>
+    <div class="part card br">
+      <div class="n mono">04</div>
+      <h3>Log distiller</h3>
+      <p>A fine-tuned ModernBERT on your machine shortens tool output before the coder reads it. Reviewers get the full output.</p>
+    </div>
+  </div>
+  <div class="core"><div class="halo"></div><div class="ball"></div><div class="t">Coder</div></div>
+
+  <div class="flow">
+    <div class="pill"><span class="code">TASK.md</span></div><span class="arr">&rarr;</span>
+    <div class="pill">confirmed problems go back to the coder</div><span class="arr">&rarr;</span>
+    <div class="pill fill">patch to your project</div><span class="arr">&rarr;</span>
+    <div class="pill"><span class="code">FINAL_REPORT.md</span></div>
+  </div>
+</div>
+</body></html>

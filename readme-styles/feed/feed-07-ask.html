@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8">
+<meta name="shot" content="838x660">
+<title>Feed 07: click a step, ask about the run</title>
+<link rel="stylesheet" href="feed.css">
+<style>
+  /* Two real crops of the run map of the same run: a step's panel, and Bello's answer to a question asked there
+     on 2026-12-18 (6 s, 10k tokens on the run's own model; "asked at" is the time since the run started). */
+  .s { height: 660px; }
+  .eb { position: absolute; left: 0; right: 0; top: 46px; text-align: center; }
+  .hd { position: absolute; left: 0; right: 0; top: 70px; text-align: center; }
+  .lead { position: absolute; left: 119px; right: 119px; top: 134px; text-align: center; }
+  .panel { left: 48px; top: 206px; width: 820px; height: 500px; --hx: 55%; --hy: 100%; }
+  .t1 { left: 84px; top: 236px; }
+  .t2 { left: 446px; top: 236px; }
+  .step { left: 84px; top: 268px; width: 340px; }
+  .ask { left: 446px; top: 268px; width: 356px; }
+</style></head>
+<body>
+<div class="s">
+  <div class="eb eyebrow mono">On the map</div>
+  <div class="hd"><h2 class="h2">Click a step. Ask about it.</h2></div>
+  <div class="lead">Every step opens with what happened in it. Ask Bello a question and it reads the run and the project, changes nothing, and points to the steps it used.</div>
+  <div class="panel" data-seed="5"><div class="sky"></div></div>
+  <div class="tagl mono t1"><i>1</i>Click any step</div>
+  <div class="tagl mono t2"><i>2</i>Ask about the run</div>
+  <div class="shot step"><img src="../img/runmap/step.png" alt=""></div>
+  <div class="shot ask"><img src="../img/runmap/ask.png" alt=""></div>
+</div>
+<script src="lit.js"></script>
+</body></html>

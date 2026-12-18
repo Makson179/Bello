@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8">
+<meta name="shot" content="838x330">
+<title>Feed 01: sponsors</title>
+<link rel="stylesheet" href="feed.css">
+<style>
+  .s { height: 330px; }
+  .eb { position: absolute; left: 0; right: 0; top: 46px; text-align: center; }
+  .row { position: absolute; left: 49px; right: 49px; top: 86px; display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+  .sp { height: 176px; border-radius: 10px; overflow: hidden; text-align: center; }
+  /* each sponsor sits above its own small planet rim: warm dusk for CloudRift, cool twilight for Neon */
+  .sp .glow { position: absolute; inset: 0; }
+  .sp .arc { position: absolute; inset: 0;
+    background: radial-gradient(circle 560px at 50% 600px,
+      rgba(0,0,0,0) 0, rgba(0,0,0,0) 412px, var(--c1) 432px, var(--c2) 438.5px,
+      var(--c0) 440px, var(--c3) 442px, var(--c4) 450px, var(--c5) 470px, var(--c6) 505px, rgba(0,0,0,0) 560px);
+    -webkit-mask-image: linear-gradient(90deg, transparent 2%, #000 34%, #000 66%, transparent 98%);
+            mask-image: linear-gradient(90deg, transparent 2%, #000 34%, #000 66%, transparent 98%); }
+  .sp .body { position: absolute; inset: 0; background: radial-gradient(circle 439px at 50% 600px, #0f1319 0, #0f1319 438.6px, rgba(15,19,25,0) 439.6px); }
+  .sp.cr { --c0: rgba(255,240,222,1); --c1: rgba(255,140,40,.10); --c2: rgba(255,170,90,.34); --c3: rgba(255,194,133,.8); --c4: rgba(255,122,23,.42);
+           --c5: rgba(214,84,120,.22); --c6: rgba(124,58,237,.10); }
+  .sp.ne { --c0: rgba(236,246,255,1); --c1: rgba(160,195,236,.10); --c2: rgba(160,195,236,.34); --c3: rgba(196,214,253,.8); --c4: rgba(160,195,236,.42);
+           --c5: rgba(124,58,237,.26); --c6: rgba(124,58,237,.12); }
+  .sp .haze { position: absolute; left: 50%; top: 118px; width: 300px; height: 110px; transform: translateX(-50%); border-radius: 50%; }
+  .sp.cr .haze { background: radial-gradient(closest-side, rgba(255,214,170,.22), rgba(255,122,23,.08) 55%, rgba(255,122,23,0)); }
+  .sp.ne .haze { background: radial-gradient(closest-side, rgba(214,230,255,.2), rgba(124,58,237,.09) 55%, rgba(124,58,237,0)); }
+  .sp .tag { position: absolute; left: 0; right: 0; top: 22px; font-size: 11px; color: #9a9ea6; }
+  .sp .name { position: absolute; left: 0; right: 0; top: 44px; font-size: 54px; line-height: 60px; letter-spacing: -2.2px;
+    background: linear-gradient(180deg, #fff 60%, rgba(255,255,255,.78)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .sp .what { position: absolute; left: 0; right: 0; top: 110px; font-size: 14px; line-height: 20px; color: #dadbdf; }
+  .thanks { position: absolute; left: 0; right: 0; top: 286px; font-size: 14px; line-height: 20px; color: #7d8187; text-align: center; }
+</style></head>
+<body>
+<div class="s">
+  <div class="eb eyebrow mono">Sponsors</div>
+  <div class="row">
+    <div class="sp card cr"><div class="haze"></div><div class="arc"></div><div class="body"></div>
+      <div class="tag mono">GPU grant</div>
+      <div class="name">CloudRift</div>
+      <div class="what">GPU compute for training Bello&rsquo;s log distiller</div>
+    </div>
+    <div class="sp card ne"><div class="haze"></div><div class="arc"></div><div class="body"></div>
+      <div class="tag mono">Sponsor</div>
+      <div class="name">Neon</div>
+      <div class="what">&nbsp;</div>
+    </div>
+  </div>
+  <div class="thanks">Thank you for supporting the project!</div>
+</div>
+</body></html>

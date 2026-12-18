@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Build the branch README (the style gallery) from readme-styles/gallery.json.
+"""Build the style gallery page from readme-styles/gallery.json.
 
-    python3 build_readme.py   -> ../../README.md
+    python3 build_readme.py   -> ../GALLERY.md  (the branch README is now the card feed, tools/build_feed.py)
 """
 import json, pathlib
 
@@ -33,5 +33,5 @@ for g in meta["groups"]:
         out.append(f'<img src="./readme-styles/img/{s["file"]}.png" width="100%" alt="{s["alt"]}">\n')
 out.append("\n---\n")
 out.append(meta["footer"] + "\n")
-(REPO / "README.md").write_text("\n".join(out))
-print("README.md written,", sum(len(g["sections"]) for g in meta["groups"]), "sections")
+(ROOT / "GALLERY.md").write_text("\n".join(out).replace("./readme-styles/", "./"))
+print("GALLERY.md written,", sum(len(g["sections"]) for g in meta["groups"]), "sections")
