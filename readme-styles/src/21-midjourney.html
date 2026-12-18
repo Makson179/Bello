@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8">
+<meta name="shot" content="838x852">
+<title>19 midjourney · ascii wordmark</title>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;700&family=DM+Sans:opsz,wght@9..40,500&family=Archivo+Black&display=block" rel="stylesheet">
+<style>
+  html,body{margin:0;background:transparent}
+  *{box-sizing:border-box}
+  .card{position:relative;width:838px;height:852px;border-radius:16px;overflow:hidden;background:#06051d;color:#fff;font-family:"JetBrains Mono",monospace;-webkit-font-smoothing:antialiased}
+  .card:after{content:"";position:absolute;inset:0;border-radius:16px;box-shadow:inset 0 0 0 1px #232438;pointer-events:none}
+  .hero{position:absolute;left:0;top:8px;width:838px;height:432px}
+  .hero canvas{position:absolute;inset:0;width:838px;height:432px}
+  .scan{position:absolute;inset:0;background:repeating-linear-gradient(to bottom,rgba(6,5,29,0) 0 2px,rgba(6,5,29,.62) 2px 3.5px)}
+  .halo{position:absolute;left:-40px;top:-20px;width:918px;height:470px;background:radial-gradient(closest-side,rgba(49,130,206,.20),rgba(49,130,206,0))}
+
+  .tray{position:absolute;left:50%;top:400px;transform:translateX(-50%);display:flex;gap:9px;padding:12px 13px;height:68px;border-radius:999px;background:#314062;box-shadow:inset 0 0 0 1px #3c4c72, 0 0 0 1px #232438}
+  .pill{height:44px;border-radius:999px;display:inline-flex;align-items:center;gap:8px;padding:0 18px 0 15px;font:500 16px/24px "DM Sans",sans-serif;box-shadow:inset 0 0 0 1px #232438;white-space:nowrap}
+  .pill svg{flex:none}
+
+  .sec{position:absolute;left:108px;top:526px;width:640px}
+  .sec .ico{position:absolute;left:-46px;top:3px}
+  h2{margin:0;font:400 30px/37.5px "JetBrains Mono";color:#fff}
+  .sec p{margin:20px 0 0;font:400 16px/26px "JetBrains Mono";color:#cad5e2}
+  .sec p + p{margin-top:26px}
+  .sec a{color:#63b3ed;text-decoration:underline;text-underline-offset:3px;text-decoration-thickness:1px}
+  .foot{position:absolute;left:0;right:0;bottom:30px;display:flex;justify-content:center;gap:34px;font:400 14px/22.75px "JetBrains Mono";color:#a7afbb}
+  .foot code{font:inherit;color:#cad5e2}
+</style></head>
+<body>
+<div class="card">
+  <div class="halo"></div>
+  <div class="hero"><canvas id="c"></canvas><div class="scan"></div></div>
+
+  <div class="tray">
+    <span class="pill" style="background:#041424;color:#ecfdf5">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#00bc7d" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 7l-5 5 5 5M16 7l5 5-5 5M13.5 4.5l-3 15"/></svg>Coder</span>
+    <span class="pill" style="background:#281730;color:#fefce8">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#f0b100" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>Supervisor</span>
+    <span class="pill" style="background:#0f1c36;color:#f0f9ff">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#00a6f4" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9.5"/><path d="M8 12.5l2.7 2.7L16.2 9.5"/></svg>Reviewer</span>
+    <span class="pill" style="background:#2d0e36;color:#fff1f2">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#ff2056" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2L4 14h7l-1 8 9-12h-7z"/></svg>Adversary</span>
+    <span class="pill" style="background:#1d0c1a;color:#fff7ed">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#ff6900" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4h18l-7 8.5V19l-4 2v-8.5z"/></svg>Distiller</span>
+  </div>
+
+  <div class="sec">
+    <svg class="ico" width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#7f22fe" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="10"/><path d="M12 11v6M12 7.5v.01"/></svg>
+    <h2>About</h2>
+    <p>Build a cheaper, more reliable, better coding team from the models you already have.</p>
+    <p>Bello puts a supervisor, a reviewer, an adversary, and a local log distiller around the coder, each optional, each on its own model. <a>Codex, Claude Code, OpenAI, Anthropic, OpenRouter, in any mix.</a></p>
+  </div>
+
+  <div class="foot"><span>MIT license</span><span>Python 3.11+</span><code>pipx install bello</code></div>
+</div>
+<script>
+(async function(){
+  await Promise.all([document.fonts.load('400 11px "JetBrains Mono"'),document.fonts.load('700 11px "JetBrains Mono"'),document.fonts.load('400 200px "Archivo Black"')]);
+  const W=838,H=432,dpr=window.devicePixelRatio||1;
+  const cv=document.getElementById('c'); cv.width=W*dpr; cv.height=H*dpr; const g=cv.getContext('2d'); g.scale(dpr,dpr);
+  const FS=10, LH=11; g.font=`400 ${FS}px "JetBrains Mono"`; const CW=g.measureText('M').width;
+  const cols=Math.ceil(W/CW)+2, rows=Math.ceil(H/LH);
+  // mask of the word, in unwarped grid space (one px per cell column, two per row for aspect)
+  const MW=cols*4, MH=rows*Math.round(4*LH/CW);
+  const m=document.createElement('canvas'); m.width=MW; m.height=MH; const mg=m.getContext('2d');
+  const fs=MH*0.50/0.72; mg.font=`400 ${fs}px "Archivo Black"`; const tw=mg.measureText('BELLO').width;
+  const kx=(MW*0.80)/tw;
+  mg.textAlign='center'; mg.textBaseline='alphabetic'; mg.fillStyle='#fff';
+  mg.setTransform(kx,0,0,1,MW/2,MH*0.5+fs*0.36);
+  mg.fillText('BELLO',0,0);
+  const md=mg.getImageData(0,0,MW,MH).data;
+  const inside=(c,r)=>{ if(c<0||r<0||c>=cols||r>=rows) return false;
+    const x=Math.floor((c+.5)/cols*MW), y=Math.floor((r+.5)/rows*MH); return md[(y*MW+x)*4+3]>110; };
+  let s=11; const rnd=()=>{s=(s*16807)%2147483647;return s/2147483647};
+  const ramp=" .'`:-~=+*#%@";
+  const noise=(c,r)=>.5+.22*Math.sin(c*.21+r*.37)+.16*Math.sin(c*.053-r*.29+1.7)+.12*Math.sin((c+r)*.11+4.1);
+  const A=1.18, B=1.05;
+  for(let r=0;r<rows;r++){
+    for(let c=0;c<cols;c++){
+      const u=(c+.5)/cols*2-1, v=(r+.5)/rows*2-1;
+      // lens: tall in the middle, tapering to points at left/right
+      const lens=1-.42*u*u-Math.abs(v); let a=Math.max(0,Math.min(1,lens/.20));
+      a*=Math.max(0,Math.min(1,(1-Math.abs(u))/.06));
+      if(a<=0) continue;
+      const x=W/2+(W/2)*Math.sin(u*A)/Math.sin(A)*(1-.07*v*v);
+      const y=H/2+(H/2)*Math.sin(v*B)/Math.sin(B)*(1-.20*u*u);
+      const sx=Math.max(.35,Math.cos(u*A)/Math.cos(0)); const sy=1-.20*u*u;
+      const ins=inside(c,r);
+      const edge=ins&&(!inside(c-1,r)||!inside(c+1,r)||!inside(c,r-1)||!inside(c,r+1));
+      let ch,col,al;
+      if(edge){ ch='#@%'[Math.floor(rnd()*3)]; col='#eef6ff'; al=1; g.font=`700 ${FS}px "JetBrains Mono"`; }
+      else if(ins){ const n=.72+rnd()*.28; ch=ramp[Math.min(ramp.length-1,Math.floor(n*ramp.length))]; col='#4f8ff0'; al=.8; g.font=`400 ${FS}px "JetBrains Mono"`; }
+      else { let n=noise(c,r)*.62+rnd()*.22; n=Math.max(.06,Math.min(.72,n)); ch=ramp[Math.floor(n*ramp.length)];
+             col=n>.5?'#3d6fd6':'#2a4ca8'; al=.35+n*.6; g.font=`400 ${FS}px "JetBrains Mono"`; }
+      if(ch===' ') continue;
+      g.save(); g.globalAlpha=al*a; g.fillStyle=col; g.translate(x,y); g.scale(sx,sy); g.textAlign='center'; g.textBaseline='middle'; g.fillText(ch,0,0); g.restore();
+    }
+  }
+})();
+</script>
+</body></html>

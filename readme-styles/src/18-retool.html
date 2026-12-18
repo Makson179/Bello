@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8">
+<meta name="shot" content="838x930">
+<title>20 retool · quick start</title>
+<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@300;400;500&family=Space+Grotesk:wght@400;500&display=block" rel="stylesheet">
+<style>
+  html,body{margin:0;background:transparent}
+  *{box-sizing:border-box}
+  .card{position:relative;width:838px;height:930px;border-radius:16px;overflow:hidden;background:#151515;color:#e9ebdf;font-family:Figtree,sans-serif;-webkit-font-smoothing:antialiased}
+  .card:after{content:"";position:absolute;inset:0;border-radius:16px;box-shadow:inset 0 0 0 1px #2e2f2d;pointer-events:none}
+  .strip{height:40px;display:flex;align-items:center;gap:8px;padding:0 32px;background:linear-gradient(90deg,#7a3424 0%,#26365e 55%,#4a2a55 100%)}
+  .tag{height:19px;display:inline-flex;align-items:center;padding:0 7px;border-radius:36px;font:400 12px/1 "Space Grotesk";letter-spacing:.11px}
+  .tag.bone{background:#e9ebdf;color:#151515}
+  .tag.dark{background:#151515;color:#f7f8f4}
+
+  .film{position:absolute;left:50%;top:250px;width:900px;height:420px;transform:translateX(-50%);
+    background:radial-gradient(closest-side,rgba(48,72,140,.55),rgba(48,72,140,0)) 50% 60%/760px 300px no-repeat,
+               radial-gradient(closest-side,rgba(150,70,48,.28),rgba(150,70,48,0)) 78% 30%/520px 260px no-repeat}
+  .label{font:400 12px/1.2 "Space Grotesk";letter-spacing:.12px;text-transform:uppercase;color:#b6b8af}
+  .top{position:relative;text-align:center;padding-top:50px}
+  h1{margin:16px 0 0;font:300 56px/1.05 Figtree;letter-spacing:-1.6px;color:#e9ebdf}
+  .lead{margin:18px auto 0;max-width:540px;font:300 18px/1.5 Figtree;letter-spacing:.1px;color:#cbccc4}
+
+  .prompt{position:relative;margin:36px auto 0;width:640px;height:136px;border-radius:20px;background:#e9ebdf;color:#151515;
+    box-shadow:0 0 0 5px #151515,0 0 0 6px rgba(233,235,223,.22),0 68px 116px rgba(0,0,0,.35)}
+  .prompt .txt{position:absolute;left:20px;top:18px;font:400 17px/1.5 Figtree;letter-spacing:.2px}
+  .caret{display:inline-block;width:1.5px;height:20px;background:#151515;vertical-align:-4px;margin-left:2px}
+  .pchip{position:absolute;left:16px;bottom:16px;height:26px;display:inline-flex;align-items:center;gap:6px;padding:0 8px 0 8px;border-radius:8px;background:#ced0c6;box-shadow:inset 0 0 0 1px #bfc1b6;font:400 13.2px/1 "Space Grotesk";color:#151515}
+  .send{position:absolute;right:16px;bottom:16px;width:40px;height:40px;border-radius:50%;background:#518dd2;display:grid;place-items:center}
+
+  .conv{position:relative;margin:44px 40px 0;border-top:1px solid #3f3f3d}
+  .row{display:grid;grid-template-columns:118px 1fr;border-bottom:1px solid #2e2f2d}
+  .row .who{padding:21px 0 0 0;border-right:1px solid #2e2f2d}
+  .row .who.you{color:#e9ebdf}
+  .row .say{padding:16px 0 16px 22px;font:300 16.5px/1.5 Figtree;letter-spacing:.15px;color:#cbccc4}
+  .row.you .say{color:#e9ebdf;font-weight:400}
+  .x{position:absolute;width:11px;height:11px}
+  .x:before,.x:after{content:"";position:absolute;background:#8b867f}
+  .x:before{left:5px;top:0;width:1px;height:11px}.x:after{top:5px;left:0;height:1px;width:11px}
+  code{font:400 14px/1 "Space Grotesk";background:#242424;color:#e9ebdf;border-radius:4px;padding:2px 6px;letter-spacing:.1px}
+  .row.you code{background:#2b2b2a}
+
+  .pills{display:flex;gap:8px;justify-content:center;margin-top:30px}
+  .pill{height:40px;border-radius:999px;display:inline-flex;align-items:center;padding:0 20px;font:400 13.5px/1 "Space Grotesk";white-space:nowrap}
+  .pill.bone{background:#e9ebdf;color:#151515}
+  .pill.out{box-shadow:inset 0 0 0 1px #8b867f;color:#e9ebdf}
+  .pill .d{color:#989991;margin-left:8px}
+</style></head>
+<body>
+<div class="card">
+  <div class="strip"><span class="tag bone">Bello plugin</span><span class="tag dark">for Codex and Claude Code</span></div>
+  <div class="film"></div>
+
+  <div class="top">
+    <div class="label">Quick start</div>
+    <h1>Ask your agent.<br>It runs Bello.</h1>
+    <p class="lead">With the plugin installed, your agent can inspect the task, recommend a configuration, and run it with Bello.</p>
+  </div>
+
+  <div class="prompt">
+    <div class="txt">Do you see the Bello plugin?<span class="caret"></span></div>
+    <span class="pchip"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#151515" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/></svg>You</span>
+    <span class="send"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#e9ebdf" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M6 11l6-6 6 6"/></svg></span>
+  </div>
+
+  <div class="conv">
+    <span class="x" style="left:-6px;top:-6px"></span><span class="x" style="right:-6px;top:-6px"></span>
+    <span class="x" style="left:-6px;bottom:-6px"></span><span class="x" style="right:-6px;bottom:-6px"></span>
+    <div class="row"><div class="who label">Agent</div><div class="say">Yes. I can inspect the task, recommend a configuration, and run it with Bello.</div></div>
+    <div class="row you"><div class="who label you">You</div><div class="say">Please recommend the best balance of price and quality for completing <code>task.md</code>.</div></div>
+    <div class="row"><div class="who label">Agent</div><div class="say">I recommend Configuration X for <code>task.md</code>. It offers the best balance of price, quality, and time for this task.</div></div>
+    <div class="row you"><div class="who label you">You</div><div class="say">Thanks. Please run <code>task.md</code> with Configuration X and keep me updated on what is happening.</div></div>
+  </div>
+
+  <div class="pills"><span class="pill bone">pipx install bello</span><span class="pill out">bello doctor<span class="d">shows what is ready</span></span></div>
+</div>
+</body></html>

@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="shot" content="838x788">
+<title>12 clickhouse: Efficient Budget</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=block" rel="stylesheet">
+<style>
+  html,body{margin:0;background:transparent}
+  *{box-sizing:border-box}
+  :root{
+    --y:#faff69; --canvas:#0a0a0a; --card:#1a1a1a; --elev:#242424;
+    --hair:#2a2a2a; --hair2:#3a3a3a;
+    --ink:#ffffff; --body:#cccccc; --muted:#888888; --soft:#5a5a5a;
+  }
+  .s{width:838px;height:788px;position:relative;font-family:Inter,sans-serif;color:var(--ink)}
+  .card{position:absolute;inset:0;border-radius:12px;background:var(--canvas);border:1px solid var(--hair);padding:40px;overflow:hidden}
+  .mono{font-family:"JetBrains Mono",monospace}
+
+  .top{display:flex;align-items:center;gap:12px}
+  .badge{background:var(--y);color:#0a0a0a;border-radius:9999px;padding:4px 12px;font-size:12px;font-weight:600;line-height:1.4;letter-spacing:1.5px;text-transform:uppercase}
+  .pill{background:var(--card);color:var(--body);border-radius:9999px;padding:4px 12px;font-size:13px;font-weight:500;line-height:1.4}
+  h2{margin:22px 0 0;font-size:40px;font-weight:700;line-height:1.15;letter-spacing:-1.5px;max-width:620px}
+  .lede{margin:14px 0 0;font-size:16px;line-height:1.55;color:var(--body);max-width:700px}
+  .lede b{color:var(--ink);font-weight:600}
+
+  .stats{margin-top:32px;display:grid;grid-template-columns:1.25fr 1fr 1fr;gap:12px}
+  .sc{border-radius:12px;padding:24px 24px 20px;height:184px;position:relative}
+  .sc.yellow{background:var(--y);color:#0a0a0a}
+  .sc.dark{background:var(--card);border:1px solid var(--hair)}
+  .big{font-size:56px;font-weight:700;line-height:1;letter-spacing:-2px}
+  .sc.dark .big{color:var(--y)}
+  .sc.dark .big.white{color:var(--ink);font-size:44px;letter-spacing:-1.5px;line-height:56px}
+  .lbl{margin-top:12px;font-size:16px;font-weight:600;line-height:1.4}
+  .sc.dark .lbl{color:var(--ink)}
+  .vs{position:absolute;left:24px;bottom:20px;font-family:"JetBrains Mono",monospace;font-size:14px;line-height:1.55}
+  .sc.yellow .vs{color:#3a3a1f}
+  .sc.dark .vs{color:var(--muted)}
+  .vs b{font-weight:500}
+  .sc.yellow .vs b{color:#0a0a0a}
+  .sc.dark .vs b{color:var(--body)}
+
+  /* product-mockup card: per-task table */
+  .tbl{margin-top:12px;border-radius:12px;background:var(--card);border:1px solid var(--hair);overflow:hidden}
+  .tbar{height:48px;display:flex;align-items:center;justify-content:space-between;padding:0 20px;border-bottom:1px solid var(--hair)}
+  .tabs{display:flex;gap:4px}
+  .tab{padding:6px 12px;border-radius:8px;font-size:14px;font-weight:500;color:var(--muted)}
+  .tab.on{background:var(--elev);color:var(--ink)}
+  .key{font-size:13px;font-weight:500;color:var(--muted);display:flex;gap:16px;align-items:center}
+  .key i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px;vertical-align:-1px}
+  .tr{display:grid;grid-template-columns:186px 96px 96px 1fr;align-items:center;height:47px;padding:0 20px;border-bottom:1px solid var(--hair)}
+  .tr:last-child{border-bottom:0}
+  .tr.h{height:36px;background:#151515;font-size:12px;font-weight:600;letter-spacing:1.5px;text-transform:uppercase;color:var(--muted)}
+  .tr .t{font-size:16px;font-weight:600}
+  .tr .n{font-family:"JetBrains Mono",monospace;font-size:14px;color:var(--body)}
+  .tr .n.b{color:var(--ink)}
+  .chg{display:grid;grid-template-columns:110px 1px 120px 1fr;align-items:center;height:100%}
+  .chg .ax{height:28px;background:var(--hair2)}
+  .chg .l{display:flex;justify-content:flex-end}
+  .chg .bar{height:12px}
+  .chg .pos{background:var(--y);border-radius:0 2px 2px 0}
+  .chg .neg{background:#5a5a5a;border-radius:2px 0 0 2px}
+  .chg .p{font-family:"JetBrains Mono",monospace;font-size:14px;font-weight:500;text-align:right}
+  .chg .p.up{color:var(--y)}
+  .chg .p.dn{color:var(--muted)}
+</style>
+</head>
+<body>
+<div class="s"><div class="card">
+
+  <div class="top"><span class="badge">Efficient Budget</span><span class="pill">4 tasks × 3 runs</span></div>
+  <h2>The same score on a third of the weekly Codex limit.</h2>
+  <p class="lede"><b>GPT-5.6 Luna</b> at xhigh as coder, reviewer and adversary, Luna at high for supervision with cheap triage. Compared with raw <b>GPT-5.6 Sol</b> at xhigh.</p>
+
+  <div class="stats">
+    <div class="sc yellow">
+      <div class="big">66.3%</div>
+      <div class="lbl">less weekly Codex limit</div>
+      <div class="vs"><b>5.27%</b> vs 15.63% raw</div>
+    </div>
+    <div class="sc dark">
+      <div class="big">+1.45%</div>
+      <div class="lbl">mean score</div>
+      <div class="vs"><b>48.80%</b> vs 48.10%</div>
+    </div>
+    <div class="sc dark">
+      <div class="big white">1:49:44</div>
+      <div class="lbl" style="margin-top:6px">wall time, slower</div>
+      <div class="vs">vs <b>28:27</b> raw</div>
+    </div>
+  </div>
+
+  <div class="tbl">
+    <div class="tbar">
+      <div class="tabs"><span class="tab on">Score by task</span></div>
+      <div class="key"><span><i style="background:var(--y)"></i>higher with Budget</span><span><i style="background:#5a5a5a"></i>lower</span></div>
+    </div>
+    <div class="tr h"><span>Task</span><span>Raw</span><span>Budget</span><span>Change</span></div>
+    <div class="tr"><span class="t">Revive</span><span class="n">40.990</span><span class="n b">45.530</span>
+      <div class="chg"><div class="l"></div><div class="ax"></div><div><div class="bar pos" style="width:110px"></div></div><div class="p up">+11.08%</div></div></div>
+    <div class="tr"><span class="t">JSONSchema</span><span class="n">56.821</span><span class="n b">54.673</span>
+      <div class="chg"><div class="l"><div class="bar neg" style="width:38px"></div></div><div class="ax"></div><div></div><div class="p dn">−3.78%</div></div></div>
+    <div class="tr"><span class="t">LightningCSS</span><span class="n">60.750</span><span class="n b">60.302</span>
+      <div class="chg"><div class="l"><div class="bar neg" style="width:7px"></div></div><div class="ax"></div><div></div><div class="p dn">−0.74%</div></div></div>
+    <div class="tr"><span class="t">Miller</span><span class="n">33.839</span><span class="n b">34.684</span>
+      <div class="chg"><div class="l"></div><div class="ax"></div><div><div class="bar pos" style="width:25px"></div></div><div class="p up">+2.50%</div></div></div>
+  </div>
+
+</div></div>
+</body>
+</html>

@@ -1,0 +1,65 @@
+{
+  "intro": "Ветка для выбора стиля README. Каждая секция ниже — одна PNG-картинка шириной 838 px (ровно ширина колонки README на github.com) в стиле сайта из <a href=\"https://github.com/VoltAgent/awesome-design-md\">awesome-design-md</a>, с настоящим содержимым Bello. Смотреть в тёмной теме GitHub. Варианты сгруппированы по тому, как край картинки встречается с тёмной страницей.",
+  "groups": [
+    {
+      "title": "Свет на тёмном",
+      "note": "Картинка прозрачная: фон даёт сам GitHub, а цвет есть только в свечении, которое гаснет раньше края. Границы картинки не видно, поэтому разные тёмные поля слева и справа ей не мешают. Так же она сработает и в других тёмных темах GitHub (dimmed, high contrast).",
+      "sections": [
+        {"nn": "01", "file": "01-linear", "site": "Linear", "anchor": "linear", "folder": "linear.app", "edge": "растворяется", "element": "лавандовое свечение над заголовком, панель приложения тает книзу", "alt": "Hero in a near-black product style: the Bello tagline over a lavender glow and an app panel with the example roles"},
+        {"nn": "02", "file": "02-suno", "site": "Suno", "anchor": "suno", "folder": "suno", "edge": "растворяется", "element": "зернистый золото-малиновый ореол, светлый засечный шрифт, кремовая пилюля", "alt": "Goal mode: runs until the reviewer accepts, over a grainy gold and magenta aura"},
+        {"nn": "03", "file": "03-xai", "site": "xAI", "anchor": "xai", "folder": "x.ai", "edge": "растворяется", "element": "монохром, огромная цифра, закатный горизонт", "alt": "NetHack state of the art 56.628% above a dusk horizon, with Bello against Codex Goal stats"},
+        {"nn": "04", "file": "04-langchain", "site": "LangChain", "anchor": "langchain", "folder": "langchain", "edge": "растворяется", "element": "ледяной голубой, сверхтонкий заголовок, моноширинные подписи, точечная матрица", "alt": "How a task runs: the coder in the middle and four optional parts around it"},
+        {"nn": "05", "file": "05-lamborghini", "site": "Lamborghini", "anchor": "lamborghini", "folder": "lamborghini", "edge": "растворяется (виньетка)", "element": "чёрный «собор» под прожектором, золотой акцент, заглавные буквы", "alt": "Sol Ultra C+A: +26.41% mean score under a spotlight, with per-task gains and total time"}
+      ]
+    },
+    {
+      "title": "Монохром и типографика",
+      "note": "Тоже прозрачный фон, но без свечения: всё держится на шрифте и тонких линиях. Самые тихие варианты, ближе всего к обычному тексту README.",
+      "sections": [
+        {"nn": "06", "file": "06-resend", "site": "Resend", "anchor": "resend", "folder": "resend", "edge": "растворяется", "element": "засечный заголовок, стеклянный куб, окно кода в тонкой рамке", "alt": "Install Bello: pipx install bello, bello doctor, and the model sources"},
+        {"nn": "07", "file": "07-palantir", "site": "Palantir", "anchor": "palantir", "folder": "palantir", "edge": "растворяется", "element": "манифест крупным серым текстом с индексами /0.1 … /0.4", "alt": "Four statements: a coder and four optional parts, each on its own model, any mix of providers, logs stay on your machine"},
+        {"nn": "08", "file": "08-opencode", "site": "OpenCode", "anchor": "opencode", "folder": "opencode.ai", "edge": "растворяется", "element": "всё одним моноширинным шрифтом, как man-страница", "alt": "No Need For Context in a manual-page layout: 244,800 token threshold and a 24,800 token tail"}
+      ]
+    },
+    {
+      "title": "Сетки, линейки и плитки",
+      "note": "Прозрачный фон, на нём сетка из волосяных линий или набор плиток. Линии затухают к краю, поэтому прямоугольник картинки не читается, а сама сетка выравнивает секцию по колонке.",
+      "sections": [
+        {"nn": "09", "file": "09-vite", "site": "Vite", "anchor": "vite", "folder": "vite", "edge": "растворяется", "element": "ячейки из волосяных линий, зернистая электрическо-фиолетовая панель", "alt": "Smart Execution: cost, time and score for Sonnet 5 and Astra in ruled cells"},
+        {"nn": "10", "file": "10-github", "site": "GitHub", "anchor": "github", "folder": "github", "edge": "растворяется", "element": "миллиметровка, зелёные столбцы, моноширинные цифры", "alt": "Four models raw and with Bello: Luna, Terra, Sol and Astra scores as bars"},
+        {"nn": "11", "file": "11-voltagent", "site": "VoltAgent", "anchor": "voltagent", "folder": "voltagent", "edge": "растворяется", "element": "изумрудный акцент, редактор с config.json, сетка тёмных карточек", "alt": "The whole team in one JSON file: .supervisor/config.json and four feature cards"},
+        {"nn": "12", "file": "12-hashicorp", "site": "HashiCorp", "anchor": "hashicorp", "folder": "hashicorp", "edge": "растворяется", "element": "у каждого результата свой цвет-идентификатор, как у продуктов", "alt": "Five setups, one number each: Efficient Budget, Sol Ultra C+A, Runtime-only, Smart Execution, Log distiller"}
+      ]
+    },
+    {
+      "title": "Окно приложения",
+      "note": "Секция — это окно с собственной рамкой и мягкой тенью на прозрачном фоне. Прямоугольник есть, но читается как скриншот программы, а не как дыра в странице.",
+      "sections": [
+        {"nn": "13", "file": "13-raycast", "site": "Raycast", "anchor": "raycast", "folder": "raycast", "edge": "окно", "element": "палитра команд, клавиши-кейкапы, красные диагональные лучи за окном", "alt": "A command palette listing Bello's commands with their descriptions"},
+        {"nn": "14", "file": "14-warp", "site": "Warp", "anchor": "warp", "folder": "warp", "edge": "окно", "element": "тёплый терминал из командных блоков, курсивный засечный акцент", "alt": "Configuration commands as terminal blocks, each with its README comment"}
+      ]
+    },
+    {
+      "title": "Своя тёмная карточка",
+      "note": "У секции свой фон (чёрный, фиолетовый, синий, тёплый угольный) в скруглённой карточке с тонкой рамкой. Карточка явно отделена от страницы и воспринимается как вставленный блок, поэтому смещённая колонка ей не мешает.",
+      "sections": [
+        {"nn": "15", "file": "15-framer", "site": "Framer", "anchor": "framer", "folder": "framer", "edge": "карточка", "element": "чёрный артборд, плотный заголовок, яркая градиентная плитка", "alt": "Codex, Claude Code, OpenAI, Anthropic, OpenRouter, in any mix, with the model sources"},
+        {"nn": "16", "file": "16-clickhouse", "site": "ClickHouse", "anchor": "clickhouse", "folder": "clickhouse", "edge": "карточка", "element": "чёрный с электрическим жёлтым, крупные цифры", "alt": "Efficient Budget: 66.3% less weekly Codex limit, +1.45% mean score, per-task scores"},
+        {"nn": "17", "file": "17-nuxt", "site": "Nuxt", "anchor": "nuxt", "folder": "nuxt", "edge": "карточка", "element": "мятный акцент, окна кода в тонких рамках", "alt": "Run Bello from inside your coding agent: the plugin install commands and the configuration advisor"},
+        {"nn": "18", "file": "18-retool", "site": "Retool", "anchor": "retool", "folder": "retool", "edge": "карточка", "element": "тёплый угольный и цвет кости, поле промпта, сетка из линий", "alt": "Quick start: the conversation with the agent that runs Bello"},
+        {"nn": "19", "file": "19-sentry", "site": "Sentry", "anchor": "sentry", "folder": "sentry", "edge": "карточка", "element": "фиолетовая полночь, лаймовый акцент, стикер вылезает за край карточки", "alt": "The adversary: before it ships, something tries to break it"},
+        {"nn": "20", "file": "20-storybook", "site": "Storybook", "anchor": "storybook", "folder": "storybook", "edge": "карточка", "element": "тёмно-синяя карточка с розовым, оранжевым и синим свечением, круглые пилюли", "alt": "Log distiller: shorter tool output, nothing rewritten; cost results for Astra and Luna"},
+        {"nn": "21", "file": "21-midjourney", "site": "Midjourney", "anchor": "midjourney", "folder": "midjourney", "edge": "карточка", "element": "индиго, ASCII-логотип BELLO, цветные стеклянные пилюли", "alt": "ASCII wordmark BELLO with role pills and the tagline"}
+      ]
+    },
+    {
+      "title": "Светлая карточка",
+      "note": "Для сравнения: светлый блок посреди тёмной страницы. Читается отлично, но это самое яркое пятно на экране, и в тёмной теме оно сильно выделяется.",
+      "sections": [
+        {"nn": "22", "file": "22-stripe", "site": "Stripe", "anchor": "stripe", "folder": "stripe", "edge": "светлая карточка", "element": "градиентная сетка в верхней трети, тонкий заголовок, белые карточки", "alt": "TL;DR hero: the tagline and three results on a light card under a gradient mesh"},
+        {"nn": "23", "file": "23-planetscale", "site": "PlanetScale", "anchor": "planetscale", "folder": "planetscale", "edge": "светлая карточка", "element": "мануал на бумаге: один моноширинный шрифт, ASCII-схема", "alt": "ASCII diagram of a Bello run: task, coder, reviewer, adversary, patch back"}
+      ]
+    }
+  ],
+  "footer": "<sub>Как пересобрать. Секции лежат в <code>readme-styles/src/*.html</code>. <code>python3 readme-styles/tools/render.py readme-styles/src/NN-name.html --frame</code> рисует PNG 2× (snap Chromium) и превью в макете тёмной страницы GitHub. <code>python3 readme-styles/tools/build_readme.py</code> собирает этот README из <code>readme-styles/gallery.json</code>. Шрифты — ближайшие аналоги из Google Fonts. Логотипы сайтов не использованы, взят только стиль.</sub>"
+}

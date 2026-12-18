@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>GitHub dark mock</title>
+<style>
+  /* Measured on github.com/Makson179/Bello, dark theme, 1440 px viewport (2026-12-18). */
+  html,body{margin:0;background:#0d1117;color:#f0f6fc;font:16px/1.5 -apple-system,"Segoe UI","Noto Sans",Helvetica,Arial,sans-serif}
+  .page{position:relative;width:1440px}
+  .box{position:absolute;left:105px;top:24px;width:902px;border:1px solid #3d444d;border-radius:6px}
+  .bar{height:46px;border-bottom:1px solid #3d444d;display:flex;align-items:center;gap:8px;padding:0 16px;font-size:14px;font-weight:600}
+  .bar span{border-bottom:2px solid #f78166;padding:12px 0}
+  article{padding:32px;width:838px}
+  h2{font-size:24px;font-weight:600;margin:0 0 16px;padding-bottom:.3em;border-bottom:1px solid #3d444db3}
+  p{margin:0 0 16px;color:#f0f6fc}
+  img{display:block;max-width:100%}
+  .side{position:absolute;left:1049px;top:24px;width:296px;font-size:14px;color:#9198a1}
+  .side h3{color:#f0f6fc;font-size:16px;margin:0 0 16px}
+  .side .l{height:10px;background:#21262d;border-radius:5px;margin:0 0 10px}
+  .chip{display:inline-block;background:#388bfd1a;color:#4493f8;border-radius:12px;padding:0 10px;font-size:12px;line-height:22px;margin:0 4px 6px 0}
+</style></head>
+<body><div class="page">
+  <div class="box">
+    <div class="bar"><span>README</span></div>
+    <article>
+      <h2>How Bello runs a task</h2>
+      <p>The coder implements the task in a disposable workspace and runs its own checks.</p>
+      <img id="shot" alt="">
+      <p style="margin-top:16px">Confirmed problems go back to the coder, and the number of review and adversary rounds is a setting.</p>
+    </article>
+  </div>
+  <div class="side">
+    <h3>About</h3>
+    <p style="color:#f0f6fc">3x more usage on your coding agent, same quality.</p>
+    <div><span class="chip">agents-ai</span><span class="chip">ai-coding</span><span class="chip">codex-cli</span><span class="chip">claude-code</span></div>
+    <div class="l" style="width:70%;margin-top:16px"></div><div class="l" style="width:55%"></div><div class="l" style="width:62%"></div>
+  </div>
+</div>
+<script>
+  const q = new URLSearchParams(location.search);
+  const img = document.getElementById('shot');
+  img.src = q.get('src'); img.width = +q.get('w') || 838;
+</script>
+</body></html>

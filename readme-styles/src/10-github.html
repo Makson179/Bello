@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="shot" content="838x812">
+<title>11 github: four models, raw and with Bello</title>
+<link href="https://fonts.googleapis.com/css2?family=Mona+Sans:wght@200..900&family=JetBrains+Mono:wght@400;500&display=block" rel="stylesheet">
+<style>
+  html,body{margin:0;background:transparent}
+  *{box-sizing:border-box}
+  :root{
+    --line:#232a25;          /* hairline-dark, lifted for #0d1117 */
+    --line-strong:#353d37;   /* hairline-dark-strong */
+    --paper:rgba(95,237,131,.045);
+    --green:#08872b; --bright:#5fed83;
+    --ink:#ffffff; --soft:#f0f6fc; --muted:#a4aea6;
+    --raw:#4a534c;
+  }
+  .s{width:838px;height:812px;position:relative;overflow:hidden;font-family:"Mona Sans",sans-serif;color:var(--ink)}
+  .mono{font-family:"JetBrains Mono",monospace}
+
+  /* grid-frame: verticals run the height, rules run the width; both fade out at the outer edge */
+  .v{position:absolute;top:0;bottom:0;width:1px;background:linear-gradient(180deg,transparent,var(--line) 48px,var(--line) calc(100% - 48px),transparent)}
+  .h{position:absolute;left:0;right:0;height:1px;background:linear-gradient(90deg,transparent,var(--line) 20px,var(--line) calc(100% - 20px),transparent)}
+  .px{position:absolute;width:5px;height:5px;background:var(--line-strong);margin:-2px 0 0 -2px}
+
+  /* head */
+  .head{position:absolute;left:21px;top:33px;width:796px;padding:40px 48px 0}
+  .eyebrow{font-family:"JetBrains Mono",monospace;font-size:14px;line-height:21px;letter-spacing:.21px;text-transform:uppercase;color:var(--soft);display:flex;align-items:center;gap:8px}
+  .eyebrow i{display:inline-block;width:9px;height:15px;background:var(--bright)}
+  h2{margin:20px 0 0;font-weight:440;font-size:48px;line-height:56px;letter-spacing:-.4px}
+  .lede{margin:14px 0 0;font-size:18px;line-height:27px;letter-spacing:.18px;color:var(--muted);max-width:600px}
+
+  /* graph-paper tray */
+  .tray{position:absolute;left:21px;top:251px;width:600px;height:480px;overflow:hidden;
+    background-image:
+      linear-gradient(var(--paper) 1px,transparent 1px),
+      linear-gradient(90deg,var(--paper) 1px,transparent 1px);
+    background-size:20px 20px;background-position:-1px -1px}
+  .legend{position:absolute;left:28px;top:22px;display:flex;gap:22px;font-size:12px;line-height:18px;font-weight:500;color:var(--muted)}
+  .legend span{display:flex;align-items:center;gap:8px}
+  .legend b{display:inline-block;width:12px;height:12px;border-radius:2px}
+  .axis{position:absolute;left:108px;top:440px;width:452px;font-size:12px;color:#6e776f}
+  .axis span{position:absolute;transform:translateX(-50%)}
+  .gl{position:absolute;top:64px;height:360px;width:1px;background:repeating-linear-gradient(180deg,var(--line-strong) 0 2px,transparent 2px 6px)}
+  .grp{position:absolute;left:28px;width:540px;height:90px}
+  .grp .name{position:absolute;left:0;top:28px;font-size:20px;line-height:26px;font-weight:460}
+  .bar{position:absolute;left:80px;border-radius:0 3px 3px 0}
+  .bar.raw{top:24px;height:12px;background:var(--raw)}
+  .bar.bel{top:42px;height:18px;background:linear-gradient(90deg,var(--green),#1fbf4f 70%,var(--bright));box-shadow:0 0 18px rgba(95,237,131,.25)}
+  .val{position:absolute;font-family:"JetBrains Mono",monospace;font-size:13px;line-height:18px;white-space:nowrap}
+  .val.raw{top:21px;color:var(--muted)}
+  .val.bel{top:42px;color:var(--ink);font-weight:500}
+
+  /* stat cells */
+  .stats{position:absolute;left:621px;top:251px;width:196px;height:480px;border-left:1px solid var(--line)}
+  .stats:before{content:"";position:absolute;left:-1px;right:0;top:-1px;height:2px;background:var(--bright)}
+  .cap{height:64px;padding:22px 0 0 24px;font-family:"JetBrains Mono",monospace;font-size:12px;line-height:18px;font-weight:500;color:var(--muted);text-transform:uppercase;letter-spacing:.2px}
+  .st{height:90px;padding:20px 0 0 24px;border-top:1px solid var(--line)}
+  .st b{display:block;font-family:"JetBrains Mono",monospace;font-weight:400;font-size:30px;line-height:36px;color:var(--bright);letter-spacing:-.6px}
+  .st span{display:block;margin-top:2px;font-family:"JetBrains Mono",monospace;font-size:12px;line-height:18px;color:var(--muted)}
+
+  .foot{position:absolute;left:21px;top:731px;width:796px;height:48px;padding:15px 28px 0;font-family:"JetBrains Mono",monospace;font-size:12px;line-height:18px;color:#7d877f;display:flex;justify-content:space-between}
+  .mosaic{position:absolute;right:23px;top:35px;opacity:.85;-webkit-mask-image:radial-gradient(120% 120% at 100% 0%,#000 20%,transparent 75%);mask-image:radial-gradient(120% 120% at 100% 0%,#000 20%,transparent 75%)}
+</style>
+</head>
+<body>
+<div class="s">
+
+  <!-- frame -->
+  <div class="v" style="left:20px"></div>
+  <div class="v" style="left:817px"></div>
+  <div class="h" style="top:32px"></div>
+  <div class="h" style="top:250px"></div>
+  <div class="h" style="top:731px"></div>
+  <div class="h" style="top:779px"></div>
+  <div class="px" style="left:20px;top:32px"></div><div class="px" style="left:817px;top:32px"></div>
+  <div class="px" style="left:20px;top:250px"></div><div class="px" style="left:817px;top:250px"></div><div class="px" style="left:621px;top:250px"></div>
+  <div class="px" style="left:20px;top:731px"></div><div class="px" style="left:817px;top:731px"></div><div class="px" style="left:621px;top:731px"></div>
+  <div class="px" style="left:20px;top:779px"></div><div class="px" style="left:817px;top:779px"></div>
+
+<svg class="mosaic" width="192" height="178" viewBox="0 0 192 178"><rect x="0" y="0" width="10" height="10" rx="2" fill="rgba(95,237,131,0.18)"/><rect x="14" y="0" width="10" height="10" rx="2" fill="rgba(240,246,252,.12)"/><rect x="56" y="0" width="10" height="10" rx="2" fill="rgba(95,237,131,0.1)"/><rect x="70" y="0" width="10" height="10" rx="2" fill="rgba(95,237,131,0.1)"/><rect x="84" y="0" width="10" height="10" rx="2" fill="rgba(95,237,131,0.75)"/><rect x="98" y="0" width="10" height="10" rx="2" fill="rgba(95,237,131,0.75)"/><rect x="112" y="0" width="10" height="10" rx="2" fill="rgba(240,246,252,.12)"/><rect x="126" y="0" width="10" height="10" rx="2" fill="rgba(95,237,131,0.75)"/><rect x="140" y="0" width="10" height="10" rx="2" fill="rgba(95,237,131,0.18)"/><rect x="154" y="0" width="10" height="10" rx="2" fill="rgba(95,237,131,0.75)"/><rect x="168" y="0" width="10" height="10" rx="2" fill="rgba(95,237,131,0.75)"/><rect x="182" y="0" width="10" height="10" rx="2" fill="rgba(95,237,131,0.1)"/><rect x="0" y="14" width="10" height="10" rx="2" fill="rgba(95,237,131,0.1)"/><rect x="14" y="14" width="10" height="10" rx="2" fill="rgba(95,237,131,0.75)"/><rect x="28" y="14" width="10" height="10" rx="2" fill="rgba(95,237,131,0.75)"/><rect x="42" y="14" width="10" height="10" rx="2" fill="rgba(95,237,131,0.18)"/><rect x="70" y="14" width="10" height="10" rx="2" fill="rgba(95,237,131,0.75)"/><rect x="84" y="14" width="10" height="10" rx="2" fill="rgba(95,237,131,0.3)"/><rect x="98" y="14" width="10" height="10" rx="2" fill="rgba(240,246,252,.12)"/><rect x="112" y="14" width="10" height="10" rx="2" fill="rgba(95,237,131,0.3)"/><rect x="126" y="14" width="10" height="10" rx="2" fill="rgba(95,237,131,0.1)"/><rect x="140" y="14" width="10" height="10" rx="2" fill="rgba(95,237,131,0.75)"/><rect x="154" y="14" width="10" height="10" rx="2" fill="rgba(95,237,131,0.3)"/><rect x="168" y="14" width="10" height="10" rx="2" fill="rgba(95,237,131,0.5)"/><rect x="182" y="14" width="10" height="10" rx="2" fill="rgba(95,237,131,0.1)"/><rect x="0" y="28" width="10" height="10" rx="2" fill="rgba(240,246,252,.12)"/><rect x="70" y="28" width="10" height="10" rx="2" fill="rgba(95,237,131,0.5)"/><rect x="84" y="28" width="10" height="10" rx="2" fill="rgba(95,237,131,0.5)"/><rect x="98" y="28" width="10" height="10" rx="2" fill="rgba(240,246,252,.12)"/><rect x="112" y="28" width="10" height="10" rx="2" fill="rgba(95,237,131,0.18)"/><rect x="126" y="28" width="10" height="10" rx="2" fill="rgba(240,246,252,.12)"/><rect x="140" y="28" width="10" height="10" rx="2" fill="rgba(95,237,131,0.75)"/><rect x="154" y="28" width="10" height="10" rx="2" fill="rgba(95,237,131,0.5)"/><rect x="168" y="28" width="10" height="10" rx="2" fill="rgba(95,237,131,0.5)"/><rect x="182" y="28" width="10" height="10" rx="2" fill="rgba(95,237,131,0.5)"/><rect x="0" y="42" width="10" height="10" rx="2" fill="rgba(95,237,131,0.18)"/><rect x="28" y="42" width="10" height="10" rx="2" fill="rgba(95,237,131,0.75)"/><rect x="42" y="42" width="10" height="10" rx="2" fill="rgba(95,237,131,0.18)"/><rect x="56" y="42" width="10" height="10" rx="2" fill="rgba(95,237,131,0.75)"/><rect x="70" y="42" width="10" height="10" rx="2" fill="rgba(95,237,131,0.75)"/><rect x="84" y="42" width="10" height="10" rx="2" fill="rgba(95,237,131,0.1)"/><rect x="126" y="42" width="10" height="10" rx="2" fill="rgba(95,237,131,0.75)"/><rect x="140" y="42" width="10" height="10" rx="2" fill="rgba(95,237,131,0.1)"/><rect x="154" y="42" width="10" height="10" rx="2" fill="rgba(240,246,252,.12)"/><rect x="168" y="42" width="10" height="10" rx="2" fill="rgba(240,246,252,.12)"/><rect x="182" y="42" width="10" height="10" rx="2" fill="rgba(240,246,252,.12)"/><rect x="0" y="56" width="10" height="10" rx="2" fill="rgba(95,237,131,0.1)"/><rect x="28" y="56" width="10" height="10" rx="2" fill="rgba(95,237,131,0.18)"/><rect x="42" y="56" width="10" height="10" rx="2" fill="rgba(95,237,131,0.3)"/><rect x="56" y="56" width="10" height="10" rx="2" fill="rgba(95,237,131,0.5)"/><rect x="98" y="56" width="10" height="10" rx="2" fill="rgba(95,237,131,0.5)"/><rect x="112" y="56" width="10" height="10" rx="2" fill="rgba(95,237,131,0.3)"/><rect x="126" y="56" width="10" height="10" rx="2" fill="rgba(95,237,131,0.18)"/><rect x="140" y="56" width="10" height="10" rx="2" fill="rgba(95,237,131,0.75)"/><rect x="154" y="56" width="10" height="10" rx="2" fill="rgba(95,237,131,0.1)"/><rect x="168" y="56" width="10" height="10" rx="2" fill="rgba(95,237,131,0.1)"/><rect x="182" y="56" width="10" height="10" rx="2" fill="rgba(95,237,131,0.3)"/><rect x="0" y="70" width="10" height="10" rx="2" fill="rgba(95,237,131,0.18)"/><rect x="28" y="70" width="10" height="10" rx="2" fill="rgba(95,237,131,0.18)"/><rect x="70" y="70" width="10" height="10" rx="2" fill="rgba(95,237,131,0.18)"/><rect x="98" y="70" width="10" height="10" rx="2" fill="rgba(95,237,131,0.75)"/><rect x="154" y="70" width="10" height="10" rx="2" fill="rgba(95,237,131,0.18)"/><rect x="182" y="70" width="10" height="10" rx="2" fill="rgba(95,237,131,0.3)"/><rect x="0" y="84" width="10" height="10" rx="2" fill="rgba(240,246,252,.12)"/><rect x="14" y="84" width="10" height="10" rx="2" fill="rgba(95,237,131,0.3)"/><rect x="70" y="84" width="10" height="10" rx="2" fill="rgba(95,237,131,0.3)"/><rect x="84" y="84" width="10" height="10" rx="2" fill="rgba(95,237,131,0.1)"/><rect x="126" y="84" width="10" height="10" rx="2" fill="rgba(95,237,131,0.18)"/><rect x="140" y="84" width="10" height="10" rx="2" fill="rgba(95,237,131,0.1)"/><rect x="168" y="84" width="10" height="10" rx="2" fill="rgba(95,237,131,0.5)"/><rect x="182" y="84" width="10" height="10" rx="2" fill="rgba(95,237,131,0.18)"/><rect x="0" y="98" width="10" height="10" rx="2" fill="rgba(95,237,131,0.18)"/><rect x="70" y="98" width="10" height="10" rx="2" fill="rgba(95,237,131,0.3)"/><rect x="84" y="98" width="10" height="10" rx="2" fill="rgba(240,246,252,.12)"/><rect x="112" y="98" width="10" height="10" rx="2" fill="rgba(95,237,131,0.75)"/><rect x="126" y="98" width="10" height="10" rx="2" fill="rgba(95,237,131,0.18)"/><rect x="140" y="98" width="10" height="10" rx="2" fill="rgba(95,237,131,0.3)"/><rect x="154" y="98" width="10" height="10" rx="2" fill="rgba(95,237,131,0.75)"/><rect x="168" y="98" width="10" height="10" rx="2" fill="rgba(240,246,252,.12)"/><rect x="84" y="112" width="10" height="10" rx="2" fill="rgba(95,237,131,0.18)"/><rect x="98" y="112" width="10" height="10" rx="2" fill="rgba(95,237,131,0.5)"/><rect x="112" y="112" width="10" height="10" rx="2" fill="rgba(95,237,131,0.18)"/><rect x="126" y="112" width="10" height="10" rx="2" fill="rgba(95,237,131,0.1)"/><rect x="140" y="112" width="10" height="10" rx="2" fill="rgba(95,237,131,0.75)"/><rect x="154" y="112" width="10" height="10" rx="2" fill="rgba(95,237,131,0.1)"/><rect x="168" y="112" width="10" height="10" rx="2" fill="rgba(95,237,131,0.18)"/><rect x="56" y="126" width="10" height="10" rx="2" fill="rgba(95,237,131,0.75)"/><rect x="84" y="126" width="10" height="10" rx="2" fill="rgba(95,237,131,0.3)"/><rect x="98" y="126" width="10" height="10" rx="2" fill="rgba(95,237,131,0.5)"/><rect x="112" y="126" width="10" height="10" rx="2" fill="rgba(95,237,131,0.75)"/><rect x="140" y="126" width="10" height="10" rx="2" fill="rgba(95,237,131,0.75)"/><rect x="154" y="126" width="10" height="10" rx="2" fill="rgba(95,237,131,0.5)"/><rect x="168" y="126" width="10" height="10" rx="2" fill="rgba(95,237,131,0.5)"/><rect x="14" y="140" width="10" height="10" rx="2" fill="rgba(95,237,131,0.3)"/><rect x="42" y="140" width="10" height="10" rx="2" fill="rgba(95,237,131,0.3)"/><rect x="84" y="140" width="10" height="10" rx="2" fill="rgba(95,237,131,0.1)"/><rect x="98" y="140" width="10" height="10" rx="2" fill="rgba(95,237,131,0.18)"/><rect x="112" y="140" width="10" height="10" rx="2" fill="rgba(95,237,131,0.75)"/><rect x="126" y="140" width="10" height="10" rx="2" fill="rgba(95,237,131,0.3)"/><rect x="154" y="140" width="10" height="10" rx="2" fill="rgba(95,237,131,0.75)"/><rect x="182" y="140" width="10" height="10" rx="2" fill="rgba(95,237,131,0.75)"/><rect x="14" y="154" width="10" height="10" rx="2" fill="rgba(95,237,131,0.18)"/><rect x="28" y="154" width="10" height="10" rx="2" fill="rgba(95,237,131,0.3)"/><rect x="56" y="154" width="10" height="10" rx="2" fill="rgba(95,237,131,0.18)"/><rect x="112" y="154" width="10" height="10" rx="2" fill="rgba(95,237,131,0.75)"/><rect x="154" y="154" width="10" height="10" rx="2" fill="rgba(95,237,131,0.1)"/><rect x="168" y="154" width="10" height="10" rx="2" fill="rgba(95,237,131,0.1)"/><rect x="182" y="154" width="10" height="10" rx="2" fill="rgba(95,237,131,0.1)"/><rect x="0" y="168" width="10" height="10" rx="2" fill="rgba(240,246,252,.12)"/><rect x="42" y="168" width="10" height="10" rx="2" fill="rgba(95,237,131,0.75)"/><rect x="84" y="168" width="10" height="10" rx="2" fill="rgba(95,237,131,0.18)"/><rect x="112" y="168" width="10" height="10" rx="2" fill="rgba(95,237,131,0.18)"/><rect x="126" y="168" width="10" height="10" rx="2" fill="rgba(95,237,131,0.3)"/><rect x="140" y="168" width="10" height="10" rx="2" fill="rgba(95,237,131,0.5)"/><rect x="154" y="168" width="10" height="10" rx="2" fill="rgba(95,237,131,0.3)"/><rect x="182" y="168" width="10" height="10" rx="2" fill="rgba(95,237,131,0.1)"/></svg>
+  <div class="head">
+    <div class="eyebrow">Four models, raw and with Bello<i></i></div>
+    <h2>Higher with every model.</h2>
+    <p class="lede">ProgramBench completion scores on Solar, Samtools and Rumdl.</p>
+  </div>
+
+  <div class="tray">
+    <div class="legend mono"><span><b style="background:var(--raw)"></b>Raw</span><span><b style="background:linear-gradient(90deg,#08872b,#5fed83)"></b>With Bello</span></div>
+
+    <!-- 0..80% over 452px; x0 = 108 -->
+    <div class="gl" style="left:108px;background:var(--line-strong)"></div>
+    <div class="gl" style="left:221px"></div>
+    <div class="gl" style="left:334px"></div>
+    <div class="gl" style="left:447px"></div>
+    <div class="gl" style="left:560px"></div>
+    <div class="axis mono"><span style="left:0">0</span><span style="left:113px">20</span><span style="left:226px">40</span><span style="left:339px">60</span><span style="left:452px">80%</span></div>
+
+    <div class="grp" style="top:64px">
+      <div class="name">Luna</div>
+      <div class="bar raw" style="width:185px"></div><div class="val raw" style="left:273px">32.75%</div>
+      <div class="bar bel" style="width:262px"></div><div class="val bel" style="left:350px">46.32%</div>
+    </div>
+    <div class="grp" style="top:154px">
+      <div class="name">Terra</div>
+      <div class="bar raw" style="width:179px"></div><div class="val raw" style="left:267px">31.75%</div>
+      <div class="bar bel" style="width:233px"></div><div class="val bel" style="left:321px">41.24%</div>
+    </div>
+    <div class="grp" style="top:244px">
+      <div class="name">Sol</div>
+      <div class="bar raw" style="width:277px"></div><div class="val raw" style="left:365px">48.98%</div>
+      <div class="bar bel" style="width:313px"></div><div class="val bel" style="left:401px">55.44%</div>
+    </div>
+    <div class="grp" style="top:334px">
+      <div class="name">Astra</div>
+      <div class="bar raw" style="width:337px"></div><div class="val raw" style="left:425px">59.70%</div>
+      <div class="bar bel" style="width:371px"></div><div class="val bel" style="left:459px">65.68%</div>
+    </div>
+  </div>
+
+  <div class="stats">
+    <div class="cap">Gap, points</div>
+    <div class="st"><b>+13.6</b><span>Luna</span></div>
+    <div class="st"><b>+9.5</b><span>Terra</span></div>
+    <div class="st"><b>+6.5</b><span>Sol</span></div>
+    <div class="st"><b>+6.0</b><span>Astra</span></div>
+  </div>
+
+  <div class="foot"><span>Raw = baseline without Bello's features</span><span>Solar · Samtools · Rumdl · 24 runs</span></div>
+
+</div>
+</body>
+</html>

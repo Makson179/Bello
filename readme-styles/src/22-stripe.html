@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="shot" content="838x820">
+<title>21 stripe: TL;DR hero</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&family=IBM+Plex+Mono:wght@400;500&display=block" rel="stylesheet">
+<style>
+  html,body{margin:0;background:transparent}
+  *{box-sizing:border-box}
+  :root{
+    --primary:#533afd; --primary-deep:#4434d4; --subdued:#b9b9f9; --dark900:#1c1e54;
+    --ink:#0d253d; --ink2:#273951; --mute:#64748d; --hair:#e3e8ee; --soft:#f6f9fc;
+    --ruby:#ea2261; --magenta:#f96bee;
+  }
+  body{font-family:Inter,system-ui,sans-serif;font-feature-settings:"ss01";color:var(--ink);-webkit-font-smoothing:antialiased}
+  .shot{position:relative;width:838px;height:820px;overflow:hidden}
+  .card{position:absolute;inset:0;border-radius:16px;background:#fff;overflow:hidden}
+
+  /* gradient mesh: blurred blobs inside a skewed band across the upper third */
+  .mesh{position:absolute;left:0;top:0;width:838px;height:340px;
+        clip-path:polygon(0 0,838px 0,838px 150px,0 336px);overflow:hidden;background:#f5e9d4}
+  .mesh .b{position:absolute;border-radius:50%;filter:blur(46px)}
+  .b1{left:-140px;top:-150px;width:520px;height:360px;background:#ffd9a8}
+  .b2{left:150px;top:-110px;width:400px;height:280px;background:#ffa060}
+  .b3{left:410px;top:-170px;width:380px;height:330px;background:#f96bee}
+  .b4{left:600px;top:-40px;width:360px;height:260px;background:#533afd}
+  .b5{left:330px;top:110px;width:330px;height:190px;background:#ea2261;opacity:.8}
+  .b6{left:-80px;top:150px;width:480px;height:240px;background:#a99cff}
+  .b7{left:720px;top:-130px;width:240px;height:200px;background:#7f6bff}
+  .mesh::after{content:"";position:absolute;inset:0;
+     background:linear-gradient(90deg,rgba(255,255,255,.34) 0%,rgba(255,255,255,.12) 40%,rgba(255,255,255,0) 70%)}
+
+
+  nav{position:absolute;left:48px;right:48px;top:26px;height:36px;display:flex;align-items:center;color:var(--ink)}
+  .logo{font-weight:600;font-size:23px;letter-spacing:-.6px}
+  .links{display:flex;gap:28px;margin-left:42px;font-size:15px;font-weight:400}
+  .gh{margin-left:auto;font-size:15px;font-weight:500;padding:8px 14px 8px 16px;border-radius:999px;background:rgba(255,255,255,.24);color:#fff}
+
+  .hero{position:absolute;left:48px;top:100px;width:700px}
+  .tag{display:inline-block;font-size:12px;font-weight:500;letter-spacing:.1px;line-height:1;color:var(--primary-deep);
+       background:rgba(255,255,255,.72);padding:6px 10px;border-radius:999px}
+  .tag b{font-weight:600;color:var(--primary)}
+  h1{margin:18px 0 0;font-weight:300;font-size:50px;line-height:1.06;letter-spacing:-1.3px;color:var(--ink)}
+  .lede{margin:30px 0 0;width:600px;font-size:18px;line-height:1.45;font-weight:300;color:var(--ink2)}
+  .cta{position:absolute;left:48px;top:436px;display:flex;align-items:center;gap:18px}
+  .pill{display:inline-flex;align-items:center;gap:9px;background:var(--primary);color:#fff;border-radius:999px;padding:10px 18px 10px 16px;
+        font:500 15px/1 "IBM Plex Mono",monospace;box-shadow:0 1px 2px rgba(0,55,112,.12)}
+  .pill i{font-style:normal;opacity:.6}
+  .after{font-size:15px;font-weight:300;color:var(--mute)}
+  .after code{font:500 14px "IBM Plex Mono",monospace;color:var(--ink)}
+
+  .stats{position:absolute;left:48px;right:48px;top:514px;display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
+  .st{background:#fff;border:1px solid var(--hair);border-radius:12px;padding:22px 22px 20px;
+      box-shadow:0 8px 24px rgba(0,55,112,.08),0 2px 6px rgba(0,55,112,.04)}
+  .lab{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:500;letter-spacing:-.2px;color:var(--ink2)}
+  .dot{width:8px;height:8px;border-radius:50%}
+  .num{margin-top:16px;font-weight:300;font-size:46px;line-height:1;letter-spacing:-1.6px;font-feature-settings:"tnum","ss01";color:var(--ink)}
+  .num small{font-size:28px;letter-spacing:-.6px;margin-left:1px}
+  .what{margin-top:10px;font-size:15px;line-height:1.35;font-weight:300;color:var(--ink2);min-height:40px;text-wrap:balance}
+  .det{margin-top:16px;padding-top:12px;border-top:1px solid var(--hair);font-size:13px;line-height:1.45;letter-spacing:-.3px;
+       font-feature-settings:"tnum";color:var(--mute)}
+  .det b{font-weight:500;color:var(--ink)}
+  .foot{position:absolute;left:48px;right:48px;bottom:24px;font-size:12px;font-weight:400;color:var(--mute);letter-spacing:-.1px;display:flex;justify-content:space-between}
+</style>
+</head>
+<body>
+<div class="shot">
+  <div class="card">
+    <div class="mesh">
+      <div class="b b1"></div><div class="b b2"></div><div class="b b6"></div><div class="b b3"></div>
+      <div class="b b5"></div><div class="b b4"></div><div class="b b7"></div>
+    </div>
+
+    <nav>
+      <div class="logo">bello</div>
+      <div class="links"><span>How it runs</span><span>Results</span><span>Install</span></div>
+      <div class="gh">GitHub&nbsp;›</div>
+    </nav>
+
+    <div class="hero">
+      <span class="tag"><b>TL;DR</b>&nbsp;&nbsp;MIT license · Python 3.11+</span>
+      <h1>Build a cheaper, more reliable, better coding team from the models you already have.</h1>
+      <p class="lede">Codex, Claude Code, OpenAI, Anthropic, OpenRouter, in any mix. A supervisor, a reviewer, an adversary and a local log distiller around the coder, each optional, each on its own model.</p>
+    </div>
+
+    <div class="cta">
+      <span class="pill"><i>$</i>pipx install bello</span>
+      <span class="after">then <code>bello doctor</code> shows what is ready</span>
+    </div>
+
+    <div class="stats">
+      <div class="st">
+        <div class="lab"><span class="dot" style="background:#ff9f5a"></span>Efficient Budget</div>
+        <div class="num">66.3<small>%</small></div>
+        <div class="what">less weekly Codex<br>limit used</div>
+        <div class="det"><b>5.27%</b> vs 15.63% of the limit<br>mean score +1.45%</div>
+      </div>
+      <div class="st">
+        <div class="lab"><span class="dot" style="background:#533afd"></span>Sol Ultra C+A</div>
+        <div class="num">+26.41<small>%</small></div>
+        <div class="what">mean score with a review and an adversary pass</div>
+        <div class="det">mean <b>67.67%</b> vs 53.53% raw<br><span style="font-feature-settings:normal">GPT-5.6 Sol at ultra</span></div>
+      </div>
+      <div class="st">
+        <div class="lab"><span class="dot" style="background:#ea2261"></span>Log distiller</div>
+        <div class="num">−22.0<small>%</small></div>
+        <div class="what">API-equivalent cost; the model runs on your CPU</div>
+        <div class="det">Astra XHigh, JSON Schema task<br>score <b>60.57%</b> vs 62.22%</div>
+      </div>
+    </div>
+
+    <div class="foot"><span>Scores are ProgramBench completion scores · raw = the baseline without Bello’s features</span></div>
+  </div>
+</div>
+</body>
+</html>

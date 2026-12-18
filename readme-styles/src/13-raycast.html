@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="shot" content="838x840">
+<title>02 raycast</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400..700&family=JetBrains+Mono:wght@400;500&display=block" rel="stylesheet">
+<style>
+  html,body{margin:0;background:transparent}
+  *{box-sizing:border-box}
+  :root{
+    --canvas:#07080a; --surface:#0d0d0d; --elev:#101111; --card:#121212;
+    --hair:#242728; --hs:rgba(255,255,255,.08); --hst:rgba(255,255,255,.16);
+    --ink:#f4f4f6; --body:#cdcdcd; --mute:#9c9c9d; --ash:#6a6b6c; --stone:#434345;
+    --blue:#57c1ff; --red:#ff6161; --green:#59d499; --yellow:#ffc533;
+  }
+  body{font-family:"Inter",system-ui,sans-serif;color:var(--ink);-webkit-font-smoothing:antialiased;
+    font-feature-settings:"calt","kern","liga","ss03"}
+  .shot{position:relative;width:838px;height:840px;overflow:hidden}
+
+  /* diagonal red light beams: glossy bars, faded out before every edge of the picture */
+  .beams{position:absolute;inset:0;pointer-events:none;
+    -webkit-mask-image:linear-gradient(90deg,transparent 0,#000 110px,#000 728px,transparent 100%),linear-gradient(180deg,transparent 0,#000 160px,#000 740px,transparent 100%);
+    -webkit-mask-composite:source-in;
+            mask-image:linear-gradient(90deg,transparent 0,#000 110px,#000 728px,transparent 100%),linear-gradient(180deg,transparent 0,#000 160px,#000 740px,transparent 100%);
+            mask-composite:intersect}
+  .beam{position:absolute;left:50%;top:50%;width:1500px;border-radius:999px;
+    background:linear-gradient(180deg,#ff9a9a 0%,#ff5757 18%,#d72a31 55%,#a1131a 100%);
+    -webkit-mask-image:linear-gradient(90deg,transparent 2%,#000 20%,#000 80%,transparent 98%);
+            mask-image:linear-gradient(90deg,transparent 2%,#000 20%,#000 80%,transparent 98%)}
+  .b1{height:70px;transform:translate(-50%,-50%) translate(110px,-92px) rotate(-30deg);filter:blur(2px);opacity:.95}
+  .b2{height:44px;transform:translate(-50%,-50%) translate(170px,14px) rotate(-30deg);filter:blur(1.5px);opacity:.9}
+  .b3{height:110px;transform:translate(-50%,-50%) translate(260px,160px) rotate(-30deg);filter:blur(3px);opacity:.85}
+  .haze{position:absolute;left:50%;top:50%;width:900px;height:260px;transform:translate(-50%,-50%) translate(170px,20px) rotate(-30deg);
+    background:radial-gradient(closest-side,rgba(255,70,70,.45),rgba(255,70,70,0));filter:blur(20px)}
+  .hero{position:relative;text-align:center;padding-top:40px}
+  .eyebrow{display:inline-flex;align-items:center;gap:8px;font-size:13px;font-weight:500;letter-spacing:.2px;color:var(--mute)}
+  .eyebrow .dot{width:6px;height:6px;border-radius:50%;background:#ff6161;box-shadow:0 0 8px #ff6161}
+  h1{margin:14px 0 0;font-size:52px;line-height:1.1;font-weight:600;letter-spacing:0;color:var(--ink);
+    font-feature-settings:"calt","kern","liga" 0,"ss02","ss03","ss08";font-variation-settings:"opsz" 32}
+  .sub{margin:14px auto 0;width:560px;font-size:17px;line-height:1.6;color:var(--body)}
+  .sub code{font-family:"JetBrains Mono",monospace;font-size:14.5px;color:var(--ink);background:rgba(255,255,255,.06);
+    border:1px solid var(--hs);border-radius:4px;padding:1px 5px}
+
+  /* the palette window */
+  .win{position:absolute;left:49px;width:740px;top:222px;border-radius:14px;overflow:hidden;
+    background:rgba(13,13,14,.78);
+    -webkit-backdrop-filter:blur(40px) saturate(1.4);backdrop-filter:blur(40px) saturate(1.4);
+    border:1px solid rgba(255,255,255,.10);
+    box-shadow:0 0 0 1px rgba(0,0,0,.6),0 1px 0 rgba(255,255,255,.08) inset,0 34px 70px -10px rgba(0,0,0,.75),0 12px 24px rgba(0,0,0,.35)}
+  .search{height:60px;display:flex;align-items:center;gap:12px;padding:0 20px;border-bottom:1px solid var(--hs)}
+  .search .q{font-size:19px;font-weight:400;color:var(--ink);letter-spacing:.1px;display:flex;align-items:center}
+  .caret{display:inline-block;width:2px;height:22px;background:#ff6161;margin-left:2px;border-radius:1px}
+  .search .cnt{margin-left:auto;display:flex;align-items:center;gap:8px;font-size:13px;color:var(--ash)}
+  .list{padding:8px 8px 6px}
+  .grp{font-size:12px;font-weight:500;letter-spacing:.3px;color:var(--mute);padding:10px 10px 6px}
+  .row{height:42px;display:flex;align-items:center;gap:12px;padding:0 10px;border-radius:8px}
+  .row.sel{background:rgba(255,255,255,.07);box-shadow:inset 0 0 0 1px rgba(255,255,255,.04)}
+  .ic{width:24px;height:24px;flex:none;border-radius:6px;display:grid;place-items:center;
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.35),inset 0 -1px 0 rgba(0,0,0,.25),0 1px 2px rgba(0,0,0,.5)}
+  .ic svg{display:block}
+  .g{background:linear-gradient(180deg,#7be3b2,#2fa86f)}
+  .r{background:linear-gradient(180deg,#ff8a8a,#d93a3a)}
+  .bl{background:linear-gradient(180deg,#86d4ff,#2a8fd6)}
+  .y{background:linear-gradient(180deg,#ffd666,#e09a0e)}
+  .s{background:linear-gradient(180deg,#4a4c50,#26282b)}
+  .cmd{font-family:"JetBrains Mono",monospace;font-size:13.5px;font-weight:500;color:var(--ink);white-space:nowrap;width:292px;flex:none}
+  .cmd .f{color:#e9b0b0}
+  .desc{font-size:14px;color:var(--mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1;min-width:0}
+  .acc{margin-left:auto;display:flex;gap:4px;align-items:center;flex:none;font-size:13px;color:var(--ash)}
+  .kc{display:inline-grid;place-items:center;min-width:22px;height:21px;padding:0 6px;border-radius:5px;font-size:12.5px;font-weight:500;color:var(--body);
+    background:linear-gradient(180deg,#1e1f20,#121213);border:1px solid rgba(255,255,255,.09);
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.07),0 1px 0 rgba(0,0,0,.6)}
+  .foot{height:44px;display:flex;align-items:center;gap:10px;padding:0 12px 0 16px;border-top:1px solid var(--hs);background:rgba(255,255,255,.02);font-size:13px;color:var(--mute)}
+  .foot .brand{display:flex;align-items:center;gap:8px;color:var(--body);font-weight:500}
+  .foot .act{margin-left:auto;display:flex;align-items:center;gap:8px}
+  .foot .act b{font-weight:500;color:var(--ink)}
+  .foot .sep{width:1px;height:16px;background:var(--hst);margin:0 6px}
+  .mark{width:18px;height:18px;border-radius:5px;background:linear-gradient(135deg,#ff6b6b,#a1131a);display:grid;place-items:center;
+    font-size:10.5px;font-weight:700;color:#fff;box-shadow:inset 0 1px 0 rgba(255,255,255,.3)}
+</style></head>
+<body><div class="shot">
+  <div class="beams"><div class="haze"></div><div class="beam b3"></div><div class="beam b2"></div><div class="beam b1"></div></div>
+
+  <div class="hero">
+    <div class="eyebrow"><span class="dot"></span>Commands</div>
+    <h1>Install, configure, run.</h1>
+    <p class="sub">Codex, Claude Code, OpenAI, Anthropic, OpenRouter, in any mix.</p>
+  </div>
+
+  <div class="win">
+    <div class="search">
+      <span class="q">bello<span class="caret"></span></span>
+      <span class="cnt">8 commands</span>
+    </div>
+    <div class="list">
+      <div class="grp">Setup</div>
+      <div class="row sel">
+        <span class="ic g"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2v8M4.5 6.8L8 10.3l3.5-3.5M3 13.5h10"/></svg></span>
+        <span class="cmd">pipx install bello</span>
+        <span class="desc">Installs Bello · Python 3.11+</span>
+        <span class="acc"><span class="kc"><svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="#cdcdcd" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M10 2.5v3.5a1.5 1.5 0 0 1-1.5 1.5H2.5M4.5 5.2L2.2 7.5l2.3 2.3"/></svg></span></span>
+      </div>
+      <div class="row">
+        <span class="ic r"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 8.5h3l1.5-4 3 8 1.8-4h3.7"/></svg></span>
+        <span class="cmd">bello doctor</span>
+        <span class="desc">Shows what is ready</span>
+      </div>
+      <div class="row">
+        <span class="ic bl"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M13 5.5A5.5 5.5 0 0 0 3 6M3 2.5V6h3.5M3 10.5A5.5 5.5 0 0 0 13 10M13 13.5V10H9.5"/></svg></span>
+        <span class="cmd">bello update</span>
+        <span class="desc">Updates Bello</span>
+      </div>
+
+      <div class="grp">Configure</div>
+      <div class="row">
+        <span class="ic s"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="#fff" stroke-width="1.7" stroke-linecap="round"><path d="M2 4.5h7M12.5 4.5H14M2 11.5h2M7.5 11.5H14"/><circle cx="10.8" cy="4.5" r="1.7"/><circle cx="5.8" cy="11.5" r="1.7"/></svg></span>
+        <span class="cmd">bello config</span>
+        <span class="desc">Interactive editor, saves <span style="font-family:'JetBrains Mono',monospace;font-size:13px">.supervisor/config.json</span></span>
+      </div>
+      <div class="row">
+        <span class="ic y"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="#3a2600" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2.5c-2 0-2 1-2 2.5s-.5 2.5-2 3c1.5.5 2 1.5 2 3s0 2.5 2 2.5M10 2.5c2 0 2 1 2 2.5s.5 2.5 2 3c-1.5.5-2 1.5-2 3s0 2.5-2 2.5"/></svg></span>
+        <span class="cmd">bello config <span class="f">--apply</span> settings.json</span>
+        <span class="desc">Saves settings from JSON without a terminal</span>
+      </div>
+      <div class="row">
+        <span class="ic bl"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="#fff" stroke-width="1.7" stroke-linecap="round"><rect x="4" y="4" width="8" height="8" rx="1.5"/><path d="M6.5 1.5V4M9.5 1.5V4M6.5 12v2.5M9.5 12v2.5M1.5 6.5H4M1.5 9.5H4M12 6.5h2.5M12 9.5h2.5"/></svg></span>
+        <span class="cmd">bello runtime models</span>
+        <span class="desc">Models and reasoning efforts your accounts can use</span>
+      </div>
+
+      <div class="grp">Run</div>
+      <div class="row">
+        <span class="ic r"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="#fff" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M8 1.5l5.5 2v4c0 3.4-2.4 5.9-5.5 7-3.1-1.1-5.5-3.6-5.5-7v-4z"/><path d="M8 5v3.5M8 10.8v.2"/></svg></span>
+        <span class="cmd">bello --task TASK.md <span class="f">--adversary</span></span>
+        <span class="desc">Run flags override the saved settings for one run</span>
+      </div>
+      <div class="row">
+        <span class="ic y"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="#3a2600" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 14.5V2M3.5 2.5h8.5l-2 3 2 3H3.5"/></svg></span>
+        <span class="cmd">bello --task TASK.md <span class="f">--goal</span></span>
+        <span class="desc">Goal mode</span>
+      </div>
+    </div>
+    <div class="foot">
+      <span class="brand"><span class="mark">B</span>Bello</span>
+      <span class="act"><b>Copy Command</b><span class="kc"><svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="#cdcdcd" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M10 2.5v3.5a1.5 1.5 0 0 1-1.5 1.5H2.5M4.5 5.2L2.2 7.5l2.3 2.3"/></svg></span><span class="sep"></span>Actions<span class="kc">⌘</span><span class="kc">K</span></span>
+    </div>
+  </div>
+</div></body></html>

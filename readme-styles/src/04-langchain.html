@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8">
+<meta name="shot" content="838x800">
+<title>05 langchain style: how a task runs</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@200;300;400&family=JetBrains+Mono:wght@400&display=block" rel="stylesheet">
+<style>
+  html,body{margin:0;background:transparent}
+  *{box-sizing:border-box}
+  :root{
+    --canvas:#030710; --primary:#e5f4ff; --sky:#7fc8ff; --azure:#006ddd; --stroke:#99d3ff;
+    --ink:#cce9ff; --steel:#2f4b68; --chip:#0b1018; --hair-soft:#1a2231; --subtle:#8b96a8; --light:#f2faff;
+  }
+  .s{position:relative;width:838px;height:800px;overflow:hidden;font-family:Inter,sans-serif;color:var(--ink)}
+  .mono{font-family:"JetBrains Mono",monospace;font-weight:400}
+
+  /* ice light around the graph; fully transparent long before the picture's edges */
+  .glow{position:absolute;inset:0;pointer-events:none;
+    background:radial-gradient(340px 230px at 419px 470px, rgba(0,109,221,.20), rgba(0,109,221,0) 100%);}
+  #dots,#wires{position:absolute;left:0;top:0}
+
+  .head{position:absolute;left:44px;top:44px;width:750px}
+  .eyebrow{font-size:15px;line-height:16px;color:var(--sky);display:flex;align-items:center;gap:10px}
+  .eyebrow i{width:7px;height:7px;border-radius:50%;background:var(--azure);box-shadow:0 0 10px rgba(0,109,221,.9)}
+  h1{margin:22px 0 0;font-weight:200;font-size:54px;line-height:58px;letter-spacing:-1.62px;color:var(--light)}
+  .sub{margin:20px 0 0;font-weight:300;font-size:20px;line-height:28px;color:var(--sky);width:690px}
+
+  /* cards in the 1px sky gradient frame */
+  .card{position:absolute;width:258px;height:132px;border-radius:18px;padding:19px 21px;
+    background:linear-gradient(rgba(4,8,18,.94), rgba(4,8,18,.94)) padding-box,
+               linear-gradient(180deg, rgba(153,211,255,.22), rgba(153,211,255,.9)) border-box;
+    border:1px solid transparent}
+  .card .top{display:flex;align-items:center;gap:11px}
+  .card .name{font-size:15px;line-height:16px;color:var(--primary)}
+  .tg{width:28px;height:16px;border-radius:999px;border:1px solid #2f4b68;position:relative;flex:none}
+  .tg::after{content:"";position:absolute;top:2px;left:2px;width:10px;height:10px;border-radius:50%;background:#3a4a63}
+  .tg.on{background:var(--sky);border-color:var(--sky)}
+  .tg.on::after{left:14px;background:var(--canvas)}
+  .card p{margin:13px 0 0;font-weight:300;font-size:15.5px;line-height:22px;color:#c3d9ea}
+
+  /* agent-graph nodes */
+  .node{position:absolute;display:flex;flex-direction:column;align-items:center;justify-content:center;border-radius:7px;font-size:14px}
+  .node.out{border:1px solid var(--steel);color:var(--ink);background:rgba(3,7,16,.9)}
+  .node.core{background:var(--primary);color:var(--canvas);font-size:17px;line-height:20px;
+    box-shadow:0 0 0 6px rgba(127,200,255,.10),0 0 40px rgba(127,200,255,.50),0 0 110px rgba(0,109,221,.45)}
+  .node.core small{font-size:12px;line-height:16px;color:#2f4b68;margin-top:3px}
+  .cap{position:absolute;font-size:12px;color:var(--subtle);text-align:center}
+
+  .foot{position:absolute;left:44px;right:44px;top:704px;display:flex;align-items:center;justify-content:space-between}
+  .note{font-weight:300;font-size:15.5px;line-height:22px;color:#aebccb}
+  .btns{display:flex;gap:12px}
+  .btn{height:48px;display:flex;align-items:center;padding:0 22px;border-radius:7px;font-size:15px}
+  .btn.p{background:var(--primary);color:var(--canvas)}
+  .btn.g{border:1px solid var(--steel);color:var(--ink)}
+</style></head>
+<body>
+<div class="s">
+  <div class="glow"></div>
+  <svg id="dots" width="838" height="800"></svg>
+
+  <div class="head">
+    <div class="eyebrow mono"><i></i>How a task runs</div>
+    <h1>One coder in the middle.<br>Four optional parts around it.</h1>
+    <p class="sub">The coder works in a disposable workspace and runs its own checks. Bello hands the final patch back to your project.</p>
+  </div>
+
+  <svg id="wires" width="838" height="800"></svg>
+
+  <div class="card" style="left:44px;top:330px">
+    <div class="top"><span class="tg on"></span><span class="name mono">runtime supervisor</span></div>
+    <p>Follows the live run, judges risky commands, redirects the coder when it drifts.</p>
+  </div>
+  <div class="card" style="left:44px;top:486px">
+    <div class="top"><span class="tg"></span><span class="name mono">completion reviewer</span></div>
+    <p>Starts with a fresh context and returns work that is missing or unproven.</p>
+  </div>
+  <div class="card" style="left:536px;top:330px">
+    <div class="top"><span class="tg"></span><span class="name mono">adversary</span></div>
+    <p>Gets the result without the history and tries to break it with edge cases.</p>
+  </div>
+  <div class="card" style="left:536px;top:486px">
+    <div class="top"><span class="tg"></span><span class="name mono">log distiller</span></div>
+    <p>A local ModernBERT shortens tool output before the coder reads it.</p>
+  </div>
+
+  <div class="node out mono" style="left:369px;top:330px;width:100px;height:36px">TASK.md</div>
+  <div class="node core mono" style="left:336px;top:442px;width:166px;height:64px">coder<small>disposable workspace</small></div>
+  <div class="node out mono" style="left:324px;top:582px;width:190px;height:36px">patch &rarr; your project</div>
+
+  <div class="foot">
+    <div class="note">Confirmed problems go back to the coder.<br>Each part can run on its own model.</div>
+    <div class="btns">
+      <div class="btn p mono">bello config</div>
+      <div class="btn g mono">bello doctor</div>
+    </div>
+  </div>
+</div>
+<script>
+  const NS='http://www.w3.org/2000/svg';
+  // dot-matrix wave field around the graph; an elliptical falloff takes it to nothing before the edges
+  const dots=document.getElementById('dots'); const cx=419, cy=478;
+  for(let y=232;y<=770;y+=8){
+    for(let x=40;x<=800;x+=8){
+      const dx=(x-cx)/370, dy=(y-cy)/250, d=Math.hypot(dx,dy);
+      const fade=Math.max(0,1-d); if(fade<0.015) continue;
+      const rr=Math.hypot((x-cx)/1.25,(y-cy)); const crest=Math.pow(0.5+0.5*Math.cos(rr/15 + 0.9*Math.sin(x/60)), 4);
+      const r=0.45+1.55*crest*Math.min(1,fade*1.8);
+      const c=document.createElementNS(NS,'circle');
+      c.setAttribute('cx',x); c.setAttribute('cy',y); c.setAttribute('r',r.toFixed(2));
+      c.setAttribute('fill','#7fc8ff'); c.setAttribute('fill-opacity',(0.08+0.62*crest*Math.min(1,fade*1.6)).toFixed(3));
+      dots.appendChild(c);
+    }
+  }
+  // thin sky wires from the coder to each part, dotted task -> coder -> patch path
+  const w=document.getElementById('wires');
+  function path(d,dash,op){const p=document.createElementNS(NS,'path');p.setAttribute('d',d);p.setAttribute('fill','none');
+    p.setAttribute('stroke','#7fc8ff');p.setAttribute('stroke-width','1');p.setAttribute('stroke-opacity',op||'.8');
+    if(dash)p.setAttribute('stroke-dasharray',dash);w.appendChild(p);}
+  function port(x,y){const c=document.createElementNS(NS,'circle');c.setAttribute('cx',x);c.setAttribute('cy',y);c.setAttribute('r','3');
+    c.setAttribute('fill','#030710');c.setAttribute('stroke','#7fc8ff');w.appendChild(c);}
+  const L=336, R=502, Y=474, A=396, B=552;
+  path(`M${L} ${Y-10} C 318 ${Y-10}, 320 ${A}, 302 ${A}`);
+  path(`M${L} ${Y+10} C 318 ${Y+10}, 320 ${B}, 302 ${B}`);
+  path(`M${R} ${Y-10} C 520 ${Y-10}, 518 ${A}, 536 ${A}`);
+  path(`M${R} ${Y+10} C 520 ${Y+10}, 518 ${B}, 536 ${B}`);
+  [[302,A],[302,B],[536,A],[536,B]].forEach(p=>port(...p));
+  path('M419 366 L419 442','2 4','.95');
+  path('M419 506 L419 582','2 4','.95');
+</script>
+</body></html>

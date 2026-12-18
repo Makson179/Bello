@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="shot" content="838x928">
+<title>22 planetscale: how a task runs, as a plain-text manual</title>
+<link href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500;600;700&display=block" rel="stylesheet">
+<style>
+  html,body{margin:0;background:transparent}
+  *{box-sizing:border-box}
+  :root{--orange:#f35815;--canvas:#fafafa;--ink:#414141;--black:#000;--muted:#737373;--hair:#c1c1c1;--rule:#414141;
+        --soft:#ebebeb;--link:#0b6ec5;--yellow:#fbca00;--hl:#fed54a;--green:#13862e;--s-black:#111}
+  body{font:400 16px/24px "Geist Mono",ui-monospace,monospace;color:var(--ink);-webkit-font-smoothing:antialiased;font-variant-ligatures:none}
+  .sheet{position:relative;width:838px;height:928px;background:var(--canvas);overflow:hidden;border-radius:6px}
+  .strip{height:40px;background:var(--yellow);color:var(--s-black);font-weight:500;display:flex;align-items:center;justify-content:center;gap:12px}
+  .strip .run{background:var(--s-black);color:#fff;font-weight:600;padding:0 4px;line-height:19px}
+  nav{position:absolute;left:40px;right:40px;top:60px;height:32px;display:flex;align-items:center;font-weight:600;color:var(--ink)}
+  nav .logo{font-weight:700;color:var(--black);margin-right:32px}
+  nav .pipe{color:var(--hair);padding:0 10px;font-weight:400}
+  nav .btns{margin-left:auto;display:flex;gap:8px}
+  .btn{height:32px;display:flex;align-items:center;padding:0 8px;line-height:1}
+  .btn.o{box-shadow:inset 0 0 0 2px var(--orange);color:var(--ink)}
+  .btn.p{background:var(--orange);color:#fff}
+  .col{position:absolute;left:40px;right:40px;top:132px}
+  .title{position:relative;color:var(--black);font-weight:700}
+  .title::before{content:"";position:absolute;left:-16px;top:0;width:2px;height:24px;background:var(--orange)}
+  .title .u{float:right;font-weight:400;color:var(--muted)}
+  p{margin:24px 0 0}
+  mark{background:var(--hl);color:var(--black);font-weight:700;padding:0 4px}
+  .panel{margin-top:24px;border:1px solid var(--rule);padding:24px 24px 24px 24px;background:var(--canvas)}
+  pre{margin:0;font:500 16px/20px "Geist Mono",ui-monospace,monospace;color:var(--s-black);white-space:pre}
+  pre .b{font-weight:700;color:var(--black)}
+  pre .m{font-weight:400;color:var(--muted)}
+  pre .file{color:var(--link)}
+  pre .g{color:var(--green)}
+  .t{display:inline-block;width:1ch;height:20px;vertical-align:top;position:relative}
+  .t::before{content:"";position:absolute;background:var(--s-black)}
+  .t.d::before{left:calc(50% - 4.5px);top:19px;width:9px;height:9px;clip-path:polygon(0 0,100% 0,50% 100%)}
+  .t.d::after{content:"";position:absolute;left:calc(50% - .75px);top:0;width:1.5px;height:20px;background:var(--s-black)}
+  .t.l::before{left:0;top:5px;width:8px;height:10px;clip-path:polygon(100% 0,100% 100%,0 50%)}
+  .t.r::before{right:0;top:5px;width:8px;height:10px;clip-path:polygon(0 0,100% 50%,0 100%)}
+  .cap{margin-top:12px;color:var(--muted)}
+  .cap b{color:var(--ink);font-weight:600}
+</style>
+</head>
+<body>
+<div class="sheet">
+  <div class="strip">Smart Execution is on by default for new configurations.</div>
+  <nav><span class="logo">bello</span>How it runs<span class="pipe">|</span>Roles<span class="pipe">|</span>Results
+    <span class="btns"><span class="btn o">bello doctor</span><span class="btn p">pipx install bello</span></span></nav>
+  <div class="col">
+    <div class="title">How a task runs</div>
+    <p>Bello puts a supervisor, a reviewer, an adversary, and a local log distiller around the coder, <mark>each optional</mark>, each on its own model.</p>
+    <div class="panel"><pre>            ┌───────────┐
+            │  <span class="file">TASK.md</span>  │
+            └─────┬─────┘
+                  <i class="t d"></i>                           ┌────────────────────────┐
+   ╔══════════════════════════════╗ <span class="m">follows</span>   │ <span class="b">runtime supervisor</span>     │
+   ║ <span class="b">coder</span>                        ║<i class="t l"></i>╌╌╌╌╌╌╌╌╌╌┤ judges risky commands, │
+┌─<i class="t r"></i>║ implements the task in a     ║ <span class="m">the run</span>   │ redirects drift        │
+│  ║ disposable workspace and     ║           └────────────────────────┘
+│  ║ runs its own checks          ║<span class="m"> shorter</span>   ┌────────────────────────┐
+│  ║                              ║<i class="t l"></i>──────────┤ <span class="b">log distiller</span>          │
+│  ╚══════════════╤═══════════════╝<span class="m"> tool</span>      │ <span class="g">ModernBERT</span> on your CPU │
+│ <span class="m">confirmed</span>       │                <span class="m"> output</span>    └────────────────────────┘
+│ <span class="m">problems</span>        <i class="t d"></i>
+│  ┌──────────────────────────────┐
+│  │ <span class="b">completion reviewer</span>          │           <span class="m">* rounds of review and</span>
+├──┤ fresh context; returns work  │           <span class="m">  adversary: a setting</span>
+│  │ that is missing or unproven  │
+│  └──────────────┬───────────────┘
+│                 <i class="t d"></i>
+│  ┌──────────────────────────────┐
+│  │ <span class="b">adversary</span>                    │           <span class="m">* gets the result without</span>
+└──┤ edge cases, invalid input,   │           <span class="m">  the development history</span>
+   │ feature interactions         │           <span class="m">* a separate check</span>
+   └──────────────┬───────────────┘           <span class="m">  confirms its findings</span>
+                  <i class="t d"></i>
+   ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░           <span class="m">+ </span><span class="file">FINAL_REPORT.md</span>
+   ░  <span class="b">patch back to your project</span>  ░           <span class="m">  result, changed files,</span>
+   ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░           <span class="m">  checks, remaining risks</span></pre></div>
+    <div class="cap"><b>Fig. 1</b> A run with all four optional parts switched on.</div>
+  </div>
+</div>
+</body>
+</html>

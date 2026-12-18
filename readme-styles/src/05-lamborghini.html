@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="shot" content="838x900">
+<title>23 lamborghini: Sol Ultra C+A</title>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,300..700&family=JetBrains+Mono:wght@500&display=block" rel="stylesheet">
+<style>
+  html,body{margin:0;background:transparent}
+  *{box-sizing:border-box}
+  :root{--gold:#ffc000;--white:#fff;--smoke:#f5f5f5;--ash:#7d7d7d;--steel:#969696;--charcoal:#202020;--graphite:#494949}
+  body{font-family:Archivo,"Helvetica Neue",Arial,sans-serif;color:#fff;-webkit-font-smoothing:antialiased}
+  .shot{position:relative;width:838px;height:900px;overflow:hidden}
+
+  /* the dark: true black in the middle, fading to nothing before the picture's edge */
+  .void{position:absolute;inset:0;
+     background:radial-gradient(ellipse 404px 436px at 50% 50%,#000 0%,#000 58%,rgba(0,0,0,.82) 72%,rgba(0,0,0,.36) 88%,rgba(0,0,0,0) 100%)}
+  /* spotlight from above: blurred cone, faded in from the top so it has no edge */
+  .beamwrap{position:absolute;left:0;top:0;width:838px;height:640px;filter:blur(9px);
+     -webkit-mask:linear-gradient(180deg,transparent 0,rgba(0,0,0,.75) 60px,#000 130px,#000 48%,transparent 100%)}
+  .beam{position:absolute;left:39px;top:-20px;width:760px;height:660px;
+     background:radial-gradient(ellipse 46% 100% at 50% 0%,rgba(255,255,255,.24),rgba(255,255,255,.085) 55%,rgba(255,255,255,0) 82%);
+     clip-path:polygon(42% 0,58% 0,96% 100%,4% 100%)}
+  .floor{position:absolute;left:50%;top:372px;width:620px;height:110px;transform:translateX(-50%);
+     background:radial-gradient(ellipse 50% 50% at 50% 50%,rgba(255,255,255,.11),rgba(255,255,255,0) 70%);filter:blur(4px)}
+
+  .top{position:absolute;left:84px;right:84px;top:46px;display:flex;align-items:center;justify-content:space-between;
+     font-size:12px;line-height:1;letter-spacing:.96px;text-transform:uppercase;color:var(--ash)}
+  .top .w{color:#fff;font-stretch:118%;letter-spacing:5px;font-size:13px}
+  .hex{position:absolute;left:50%;top:26px;transform:translateX(-50%)}
+
+  .eyebrow{position:absolute;left:0;right:0;top:118px;text-align:center;font-size:12px;letter-spacing:.96px;text-transform:uppercase;color:var(--steel)}
+  h1{position:absolute;left:0;right:0;top:142px;margin:0;text-align:center;font-weight:400;font-stretch:112%;font-size:54px;line-height:1.05;
+     text-transform:uppercase;color:#fff}
+  .big{position:absolute;left:0;right:0;top:222px;text-align:center;font-weight:400;font-stretch:100%;font-size:176px;line-height:.92;
+     letter-spacing:-3px;font-feature-settings:"tnum";
+     background:linear-gradient(180deg,#ffffff 0%,#ffffff 38%,#a8a8a8 78%,#5a5a5a 100%);-webkit-background-clip:text;background-clip:text;color:transparent}
+  .mean{position:absolute;left:0;right:0;top:420px;text-align:center;font-size:14px;line-height:1.5;letter-spacing:.9px;text-transform:uppercase;color:var(--ash)}
+  .mean b{font-weight:500;color:#fff}
+
+  .specs{position:absolute;left:84px;right:84px;top:492px;display:grid;grid-template-columns:repeat(3,1fr);
+     border-top:1px solid var(--charcoal);border-bottom:1px solid var(--charcoal)}
+  .sp{padding:22px 0 22px 26px;border-left:1px solid var(--charcoal)}
+  .sp:first-child{border-left:0;padding-left:4px}
+  .k{font-size:12px;line-height:1;letter-spacing:.96px;text-transform:uppercase;color:var(--ash)}
+  .v{margin-top:14px;font-size:44px;line-height:1;font-weight:400;font-stretch:104%;letter-spacing:-.5px;color:#fff;font-feature-settings:"tnum"}
+  .v small{font-size:22px;margin-left:2px;color:var(--smoke)}
+  .f{margin-top:12px;font-size:14px;line-height:1;letter-spacing:.3px;color:var(--steel);font-feature-settings:"tnum"}
+
+  .time{position:absolute;left:84px;right:84px;top:662px}
+  .row{display:grid;grid-template-columns:124px 1fr 92px;align-items:center;column-gap:18px;height:28px}
+  .row .k{white-space:nowrap}
+  .bar{position:relative;height:1px;background:var(--charcoal)}
+  .bar i{position:absolute;left:0;top:0;height:1px;background:#fff}
+  .t{font-size:15px;letter-spacing:.6px;text-align:right;font-feature-settings:"tnum";color:#fff}
+  .t.dim{color:var(--steel)}
+  .tl{font-size:12px;letter-spacing:.96px;text-transform:uppercase;color:var(--ash);margin-bottom:8px}
+
+  .cta{position:absolute;left:0;right:0;top:782px;display:flex;justify-content:center;align-items:center;gap:22px}
+  .gold{background:var(--gold);color:#000;font:500 16px/1 "JetBrains Mono",monospace;padding:20px 28px;border-radius:0}
+  .cta .k{color:var(--steel)}
+</style>
+</head>
+<body>
+<div class="shot">
+  <div class="void"></div>
+  <div class="beamwrap"><div class="beam"></div></div>
+  <div class="floor"></div>
+
+  <div class="top"><span class="w">Bello</span><span>ProgramBench</span></div>
+  <svg class="hex" width="44" height="50" viewBox="0 0 44 50" aria-hidden="true">
+    <polygon points="22,1 43,13 43,37 22,49 1,37 1,13" fill="none" stroke="rgba(255,255,255,.7)" stroke-width="1"/>
+    <text x="22" y="29.5" text-anchor="middle" font-family="Archivo" font-size="11" letter-spacing=".6" fill="#fff">C+A</text>
+  </svg>
+
+  <div class="eyebrow">GPT-5.6 Sol at ultra · one completion review · one adversary pass</div>
+  <h1>Sol Ultra C+A</h1>
+  <div class="big">+26.41%</div>
+  <div class="mean">Mean score <b>53.53%</b> &nbsp;→&nbsp; <b>67.67%</b></div>
+
+  <div class="specs">
+    <div class="sp"><div class="k">Solar</div><div class="v">+11.05<small>%</small></div><div class="f">53.13 → 59.00</div></div>
+    <div class="sp"><div class="k">Samtools</div><div class="v">+21.48<small>%</small></div><div class="f">51.86 → 63.00</div></div>
+    <div class="sp"><div class="k">Rumdl</div><div class="v">+45.68<small>%</small></div><div class="f">55.60 → 81.00</div></div>
+  </div>
+
+  <div class="time">
+    <div class="tl">Total time</div>
+    <div class="row"><span class="k">Raw</span><span class="bar"><i style="width:39.46%;background:var(--steel)"></i></span><span class="t dim">2:48:55</span></div>
+    <div class="row"><span class="k">Sol Ultra C+A</span><span class="bar"><i style="width:100%"></i></span><span class="t">7:08:06</span></div>
+  </div>
+
+  <div class="cta"><span class="gold">pipx install bello</span></div>
+</div>
+</body>
+</html>

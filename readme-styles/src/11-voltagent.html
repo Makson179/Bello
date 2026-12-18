@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8">
+<meta name="shot" content="838x930">
+<title>15 voltagent: config editor and feature cards</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=block" rel="stylesheet">
+<style>
+  html,body{margin:0;background:transparent}
+  *{box-sizing:border-box}
+  :root{
+    --g:#00d992; --gs:#2fd6a1; --gd:#10b981;
+    --ink:#f2f2f2; --white:#fff; --body:#bdbdbd; --mute:#8b949e;
+    --line:#3d3a39; --canvas:#101010; --soft:#1a1a1a; --code:#f5f6f7;
+  }
+  .box{width:838px;height:930px;position:relative;font-family:Inter,sans-serif;color:var(--ink);
+       -webkit-font-smoothing:antialiased;font-feature-settings:"calt","rlig"}
+  .mono{font-family:"JetBrains Mono",monospace}
+  .eyebrow{font-size:14px;font-weight:600;line-height:20px;letter-spacing:2.52px;text-transform:uppercase;color:var(--g);
+           display:flex;align-items:center;gap:10px}
+  .eyebrow .live{width:7px;height:7px;border-radius:50%;background:var(--g);box-shadow:0 0 0 3px rgba(0,217,146,.18),0 0 10px rgba(0,217,146,.6)}
+  h1{margin:14px 0 0;font-size:46px;font-weight:400;line-height:50px;letter-spacing:-1.1px;color:var(--white)}
+  .lead{margin:0;font-size:17px;line-height:27px;color:var(--body)}
+  .leadrow{margin-top:18px;display:flex;align-items:center;gap:14px}
+  .cmdchip{display:flex;align-items:center;gap:8px;height:38px;padding:0 6px 0 14px;border-radius:6px;border:1px solid rgba(0,217,146,.45);background:rgba(0,217,146,.06);
+           font-family:"JetBrains Mono",monospace;font-size:14px;color:var(--code)}
+  .cmdchip .d{color:var(--g)}
+  .cmdchip .cbtn{margin-left:6px}
+  .chip{font-family:"JetBrains Mono",monospace;font-size:13px;background:var(--soft);color:var(--code);border-radius:4px;padding:2px 7px;border:1px solid #262626}
+  .head{position:absolute;left:2px;right:2px;top:4px}
+  .cta{position:absolute;right:2px;top:4px;display:flex;align-items:center;gap:10px;height:40px;padding:0 8px 0 14px;border:1px solid var(--line);border-radius:6px;background:var(--canvas)}
+  .cta .p{color:var(--g)} .cta .t{font-family:"JetBrains Mono",monospace;font-size:14px;color:var(--code)}
+  .cbtn{width:26px;height:26px;border-radius:5px;border:1px solid var(--line);display:grid;place-items:center;background:var(--soft)}
+
+  /* editor */
+  .ed{position:absolute;left:0;right:0;top:174px;height:420px;border:1px solid var(--line);border-radius:8px;background:var(--canvas);overflow:hidden}
+  .ed::before{content:"";position:absolute;left:12%;right:12%;top:-1px;height:1px;background:linear-gradient(90deg,transparent,rgba(0,217,146,.8),transparent)}
+  .ed::after{content:"";position:absolute;left:20%;right:20%;top:-60px;height:110px;background:radial-gradient(50% 50% at 50% 50%,rgba(0,217,146,.10),transparent 70%);pointer-events:none}
+  .tabs{height:42px;display:flex;align-items:stretch;border-bottom:1px solid var(--line);background:#0c0c0c}
+  .dots{display:flex;gap:7px;align-items:center;padding:0 16px;border-right:1px solid var(--line)}
+  .dots i{width:10px;height:10px;border-radius:50%;background:#2b2a29;display:block}
+  .tab{display:flex;align-items:center;gap:8px;padding:0 16px;font-family:"JetBrains Mono",monospace;font-size:13px;color:var(--mute);border-right:1px solid var(--line)}
+  .tab.on{color:var(--code);background:var(--canvas);position:relative}
+  .tab.on::after{content:"";position:absolute;left:0;right:0;bottom:-1px;height:2px;background:var(--g)}
+  .tabs .rt{margin-left:auto;display:flex;align-items:center;gap:8px;padding:0 12px;font-size:12px;color:var(--mute)}
+  .pill{font-size:12px;font-weight:500;line-height:16px;padding:3px 10px;border-radius:999px;border:1px solid var(--line);color:var(--body);white-space:nowrap}
+  .pill.g{border-color:rgba(0,217,146,.45);color:var(--g);background:rgba(0,217,146,.08)}
+
+  .code{padding:12px 0;font-family:"JetBrains Mono",monospace;font-size:14px;line-height:22px;color:var(--code)}
+  .ln{display:block;position:relative;white-space:pre}
+  .ln .n{display:inline-block;width:46px;text-align:right;padding-right:18px;color:#4d4a48}
+  .ln.hl,.ln.hl2{background:linear-gradient(90deg,rgba(0,217,146,.10),rgba(0,217,146,.03) 60%,transparent)}
+  .ln.hl::before,.ln.hl2::before{content:"";position:absolute;left:0;top:0;bottom:0;width:2px;background:var(--g)}
+  .ln.hl .n,.ln.hl2 .n{color:var(--g)}
+  .ln.gap{margin-top:0}
+  .k{color:#e8e8e8} .s{color:var(--gs)} .v{color:#c9c2ff00} .b{color:#bdbdbd;font-weight:500} .num{color:#f5f6f7;font-weight:500} .p{color:#6e6b69}
+  .tag{position:absolute;right:16px;top:1px;font-family:Inter,sans-serif;font-size:12px;font-weight:600;color:var(--g);letter-spacing:.3px}
+
+  /* cards */
+  .cards{position:absolute;left:0;right:0;top:610px;display:grid;grid-template-columns:1fr 1fr;gap:14px}
+  .card{border:1px solid var(--line);border-radius:8px;background:var(--canvas);padding:20px 22px 20px;height:152px;position:relative}
+  .ct{display:flex;align-items:center;gap:10px}
+  .ico{width:28px;height:28px;border-radius:6px;border:1px solid var(--line);background:var(--soft);display:grid;place-items:center;flex:none}
+  .ct h3{margin:0;font-size:18px;font-weight:600;line-height:26px;color:var(--white);letter-spacing:-.2px}
+  .ct .pill{margin-left:auto}
+  .card p{margin:12px 0 0;font-size:14.5px;line-height:22px;color:var(--body)}
+  .card p code{font-family:"JetBrains Mono",monospace;font-size:13px;color:var(--code);background:var(--soft);border-radius:4px;padding:1px 5px}
+</style></head>
+<body><div class="box">
+
+  <div class="head">
+    <div class="eyebrow"><span class="live"></span>One config file</div>
+    <h1>The whole team, one JSON file.</h1>
+    <div class="leadrow"><span class="cmdchip"><span class="d">$</span> bello config<span class="cbtn"><svg width="12" height="12" viewBox="0 0 12 12"><rect x="3.5" y="3.5" width="7" height="7" rx="1.5" fill="none" stroke="#bdbdbd" stroke-width="1.2"/><path d="M8.5 2.2V2a.9.9 0 0 0-.9-.9H2a.9.9 0 0 0-.9.9v5.6c0 .5.4.9.9.9h.2" fill="none" stroke="#bdbdbd" stroke-width="1.2"/></svg></span></span>
+      <p class="lead">saves <span class="chip">.supervisor/config.json</span>. These are the schema defaults.</p></div>
+  </div>
+  <div class="ed">
+    <div class="tabs">
+      <div class="dots"><i></i><i></i><i></i></div>
+      <div class="tab on"><svg width="12" height="12" viewBox="0 0 12 12"><path d="M4 2.5C2.8 2.5 2.8 3.4 2.8 4.5S2.3 6 1.6 6c.7 0 1.2.4 1.2 1.5s0 2 1.2 2M8 2.5c1.2 0 1.2.9 1.2 2s.5 1.5 1.2 1.5c-.7 0-1.2.4-1.2 1.5s0 2-1.2 2" fill="none" stroke="#00d992" stroke-width="1.1" stroke-linecap="round"/></svg>config.json</div>
+      <div class="tab">FINAL_REPORT.md</div>
+      <div class="rt"><span class="mono" style="font-size:12px">.supervisor/</span>
+        <span class="cbtn"><svg width="12" height="12" viewBox="0 0 12 12"><rect x="3.5" y="3.5" width="7" height="7" rx="1.5" fill="none" stroke="#bdbdbd" stroke-width="1.2"/><path d="M8.5 2.2V2a.9.9 0 0 0-.9-.9H2a.9.9 0 0 0-.9.9v5.6c0 .5.4.9.9.9h.2" fill="none" stroke="#bdbdbd" stroke-width="1.2"/></svg></span>
+      </div>
+    </div>
+    <div class="code">
+<div class="ln"><span class="n">1</span><span class="p">{</span></div>
+<div class="ln hl"><span class="n">2</span>  <span class="k">"goal"</span><span class="p">: </span><span class="b">false</span><span class="p">,</span><span class="tag">Goal mode</span></div>
+<div class="ln"><span class="n">3</span>  <span class="k">"coder_mod"</span><span class="p">: </span><span class="s">"openai-codex/gpt-6-luna"</span><span class="p">,</span></div>
+<div class="ln"><span class="n">4</span>  <span class="k">"coder_intelligence"</span><span class="p">: </span><span class="s">"xhigh"</span><span class="p">,</span></div>
+<div class="ln"><span class="n">5</span>  <span class="k">"runtime_enabled"</span><span class="p">: </span><span class="b">true</span><span class="p">,</span></div>
+<div class="ln"><span class="n">6</span>  <span class="k">"runtime_intelligence"</span><span class="p">: </span><span class="s">"high"</span><span class="p">,</span></div>
+<div class="ln"><span class="n">7</span>  <span class="k">"cheap_runtime"</span><span class="p">: </span><span class="b">true</span><span class="p">,</span></div>
+<div class="ln hl"><span class="n">8</span>  <span class="k">"async_tools"</span><span class="p">: </span><span class="b">true</span><span class="p">,</span><span class="tag">Smart Execution</span></div>
+<div class="ln"><span class="n">9</span>  <span class="k">"completion_review"</span><span class="p">: </span><span class="b">false</span><span class="p">,</span></div>
+<div class="ln"><span class="n">10</span>  <span class="k">"adversary"</span><span class="p">: </span><span class="b">false</span><span class="p">,</span></div>
+<div class="ln hl"><span class="n">11</span>  <span class="k">"no_need_for_context"</span><span class="p">: {</span><span class="tag">No Need For Context</span></div>
+<div class="ln hl"><span class="n">12</span>    <span class="k">"enabled"</span><span class="p">: </span><span class="b">false</span><span class="p">, </span><span class="k">"threshold_tokens"</span><span class="p">: </span><span class="num">244800</span><span class="p">, </span><span class="k">"retain_tokens"</span><span class="p">: </span><span class="num">24800</span></div>
+<div class="ln hl"><span class="n">13</span>  <span class="p">},</span></div>
+<div class="ln hl2"><span class="n">14</span>  <span class="k">"log_distiller"</span><span class="p">: {</span><span class="k">"enabled"</span><span class="p">: </span><span class="b">false</span><span class="p">, </span><span class="k">"model_path"</span><span class="p">: </span><span class="b">null</span><span class="p">},</span><span class="tag">Log distiller</span></div>
+<div class="ln"><span class="n">15</span>  <span class="k">"multi_agent"</span><span class="p">: {</span><span class="k">"enabled"</span><span class="p">: </span><span class="b">false</span><span class="p">, </span><span class="k">"max_concurrent"</span><span class="p">: </span><span class="num">4</span><span class="p">}</span></div>
+<div class="ln"><span class="n">16</span><span class="p">}</span></div>
+    </div>
+  </div>
+
+  <div class="cards">
+    <div class="card">
+      <div class="ct"><span class="ico"><svg width="14" height="14" viewBox="0 0 14 14"><circle cx="7" cy="7" r="5.4" fill="none" stroke="#00d992" stroke-width="1.3"/><circle cx="7" cy="7" r="2.6" fill="none" stroke="#00d992" stroke-width="1.3"/><circle cx="7" cy="7" r=".9" fill="#00d992"/></svg></span>
+        <h3>Goal mode</h3><span class="pill mono">--goal</span></div>
+      <p>Keeps the run going until the completion reviewer accepts the original objectives. The coder keeps a short <code>GOAL_MAP.md</code>.</p>
+    </div>
+    <div class="card">
+      <div class="ct"><span class="ico"><svg width="14" height="14" viewBox="0 0 14 14"><g stroke="#00d992" stroke-width="1.3" stroke-linecap="round"><path d="M2 3.5h6"/><path d="M2 7h10"/><path d="M2 10.5h4"/></g></svg></span>
+        <h3>Smart Execution</h3><span class="pill g">on by default</span></div>
+      <p>Runs independent tool calls in parallel and delivers results as they become ready, without repeated model calls for waits.</p>
+    </div>
+    <div class="card">
+      <div class="ct"><span class="ico"><svg width="14" height="14" viewBox="0 0 14 14"><g fill="none" stroke="#00d992" stroke-width="1.3" stroke-linecap="round"><path d="M2 3h10M2 6h10"/><path d="M2 9.5h5" opacity=".5"/><path d="M9.5 9l1.5 1.5L12.5 9"/></g></svg></span>
+        <h3>No Need For Context</h3><span class="pill">off by default</span></div>
+      <p>Summarizes older history at 244,800 input tokens and keeps a recent tail of about 24,800, with the original task and instructions.</p>
+    </div>
+    <div class="card">
+      <div class="ct"><span class="ico"><svg width="14" height="14" viewBox="0 0 14 14"><path d="M2 2.5h10L8.2 7.2v3.6L5.8 12V7.2z" fill="none" stroke="#00d992" stroke-width="1.3" stroke-linejoin="round"/></svg></span>
+        <h3>Log distiller</h3><span class="pill">off by default</span></div>
+      <p>A local ModernBERT model shortens tool output before the coder reads it. Runs on your CPU; logs stay on your machine.</p>
+    </div>
+  </div>
+
+</div></body></html>

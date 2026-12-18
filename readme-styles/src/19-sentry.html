@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8">
+<meta name="shot" content="838x874">
+<title>17 sentry · adversary</title>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..900&family=Rubik:wght@400;500;600;700&family=Fira+Mono:wght@400;500;700&display=block" rel="stylesheet">
+<style>
+  html,body{margin:0;background:transparent}
+  *{box-sizing:border-box}
+  .shot{position:relative;width:838px;height:874px;font-family:Rubik,system-ui,sans-serif;color:#fff;-webkit-font-smoothing:antialiased}
+  .card{position:absolute;left:0;top:30px;width:838px;height:844px;border-radius:18px;overflow:hidden;
+    background:
+      radial-gradient(520px 340px at 88% 4%, rgba(106,95,193,.30), transparent 70%),
+      radial-gradient(420px 300px at 2% 100%, rgba(66,32,130,.55), transparent 72%),
+      #1f1633;
+    box-shadow:inset 0 0 0 1px #362d59}
+  #stars{position:absolute;inset:0;width:100%;height:100%}
+  .in{position:absolute;inset:0;padding:58px 56px 0}
+
+  .eyebrow{font:500 15px/1.4 Rubik;letter-spacing:.2px;text-transform:uppercase;color:rgba(255,255,255,.72);display:flex;align-items:center;gap:10px}
+  .eyebrow i{width:8px;height:8px;border-radius:2px;background:#fa7faa;display:inline-block}
+  h1{margin:14px 0 0;font-family:Archivo;font-stretch:78%;font-weight:800;font-size:61px;line-height:1.1;letter-spacing:-.2px;white-space:nowrap}
+  .chip{display:inline-block;background:#c2ef4e;color:#1f1633;border-radius:4px;padding:0 11px;line-height:.94;margin:0 3px 0 4px}
+  .lead{margin:22px 0 0;max-width:600px;font:400 16px/2 Rubik;color:rgba(255,255,255,.72)}
+  .lead b{color:#fff;font-weight:500}
+
+  .tiles{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin-top:34px}
+  .tile{position:relative;background:#150f23;border-radius:12px;box-shadow:inset 0 0 0 1px #362d59;padding:18px 22px 22px;height:144px}
+  .tile .n{font:600 12px/1.8 Rubik;letter-spacing:.25px;text-transform:uppercase;color:#bdb8c0;opacity:.75}
+  .tile h3{position:absolute;left:22px;bottom:20px;margin:0;font:600 20px/1.25 Rubik;color:#fff}
+  .tile svg{position:absolute;right:14px;top:8px}
+
+  .spot{margin-top:16px;display:grid;grid-template-columns:1fr auto;gap:28px;align-items:center;background:#422082;border-radius:18px;padding:24px 28px 24px 30px}
+  .spot h4{margin:0;font:500 22px/1.25 Rubik}
+  .spot p{margin:8px 0 0;font:400 15px/1.6 Rubik;color:rgba(255,255,255,.78)}
+  .flow{display:flex;align-items:center;width:300px}
+  .node{font:500 13px/1 Rubik;letter-spacing:.2px;text-transform:uppercase;padding:9px 12px;border-radius:12px;background:rgba(255,255,255,.14);white-space:nowrap}
+  .node.ok{background:#fff;color:#1f1633;font-weight:700}
+  .arr{flex:1;height:2px;margin:0 6px;background:repeating-linear-gradient(90deg,rgba(255,255,255,.55) 0 4px,transparent 4px 8px);position:relative}
+  .arr:after{content:"";position:absolute;right:-1px;top:-4px;border:5px solid transparent;border-left:6px solid rgba(255,255,255,.7);border-right:0}
+
+  .code{margin-top:16px;background:#150f23;border-radius:8px;box-shadow:inset 0 0 0 1px #362d59;padding:16px 20px;font:400 15.5px/1.75 "Fira Mono",Menlo,monospace;color:#fff}
+  .code .p{color:#fa7faa}
+  .code .f{color:#c2ef4e}
+  .code .c{color:#9585ab}
+  .code .k{color:#bdb8c0}
+  .code .row{display:flex;justify-content:space-between}
+
+  .sticker{position:absolute;right:30px;top:-4px;transform:rotate(8deg)}
+</style></head>
+<body>
+<div class="shot">
+  <div class="card">
+    <svg id="stars" xmlns="http://www.w3.org/2000/svg"></svg>
+    <div class="in">
+      <div class="eyebrow"><i></i>The adversary</div>
+      <h1>Before it ships,<br>something tries to <span class="chip">break</span> it.</h1>
+      <p class="lead">The adversary receives the finished result <b>without the development history</b> and tries to break it before it reaches your project.</p>
+
+      <div class="tiles">
+        <div class="tile">
+          <div class="n">Attack 01</div>
+          <svg width="92" height="92" viewBox="0 0 92 92" fill="none">
+            <!-- edge: a ledge and a ball on the brink -->
+            <path d="M8 58 H56 V84" stroke="#fff" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+            <path d="M12 66 H50 M12 74 H50" stroke="#fff" stroke-opacity=".18" stroke-width="2" stroke-linecap="round"/>
+            <circle cx="56" cy="43" r="12.5" fill="#fa7faa" stroke="#150f23" stroke-width="3"/>
+            <circle cx="56" cy="43" r="12.5" stroke="#fff" stroke-width="3" fill="none" opacity=".0"/>
+            <path d="M74 30 q6 6 0 12 M80 25 q10 11 0 22" stroke="#fff" stroke-opacity=".55" stroke-width="3" stroke-linecap="round"/>
+          </svg>
+          <h3>Edge cases</h3>
+        </div>
+        <div class="tile">
+          <div class="n">Attack 02</div>
+          <svg width="92" height="92" viewBox="0 0 92 92" fill="none">
+            <rect x="8" y="30" width="62" height="28" rx="6" stroke="#fff" stroke-width="3.2"/>
+            <path d="M18 44 h8 M31 44 h4 M40 44 h10" stroke="#fa7faa" stroke-width="3.2" stroke-linecap="round"/>
+            <path d="M56 37 v14" stroke="#fff" stroke-width="2.4" stroke-linecap="round"/>
+            <circle cx="72" cy="60" r="13" fill="#fa7faa" stroke="#150f23" stroke-width="3"/>
+            <path d="M67 55 l10 10 M77 55 l-10 10" stroke="#1f1633" stroke-width="3.2" stroke-linecap="round"/>
+          </svg>
+          <h3>Invalid input</h3>
+        </div>
+        <div class="tile">
+          <div class="n">Attack 03</div>
+          <svg width="92" height="92" viewBox="0 0 92 92" fill="none">
+            <circle cx="34" cy="48" r="20" stroke="#fff" stroke-width="3.2"/>
+            <circle cx="58" cy="48" r="20" stroke="#fa7faa" stroke-width="3.2"/>
+            <path d="M46 26 l3 -9 M53 29 l8 -7 M39 29 l-6 -8" stroke="#fff" stroke-opacity=".55" stroke-width="3" stroke-linecap="round"/>
+          </svg>
+          <h3>Feature interactions</h3>
+        </div>
+      </div>
+
+      <div class="spot">
+        <div>
+          <h4>Findings are checked before they count.</h4>
+          <p>A separate check confirms what the adversary found. Only confirmed problems go back to the coder, and the number of rounds is a setting.</p>
+        </div>
+        <div class="flow">
+          <span class="node">Found</span><span class="arr"></span><span class="node">Confirmed</span><span class="arr"></span><span class="node ok">Coder</span>
+        </div>
+      </div>
+
+      <div class="code">
+        <div class="row"><span><span class="p">$</span> bello --task TASK.md <span class="f">--adversary</span></span><span class="c"># this run only</span></div>
+        <div class="row"><span><span class="k">"adversary"</span>: <span class="f">true</span></span><span class="c"># .supervisor/config.json</span></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- sticker mascot: a little pink gremlin with a crowbar, overlapping the card edge -->
+  <svg class="sticker" width="150" height="150" viewBox="0 0 150 150" fill="none">
+    <g id="m">
+      <!-- horns -->
+      <path d="M42 46 L32 16 L58 36 Z" fill="HF" stroke="OL" stroke-width="5" stroke-linejoin="round"/>
+      <path d="M94 38 L108 12 L84 32 Z" fill="HF" stroke="OL" stroke-width="5" stroke-linejoin="round"/>
+      <!-- body -->
+      <path d="M26 84 C20 50 42 28 68 28 C96 28 116 50 110 86 C106 114 90 126 68 126 C44 126 30 112 26 84 Z" fill="BF" stroke="OL" stroke-width="5"/>
+      <!-- eye -->
+      <circle cx="68" cy="68" r="20" fill="EW" stroke="OL" stroke-width="5"/>
+      <circle cx="73" cy="70" r="9" fill="OL"/>
+      <circle cx="76" cy="66" r="3" fill="EW"/>
+      <!-- grin -->
+      <path d="M46 98 Q66 112 88 96" stroke="OL" stroke-width="5" stroke-linecap="round" fill="none"/>
+      <path d="M54 102 l4 8 l4 -6 M70 104 l4 7 l4 -8" fill="EW" stroke="OL" stroke-width="3" stroke-linejoin="round"/>
+      <!-- crowbar, held in front -->
+      <path d="M96 132 L134 44 Q140 30 128 28" stroke="OL" stroke-width="15" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+      <path d="M96 132 L134 44 Q140 30 128 28" stroke="CB" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+      <!-- hand -->
+      <circle cx="113" cy="92" r="9" fill="BF" stroke="OL" stroke-width="5"/>
+    </g>
+  </svg>
+</div>
+<script>
+  // sticker: draw white sticker outline under the coloured mascot
+  (function(){
+    const s=document.querySelector('.sticker'); const g=document.getElementById('m');
+    const base=g.outerHTML;
+    const outline=base.replace('id="m"','id="o"').replace(/CB|HF|OL|BF|EW/g,'#fff').replace(/stroke-width="(\d+)"/g,(m,w)=>'stroke-width="'+(+w+12)+'"');
+    const art=base.replace(/CB/g,'#c2ef4e').replace(/HF/g,'#c2ef4e').replace(/OL/g,'#1f1633').replace(/BF/g,'#fa7faa').replace(/EW/g,'#fff');
+    s.innerHTML=outline.replace('<g ','<g stroke="#fff" ')+art;
+    // crowbar outline under the dark line
+    s.innerHTML=s.innerHTML;
+  })();
+  // starfield, seeded
+  (function(){
+    let x=7; const r=()=>{x=(x*16807)%2147483647;return x/2147483647};
+    const svg=document.getElementById('stars'); let h='';
+    for(let i=0;i<150;i++){
+      const cx=r()*838, cy=r()*870, rr=r()<.12?1.3:.7, o=(.12+r()*.45).toFixed(2);
+      h+=`<circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${rr}" fill="#fff" opacity="${o}"/>`;
+    }
+    svg.innerHTML=h;
+  })();
+</script>
+</body></html>

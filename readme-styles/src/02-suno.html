@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="shot" content="838x800">
+<title>03 suno</title>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Inter+Tight:wght@400;500;600&family=JetBrains+Mono:wght@500&display=block" rel="stylesheet">
+<style>
+  html,body{margin:0;background:transparent}
+  *{box-sizing:border-box}
+  :root{
+    --ivory:#f7f4ef; --on:#101012; --bright:#fcfbf9; --soft:#c2c2c1; --muted:#a3a3a3;
+    --hs:#28282a; --h:#303032;
+  }
+  body{font-family:"Inter Tight",system-ui,sans-serif;color:var(--ivory);-webkit-font-smoothing:antialiased}
+  .shot{position:relative;width:838px;height:800px;overflow:hidden}
+
+  /* the aura: blurred gold / red / magenta fields, alpha broken up by grain, fading to nothing */
+  .aura{position:absolute;left:0;top:0;width:838px;height:800px;pointer-events:none;
+    -webkit-mask-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='260' height='260'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  1.9 0 0 0 -.25'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+            mask-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='260' height='260'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  1.9 0 0 0 -.25'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+    -webkit-mask-size:260px 260px;mask-size:260px 260px}
+  .blob{position:absolute;border-radius:50%;filter:blur(46px)}
+  .gold{left:80px;top:140px;width:360px;height:250px;background:radial-gradient(closest-side,rgba(255,190,60,1),rgba(246,150,40,.7) 55%,rgba(246,150,40,0))}
+  .ember{left:270px;top:180px;width:320px;height:240px;background:radial-gradient(closest-side,rgba(240,90,40,1),rgba(230,60,80,.7) 60%,rgba(230,60,80,0))}
+  .mag{left:410px;top:126px;width:360px;height:260px;background:radial-gradient(closest-side,rgba(253,66,156,1),rgba(210,40,150,.65) 55%,rgba(210,40,150,0))}
+  .low{left:170px;top:300px;width:500px;height:220px;background:radial-gradient(closest-side,rgba(230,68,104,.7),rgba(230,68,104,0))}
+  .hot{left:330px;top:210px;width:180px;height:120px;background:radial-gradient(closest-side,rgba(255,214,150,.75),rgba(255,214,150,0))}
+  /* a darker veil right behind the type keeps the ivory readable without killing the glow */
+  .veil{position:absolute;left:119px;top:120px;width:600px;height:330px;border-radius:50%;
+    background:radial-gradient(closest-side,rgba(16,16,18,.30),rgba(16,16,18,0));filter:blur(10px)}
+
+  .wrap{position:relative;text-align:center;padding-top:62px}
+  .ghost{display:inline-flex;align-items:center;gap:8px;height:34px;padding:0 14px;border-radius:9999px;
+    border:1px solid rgba(255,255,255,.16);background:rgba(16,16,18,.35);font-size:14px;font-weight:500;color:var(--bright)}
+  .ghost i{width:6px;height:6px;border-radius:50%;background:#fd429c;box-shadow:0 0 10px #fd429c}
+  h1{margin:22px 0 0;font-family:"Instrument Serif",serif;font-weight:400;font-size:88px;line-height:.98;letter-spacing:-2.4px;color:var(--ivory)}
+  h1 em{font-style:italic;letter-spacing:-2px}
+  .lead{margin:22px auto 0;width:560px;font-size:18px;line-height:28px;color:var(--soft);text-wrap:balance}
+  .lead code{font-family:"JetBrains Mono",monospace;font-size:15px;color:var(--bright)}
+  .pill{margin-top:30px;display:inline-flex;align-items:center;gap:12px;height:56px;padding:0 30px 0 26px;border-radius:9999px;
+    background:var(--ivory);color:var(--on);font-family:"JetBrains Mono",monospace;font-weight:500;font-size:16px;letter-spacing:-.2px;
+    box-shadow:0 10px 40px -8px rgba(253,120,90,.45)}
+  .pill .p{color:#8c8a86}
+
+  .stats{position:absolute;left:40px;right:40px;top:560px;display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
+  .card{border-radius:24px;padding:26px 22px 24px;text-align:center;
+    background:linear-gradient(180deg,rgba(37,37,41,.62),rgba(37,37,41,.38));border:1px solid rgba(255,255,255,.08)}
+  .fig{font-family:"Instrument Serif",serif;font-size:62px;line-height:64px;letter-spacing:-1px;color:var(--ivory)}
+  .fig small{font-size:30px;letter-spacing:-.3px;margin-left:4px;color:var(--soft)}
+  .lab{margin-top:12px;font-size:14px;line-height:20px;color:var(--muted);text-wrap:balance}
+  .lab b{font-weight:500;color:var(--soft)}
+</style></head>
+<body><div class="shot">
+  <div class="aura">
+    <div class="blob low"></div><div class="blob gold"></div><div class="blob mag"></div><div class="blob ember"></div><div class="blob hot"></div>
+  </div>
+  <div class="veil"></div>
+
+  <div class="wrap">
+    <span class="ghost"><i></i>Goal mode</span>
+    <h1>Runs until the<br>reviewer <em>accepts.</em></h1>
+    <p class="lead">The run keeps going until the completion reviewer accepts the original objectives. The coder keeps a short <code>GOAL_MAP.md</code> of what it tried, what happened and what is left to try.</p>
+    <span class="pill"><span class="p">$</span>bello --task TASK.md --goal</span>
+  </div>
+
+  <div class="stats">
+    <div class="card"><div class="fig">20<small>min</small></div><div class="lab"><b>Between progress checks</b> by runtime supervision</div></div>
+    <div class="card"><div class="fig">30<small>min</small></div><div class="lab"><b>Between short suggestions</b>, at least. The coder is free to ignore them</div></div>
+    <div class="card"><div class="fig">65<small>/100</small></div><div class="lab"><b>Goes back</b> only when 70/100 is required</div></div>
+  </div>
+</div></body></html>

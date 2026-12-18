@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="shot" content="838x940">
+<title>01 linear</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400..700&family=JetBrains+Mono:wght@400;500&display=block" rel="stylesheet">
+<style>
+  html,body{margin:0;background:transparent}
+  *{box-sizing:border-box}
+  :root{
+    --canvas:#010102; --s1:#0f1011; --s2:#141516; --s3:#18191a; --s4:#191a1b;
+    --hair:#23252a; --hair2:#34343a; --hair3:#3e3e44;
+    --ink:#f7f8f8; --muted:#d0d6e0; --subtle:#8a8f98; --tert:#62666d;
+    --lav:#5e6ad2; --lav2:#828fff;
+  }
+  body{font-family:"Inter",system-ui,sans-serif;color:var(--ink);-webkit-font-smoothing:antialiased;font-feature-settings:"cv01","ss03"}
+  .shot{position:relative;width:838px;height:940px;overflow:hidden}
+
+  /* soft lavender light from the top, fading to nothing well before the edges */
+  /* the light: an ellipse that ends inside the picture, plus a mask so nothing touches the top edge */
+  .glow{position:absolute;left:0;top:0;width:838px;height:520px;pointer-events:none;
+    background:
+      radial-gradient(ellipse 300px 190px at 50% 150px,rgba(150,160,255,.30),rgba(150,160,255,0) 100%),
+      radial-gradient(ellipse 410px 250px at 50% 190px,rgba(94,106,210,.24),rgba(94,106,210,.08) 60%,rgba(94,106,210,0) 100%);
+    -webkit-mask-image:linear-gradient(180deg,transparent 0,#000 120px,#000 70%,transparent 100%);
+            mask-image:linear-gradient(180deg,transparent 0,#000 120px,#000 70%,transparent 100%)}
+  .beam{position:absolute;left:50%;top:0;width:560px;height:300px;transform:translateX(-50%);pointer-events:none;
+    background:conic-gradient(from 180deg at 50% 0%,transparent 150deg,rgba(170,178,255,.10) 172deg,rgba(200,206,255,.14) 180deg,rgba(170,178,255,.10) 188deg,transparent 210deg);
+    -webkit-mask-image:linear-gradient(180deg,transparent 0,#000 40px,#000 40%,transparent 100%);
+            mask-image:linear-gradient(180deg,transparent 0,#000 40px,#000 40%,transparent 100%)}
+
+  .hero{position:relative;text-align:center;padding-top:54px}
+  .pill{display:inline-flex;align-items:center;gap:8px;height:30px;padding:0 12px 0 6px;border-radius:9999px;
+    background:rgba(20,21,22,.72);border:1px solid var(--hair2);font-size:13px;font-weight:500;letter-spacing:.1px;color:var(--muted);
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.06)}
+  .pill b{font-weight:500;color:var(--ink);background:var(--s3);border:1px solid var(--hair2);border-radius:9999px;padding:2px 8px;font-size:12px}
+  .pill i{font-style:normal;color:var(--tert)}
+  h1{margin:22px auto 0;width:700px;font-size:50px;line-height:1.08;font-weight:600;letter-spacing:-1.7px;text-wrap:balance;
+    font-variation-settings:"opsz" 32;
+    background:linear-gradient(180deg,#ffffff 0%,#f7f8f8 38%,rgba(247,248,248,.52) 100%);
+    -webkit-background-clip:text;background-clip:text;color:transparent;padding-bottom:4px}
+  .sub{margin:18px auto 0;width:600px;font-size:17px;line-height:1.5;letter-spacing:-.1px;color:var(--subtle);text-wrap:balance}
+  .sub em{font-style:normal;color:var(--muted)}
+  .cta{margin-top:26px;display:flex;justify-content:center;gap:10px}
+  .btn{height:38px;display:inline-flex;align-items:center;gap:10px;padding:0 14px;border-radius:8px;font-size:14px;font-weight:500}
+  .btn.cmd{background:var(--s1);border:1px solid var(--hair2);font-family:"JetBrains Mono",monospace;font-size:13.5px;color:var(--ink);
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.05)}
+  .btn.cmd .p{color:var(--tert)}
+  .btn.cmd svg{margin-left:4px}
+  .btn.ghost{color:var(--subtle);padding:0 6px}
+
+  /* product frame */
+  .frame{position:absolute;left:26px;right:26px;top:456px;height:484px;border-radius:16px;
+    background:linear-gradient(180deg,#121314 0%,var(--s1) 120px);
+    border:1px solid var(--hair);
+    -webkit-mask-image:linear-gradient(180deg,#000 0%,#000 80%,transparent 100%);
+            mask-image:linear-gradient(180deg,#000 0%,#000 80%,transparent 100%);
+    display:flex;overflow:hidden}
+  .frame:before{content:"";position:absolute;left:12%;right:12%;top:-1px;height:1px;
+    background:linear-gradient(90deg,transparent,rgba(160,170,255,.7),rgba(255,255,255,.9),rgba(160,170,255,.7),transparent)}
+  .edgeglow{position:absolute;left:50%;top:420px;width:640px;height:80px;transform:translateX(-50%);
+    background:radial-gradient(closest-side,rgba(130,143,255,.20),rgba(130,143,255,0));pointer-events:none}
+
+  .side{width:196px;flex:none;border-right:1px solid var(--hair);padding:14px 10px;background:rgba(1,1,2,.35)}
+  .ws{display:flex;align-items:center;gap:8px;padding:4px 8px 12px;font-size:13px;font-weight:600;color:var(--ink)}
+  .ws .mark{width:20px;height:20px;border-radius:5px;background:linear-gradient(135deg,#6f7bf0,#4a55c2);display:grid;place-items:center;
+    font-size:11px;font-weight:700;color:#fff;box-shadow:inset 0 1px 0 rgba(255,255,255,.25)}
+  .grp{font-size:12px;font-weight:500;color:var(--tert);padding:12px 8px 6px;letter-spacing:.1px}
+  .nav{display:flex;align-items:center;gap:9px;height:28px;padding:0 8px;border-radius:6px;font-size:13px;color:var(--subtle)}
+  .nav svg{flex:none}
+  .nav.on{background:var(--s3);color:var(--ink)}
+  .nav .f{font-family:"JetBrains Mono",monospace;font-size:12px}
+
+  .main{flex:1;min-width:0;display:flex;flex-direction:column}
+  .top{height:46px;display:flex;align-items:center;justify-content:space-between;padding:0 18px;border-bottom:1px solid var(--hair);font-size:13px}
+  .crumb{display:flex;align-items:center;gap:8px;color:var(--subtle)}
+  .crumb b{color:var(--ink);font-weight:500}
+  .badge{font-size:12px;color:var(--muted);background:var(--s2);border:1px solid var(--hair2);border-radius:9999px;padding:2px 9px}
+  .note{padding:12px 18px 10px;font-size:12.5px;color:var(--tert);border-bottom:1px solid var(--hair)}
+  .thead,.row{display:grid;grid-template-columns:214px 1fr;align-items:center;padding:0 18px}
+  .thead{height:34px;font-size:12px;font-weight:500;color:var(--tert);border-bottom:1px solid var(--hair)}
+  .row{height:46px;border-bottom:1px solid rgba(35,37,42,.7);font-size:14px}
+  .row.sel{background:linear-gradient(90deg,rgba(94,106,210,.10),rgba(94,106,210,.02))}
+  .role{display:flex;align-items:center;gap:10px;color:var(--ink);font-weight:500;white-space:nowrap}
+  .role svg{flex:none}
+  .role small{font-size:12px;font-weight:400;color:var(--tert)}
+  .two{display:flex;flex-direction:column;line-height:1.25}
+  .row.tall{height:54px}
+  .chips{display:flex;gap:6px;flex-wrap:nowrap;align-items:center}
+  .chip{display:inline-flex;align-items:center;gap:7px;height:24px;padding:0 10px 0 8px;border-radius:9999px;border:1px solid var(--hair2);
+    background:rgba(24,25,26,.6);font-size:12.5px;color:var(--muted);white-space:nowrap}
+  .chip:before{content:"";width:7px;height:7px;border-radius:50%;background:var(--d)}
+  .def{font-size:12px;color:var(--subtle);margin-left:auto}
+  .loc{font-size:12.5px;color:var(--tert);margin-left:2px}
+</style></head>
+<body><div class="shot">
+  <div class="glow"></div><div class="beam"></div>
+
+  <div class="hero">
+    <span class="pill"><b>MIT</b>Codex, Claude Code, OpenAI, Anthropic, OpenRouter, in any mix.</span>
+    <h1>Build a cheaper, more reliable, better coding team from the models you already have.</h1>
+    <p class="sub">Bello puts a supervisor, a reviewer, an adversary, and a local log distiller around the coder, <em>each optional, each on its own model.</em></p>
+    <div class="cta">
+      <span class="btn cmd"><span class="p">$</span>pipx install bello
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="#62666d" stroke-width="1.4"><rect x="5" y="5" width="8.5" height="8.5" rx="2"/><path d="M10.5 3.2V3a1.5 1.5 0 0 0-1.5-1.5H3A1.5 1.5 0 0 0 1.5 3v6A1.5 1.5 0 0 0 3 10.5h.2"/></svg></span>
+      <span class="btn cmd"><span class="p">$</span>bello doctor</span>
+    </div>
+  </div>
+
+  <div class="edgeglow"></div>
+  <div class="frame">
+    <aside class="side">
+      <div class="ws"><span class="mark">B</span>Bello</div>
+      <div class="grp">Configuration</div>
+      <div class="nav on"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="#d0d6e0" stroke-width="1.4"><circle cx="5" cy="5" r="2.2"/><circle cx="11" cy="11" r="2.2"/><path d="M8.5 5h6M1.5 11h6"/></svg>Roles</div>
+      <div class="nav"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="#8a8f98" stroke-width="1.4"><circle cx="8" cy="8" r="6"/><circle cx="8" cy="8" r="2.5"/></svg>Goal mode</div>
+      <div class="nav"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="#8a8f98" stroke-width="1.4"><path d="M2 4h7M2 8h12M2 12h9"/></svg>Smart Execution</div>
+      <div class="nav"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="#8a8f98" stroke-width="1.4"><path d="M3 3h10v3H3zM5 9h6v4H5z"/></svg>No Need For Context</div>
+      <div class="nav"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="#8a8f98" stroke-width="1.4"><path d="M2 3h12l-4.5 5.5V13l-3-1.5v-3z"/></svg>Log distiller</div>
+      <div class="grp">Run</div>
+      <div class="nav"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="#8a8f98" stroke-width="1.4"><path d="M4 1.5h5.5L12.5 4.5v10h-8.5z"/></svg><span class="f">TASK.md</span></div>
+      <div class="nav"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="#8a8f98" stroke-width="1.4"><path d="M4 1.5h5.5L12.5 4.5v10h-8.5z"/></svg><span class="f">PLAN.md</span></div>
+      <div class="nav"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="#8a8f98" stroke-width="1.4"><path d="M4 1.5h5.5L12.5 4.5v10h-8.5z"/></svg><span class="f">FINAL_REPORT.md</span></div>
+    </aside>
+
+    <section class="main">
+      <div class="top">
+        <div class="crumb">Configuration <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="#62666d" stroke-width="1.4"><path d="M3.5 2l3 3-3 3"/></svg><b>Roles</b></div>
+        <span class="badge">Example</span>
+      </div>
+      <div class="note">When these models are available in your accounts</div>
+      <div class="thead"><span>Role</span><span>Model</span></div>
+
+      <div class="row sel">
+        <span class="role"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="#828fff" stroke-width="1.5"><path d="M5.5 4.5L2 8l3.5 3.5M10.5 4.5L14 8l-3.5 3.5"/></svg>Coder</span>
+        <span class="chips"><span class="chip" style="--d:#4cb782">GPT-6.2 Sol</span></span>
+      </div>
+      <div class="row tall">
+        <span class="role"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="#8a8f98" stroke-width="1.5"><rect x="1.5" y="3" width="4" height="10" rx="1.2"/><rect x="6" y="3" width="4" height="10" rx="1.2"/><rect x="10.5" y="3" width="4" height="10" rx="1.2"/></svg><span class="two">Coder subagents<small>three in parallel</small></span></span>
+        <span class="chips"><span class="chip" style="--d:#f2994a">Claude Sonnet</span><span class="chip" style="--d:#26b5ce">GLM</span><span class="chip" style="--d:#4cb782">GPT-6 Luna</span></span>
+      </div>
+      <div class="row">
+        <span class="role"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="#8a8f98" stroke-width="1.5"><path d="M1.5 8s2.4-4.5 6.5-4.5S14.5 8 14.5 8 12.1 12.5 8 12.5 1.5 8 1.5 8z"/><circle cx="8" cy="8" r="2"/></svg>Runtime supervisor</span>
+        <span class="chips"><span class="chip" style="--d:#4cb782">GPT-6.1 Terra</span><span class="def">On by default</span></span>
+      </div>
+      <div class="row">
+        <span class="role"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="#8a8f98" stroke-width="1.5"><circle cx="8" cy="8" r="6.2"/><path d="M5.2 8.2l2 2 3.8-4"/></svg>Completion reviewer</span>
+        <span class="chips"><span class="chip" style="--d:#f2994a">Claude Fable</span></span>
+      </div>
+      <div class="row">
+        <span class="role"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="#8a8f98" stroke-width="1.5"><path d="M9 1.5L3.5 9H8l-1 5.5L12.5 7H8z"/></svg>Adversary</span>
+        <span class="chips"><span class="chip" style="--d:#4cb782">GPT-6.3 Astra</span></span>
+      </div>
+      <div class="row">
+        <span class="role"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="#8a8f98" stroke-width="1.5"><path d="M2 3h12l-4.5 5.5V13l-3-1.5v-3z"/></svg>Log distiller</span>
+        <span class="chips"><span class="chip" style="--d:#bec2c8">ModernBERT</span><span class="loc">on your machine</span></span>
+      </div>
+      <div class="row">
+        <span class="role" style="color:var(--subtle);font-weight:400"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="#62666d" stroke-width="1.5"><path d="M4 1.5h5.5L12.5 4.5v10h-8.5z"/></svg><span style="font-family:'JetBrains Mono',monospace;font-size:12.5px">.supervisor/config.json</span></span>
+        <span></span>
+      </div>
+    </section>
+  </div>
+</div></body></html>

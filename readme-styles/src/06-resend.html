@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8">
+<meta name="shot" content="838x800">
+<title>07 resend style: install</title>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400&family=Inter:wght@400;500&family=Inter+Tight:wght@400&family=Geist+Mono:wght@400&display=block" rel="stylesheet">
+<style>
+  html,body{margin:0;background:transparent}
+  *{box-sizing:border-box}
+  :root{--ink:#fcfdff;--body:rgba(252,253,255,.86);--charcoal:rgba(252,253,255,.7);--mute:#a1a4a5;--ash:#888e90;--stone:#464a4d;
+        --hair:rgba(255,255,255,.07);--hair-strong:rgba(255,255,255,.14)}
+  .s{position:relative;width:838px;height:800px;overflow:hidden;font-family:Inter,sans-serif;color:var(--ink)}
+  .mono{font-family:"Geist Mono",monospace}
+
+  .glow{position:absolute;left:470px;top:-10px;width:360px;height:380px;
+    background:radial-gradient(closest-side, rgba(0,117,255,.20), rgba(0,117,255,.07) 55%, rgba(0,117,255,0));}
+  #cube{position:absolute;left:510px;top:16px}
+
+  .badge{position:absolute;left:44px;top:50px;display:flex;align-items:center;gap:8px;height:28px;padding:0 12px;border-radius:999px;
+    background:#101012;border:1px solid var(--hair-strong);font-size:12.5px;color:var(--body)}
+  .badge i{width:7px;height:7px;border-radius:50%;background:#11ff99;box-shadow:0 0 8px rgba(34,255,153,.7)}
+  h1{position:absolute;left:40px;top:94px;margin:0;font-family:Fraunces,serif;font-weight:400;font-size:92px;line-height:1;letter-spacing:-1.4px;
+     font-variation-settings:"opsz" 144,"SOFT" 0,"WONK" 0}
+  .sub{position:absolute;left:44px;top:212px;width:470px;margin:0;font-family:"Inter Tight",sans-serif;font-size:19px;line-height:28px;color:var(--charcoal);letter-spacing:-.1px}
+  .sub code{font-family:"Geist Mono",monospace;font-size:16px;color:var(--ink);background:#0a0a0c;border:1px solid var(--hair-strong);border-radius:4px;padding:1px 5px}
+
+  .win{position:absolute;left:44px;top:300px;width:750px;border-radius:12px;background:#06060a;border:1px solid var(--hair-strong);overflow:hidden}
+  .bar{height:46px;display:flex;align-items:center;gap:16px;padding:0 16px;border-bottom:1px solid var(--hair)}
+  .dots{display:flex;gap:7px}
+  .dots i{width:11px;height:11px;border-radius:50%}
+  .dots i:nth-child(1){background:#ff2047}.dots i:nth-child(2){background:#ffc53d}.dots i:nth-child(3){background:#11ff99}
+  .tabs{display:flex;gap:4px;margin-left:8px}
+  .tab{font-size:13px;height:28px;display:flex;align-items:center;padding:0 12px;border-radius:6px;color:var(--ash)}
+  .tab.on{background:#0a0a0c;color:var(--ink);box-shadow:inset 0 0 0 1px var(--hair-strong)}
+  .code{padding:20px 22px 22px;font-size:14.5px;line-height:27px;white-space:pre;color:var(--body)}
+  .ln{color:var(--stone);display:inline-block;width:26px}
+  .pr{color:var(--ash)}
+  .cm{color:#6f7578}
+
+  .h2{position:absolute;left:44px;top:504px;font-size:20px;font-weight:500;letter-spacing:-.3px;line-height:26px}
+  .h2 span{color:var(--mute);font-weight:400}
+  .tbl{position:absolute;left:44px;top:546px;width:750px;border-top:1px solid var(--hair-strong)}
+  .row{height:54px;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid var(--hair);padding:0 2px}
+  .row .k{font-size:15.5px;color:var(--ink)}
+  .row .v{font-size:14.5px;color:var(--charcoal)}
+  .row .v.mono{font-size:14px;color:var(--body)}
+  .row .v.mono b{font-weight:400;color:var(--ash)}
+</style></head>
+<body>
+<div class="s">
+  <div class="glow"></div>
+  <svg id="cube" width="300" height="290" viewBox="-150 -140 300 290">
+    <defs>
+      <linearGradient id="gTop" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0" stop-color="#fff" stop-opacity=".26"/><stop offset="1" stop-color="#d6e8ff" stop-opacity=".06"/></linearGradient>
+      <linearGradient id="gL" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0" stop-color="#fff" stop-opacity=".12"/><stop offset=".6" stop-color="#fff" stop-opacity=".025"/><stop offset="1" stop-color="#a9cfff" stop-opacity=".08"/></linearGradient>
+      <linearGradient id="gR" x1="1" y1="0" x2="0" y2="1">
+        <stop offset="0" stop-color="#9cc8ff" stop-opacity=".16"/><stop offset=".55" stop-color="#3b9eff" stop-opacity=".03"/><stop offset="1" stop-color="#fff" stop-opacity=".06"/></linearGradient>
+      <radialGradient id="gCore" cx="0" cy="8" r="96" gradientUnits="userSpaceOnUse">
+        <stop offset="0" stop-color="#e8f2ff" stop-opacity=".26"/><stop offset=".5" stop-color="#3b9eff" stop-opacity=".10"/><stop offset="1" stop-color="#3b9eff" stop-opacity="0"/></radialGradient>
+      <filter id="b6" filterUnits="userSpaceOnUse" x="-150" y="-140" width="300" height="290"><feGaussianBlur stdDeviation="6"/></filter>
+      <filter id="b2" filterUnits="userSpaceOnUse" x="-150" y="-140" width="300" height="290"><feGaussianBlur stdDeviation="1.8"/></filter>
+      <filter id="b10" filterUnits="userSpaceOnUse" x="-150" y="-140" width="300" height="290"><feGaussianBlur stdDeviation="10"/></filter>
+    </defs>
+    <g id="cubeg"></g>
+  </svg>
+
+  <div class="badge"><i></i>Python 3.11+ &nbsp;·&nbsp; MIT license</div>
+  <h1>Install Bello</h1>
+  <p class="sub">One command with pipx. Then <code>bello doctor</code> shows what is ready.</p>
+
+  <div class="win">
+    <div class="bar">
+      <div class="dots"><i></i><i></i><i></i></div>
+      <div class="tabs mono"><span class="tab on">install</span><span class="tab">claude code</span><span class="tab">log distiller</span></div>
+    </div>
+<div class="code mono"><span class="ln">1</span><span class="pr">$</span> pipx install bello
+<span class="ln">2</span><span class="pr">$</span> bello doctor            <span class="cm"># shows what is ready</span>
+<span class="ln">3</span><span class="pr">$</span> bello runtime models    <span class="cm"># models and reasoning efforts your accounts can use</span></div>
+  </div>
+
+  <div class="h2">Model sources <span>&nbsp;in any mix</span></div>
+  <div class="tbl">
+    <div class="row"><span class="k">Codex subscription</span><span class="v mono">codex login</span></div>
+    <div class="row"><span class="k">Claude Code subscription</span><span class="v mono">bello runtime login claude-code</span></div>
+    <div class="row"><span class="k">Your subscription in an ACP harness</span><span class="v">Claude Agent, OpenCode, Google Antigravity</span></div>
+    <div class="row"><span class="k">OpenAI, Anthropic, OpenRouter APIs</span><span class="v mono">bello runtime login <b>&lt;provider&gt;</b></span></div>
+  </div>
+</div>
+<script>
+  // a glass cube: rotated, projected, faces lit from the top left, the prompt glyph set into the front face
+  const NS='http://www.w3.org/2000/svg', g=document.getElementById('cubeg');
+  const A=40*Math.PI/180, B=26*Math.PI/180, S=78;
+  function P([x,y,z]){const x1=x*Math.cos(A)+z*Math.sin(A), z1=-x*Math.sin(A)+z*Math.cos(A);
+    const y2=y*Math.cos(B)-z1*Math.sin(B), z2=y*Math.sin(B)+z1*Math.cos(B); return [x1*S, -y2*S+6, z2];}
+  function el(t,a){const e=document.createElementNS(NS,t);for(const k in a)e.setAttribute(k,a[k]);g.appendChild(e);return e;}
+  const F={top:[[-1,1,-1],[1,1,-1],[1,1,1],[-1,1,1]], left:[[-1,1,1],[1,1,1],[1,-1,1],[-1,-1,1]], right:[[1,1,1],[1,1,-1],[1,-1,-1],[1,-1,1]],
+           bottom:[[-1,-1,-1],[1,-1,-1],[1,-1,1],[-1,-1,1]], back:[[-1,1,-1],[1,1,-1],[1,-1,-1],[-1,-1,-1]], west:[[-1,1,-1],[-1,1,1],[-1,-1,1],[-1,-1,-1]]};
+  const pts=f=>f.map(v=>P(v).slice(0,2).map(n=>n.toFixed(2)).join(',')).join(' ');
+  // hidden edges first, faint, seen through the glass
+  [['bottom'],['back'],['west']].forEach(([k])=>el('polygon',{points:pts(F[k]),fill:'#fff','fill-opacity':'.012',stroke:'#fff','stroke-opacity':'.10','stroke-width':'1'}));
+  el('circle',{cx:0,cy:8,r:96,fill:'url(#gCore)'});
+  // the visible faces
+  el('polygon',{points:pts(F.left),fill:'url(#gL)'});
+  el('polygon',{points:pts(F.right),fill:'url(#gR)'});
+  el('polygon',{points:pts(F.top),fill:'url(#gTop)'});
+  // glass thickness: an inset outline on each visible face
+  for(const k of ['top','left','right']){const c=F[k].reduce((a,v)=>a.map((n,i)=>n+v[i]/4),[0,0,0]);
+    const inset=F[k].map(v=>v.map((n,i)=>c[i]+(n-c[i])*0.86)); el('polygon',{points:pts(inset),fill:'none',stroke:'#fff','stroke-opacity':'.09','stroke-width':'1'});}
+  // the prompt glyph floating inside the glass, behind the front face
+  const fc=F.left.map(P).reduce((q,p)=>[q[0]+p[0]/4,q[1]+p[1]/4],[0,0]);
+  for(const [fill,op,flt] of [['#9cc8ff','.8','url(#b6)'],['#f4f9ff','.96','']]){
+    const t=document.createElementNS(NS,'text'); t.textContent='>_'; t.setAttribute('x',fc[0].toFixed(1)); t.setAttribute('y',(fc[1]+14).toFixed(1));
+    t.setAttribute('text-anchor','middle'); t.setAttribute('font-family','Geist Mono'); t.setAttribute('font-size','40');
+    t.setAttribute('fill',fill); t.setAttribute('opacity',op); if(flt) t.setAttribute('filter',flt); g.appendChild(t);}
+  // edges of the visible faces
+  const edges=[[F.top,'.9'],[F.left,'.55'],[F.right,'.38']];
+  for(const [f,op] of edges) el('polygon',{points:pts(f),fill:'none',stroke:'#fff','stroke-opacity':op,'stroke-width':'1.1','stroke-linejoin':'round'});
+  // specular light along the top front edges and a soft sheen on the top face
+  const t0=P(F.top[3]), t1=P(F.top[2]), t2=P(F.top[1]);
+  el('path',{d:`M${t0[0]} ${t0[1]} L${t1[0]} ${t1[1]} L${t2[0]} ${t2[1]}`,stroke:'#fff','stroke-width':'2.6',fill:'none',opacity:'.7',filter:'url(#b2)'});
+  const a=P([-0.7,1,-0.2]), b=P([0.1,1,-0.75]);
+  el('path',{d:`M${a[0]} ${a[1]} L${b[0]} ${b[1]}`,stroke:'#fff','stroke-width':'10','stroke-linecap':'round',opacity:'.22',filter:'url(#b6)'});
+  // light caught below the cube
+  el('ellipse',{cx:0,cy:128,rx:84,ry:7,fill:'#9cc8ff',opacity:'.22',filter:'url(#b10)'});
+</script>
+</body></html>

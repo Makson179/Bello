@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="shot" content="838x930">
+<title>10 vite: Smart Execution</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@500&family=Inter:wght@400;500&family=JetBrains+Mono:wght@400&display=block" rel="stylesheet">
+<style>
+  html,body{margin:0;background:transparent}
+  *{box-sizing:border-box}
+  :root{
+    --hair:#3b3440; --tick:#6a5f74;
+    --ink:#ffffff; --soft:#b9b9bb; --muted:#958d9c; --subtle:#98989f;
+    --surface:#14121a;
+  }
+  .s{width:838px;height:930px;position:relative;overflow:hidden;font-family:Inter,sans-serif;color:var(--ink)}
+
+  /* ---- ruled frame: verticals fade top/bottom, horizontals fade left/right ---- */
+  .v{position:absolute;top:0;bottom:0;width:1px;
+     background:linear-gradient(180deg,transparent 0,var(--hair) 40px,var(--hair) calc(100% - 40px),transparent 100%)}
+  .vi{position:absolute;width:1px;background:var(--hair)}
+  .h{position:absolute;left:0;right:0;height:1px;
+     background:linear-gradient(90deg,transparent 0,var(--hair) 24px,var(--hair) calc(100% - 24px),transparent 100%)}
+  .hi{position:absolute;height:1px;background:var(--hair)}
+  .t{position:absolute;width:9px;height:9px;margin:-4px 0 0 -4px}
+  .t:before,.t:after{content:"";position:absolute;background:var(--tick)}
+  .t:before{left:4px;top:0;width:1px;height:9px}
+  .t:after{top:4px;left:0;height:1px;width:9px}
+
+  .cell{position:absolute}
+  .eyebrow{font-family:"JetBrains Mono",monospace;font-size:12px;line-height:16px;letter-spacing:.3px;text-transform:uppercase;color:var(--subtle)}
+
+  /* statement */
+  .stmt{left:20px;width:798px;top:24px;height:330px;text-align:center;padding-top:46px}
+  .stmt h2{margin:18px 0 0;font-family:"Inter Tight",sans-serif;font-weight:500;font-size:50px;line-height:52px;letter-spacing:-1.6px}
+  .stmt p{margin:18px auto 0;font-size:18px;line-height:28px;color:var(--soft);max-width:640px}
+  .btns{margin-top:26px;display:flex;justify-content:center;gap:12px}
+  .glow{position:relative;border-radius:11px;padding:3px;background:
+      radial-gradient(80% 140% at 20% 0%,#e3c6ff 0,transparent 55%),
+      linear-gradient(120deg,#c58bff,#7a2ee0 45%,#4a16a8 75%,#9b5cff)}
+  .btn{height:38px;display:flex;align-items:center;padding:0 16px;border-radius:8px;background:#16171d;
+       font-family:"JetBrains Mono",monospace;font-size:14px;color:var(--ink);white-space:nowrap}
+  .btn.out{border:1px solid var(--hair);height:38px;margin-top:3px;background:#16171d}
+  .btn .c{color:var(--muted)}
+
+  /* violet media panel */
+  .media{left:20px;top:354px;width:399px;height:250px;overflow:hidden;
+    background:
+      radial-gradient(60% 55% at 22% -8%,rgba(255,240,255,.85),rgba(255,240,255,0) 70%),
+      radial-gradient(70% 60% at 85% 10%,rgba(214,160,255,.55),rgba(214,160,255,0) 70%),
+      linear-gradient(180deg,#b36cff 0%,#8b37f2 26%,#6b1eb9 52%,#3a1186 76%,#1b0b4a 100%)}
+  .streaks{position:absolute;inset:-40px;background:
+      repeating-linear-gradient(118deg,rgba(255,255,255,0) 0 34px,rgba(255,255,255,.10) 40px,rgba(255,255,255,0) 52px 70px),
+      repeating-linear-gradient(118deg,rgba(255,255,255,0) 0 90px,rgba(255,255,255,.12) 96px,rgba(255,255,255,0) 104px 150px);
+      mix-blend-mode:soft-light}
+  .grain{position:absolute;inset:0;width:100%;height:100%;mix-blend-mode:overlay;opacity:.55}
+  .win{position:absolute;left:34px;top:38px;width:331px;height:176px;border-radius:8px;background:#121016;
+       border:1px solid rgba(255,255,255,.10);box-shadow:0 20px 40px rgba(16,4,40,.55)}
+  .bar{height:30px;display:flex;align-items:center;gap:6px;padding:0 12px;border-bottom:1px solid #2a2430}
+  .bar i{width:8px;height:8px;border-radius:50%;background:#3a3340}
+  .bar span{margin-left:8px;font-family:"JetBrains Mono",monospace;font-size:12px;color:var(--muted)}
+  .lane{position:relative;margin:0 14px;font-family:"JetBrains Mono",monospace;font-size:12px;color:var(--muted)}
+  .lane .lb{display:block;padding-top:12px;height:28px}
+  .b{position:absolute;height:9px;border-radius:2px}
+  .seq{background:#4a4252}
+  .par{background:linear-gradient(90deg,#8b37f2,#c58bff)}
+  .dot{position:absolute;width:5px;height:5px;border-radius:50%;background:#e9d5ff;margin-top:2px}
+
+  /* feature cell */
+  .feat{left:419px;top:354px;width:399px;height:250px;padding:40px 36px 0}
+  .feat h3{margin:0;font-family:"Inter Tight",sans-serif;font-weight:500;font-size:24px;line-height:28px;letter-spacing:-.3px}
+  .feat p{margin:14px 0 0;font-size:16px;line-height:26px;color:var(--muted)}
+  .feat p b{color:var(--soft);font-weight:500}
+  .feat .note{margin-top:22px;padding-top:14px;border-top:1px solid var(--hair);font-family:"JetBrains Mono",monospace;font-size:13px;line-height:20px;color:var(--subtle)}
+
+  /* stats */
+  .hd{top:604px;height:44px;display:flex;align-items:center;padding-left:24px}
+  .row{height:124px;padding:30px 0 0 24px}
+  .model{font-family:"Inter Tight",sans-serif;font-weight:500;font-size:24px;line-height:28px;letter-spacing:-.3px}
+  .model small{display:block;margin-top:8px;font-family:"JetBrains Mono",monospace;font-size:12px;letter-spacing:.3px;color:var(--subtle);text-transform:uppercase}
+  .num{font-family:"Inter Tight",sans-serif;font-weight:500;font-size:40px;line-height:40px;letter-spacing:-1px}
+  .num.dim{color:var(--soft)}
+  .sub{margin-top:12px;font-family:"JetBrains Mono",monospace;font-size:14px;line-height:20px;color:var(--muted)}
+  .sub em{font-style:normal;color:var(--soft)}
+</style>
+</head>
+<body>
+<div class="s">
+
+  <!-- verticals: frame edges + inner splits -->
+  <div class="v" style="left:20px"></div>
+  <div class="v" style="left:817px"></div>
+  <div class="vi" style="left:419px;top:354px;height:250px"></div>
+  <div class="vi" style="left:188px;top:604px;height:292px"></div>
+  <div class="vi" style="left:398px;top:604px;height:292px"></div>
+  <div class="vi" style="left:608px;top:604px;height:292px"></div>
+
+  <!-- horizontals -->
+  <div class="h" style="top:24px"></div>
+  <div class="h" style="top:354px"></div>
+  <div class="h" style="top:604px"></div>
+  <div class="hi" style="top:648px;left:20px;width:798px"></div>
+  <div class="h" style="top:772px"></div>
+  <div class="h" style="top:896px"></div>
+
+  <!-- ticks where rules cross the frame -->
+  <div class="t" style="left:20px;top:24px"></div><div class="t" style="left:817px;top:24px"></div>
+  <div class="t" style="left:20px;top:354px"></div><div class="t" style="left:817px;top:354px"></div><div class="t" style="left:419px;top:354px"></div>
+  <div class="t" style="left:20px;top:604px"></div><div class="t" style="left:817px;top:604px"></div><div class="t" style="left:419px;top:604px"></div>
+  <div class="t" style="left:20px;top:772px"></div><div class="t" style="left:817px;top:772px"></div>
+  <div class="t" style="left:20px;top:896px"></div><div class="t" style="left:817px;top:896px"></div>
+
+  <!-- statement -->
+  <div class="cell stmt">
+    <div class="eyebrow">Smart Execution</div>
+    <h2>Independent tool calls,<br>run in parallel.</h2>
+    <p>Bello handles the waits without repeated model calls.</p>
+    <div class="btns">
+      <div class="glow"><div class="btn">"async_tools": true</div></div>
+      <div class="btn out"><span class="c">turn off:&nbsp;</span>--no-async-tools</div>
+    </div>
+  </div>
+
+  <!-- violet media -->
+  <div class="cell media">
+    <div class="streaks"></div>
+    <svg class="grain" xmlns="http://www.w3.org/2000/svg">
+      <filter id="n"><feTurbulence type="fractalNoise" baseFrequency=".85" numOctaves="3" stitchTiles="stitch"/><feColorMatrix values="0 0 0 0 .5  0 0 0 0 .5  0 0 0 0 .5  0 0 0 1.4 -.2"/></filter>
+      <rect width="100%" height="100%" filter="url(#n)"/>
+    </svg>
+    <div class="win">
+      <div class="bar"><i></i><i></i><i></i><span>tool calls</span></div>
+      <div class="lane"><span class="lb">one after another</span>
+        <div class="b seq" style="left:0;width:96px;top:40px"></div>
+        <div class="b seq" style="left:100px;width:62px;top:40px"></div>
+        <div class="b seq" style="left:166px;width:134px;top:40px"></div>
+      </div>
+      <div class="lane" style="margin-top:22px"><span class="lb">smart execution</span>
+        <div class="b par" style="left:0;width:96px;top:40px"></div><div class="dot" style="left:100px;top:40px"></div>
+        <div class="b par" style="left:0;width:62px;top:54px"></div><div class="dot" style="left:66px;top:54px"></div>
+        <div class="b par" style="left:0;width:134px;top:68px"></div><div class="dot" style="left:138px;top:68px"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- feature copy -->
+  <div class="cell feat">
+    <h3>Results as they become ready</h3>
+    <p>Independent tool calls start together, and Bello delivers <b>each result as soon as it is ready</b>.</p>
+    <p class="note">On by default for new configurations.</p>
+  </div>
+
+  <!-- stats header -->
+  <div class="cell hd eyebrow" style="left:20px;width:168px">3 runs vs raw</div>
+  <div class="cell hd eyebrow" style="left:188px;width:210px">Cost</div>
+  <div class="cell hd eyebrow" style="left:398px;width:210px">Time</div>
+  <div class="cell hd eyebrow" style="left:608px;width:210px">Score</div>
+
+  <!-- Sonnet 5 -->
+  <div class="cell row" style="left:20px;top:648px;width:168px"><div class="model">Sonnet 5</div></div>
+  <div class="cell row" style="left:188px;top:648px;width:210px"><div class="num">−30.19%</div><div class="sub">$5.45 → <em>$3.81</em></div></div>
+  <div class="cell row" style="left:398px;top:648px;width:210px"><div class="num">−50.00%</div><div class="sub">42:26 → <em>21:13</em></div></div>
+  <div class="cell row" style="left:608px;top:648px;width:210px"><div class="num dim">42.37%</div><div class="sub">raw <em>43.98%</em></div></div>
+
+  <!-- Astra -->
+  <div class="cell row" style="left:20px;top:772px;width:168px"><div class="model">Astra</div></div>
+  <div class="cell row" style="left:188px;top:772px;width:210px"><div class="num">−31.61%</div><div class="sub">$9.37 → <em>$6.41</em></div></div>
+  <div class="cell row" style="left:398px;top:772px;width:210px"><div class="num">−15.06%</div><div class="sub">31:20 → <em>26:37</em></div></div>
+  <div class="cell row" style="left:608px;top:772px;width:210px"><div class="num dim">58.44%</div><div class="sub">raw <em>58.88%</em></div></div>
+
+</div>
+</body>
+</html>

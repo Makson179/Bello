@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="shot" content="838x730">
+<title>04 framer</title>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Inter:opsz,wght@14..32,400..600&family=Geist+Mono:wght@400;500&display=block" rel="stylesheet">
+<style>
+  html,body{margin:0;background:transparent}
+  *{box-sizing:border-box}
+  :root{
+    --canvas:#090909; --s1:#141414; --s2:#1c1c1c; --hair:#262626; --hs:#1a1a1a;
+    --ink:#ffffff; --muted:#999999; --blue:#0099ff;
+    --mag:#d44df0; --vio:#6a4cf5; --org:#ff7a3d; --coral:#ff5577;
+  }
+  body{font-family:"Inter",system-ui,sans-serif;color:var(--ink);-webkit-font-smoothing:antialiased;
+    font-feature-settings:"cv01","cv05","cv09","cv11","ss03","ss07"}
+  .card{position:relative;width:838px;height:730px;border-radius:28px;background:var(--canvas);overflow:hidden;
+    box-shadow:inset 0 0 0 1px rgba(255,255,255,.08)}
+  .pad{position:absolute;inset:0;padding:48px}
+
+  .eyebrow{font-size:13px;font-weight:500;letter-spacing:-.13px;color:var(--muted);display:flex;align-items:center;gap:8px}
+  .eyebrow b{font-weight:500;color:var(--ink)}
+  .eyebrow i{width:6px;height:6px;border-radius:50%;background:var(--blue);box-shadow:0 0 0 3px rgba(0,153,255,.18)}
+  h1{margin:16px 0 0;font-family:"Geist",sans-serif;font-weight:500;font-size:66px;line-height:.94;letter-spacing:-3.6px;color:var(--ink);white-space:nowrap}
+  h1 span{color:var(--muted)}
+  .row{margin-top:26px;display:flex;align-items:flex-end;justify-content:space-between;gap:24px}
+  .lead{margin:0;width:440px;font-size:17px;line-height:1.3;letter-spacing:-.17px;color:var(--muted)}
+  .lead b{font-weight:400;color:var(--ink)}
+  .btn{height:40px;display:inline-flex;align-items:center;gap:8px;padding:0 16px;border-radius:100px;font-size:14px;font-weight:500;letter-spacing:-.14px;flex:none}
+  .btn.w{background:#fff;color:#000;font-family:"Geist Mono",monospace;font-size:13.5px;letter-spacing:-.2px}
+  .btn.w i{font-style:normal;color:#8a8a8a}
+  .bento{position:absolute;left:48px;right:48px;bottom:48px;height:300px;display:grid;grid-template-columns:282px 1fr;gap:12px}
+  /* spotlight artwork card */
+  .spot{position:relative;border-radius:30px;overflow:hidden;
+    background:linear-gradient(165deg,#3b1fd1 0%,#6a4cf5 30%,#b03ff0 58%,#ff5577 82%,#ff7a3d 100%);
+    box-shadow:0 0 0 1px rgba(255,255,255,.10) inset}
+  .spot .b{position:absolute;border-radius:50%;filter:blur(30px)}
+  .spot .b1{left:-60px;top:-40px;width:260px;height:240px;background:radial-gradient(closest-side,#2a14b8,rgba(42,20,184,0))}
+  .spot .b2{right:-90px;top:90px;width:300px;height:280px;background:radial-gradient(closest-side,#ff4fd8,rgba(255,79,216,0))}
+  .spot .b3{left:-40px;bottom:-80px;width:340px;height:240px;background:radial-gradient(closest-side,#ffb04a,rgba(255,176,74,0))}
+  /* glossy torus */
+  .ring{position:absolute;left:63%;top:74px;width:284px;height:284px;transform:translate(-50%,-50%) rotate(-24deg);border-radius:50%;
+    background:conic-gradient(from 200deg,#ffd7f5,#ff7ad9 14%,#7a4cff 36%,#2c1aa8 52%,#ff6a3d 70%,#ffd0a0 86%,#ffd7f5);
+    -webkit-mask:radial-gradient(closest-side,transparent 56%,#000 57.5%,#000 98%,transparent 100%);
+            mask:radial-gradient(closest-side,transparent 56%,#000 57.5%,#000 98%,transparent 100%);
+    filter:saturate(1.15)}
+  .ringsh{position:absolute;left:63%;top:74px;width:284px;height:284px;transform:translate(-50%,-50%) rotate(-24deg);border-radius:50%;
+    background:radial-gradient(circle at 32% 28%,rgba(255,255,255,.75),rgba(255,255,255,0) 26%),radial-gradient(circle at 70% 78%,rgba(20,0,60,.55),rgba(20,0,60,0) 45%);
+    -webkit-mask:radial-gradient(closest-side,transparent 56%,#000 57.5%,#000 98%,transparent 100%);
+            mask:radial-gradient(closest-side,transparent 56%,#000 57.5%,#000 98%,transparent 100%)}
+  .orb{position:absolute;left:63%;top:74px;width:98px;height:98px;transform:translate(-50%,-50%);border-radius:50%;
+    background:radial-gradient(circle at 35% 30%,#fff 0,#ffd9f3 18%,#ff7ad9 45%,#6a4cf5 80%,#3b1fd1 100%);
+    box-shadow:0 18px 40px rgba(40,10,120,.55)}
+  .grain{position:absolute;inset:0;opacity:.22;mix-blend-mode:overlay;
+    background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='200' height='200'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E")}
+  .spot .txt{position:absolute;left:28px;right:28px;bottom:26px;font-size:24px;line-height:1.2;letter-spacing:-.4px;color:#fff;font-weight:500;
+    text-shadow:0 1px 20px rgba(60,0,60,.35)}
+  .spot .tag{position:absolute;left:24px;top:22px;height:28px;display:inline-flex;align-items:center;padding:0 12px;border-radius:30px;
+    background:rgba(28,28,28,.35);border:1px solid rgba(255,255,255,.18);font-size:12px;font-weight:500;color:#fff;
+    -webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px)}
+
+  /* model source rows */
+  .list{display:grid;grid-template-rows:repeat(4,1fr);gap:10px}
+  .src{background:var(--s1);border-radius:20px;padding:0 20px;display:flex;align-items:center;gap:14px;
+    box-shadow:inset 0 .5px 0 rgba(255,255,255,.10)}
+  .src .ic{width:32px;height:32px;border-radius:10px;display:grid;place-items:center;flex:none;box-shadow:inset 0 1px 0 rgba(255,255,255,.25)}
+  .src .t{min-width:0}
+  .src h3{margin:0;font-size:15px;font-weight:600;letter-spacing:-.4px;color:#fff;white-space:nowrap}
+  .src h3 span{font-weight:400;color:var(--muted);letter-spacing:-.15px}
+  .src code,.src p{display:block;margin:4px 0 0;font-family:"Geist Mono",monospace;font-size:13px;letter-spacing:-.2px;color:#cfcfcf;white-space:nowrap}
+  .src p{font-family:"Inter",sans-serif;font-size:14px;letter-spacing:-.14px;color:var(--muted)}
+  .src code i{font-style:normal;color:#666}
+</style></head>
+<body><div class="card"><div class="pad">
+  <div class="eyebrow"><i></i><b>Model sources</b></div>
+  <h1>Codex, Claude Code,<br>OpenAI, Anthropic,<br>OpenRouter, <span>in any mix.</span></h1>
+  <div class="row">
+    <p class="lead">A supervisor, a reviewer, an adversary and a local log distiller around the coder, <b>each on its own model.</b></p>
+    <span class="btn w"><i>$</i>bello runtime models</span>
+  </div>
+
+  <div class="bento">
+    <div class="spot">
+      <div class="b b1"></div><div class="b b2"></div><div class="b b3"></div>
+      <div class="ring"></div><div class="ringsh"></div><div class="orb"></div>
+      <div class="grain"></div>
+      <div class="txt">Use the models you already have.</div>
+    </div>
+    <div class="list">
+      <div class="src"><span class="ic" style="background:linear-gradient(135deg,#7d62ff,#3b1fd1)"><svg width="14" height="14" viewBox="0 0 12 12" fill="none" stroke="#fff" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 3.5L1.8 6 4 8.5M8 3.5L10.2 6 8 8.5"/></svg></span>
+        <div class="t"><h3>Codex subscription</h3><code><i>$</i> codex login</code></div></div>
+      <div class="src"><span class="ic" style="background:linear-gradient(135deg,#ff8f5a,#ff5577)"><svg width="14" height="14" viewBox="0 0 12 12" fill="none" stroke="#fff" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3l3 3-3 3M6.5 9H10"/></svg></span>
+        <div class="t"><h3>Claude Code subscription</h3><code><i>$</i> bello runtime login claude-code</code></div></div>
+      <div class="src"><span class="ic" style="background:linear-gradient(135deg,#e46cff,#6a4cf5)"><svg width="14" height="14" viewBox="0 0 12 12" fill="none" stroke="#fff" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="1.8" y="1.8" width="8.4" height="8.4" rx="2"/><path d="M4.5 6h3"/></svg></span>
+        <div class="t"><h3>Your subscription in an ACP harness</h3><p>Claude Agent, OpenCode, Google Antigravity</p></div></div>
+      <div class="src"><span class="ic" style="background:linear-gradient(135deg,#ff6f8e,#d44df0)"><svg width="14" height="14" viewBox="0 0 12 12" fill="none" stroke="#fff" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="4" cy="6" r="2.2"/><path d="M6.2 6H10.5M9 6v2"/></svg></span>
+        <div class="t"><h3>API providers <span>· OpenAI, Anthropic, OpenRouter</span></h3><code><i>$</i> bello runtime login &lt;provider&gt;</code></div></div>
+    </div>
+  </div>
+</div></div></body></html>

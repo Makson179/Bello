@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="shot" content="838x820">
+<title>09 opencode: No Need For Context</title>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&display=block" rel="stylesheet">
+<style>
+  html,body{margin:0;background:transparent}
+  *{box-sizing:border-box}
+  :root{
+    --ink:#fdfcfc;          /* on-dark */
+    --body:#bdb8b8;         /* body text, dark variant */
+    --mute:#8f8b8b;         /* on-dark-mute, nudged for #0d1117 */
+    --hair:rgba(253,252,252,.13);
+    --hair-strong:rgba(253,252,252,.34);
+    --card:rgba(253,252,252,.045);
+  }
+  .s{width:838px;height:820px;position:relative;overflow:hidden;
+     font-family:"JetBrains Mono",ui-monospace,monospace;color:var(--body);
+     font-size:16px;line-height:1.5;padding:18px 8px 0}
+  b,strong{color:var(--ink);font-weight:700}
+
+  /* manpage header */
+  .man{display:flex;justify-content:space-between;align-items:center;font-size:14px;line-height:2;color:var(--mute);
+       border-bottom:1px solid var(--hair);padding-bottom:12px}
+  .man span:nth-child(2){margin-left:-40px}
+  .wm{display:block;height:24.5px}
+  svg text{font-family:"JetBrains Mono",monospace}
+
+  /* hero text block */
+  .news{margin-top:34px;display:flex;align-items:center;gap:12px;font-size:14px;color:var(--mute)}
+  .badge{background:var(--ink);color:#201d1d;border-radius:4px;padding:0 8px;line-height:24px;font-weight:500}
+  .news code{font:inherit;color:var(--body)}
+  h1{margin:14px 0 0;font-size:38px;font-weight:700;line-height:1.5;color:var(--ink);letter-spacing:0}
+  h1 span{color:var(--mute);font-weight:400}
+  .lede{margin:6px 0 0;max-width:740px}
+
+  /* [+] list rows */
+  .rows{margin-top:28px;border-top:1px solid var(--hair)}
+  .row{display:grid;grid-template-columns:44px 168px 1fr;padding:8px 0;border-bottom:1px solid var(--hair)}
+  .row .m{color:var(--ink)}
+  .row .k{color:var(--ink);font-weight:500}
+
+  /* chart tiles */
+  .tiles{margin-top:36px;display:grid;grid-template-columns:1fr 1fr;border:1px solid var(--hair)}
+  .tile{padding:16px 16px 12px;position:relative}
+  .tile + .tile{border-left:1px solid var(--hair)}
+  .num{display:flex;align-items:baseline;gap:10px}
+  .num b{font-size:30px;line-height:1.3}
+  .num span{font-size:14px;color:var(--mute)}
+  .plot{height:96px;margin:14px 0 10px;position:relative}
+  .what{font-size:14px;color:var(--mute);margin-top:2px}
+  .fig{font-size:14px;line-height:2;color:var(--mute);border-top:1px dashed var(--hair);padding-top:8px;display:flex;gap:10px;align-items:center}
+  .fig code{font:inherit;color:var(--ink);background:var(--card);border-radius:4px;padding:0 6px}
+
+  .ascii{font-size:15px;line-height:30px;white-space:pre;color:var(--mute)}
+  .ascii .lbl{color:var(--mute);display:inline-block;width:64px}
+  .ascii .k{color:var(--ink)}
+  .ascii .t{color:var(--ink)}
+  .ascii .o{color:#5b5858}
+  .ascii .sum{color:#201d1d;background:var(--body)}
+
+  /* works with: footer-style hairline grid */
+  .wh{margin-top:34px;font-weight:700;color:var(--ink)}
+  .grid3{margin-top:8px;display:grid;grid-template-columns:repeat(3,1fr);border-top:1px solid var(--hair);border-bottom:1px solid var(--hair)}
+  .grid3 div{text-align:center;padding:12px 0;color:var(--ink);font-weight:500}
+  .grid3 div + div{border-left:1px solid var(--hair)}
+  .grid3 i{font-style:normal;color:var(--mute);font-weight:400}
+</style>
+</head>
+<body>
+<div class="s">
+
+  <div class="man"><span class="wm"><svg width="63.0" height="24.5" viewBox="0 0 63.0 24.5" fill="#fdfcfc" shape-rendering="crispEdges"><rect x="0.0" y="0.0" width="3.5" height="3.5"/><rect x="0.0" y="3.5" width="3.5" height="3.5"/><rect x="0.0" y="7.0" width="3.5" height="3.5"/><rect x="3.5" y="7.0" width="3.5" height="3.5"/><rect x="7.0" y="7.0" width="3.5" height="3.5"/><rect x="10.5" y="7.0" width="3.5" height="3.5"/><rect x="0.0" y="10.5" width="3.5" height="3.5"/><rect x="10.5" y="10.5" width="3.5" height="3.5"/><rect x="0.0" y="14.0" width="3.5" height="3.5"/><rect x="10.5" y="14.0" width="3.5" height="3.5"/><rect x="0.0" y="17.5" width="3.5" height="3.5"/><rect x="10.5" y="17.5" width="3.5" height="3.5"/><rect x="0.0" y="21.0" width="3.5" height="3.5"/><rect x="3.5" y="21.0" width="3.5" height="3.5"/><rect x="7.0" y="21.0" width="3.5" height="3.5"/><rect x="10.5" y="21.0" width="3.5" height="3.5"/><rect x="17.5" y="7.0" width="3.5" height="3.5"/><rect x="21.0" y="7.0" width="3.5" height="3.5"/><rect x="24.5" y="7.0" width="3.5" height="3.5"/><rect x="28.0" y="7.0" width="3.5" height="3.5"/><rect x="17.5" y="10.5" width="3.5" height="3.5"/><rect x="28.0" y="10.5" width="3.5" height="3.5"/><rect x="17.5" y="14.0" width="3.5" height="3.5"/><rect x="21.0" y="14.0" width="3.5" height="3.5"/><rect x="24.5" y="14.0" width="3.5" height="3.5"/><rect x="28.0" y="14.0" width="3.5" height="3.5"/><rect x="17.5" y="17.5" width="3.5" height="3.5"/><rect x="17.5" y="21.0" width="3.5" height="3.5"/><rect x="21.0" y="21.0" width="3.5" height="3.5"/><rect x="24.5" y="21.0" width="3.5" height="3.5"/><rect x="28.0" y="21.0" width="3.5" height="3.5"/><rect x="35.0" y="0.0" width="3.5" height="3.5"/><rect x="35.0" y="3.5" width="3.5" height="3.5"/><rect x="35.0" y="7.0" width="3.5" height="3.5"/><rect x="35.0" y="10.5" width="3.5" height="3.5"/><rect x="35.0" y="14.0" width="3.5" height="3.5"/><rect x="35.0" y="17.5" width="3.5" height="3.5"/><rect x="35.0" y="21.0" width="3.5" height="3.5"/><rect x="42.0" y="0.0" width="3.5" height="3.5"/><rect x="42.0" y="3.5" width="3.5" height="3.5"/><rect x="42.0" y="7.0" width="3.5" height="3.5"/><rect x="42.0" y="10.5" width="3.5" height="3.5"/><rect x="42.0" y="14.0" width="3.5" height="3.5"/><rect x="42.0" y="17.5" width="3.5" height="3.5"/><rect x="42.0" y="21.0" width="3.5" height="3.5"/><rect x="49.0" y="7.0" width="3.5" height="3.5"/><rect x="52.5" y="7.0" width="3.5" height="3.5"/><rect x="56.0" y="7.0" width="3.5" height="3.5"/><rect x="59.5" y="7.0" width="3.5" height="3.5"/><rect x="49.0" y="10.5" width="3.5" height="3.5"/><rect x="59.5" y="10.5" width="3.5" height="3.5"/><rect x="49.0" y="14.0" width="3.5" height="3.5"/><rect x="59.5" y="14.0" width="3.5" height="3.5"/><rect x="49.0" y="17.5" width="3.5" height="3.5"/><rect x="59.5" y="17.5" width="3.5" height="3.5"/><rect x="49.0" y="21.0" width="3.5" height="3.5"/><rect x="52.5" y="21.0" width="3.5" height="3.5"/><rect x="56.0" y="21.0" width="3.5" height="3.5"/><rect x="59.5" y="21.0" width="3.5" height="3.5"/></svg></span><span>Bello Manual</span><span>NNC(1)</span></div>
+
+  <div class="news"><span class="badge">Off by default</span><span>turn on with <code>no_need_for_context.enabled</code> in .supervisor/config.json</span></div>
+
+  <h1>No Need For Context <span>(NNC)</span></h1>
+  <p class="lede">Compresses older history into a summary, keeping the original task, instructions and a recent tail of complete interactions.</p>
+
+  <div class="rows">
+    <div class="row"><span class="m">[+]</span><span class="k">Keeps</span><span>the original task and instructions</span></div>
+    <div class="row"><span class="m">[+]</span><span class="k">Keeps</span><span>a recent tail of complete interactions</span></div>
+    <div class="row"><span class="m">[-]</span><span class="k">Summarizes</span><span>the older history in between</span></div>
+  </div>
+
+  <div class="tiles">
+    <div class="tile">
+      <div class="num"><b>244,800</b><span>input tokens</span></div>
+      <div class="what">History is summarized at this size.</div>
+      <div class="plot">
+        <svg width="370" height="96" viewBox="0 0 370 96" fill="none">
+          <!-- threshold -->
+          <line x1="0" y1="14" x2="370" y2="14" stroke="#fdfcfc" stroke-opacity=".55" stroke-dasharray="2 5"/>
+          <text x="370" y="9" text-anchor="end" font-family="JetBrains Mono" font-size="12" fill="#8f8b8b">threshold</text>
+          <!-- axis -->
+          <line x1="0" y1="92" x2="370" y2="92" stroke="#fdfcfc" stroke-opacity=".18"/>
+          <!-- sawtooth drawn as dots: context grows, summary drops it -->
+          <g fill="#bdb8b8">
+            <circle cx="4" cy="84" r="1.6"/><circle cx="14" cy="80" r="1.6"/><circle cx="24" cy="75" r="1.6"/><circle cx="34" cy="70" r="1.6"/><circle cx="44" cy="64" r="1.6"/><circle cx="54" cy="58" r="1.6"/><circle cx="64" cy="52" r="1.6"/><circle cx="74" cy="46" r="1.6"/><circle cx="84" cy="40" r="1.6"/><circle cx="94" cy="34" r="1.6"/><circle cx="104" cy="28" r="1.6"/><circle cx="114" cy="22" r="1.6"/>
+            <circle cx="136" cy="70" r="1.6"/><circle cx="146" cy="64" r="1.6"/><circle cx="156" cy="58" r="1.6"/><circle cx="166" cy="52" r="1.6"/><circle cx="176" cy="46" r="1.6"/><circle cx="186" cy="40" r="1.6"/><circle cx="196" cy="34" r="1.6"/><circle cx="206" cy="28" r="1.6"/><circle cx="216" cy="22" r="1.6"/>
+            <circle cx="238" cy="70" r="1.6"/><circle cx="248" cy="64" r="1.6"/><circle cx="258" cy="58" r="1.6"/><circle cx="268" cy="52" r="1.6"/><circle cx="278" cy="46" r="1.6"/><circle cx="288" cy="40" r="1.6"/><circle cx="298" cy="34" r="1.6"/><circle cx="308" cy="28" r="1.6"/><circle cx="318" cy="22" r="1.6"/>
+            <circle cx="340" cy="70" r="1.6"/><circle cx="350" cy="64" r="1.6"/><circle cx="360" cy="58" r="1.6"/>
+          </g>
+          <!-- summary drops -->
+          <g stroke="#fdfcfc" stroke-width="1.2">
+            <line x1="122" y1="16" x2="128" y2="72"/><line x1="224" y1="16" x2="230" y2="72"/><line x1="326" y1="16" x2="332" y2="72"/>
+          </g>
+          <g fill="#fdfcfc"><rect x="119" y="12" width="6" height="6"/><rect x="221" y="12" width="6" height="6"/><rect x="323" y="12" width="6" height="6"/></g>
+        </svg>
+      </div>
+      <div class="fig"><span>Fig 1.</span><code>--context-threshold-tokens</code></div>
+    </div>
+
+    <div class="tile">
+      <div class="num"><b>~24,800</b><span>tokens</span></div>
+      <div class="what">The recent tail, kept as it is.</div>
+      <div class="plot ascii"><span class="lbl">before</span><span class="t">[task]</span><span class="o">▪▪▪▪▪▪▪▪▪▪▪▪▪▪▪▪</span><span class="k">▪▪▪▪▪</span>
+<span class="lbl">after </span><span class="t">[task]</span><span class="sum">summary</span><span class="o">         </span><span class="k">▪▪▪▪▪</span>
+<span class="lbl">      </span><span class="o">                      </span><span class="o">└───┘ tail</span></div>
+      <div class="fig"><span>Fig 2.</span><code>--context-retain-tokens</code></div>
+    </div>
+  </div>
+
+  <div class="wh">Works with</div>
+  <div class="grid3">
+    <div><i>[x]</i> Claude Code</div>
+    <div><i>[x]</i> native Codex</div>
+    <div><i>[x]</i> API providers</div>
+  </div>
+
+</div>
+</body>
+</html>

@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8">
+<meta name="shot" content="838x880">
+<title>08 palantir style: four statements</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@400;500&family=IBM+Plex+Mono:wght@400&display=block" rel="stylesheet">
+<style>
+  html,body{margin:0;background:transparent}
+  *{box-sizing:border-box}
+  :root{--silver:#aaaaaa;--graphite:#8a8d91;--white:#ffffff;--ink:#1e2124;--soft:#f7f7f7;--accent:#2b5945;--rule:rgba(170,170,170,.28)}
+  .s{position:relative;width:838px;height:880px;overflow:hidden;font-family:"Inter Tight",sans-serif;color:var(--white)}
+  .mono{font-family:"IBM Plex Mono",monospace;font-feature-settings:"zero" 1;text-transform:uppercase}
+
+  .top{position:absolute;left:44px;right:44px;top:44px;display:flex;justify-content:space-between;align-items:center;
+       padding-bottom:16px;border-bottom:1px solid var(--rule)}
+  .cat{display:flex;align-items:center;gap:10px;font-size:13px;letter-spacing:.3px;color:#e6e6e6;text-transform:uppercase;font-weight:500}
+  .dot{width:8px;height:8px;border-radius:50%;background:#3a7a5c;box-shadow:0 0 0 2px rgba(43,89,69,.35)}
+  .meta{font-size:12px;letter-spacing:.5px;color:var(--graphite)}
+
+  .rows{position:absolute;left:44px;right:44px;top:92px}
+  .row{display:grid;grid-template-columns:1fr 84px;padding:26px 0 24px;border-bottom:1px solid var(--rule)}
+  .stmt{font-size:52px;line-height:1;letter-spacing:-1.5px;color:var(--silver);font-weight:400}
+  .stmt em{font-style:normal}
+  .det{margin-top:16px;display:flex;flex-wrap:wrap;gap:6px 18px;font-size:12px;line-height:16px;letter-spacing:.5px;color:var(--graphite)}
+  .det span{white-space:nowrap}
+  .det b{font-weight:400;color:#d0d0d0}
+  .idx{font-size:16px;line-height:20px;color:#e6e6e6;text-align:right;padding-top:6px;font-feature-settings:"zero" 1}
+
+  .split{position:absolute;left:44px;right:44px;top:740px;height:96px;display:grid;grid-template-columns:1fr 1fr}
+  .tile{display:flex;align-items:center;justify-content:space-between;padding:0 28px;font-size:26px;letter-spacing:-.4px}
+  .tile.l{background:var(--soft);color:var(--ink);border-radius:2px 0 0 2px}
+  .tile.d{background:var(--ink);color:#fff;border-radius:0 2px 2px 0;box-shadow:inset 0 0 0 1px rgba(255,255,255,.08)}
+  .tile code{font-family:"IBM Plex Mono",monospace;font-size:21px;letter-spacing:-.2px}
+  .tile .ar{font-size:28px}
+</style></head>
+<body>
+<div class="s">
+  <div class="top">
+    <div class="cat"><span class="dot"></span>How Bello is built</div>
+    <div class="meta mono">MIT license &nbsp;/&nbsp; Python 3.11+</div>
+  </div>
+
+  <div class="rows">
+    <div class="row">
+      <div>
+        <div class="stmt">A coder and <em>four optional parts.</em></div>
+        <div class="det mono"><span><b>01</b> runtime supervisor</span><span><b>02</b> completion reviewer</span><span><b>03</b> adversary</span><span><b>04</b> log distiller</span></div>
+      </div>
+      <div class="idx">/0.1</div>
+    </div>
+    <div class="row">
+      <div>
+        <div class="stmt">Each part on <em>its own model.</em></div>
+        <div class="det mono"><span>e.g.</span><span>Coder: <b>GPT-6.2 Sol</b></span><span>Reviewer: <b>Claude Fable</b></span><span>Adversary: <b>GPT-6.3 Astra</b></span></div>
+      </div>
+      <div class="idx">/0.2</div>
+    </div>
+    <div class="row">
+      <div>
+        <div class="stmt">Any mix of subscriptions<br>and API providers.</div>
+        <div class="det mono"><span>Codex</span><span>Claude Code</span><span>ACP harness</span><span>OpenAI</span><span>Anthropic</span><span>OpenRouter</span></div>
+      </div>
+      <div class="idx">/0.3</div>
+    </div>
+    <div class="row">
+      <div>
+        <div class="stmt">Logs stay <em>on your machine.</em></div>
+        <div class="det mono"><span>Distiller: <b>ModernBERT-base</b></span><span>~149M parameters</span><span>Runs on your CPU</span><span>No paid model call</span></div>
+      </div>
+      <div class="idx">/0.4</div>
+    </div>
+  </div>
+
+  <div class="split">
+    <div class="tile l"><code>pipx install bello</code><span class="ar">&rarr;</span></div>
+    <div class="tile d"><code>bello doctor</code><span class="ar">&rarr;</span></div>
+  </div>
+</div>
+</body></html>

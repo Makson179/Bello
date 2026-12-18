@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8">
+<meta name="shot" content="838x878">
+<title>13 hashicorp: results as products</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=block" rel="stylesheet">
+<style>
+  html,body{margin:0;background:transparent}
+  *{box-sizing:border-box}
+  :root{
+    --ink:#ffffff; --muted:#b2b6bd; --subtle:#656a76;
+    --s1:#15181e; --s2:#1f232b; --s3:#3b3d45;
+    --line:rgba(178,182,189,.12);
+    --purple:#7b42bc; --purple-hi:#a067da;
+    --yellow:#ffcf25;
+    --cyan:#14c6cb; --green:#00ca8e; --blue:#1868f2; --blue-hi:#4b8ff7;
+  }
+  .box{width:838px;height:878px;position:relative;font-family:Inter,sans-serif;color:var(--ink);
+       -webkit-font-smoothing:antialiased;font-feature-settings:"ss01","cv11"}
+  .eyebrow{font-size:12px;font-weight:600;letter-spacing:.6px;text-transform:uppercase;color:var(--muted);
+           display:flex;align-items:center;gap:10px}
+  .eyebrow .dots{display:flex;gap:4px}
+  .eyebrow .dots i{width:8px;height:8px;border-radius:2px;display:block}
+  h1{margin:16px 0 0;font-size:56px;font-weight:700;line-height:1.14;letter-spacing:-1.8px}
+  .lead{margin:14px 0 0;font-size:18px;font-weight:500;line-height:1.6;color:var(--muted);max-width:800px}
+  .head{position:absolute;left:4px;top:6px;right:4px}
+  .cta{position:absolute;right:4px;top:114px;display:flex;gap:10px}
+  .btn{font-family:Inter,sans-serif}
+  .btn{font-size:14px;font-weight:600;line-height:20px;padding:10px 18px;border-radius:8px}
+  .btn.w{background:#fff;color:#000;border:1px solid #fff}
+  .btn.g{background:var(--s2);color:#fff;border:1px solid var(--line)}
+
+  .grid{position:absolute;left:0;right:0;top:244px;display:grid;gap:16px}
+  .row1{grid-template-columns:1fr 1fr}
+  .row2{top:556px;grid-template-columns:1fr 1fr 1fr}
+  .card{border-radius:12px;padding:24px;position:relative;overflow:hidden;height:296px;display:flex;flex-direction:column}
+  .row2 .card{height:310px;padding:22px}
+  .card.p{background:linear-gradient(150deg,#8c52cf 0%,#7b42bc 45%,#5e2f99 100%);color:#fff}
+  .card.y{background:linear-gradient(150deg,#ffd84a 0%,#ffcf25 50%,#f2bd00 100%);color:#000}
+  .card.d{background:var(--s1);border:1px solid var(--line)}
+  .card.d::before{content:"";position:absolute;left:0;right:0;top:0;height:170px;
+    background:radial-gradient(110% 100% at 0% 0%,var(--tint) 0%,transparent 72%);opacity:.14;pointer-events:none}
+  .card.d::after{content:"";position:absolute;left:0;right:0;top:0;height:1px;
+    background:linear-gradient(90deg,var(--tint),transparent 80%);opacity:.9}
+  .kv{margin-top:16px;border-top:1px solid var(--line);padding-top:6px}
+  .kv div{display:flex;justify-content:space-between;align-items:baseline;font-size:14px;font-weight:500;line-height:1.5;
+          padding:6px 0;color:var(--muted);border-bottom:1px solid rgba(178,182,189,.06)}
+  .kv div:last-child{border-bottom:0}
+  .kv b{color:#fff;font-weight:600}
+  .card > *{position:relative}
+  .top{display:flex;align-items:center;gap:12px}
+  .tile{width:36px;height:36px;border-radius:8px;display:grid;place-items:center;flex:none}
+  .name{font-size:22px;font-weight:600;letter-spacing:-.4px;line-height:1.18;white-space:nowrap}
+  .row2 .name{font-size:19px;letter-spacing:-.3px}
+  .pill{margin-left:auto;font-size:12px;font-weight:600;line-height:16px;padding:4px 10px;border-radius:999px;white-space:nowrap}
+  .p .pill{background:rgba(0,0,0,.22);color:#efe6fb}
+  .y .pill{background:rgba(0,0,0,.10);color:#2a2200}
+  .num{margin-top:auto;font-size:72px;font-weight:700;letter-spacing:-2.6px;line-height:1}
+  .row2 .num{font-size:48px;letter-spacing:-1.6px}
+  .lbl{margin-top:8px;font-size:16px;font-weight:600;line-height:1.35;letter-spacing:-.1px}
+  .row2 .lbl{font-size:15px}
+  .foot{margin-top:18px;padding-top:14px;font-size:14px;font-weight:500;line-height:1.6}
+  .p .foot{border-top:1px solid rgba(255,255,255,.22);color:#e9dcf8}
+  .y .foot{border-top:1px solid rgba(0,0,0,.16);color:#3a3000}
+  .d .foot{border-top:1px solid var(--line);color:var(--muted)}
+  .d .lbl{color:#fff}
+  .foot b{font-weight:600}
+  .ln{display:block;white-space:nowrap}
+  .p .foot b{color:#fff} .y .foot b{color:#000} .d .foot b{color:#fff}
+  .row2 .foot{font-size:14px;line-height:1.55;margin-top:16px}
+</style></head>
+<body><div class="box">
+
+  <div class="head">
+    <div class="eyebrow">
+      <span class="dots"><i style="background:var(--purple)"></i><i style="background:var(--yellow)"></i><i style="background:var(--cyan)"></i><i style="background:var(--green)"></i><i style="background:var(--blue)"></i></span>
+      Results
+    </div>
+    <h1>Five setups.<br>One number each.</h1>
+    <p class="lead">Each result is measured against Raw, the same work without Bello's features.</p>
+  </div>
+
+  <div class="cta"><span class="btn w">pipx install bello</span><span class="btn g">bello doctor</span></div>
+
+  <div class="grid row1">
+    <!-- Efficient Budget -->
+    <div class="card p">
+      <div class="top">
+        <div class="tile" style="background:#fff">
+          <svg width="20" height="20" viewBox="0 0 20 20"><path d="M3 15a7 7 0 1 1 14 0" fill="none" stroke="#7b42bc" stroke-width="2.4" stroke-linecap="round"/><path d="M10 15l3.6-5" stroke="#7b42bc" stroke-width="2.4" stroke-linecap="round"/></svg>
+        </div>
+        <div class="name">Efficient Budget</div>
+        <span class="pill">4 tasks × 3 runs</span>
+      </div>
+      <div class="num">66.3%</div>
+      <div class="lbl">less of the weekly Codex limit</div>
+      <div class="foot"><span class="ln"><b>5.27%</b> vs 15.63% of the limit · mean score <b>+1.45%</b></span><span class="ln">Slower: 1:49:44 vs 28:27</span></div>
+    </div>
+    <!-- Sol Ultra C+A -->
+    <div class="card y">
+      <div class="top">
+        <div class="tile" style="background:#000">
+          <svg width="20" height="20" viewBox="0 0 20 20"><path d="M4 13l6-6 6 6" fill="none" stroke="#ffcf25" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M4 18l6-6 6 6" fill="none" stroke="#ffcf25" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" opacity=".55"/><circle cx="10" cy="3" r="1.6" fill="#ffcf25"/></svg>
+        </div>
+        <div class="name">Sol Ultra C+A</div>
+        <span class="pill">review + adversary</span>
+      </div>
+      <div class="num">+26.41%</div>
+      <div class="lbl">mean score, 53.53% → 67.67%</div>
+      <div class="foot"><span class="ln">Rumdl <b>+45.68%</b> · Samtools <b>+21.48%</b> · Solar <b>+11.05%</b></span><span class="ln">Total time 2:48:55 → 7:08:06</span></div>
+    </div>
+  </div>
+
+  <div class="grid row2">
+    <!-- Runtime-only -->
+    <div class="card d" style="--tint:var(--cyan)">
+      <div class="top">
+        <div class="tile" style="background:var(--cyan)">
+          <svg width="20" height="20" viewBox="0 0 20 20"><path d="M2 10h4l2-5 4 10 2-5h4" fill="none" stroke="#000" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </div>
+        <div class="name">Runtime-only</div>
+      </div>
+      <div class="num" style="color:var(--cyan)">+15.19%</div>
+      <div class="lbl">Marl, the supervisor alone</div>
+      <div class="kv"><div>Slab<b>+5.69%</b></div><div>Pinch<b>+9.80%</b></div><div>Time<b>about the same</b></div></div>
+    </div>
+    <!-- Smart Execution -->
+    <div class="card d" style="--tint:var(--green)">
+      <div class="top">
+        <div class="tile" style="background:var(--green)">
+          <svg width="20" height="20" viewBox="0 0 20 20"><g stroke="#000" stroke-width="2.2" stroke-linecap="round"><path d="M3 5h9"/><path d="M3 10h14"/><path d="M3 15h6"/></g></svg>
+        </div>
+        <div class="name">Smart Execution</div>
+      </div>
+      <div class="num" style="color:var(--green)">−50.00%</div>
+      <div class="lbl">time, Sonnet 5: 42:26 → 21:13</div>
+      <div class="kv"><div>Cost<b>−30.19%</b></div><div>Score<b>43.98% → 42.37%</b></div><div>Astra cost<b>−31.61%</b></div></div>
+    </div>
+    <!-- Log distiller -->
+    <div class="card d" style="--tint:var(--blue)">
+      <div class="top">
+        <div class="tile" style="background:var(--blue)">
+          <svg width="20" height="20" viewBox="0 0 20 20"><path d="M3 4h14l-5 6.5V16l-4 1.5v-7z" fill="none" stroke="#fff" stroke-width="2" stroke-linejoin="round"/></svg>
+        </div>
+        <div class="name">Log distiller</div>
+      </div>
+      <div class="num" style="color:var(--blue-hi)">−22.0%</div>
+      <div class="lbl">cost, Astra XHigh</div>
+      <div class="kv"><div>Luna Max cost<b>−14.8%</b></div><div>Scores<b>1.3–1.7 pts lower</b></div><div>Runs on<b>your CPU</b></div></div>
+    </div>
+  </div>
+
+</div></body></html>
