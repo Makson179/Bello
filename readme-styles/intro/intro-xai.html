@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8">
+<meta name="shot" content="838x472">
+<title>Bello intro, xAI style</title>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@300;400&family=Geist+Mono:wght@400;500&display=block" rel="stylesheet">
+<style>
+  /* One frame of the README intro GIF. renderAt(t) draws the moment t (seconds) of a 12 s loop.
+     The ground is GitHub's dark page colour, so the GIF has no visible edge in the dark theme. */
+  html,body{margin:0;background:#0d1117}
+  *{box-sizing:border-box}
+  .s{position:relative;width:838px;height:472px;overflow:hidden;background:#0d1117;
+     font-family:Geist,Inter,sans-serif;color:#fff;text-align:center}
+  .mono{font-family:"Geist Mono",monospace;text-transform:uppercase}
+
+  /* dusk horizon: a planet rim below the frame's bottom edge, warm light above it */
+  .horizon{position:absolute;inset:0;
+    background:
+      radial-gradient(circle 1400px at 419px 1545px,
+        rgba(255,122,23,0) 0, rgba(255,122,23,0) 1050px, rgba(255,140,40,.12) 1085px, rgba(255,170,90,.34) 1098px,
+        rgba(255,240,222,1) 1100px, rgba(255,194,133,.8) 1102.5px, rgba(255,122,23,.46) 1113px,
+        rgba(214,84,120,.24) 1142px, rgba(124,58,237,.17) 1190px, rgba(124,58,237,.06) 1268px, rgba(124,58,237,0) 1345px);
+    -webkit-mask-image:linear-gradient(90deg, transparent calc(50% - var(--w)), #000 calc(50% - var(--w) * .45), #000 calc(50% + var(--w) * .45), transparent calc(50% + var(--w)));
+            mask-image:linear-gradient(90deg, transparent calc(50% - var(--w)), #000 calc(50% - var(--w) * .45), #000 calc(50% + var(--w) * .45), transparent calc(50% + var(--w)));}
+  .sun{position:absolute;left:189px;top:352px;width:460px;height:150px;border-radius:50%;
+    background:radial-gradient(closest-side, rgba(255,214,170,.30), rgba(255,122,23,.11) 55%, rgba(255,122,23,0));}
+  /* the planet body under the rim stays page-dark */
+  .ground{position:absolute;left:0;right:0;top:0;bottom:0;
+    background:radial-gradient(circle 1099px at 419px 1545px, #0d1117 0, #0d1117 1098.5px, rgba(13,17,23,0) 1099.5px)}
+
+  .eyebrow{position:absolute;left:0;right:0;top:44px;font-size:11.5px;line-height:16px;letter-spacing:.14em;color:#9a9ea6;white-space:pre}
+  .word{position:absolute;left:0;right:0;top:72px;font-size:176px;line-height:176px;font-weight:400;
+    background:linear-gradient(180deg,#fff 58%,rgba(255,255,255,.70));-webkit-background-clip:text;background-clip:text;color:transparent}
+  .lead{position:absolute;left:0;right:0;top:264px;font-size:19px;line-height:28px;color:#dadbdf;font-weight:400}
+  .lead b{font-weight:400;color:#fff}
+
+  .input{position:absolute;left:174px;width:490px;top:342px;height:50px;border-radius:999px;
+    border:1px solid rgba(255,255,255,.24);background:rgba(13,17,23,.55);
+    display:flex;align-items:center;padding:0 7px 0 22px;text-align:left}
+  .cmd{flex:1;font-family:"Geist Mono",monospace;font-size:15px;color:#fff;white-space:pre}
+  .cmd .p{color:#7d8187}
+  .caret{display:inline-block;width:8px;height:17px;margin-left:1px;vertical-align:-3px;background:#fff}
+  .go{width:36px;height:36px;border-radius:50%;background:#fff;display:grid;place-items:center}
+</style></head>
+<body>
+<div class="s" id="s">
+  <div class="horizon" id="hz"></div>
+  <div class="sun" id="sun"></div>
+  <div class="ground"></div>
+
+  <div class="eyebrow mono" id="eb"></div>
+  <div class="word" id="word">Bello</div>
+  <div class="lead" id="lead">Build a cheaper, more reliable, better coding team<br>from <b>the models you already have.</b></div>
+  <div class="input" id="inp">
+    <div class="cmd"><span class="p">$ </span><span id="typed"></span><span class="caret" id="caret"></span></div>
+    <div class="go"><svg width="16" height="16" viewBox="0 0 16 16"><path d="M8 13V3.5M3.8 7.6 8 3.4l4.2 4.2" fill="none" stroke="#0d1117" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+  </div>
+</div>
+<script>
+// Everything shown here is quoted from Bello's README.
+const LOOP = 12;
+const STATEMENTS = [
+  // [start, end] seconds, text
+  [1.0, 4.5, "A SUPERVISOR, A REVIEWER, AN ADVERSARY AND A LOG DISTILLER AROUND YOUR CODER"],
+  [4.6, 8.0, "CODEX · CLAUDE CODE · OPENAI · ANTHROPIC · OPENROUTER · IN ANY MIX"],
+  [8.1, 11.35, "IN OUR TESTS, ONE CONFIGURATION USED 66% LESS CODEX USAGE AT THE SAME QUALITY"],
+];
+const COMMANDS = [
+  [2.6, 4.5, "pipx install bello"],
+  [4.6, 8.0, "bello doctor"],
+  [8.1, 11.35, "bello --task TASK.md"],
+];
+const GLYPHS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/<>-_=+*";
+
+const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+const seg = (t, a, b) => clamp((t - a) / (b - a));
+const easeOut = x => 1 - Math.pow(1 - x, 3);
+const easeInOut = x => x < .5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
+const hash = (a, b) => { let h = (a * 374761393 + b * 668265263) | 0; h = (h ^ (h >>> 13)) * 1274126177; return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
+
+// characters settle left to right with some jitter; unsettled ones flicker through mono glyphs
+function scramble(text, p, frame, salt) {
+  let out = "";
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (c === " ") { out += " "; continue; }
+    const at = (i / text.length) * 0.7 + hash(i, salt) * 0.2;   // 0 .. 0.9, so every char settles by p = 0.98
+    if (p >= at + 0.08) out += c;
+    else if (p >= at - 0.1) out += GLYPHS[Math.floor(hash(i + 97 * frame, salt + 7) * GLYPHS.length)];
+    else out += " ";
+  }
+  return out;
+}
+
+function statementAt(t, frame) {
+  for (let k = 0; k < STATEMENTS.length; k++) {
+    const [a, b, text] = STATEMENTS[k];
+    if (t < a || t >= b) continue;
+    const pin = seg(t, a, a + 0.75), pout = seg(t, b - 0.32, b);
+    if (pout > 0) return scramble(text, 1 - pout, frame, k * 31 + 5);
+    return scramble(text, pin, frame, k * 31 + 1);
+  }
+  return "";
+}
+
+function typedAt(t) {
+  for (const [a, b, text] of COMMANDS) {
+    if (t < a || t >= b) continue;
+    const typeEnd = a + 0.045 * text.length + 0.15;
+    if (t >= b - 0.3) return text.slice(0, Math.floor(text.length * (1 - seg(t, b - 0.3, b - 0.04))));
+    return text.slice(0, Math.floor(text.length * seg(t, a + 0.15, typeEnd)));
+  }
+  return "";
+}
+
+window.renderAt = function (t, frame = 0) {
+  const $ = id => document.getElementById(id);
+  // horizon: the rim light spreads out from the centre, then blooms
+  const spread = easeOut(seg(t, 0.05, 1.7));
+  $("hz").style.setProperty("--w", (8 + 62 * spread) + "%");
+  $("hz").style.opacity = 0.25 + 0.75 * easeOut(seg(t, 0.05, 1.2));
+  $("sun").style.opacity = easeOut(seg(t, 0.6, 2.2));
+  // wordmark rises out of the haze and gathers its tracking
+  const w = easeOut(seg(t, 0.45, 2.0));
+  $("word").style.opacity = w;
+  $("word").style.transform = `translateY(${(1 - w) * 22}px)`;
+  $("word").style.filter = `blur(${(1 - w) * 14}px)`;
+  $("word").style.letterSpacing = (-2 - 6.5 * w) + "px";
+  const l = easeOut(seg(t, 1.35, 2.3));
+  $("lead").style.opacity = l;
+  $("lead").style.transform = `translateY(${(1 - l) * 10}px)`;
+  const i = easeOut(seg(t, 1.9, 2.6));
+  $("inp").style.opacity = i;
+  $("inp").style.transform = `translateY(${(1 - i) * 10}px)`;
+  $("eb").textContent = statementAt(t, frame);
+  $("typed").textContent = typedAt(t);
+  const typing = COMMANDS.some(([a, b, text]) => t > a + 0.1 && t < a + 0.045 * text.length + 0.2) || COMMANDS.some(([a, b]) => t > b - 0.32 && t < b);
+  $("caret").style.opacity = typing ? 1 : ((t % 1) < 0.55 ? 1 : 0);
+  // fade to the ground at the end so the loop restarts from darkness
+  $("s").style.opacity = 1;
+  const fade = easeInOut(seg(t, 11.35, 12.0));
+  for (const el of document.querySelectorAll(".s > *")) el.style.opacity = (el.id === "hz" || el.id === "sun" || el.id === "word" || el.id === "lead" || el.id === "inp") ? String(parseFloat(el.style.opacity || 1) * (1 - fade)) : el.style.opacity;
+  return new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+};
+
+// static preview: intro-xai.html?t=6
+const q = new URLSearchParams(location.search);
+document.fonts.ready.then(() => window.renderAt(q.has("t") ? +q.get("t") : 6, 0));
+</script>
+</body></html>

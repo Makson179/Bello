@@ -1,3 +1,7 @@
+<img src="./readme-styles/img/intro-xai.gif" width="100%" alt="Bello: a supervisor, a reviewer, an adversary and a log distiller around your coder. Build a cheaper, more reliable, better coding team from the models you already have.">
+
+<p align="center"><sub>↑ Интро-GIF в стиле xAI для самого верха README: 12 с по кругу, 1676×944 (2× от колонки), 7,2 МБ. Первый кадр — собранный hero, его видят и те, у кого автозапуск GIF выключен. Исходник — <a href="./readme-styles/intro/intro-xai.html">intro/intro-xai.html</a>, сборка — <code>readme-styles/tools/make_gif.sh OUT.gif</code>.</sub></p>
+
 <h1 align="center">Bello · галерея стилей README</h1>
 
 <p align="center">Ветка для выбора стиля README. Каждая секция ниже — одна PNG-картинка шириной 838 px (ровно ширина колонки README на github.com) в стиле сайта из <a href="https://github.com/VoltAgent/awesome-design-md">awesome-design-md</a>, с настоящим содержимым Bello. Смотреть в тёмной теме GitHub. Варианты сгруппированы по тому, как край картинки встречается с тёмной страницей.</p>

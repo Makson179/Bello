@@ -10,6 +10,10 @@ REPO = ROOT.parent
 meta = json.loads((ROOT / "gallery.json").read_text())
 
 out = []
+if meta.get("hero"):
+    h = meta["hero"]
+    out.append(f'<img src="{h['src']}" width="100%" alt="{h['alt']}">\n')
+    out.append(f'<p align="center"><sub>{h['note']}</sub></p>\n')
 out.append('<h1 align="center">Bello · галерея стилей README</h1>\n')
 out.append('<p align="center">' + meta["intro"] + "</p>\n")
 out.append("## Содержание\n")
