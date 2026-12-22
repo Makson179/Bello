@@ -2,8 +2,9 @@
 
 The scenario is invented: a coder builds a recipe scaler with tests and says it is ready; the completion review accepts,
 the adversary claims three defects, the findings checker keeps two of them, the coder fixes both, and a second review
-accepts. Every line is written by Bello's own writers (``real_run.RealRun``) with a fixed clock; the describer's titles
-(``narration.jsonl``) come a few seconds after their steps, as they do beside a real run.
+accepts. Every line is written by Bello's own writers (``real_run.RealRun``) with a fixed clock, the usage of every
+model request too, so the page can say what the run saved; the describer's titles (``narration.jsonl``) come a few
+seconds after their steps, as they do beside a real run.
 
     python -m tests.support.reviewed_story OUT_DIR
 """
@@ -68,7 +69,7 @@ def _review(run: RealRun, *, start: float, end: float, attempt: int, files: tupl
     run.thread(thread, model=REVIEW_MODEL, effort="low", role="completion_review")
     _reads(run, start + 2, files, thread=thread, every=(end - start - 7) / len(files))
     run.at(end - 3).command(SUITE, output=output, thread=thread, took=1.2)
-    run.at(end)
+    run.at(end).turn_ends(2400, thread=thread)
     run.wake("completion_review", thread, {"decision": "accept", "reason": reason},
              {"current_summary": summary, "completion_attempt_count": attempt - 1}, wake=wake)
     run.activity.review("finished", "completion", wake=wake, seq=run.seq, model=REVIEW_MODEL, attempt=attempt, summary=summary,
@@ -80,6 +81,7 @@ def _review(run: RealRun, *, start: float, end: float, attempt: int, files: tupl
 
 def write_run(project: Path, *, described: bool = True) -> Path:
     run = RealRun(project, task=TASK)
+    run.tokens = 6400
     run.at(1.5).note("turn/started", {"threadId": CODER, "turn": {"id": run.turn, "status": "inProgress"}}, thread=CODER, turn=run.turn)
     # the coder builds the package; its first test run fails, the next one passes
     _reads(run, 3, ("TASK.md", "README.md", "pyproject.toml"))
@@ -88,12 +90,15 @@ def write_run(project: Path, *, described: bool = True) -> Path:
     _writes(run, 29, ("scaler/units.py", "scaler/scale.py", "scaler/recipe.py", "tests/test_scale.py", "README.md"), every=2.6)
     run.at(44).command(SUITE, output=PASSES, took=1.1)
     run.at(57).ready("The scaler is built and all 18 tests pass. BELLO_READY_FOR_REVIEW")
+    run.turn_ends(14800)
     wake = _review(run, start=58, end=84, attempt=1, output=PASSES, reason="Every rule of the task is covered; all 18 tests pass on a fresh run.",
                    files=("TASK.md", "scaler/units.py", "scaler/scale.py", "scaler/cli.py", "scaler/recipe.py", "tests/test_units.py", "tests/test_scale.py", "README.md"))
     # the adversary claims three defects, the findings checker keeps two of them
-    run.at(85).adversary_report(wake=wake, findings=True, steps=9)
-    run.at(113).checker_starts(wake=wake)
-    run.at(121).checker_decides(wake=wake, forward=True, reason=REASON, report=REPORT)
+    adversary = run.at(85).adversary_report(wake=wake, findings=True, steps=9)
+    run.turn_ends(8300, thread=adversary)
+    checker = run.at(113).checker_starts(wake=wake)
+    run.at(121).turn_ends(1900, thread=checker, turn="turn-check")
+    run.checker_decides(wake=wake, forward=True, reason=REASON, report=REPORT)
     # the coder fixes both and says so
     run.turn = "turn-coder-2"
     run.note("turn/started", {"threadId": CODER, "turn": {"id": run.turn, "status": "inProgress"}}, thread=CODER, turn=run.turn)
@@ -101,6 +106,7 @@ def write_run(project: Path, *, described: bool = True) -> Path:
     _writes(run, 129, ("scaler/scale.py", "scaler/units.py", "tests/test_scale.py", "tests/test_units.py"))
     run.at(138).command(SUITE, output=MORE, took=1.2)
     run.at(142).ready("Both findings are fixed, with three new tests; 21 tests pass. BELLO_READY_FOR_REVIEW")
+    run.turn_ends(6100)
     _review(run, start=143, end=162, attempt=2, output=MORE, reason="Both findings are fixed and covered by new tests; 21 tests pass.",
             files=("TASK.md", "scaler/scale.py", "scaler/units.py", "tests/test_scale.py", "tests/test_units.py"))
     run.at(164).patch_applied("scaler/units.py", "scaler/scale.py", "scaler/recipe.py", "scaler/cli.py", "tests/test_units.py", "tests/test_scale.py", "README.md")

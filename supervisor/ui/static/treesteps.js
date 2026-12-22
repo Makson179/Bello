@@ -91,7 +91,7 @@ export function treeStory(story) {
     const parts = whole ? [{ act: mostOf(list, model), list }] : stretches(list, agent && agent.kind === 'reviewer' ? MOST_CHECK : MOST, model);
     parts.forEach(({ act, list: own }, i) => {
       const last = own[own.length - 1], one = own.length === 1;
-      steps.push({ ...s, id: i ? s.id + '/' + own[0].row : s.id, act, list: own, count: own.length, t: own[0].t, t1: last.t, row: one ? own[0].row : null, group: s.id,
+      steps.push({ ...s, id: i ? s.id + '/' + own[0].row : s.id, act, list: own, count: own.length, t: own[0].t, t1: last.t, row: one ? own[0].row : null,
         title: named(act, own), color: (one && own[0].fail) || act === 'fail' ? 'fail' : 'node',
         explain: one ? 'One action of this agent, as the terminal lists it.' : `What ${s.agentName} did here, one after another. Click to see each action.` });
       drawn += 1;

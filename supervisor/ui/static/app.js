@@ -446,12 +446,11 @@ function watchClock() {
 function placeRail(pop, anchor) {
   const rect = anchor.getBoundingClientRect();
   pop.style.left = ''; pop.style.top = ''; pop.style.right = ''; pop.style.bottom = '';
-  if (window.innerWidth <= 640) {
-    pop.style.left = '8px'; pop.style.right = '8px'; pop.style.bottom = (window.innerHeight - rect.top + 8) + 'px';
-    return;
-  }
-  pop.style.left = (rect.right + 8) + 'px';
-  pop.style.bottom = Math.max(8, window.innerHeight - rect.bottom) + 'px';
+  const phone = window.innerWidth <= 640, bottom = phone ? window.innerHeight - rect.top + 8 : Math.max(8, window.innerHeight - rect.bottom);
+  pop.style.setProperty('--bottom', bottom + 'px');
+  pop.style.bottom = bottom + 'px';
+  if (phone) pop.style.left = pop.style.right = '8px';
+  else pop.style.left = (rect.right + 8) + 'px';
 }
 
 function closePop(restore = true) {
