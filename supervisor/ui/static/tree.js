@@ -16,12 +16,11 @@ import { treeStory } from './treesteps.js';
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const TALL = 688;                 // px of height the tree is made for: with more it grows, up to K_MAX, with less it is drawn a little smaller
 const K_MAX = 1.35, K_MIN = 0.82, LOWEST = 480;
-const SHRINK = 0.8;               // a tree a little wider than the area is drawn this much smaller at most, when all of it fits then
-const STEPS = 1.25;               // in a tree drawn smaller the steps keep their size, up to so many times what the wood's would be
+const SHRINK = 0.74;              // a tree a little wider than the area is drawn this much smaller at most, when all of it fits then
+const STEPS = 1.35, WORDS = 1.2;  // in a tree drawn smaller the steps and the words keep their size, up to so many times what they would have
 const TRUNK_AT = 0.474;           // how far down the trunk lies
 const PHONE_GROUND = 112;
 const STILL = { d: 0, off: null, from: 0, born: 0, row: 0, y: 0 };   // the steps of a tree belong to no row that could move
-const CAP = '400 14.5px Geist, Inter, system-ui, sans-serif';
 const THREAD = { fail: TREE.fail, amber: TREE.amber, helper: TREE.helper };
 
 const f1 = (v) => (Math.round(v * 10) / 10).toString();
@@ -120,18 +119,17 @@ export class TreeView extends GraphView {
   // to its end before somebody's eyes: what stands does not move. Nor does the size change when the details take a part of
   // the width. "Fit" shows all of it in the width there is.
   lay(W, H) {
-    const phone = this.phone(), full = this.fit ? W : Math.max(W, window.innerWidth - this.scroll.getBoundingClientRect().left), tall = Math.max(H, LOWEST), stepOf = (k) => (k < 1 ? Math.min(1 / k, STEPS) : 1);
-    // (`base`: the size the room above and below is counted at: a tree drawn smaller to fit the width is the same tree)
-    const make = (k, ground, base = k) => {
-      const up = (tall * TRUNK_AT) / base;
-      return { k, ground, tree: layoutTree(this.story, { up, down: tall / base - up, measure: this.measure, label: this.handlers.timeLabel, step: stepOf(k) }) };
+    const phone = this.phone(), full = this.fit ? W : Math.max(W, window.innerWidth - this.scroll.getBoundingClientRect().left), tall = Math.max(H, LOWEST), keep = (k, most) => (k < 1 ? Math.min(1 / k, most) : 1);
+    const make = (k, ground) => {
+      const up = (tall * TRUNK_AT) / k;
+      return { k, ground, tree: layoutTree(this.story, { up, down: tall / k - up, measure: this.measure, label: this.handlers.timeLabel, step: keep(k, STEPS), say: keep(k, WORDS) }) };
     };
     const groundAt = (k) => (phone ? PHONE_GROUND : Math.round(GROUND * Math.max(0.86, Math.min(k, 1.2))));
     // the whole of it in the width, if it need not be smaller than `least` for that
     const whole = (g, least) => {
       const room = (k) => full - Math.min(g.ground, groundAt(k)) - 6;
       let k = Math.min(g.k, room(g.k) / g.tree.right), own = g;
-      for (let i = 0; i < 4 && k < g.k && k >= least; i++) { own = make(k, Math.min(g.ground, groundAt(k)), g.k); const fits = room(k) / own.tree.right; if (fits >= k - 0.001) break; k = fits; }
+      for (let i = 0; i < 4 && k < g.k && k >= least; i++) { own = make(k, Math.min(g.ground, groundAt(k))); const fits = room(k) / own.tree.right; if (fits >= k - 0.001) break; k = fits; }
       return k >= least ? { ...own, k } : null;
     };
     const kh = Math.min(K_MAX, Math.max(K_MIN, tall / TALL)), area = [full, H, this.fit, phone].join('|');
@@ -150,7 +148,7 @@ export class TreeView extends GraphView {
     const order = tree.nodes.slice().sort((p, q) => p.x - q.x), roots = rootRows(tree.acted, tree.roles, y0, low - y0), rows = roots.map((r) => ({ agent: r.agent, depth: 0, y: y0 + r.name + 20, color: roleInk(r.agent.role) }));
     this.headW = ground;
     this.geo = {
-      level: 0, hover: !words, fit: this.fit, k, R: 11 * k, pitch: 100, lines: 3, head: 0, FS: { cap: 14.5 * k, time: 12 * k, tag: 10.5 * k }, tree, y0, ks, rows, roots, nameSize: phone ? 11 : 15,
+      level: 0, hover: !words, fit: this.fit, k, R: 11 * k, pitch: 100, lines: 3, head: 0, FS: { cap: 14.5 * k * tree.w, time: 12 * k * tree.w, tag: 10.5 * k }, tree, y0, ks, rows, roots, nameSize: phone ? 11 : 15,
       nodes: order.map((n, i) => {
         const agent = this.story.agentById.get(n.step.agent), look = lookOf(n.step, agent ? agent.role : 'coder', n);
         return { id: n.id, step: n.step, x: X(n.x), y: Y(n.y), r: n.r * k, row: rows.length, col: i, color: look.color, rowColor: [look.sign, look.text, look.open, look.dashed, look.bad].join('|'), look, inline: null, limb: n.limb };
@@ -197,7 +195,7 @@ export class TreeView extends GraphView {
   }
 
   capPlace(rec, x0, y0) {
-    const c = rec.c, k = this.geo.k, x = f1(c.align === 'right' ? x0 + c.x1 - c.x0 : c.align === 'center' ? x0 + (c.x1 - c.x0) / 2 : x0);
+    const c = rec.c, k = this.geo.k * this.geo.tree.w, x = f1(c.align === 'right' ? x0 + c.x1 - c.x0 : c.align === 'center' ? x0 + (c.x1 - c.x0) / 2 : x0);
     rec.lines.forEach((line, i) => { line.setAttribute('x', x); line.setAttribute('y', f1(y0 + (15 + 20 * i) * k)); line.setAttribute('font-size', f1((c.name ? 13 : 14.5) * k)); });
     if (rec.timeEl) { rec.timeEl.setAttribute('x', x); rec.timeEl.setAttribute('y', f1(y0 + (20 * c.lines.length + 13) * k)); rec.timeEl.setAttribute('font-size', f1(12 * k)); }
     rec.px = x0; rec.py = y0; rec.pk = k;

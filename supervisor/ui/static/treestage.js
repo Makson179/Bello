@@ -21,7 +21,7 @@ const AHEAD = 2;                    // tiles kept ready beside the ones in view
 const BRUSH = 92;                   // the trunk's last px while the run goes on: they are painted as its brush
 const BAND = [-54, 70];             // the trunk's tiles, from its middle
 const FROM = 66;                    // px from the edge of the ground where they begin: up to there it is drawn with the roots
-const TRUNK_W = 30, LIMB_W = 13;    // half the width of the wood the knots lie in (the trunk with the lanes under it)
+const TRUNK_W = 34, LIMB_W = 13;    // half the width of the wood the knots lie in (the trunk with the lanes under it)
 const EDGE = [[13, 0.07], [9.5, 0.12], [6.5, 0.2], [4, 0.3], [1.5, 1]];   // the lit edge of the ground: strokes of [width, strength]
 const GROW = { step: 480, limb: 620, leaves: 900, crown: 1500, root: 620, row: 320, knot: 350 };   // ms
 
@@ -391,10 +391,12 @@ export class Stage {
 
   rootOf(rec, y) {
     if (rec.wood && rec.wood.y === y) return rec.wood;
-    const role = rec.role, own = this.tree.limbs.find((L) => L.role === role && L.lane && L.lane.side > 0 && L.lane.from === 0), k = this.o.k;
+    const role = rec.role, own = this.tree.limbs.find((L) => L.role === role && L.lane && L.lane.side > 0 && L.lane.from === 0), k = this.o.k, above = rec.row.above;
+    // (the roots of a role without a limb below the trunk end under it)
+    const n = { completion: 9, revision: 5, runtime: 4, adversary: 4 }[role] || 3, r = 4.3;
     const lane = role === 'coder' ? null : own ? { ...own.lane, to: 1e6 }
-      : { key: 'root:' + role, side: rec.row.above ? -1 : 1, off: rec.row.above ? (x) => coreAt(x) * (1.02 - 0.5 * Math.min(1, x / 90)) : (x) => coreAt(x) + 1, n: { completion: 9, revision: 5, runtime: 4 }[role] || 3, r: 4.3, gap: rec.row.above ? 0.8 : 4, from: 0, to: 1e6 };
-    const raw = rootWood([{ key: role, color: COLOR[role], y, spread: rec.spread, core: role === 'coder', lane, under: role !== 'coder' && !own }], this.o.ground * 0.9, bend, k);
+      : { key: 'root:' + role, side: above ? -1 : 1, off: above ? (x) => coreAt(x) * (1.02 - 0.5 * Math.min(1, x / 90)) : (x) => coreAt(x) * (0.98 - 0.4 * Math.min(1, x / 90)), n, r, gap: above ? 0.8 : 1.6, from: 0, to: 1e6, under: true };
+    const raw = rootWood([{ key: role, color: COLOR[role], y, spread: rec.spread, core: role === 'coder', lane, n, r }], this.o.ground * 0.9, bend, k);
     rec.wood = { y, parts: raw.parts, plain: dress(raw), parted: dress(raw, new Knots(this.tree.knots.filter((q) => q.x < ROOT_IN + 60).map((q) => ({ ...q, x: q.x * k, y: q.y * k, R: q.R * k, L: q.L * k, open: 1 })), TRUNK_W * k)), knots: this.firstKnots() };
     return rec.wood;
   }
@@ -505,7 +507,7 @@ export class Stage {
     const sig = on ? '' : [at.key, at.bake, o.k, o.dpr, o.y0, o.height, T.knots.filter((q) => q.x > at.bake - 60).map((q) => q.id + q.x.toFixed(1)).join(';')].join('|');
     if (sig && sig === at.sig) return false;
     at.sig = sig;
-    const x0 = (crown ? Math.min(at.bake, T.crown.x0) : at.bake) - 6, x1 = crown ? T.crown.x + 400 : tip + 20;
+    const x0 = (crown ? Math.min(at.bake, T.crown.x0) : at.bake) - 6, x1 = crown ? Math.max(T.right, o.width / o.k) : tip + 20;
     const top = crown ? 0 : o.y0 - 90 * o.k, h = crown ? o.height : 180 * o.k, left = Math.floor(x0 * o.k), ctx = fit(this.tip, left, Math.round(top), Math.ceil(x1 * o.k) - left, Math.ceil(h), o);
     if (crown) {
       if (!at.crown) at.crown = dress(crownWood(T.crown), this.knots(T.knots, T.crown.x0, Infinity, TRUNK_W));

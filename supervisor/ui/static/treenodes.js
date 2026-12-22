@@ -8,11 +8,12 @@
 import { TREE } from './treepaint.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
-export const SIZE = { small: 20, key: 42, end: 48 };   // px across
+export const SIZE = { small: 24, middle: 26, key: 34, end: 38 };   // px across
 export const REACH = 30;                               // the pointer picks the nearest step within this many px
 
 const KEY = new Set(['task', 'split', 'ready', 'verdict', 'intervene', 'skip', 'restart', 'billing']);
-export function sizeOf(step) { return step.kind === 'end' ? SIZE.end : KEY.has(step.kind) ? SIZE.key : SIZE.small; }
+const MIDDLE = new Set(['test', 'deliver', 'merge', 'patch', 'finish', 'problem', 'escalate', 'decision', 'user']);
+export function sizeOf(step) { return step.kind === 'end' ? SIZE.end : KEY.has(step.kind) ? SIZE.key : MIDDLE.has(step.kind) ? SIZE.middle : SIZE.small; }
 
 const ROLE_COLOR = { coder: TREE.coder, revision: TREE.coder, subagent: TREE.helper, completion: TREE.completion, adversary: TREE.adversary,
   checker: TREE.checker, runtime: TREE.amber, triage: TREE.amber, bello: '#c9d2dc' };
@@ -65,7 +66,7 @@ export function lookOf(step, role, { tint = null, bad = false } = {}) {
   else if (k === 'ready' || k === 'split' || k === 'billing' || k === 'skip') { look.sign = k; look.dashed = k === 'skip'; if (k === 'skip' || k === 'billing') look.color = TREE.amber; }
   else if (k === 'intervene') look.sign = 'bolt';
   else if (k === 'restart') { look.sign = step.icon === 'revision' ? 'revision' : 'restart'; look.color = TREE.amber; }
-  if (look.size === SIZE.small && fails) look.color = TREE.fail;
+  if (look.size < SIZE.key && fails) look.color = TREE.fail;
   if (tint) look.color = tint === 'fail' ? TREE.fail : TREE.amber;
   return look;
 }
@@ -97,18 +98,18 @@ function gradient(kind, color) {
 
 // Draw a step into `g` around its place (0, 0).
 export function drawStep(g, look) {
-  const r = look.size / 2, key = look.size > 30, c = look.color, ring = key ? 2.2 : 2;
+  const r = look.size / 2, key = look.size >= SIZE.key, c = look.color, ring = key ? 2.2 : 2;
   g.replaceChildren();
-  S('circle', { class: 'tHalo', r: f1(key ? r * 2.05 : 20), fill: `url(#${gradient(key ? 'halo' : 'glow', c)})` }, g);
+  S('circle', { class: 'tHalo', r: f1(key ? r * 2.05 : r * 1.9), fill: `url(#${gradient(key ? 'halo' : 'glow', c)})` }, g);
   if (key) S('circle', { r: f1(r + 2), fill: 'none', stroke: '#0a0d11', 'stroke-opacity': '.55', 'stroke-width': '4' }, g);
   S('circle', { r: f1(r - ring / 2), fill: '#0a0d11' }, g);
   S('circle', { class: 'tDisc', r: f1(r - ring / 2), fill: look.full ? c : `url(#${gradient(key ? 'key' : 'small', c)})`, stroke: key ? c : light(c, 0.12), 'stroke-width': ring, 'stroke-dasharray': look.dashed ? '5 4' : null }, g);
-  const size = key ? (r > 22 ? 22 : 19) : 11, box = key ? 24 : 12, scale = size / box;
+  const size = key ? (look.size === SIZE.end ? 18 : 16) : 13, box = key ? 24 : 12, scale = size / box;
   const loud = look.sign === 'ok' || look.sign === 'bad' || look.sign === 'back' || look.sign === 'alert';
   S('path', { class: 'tSign', d: (key ? LARGE : SMALL)[look.sign] || SMALL.dot, transform: `translate(${f1(-size / 2)} ${f1(-size / 2)}) scale(${scale.toFixed(3)})`, fill: 'none', stroke: look.full ? '#06202c' : key ? c : light(c, 0.62),
-    'stroke-width': key ? '2.2' : loud ? '1.7' : '1.45', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'stroke-opacity': look.open ? '.5' : null }, g);
+    'stroke-width': key ? '2.3' : loud ? '1.6' : '1.35', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'stroke-opacity': look.open ? '.5' : null }, g);
   if (look.count > 1) {
-    const text = look.count > 99 ? '99+' : String(look.count), w = 6.4 + 5.1 * text.length, mark = S('g', { class: 'tCount', transform: 'translate(8.4 -9)' }, g);
+    const text = look.count > 99 ? '99+' : String(look.count), w = 6.4 + 5.1 * text.length, mark = S('g', { class: 'tCount', transform: `translate(${f1(r * 0.80)} ${f1(-r * 0.86)})` }, g);
     S('rect', { x: f1(-w / 2), y: '-5.6', width: f1(w), height: '11.2', rx: '5.6', fill: '#0a0d11', stroke: light(c, 0.12), 'stroke-width': '1' }, mark);
     S('text', { y: '2.9', 'text-anchor': 'middle', 'font-size': '8.4', fill: light(c, 0.72) }, mark).textContent = text;
   }

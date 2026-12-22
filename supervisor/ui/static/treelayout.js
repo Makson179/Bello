@@ -13,20 +13,24 @@
 // later goes further right until it has room. So a tree that grew step by step equals one drawn at once.
 
 import { STEP, Rng, clamp, curve, ease, wiggle } from './treemath.js';
-import { axisAt, coreAt } from './treeform.js';
-import { knotOf } from './treeknots.js';
+import { TRUNK, axisAt, coreAt } from './treeform.js';
+import { WOOD, knotOf } from './treeknots.js';
 import { sizeOf } from './treenodes.js';
 import { COLOR } from './treepaint.js';
 
 const SHARE = 3;            // steps of different agents within this many seconds may share an x
 const ORDER = 7;            // px from a step to the next one in time on another part of the tree, at least
-const GAP = 10;             // px between two discs on one line: some wood stays between their knots
 const FIRST = 38;           // where the first step stands
+const FOOT = [6, 40];       // how far the wood of a limb reaches to the left and to the right of where it leaves the trunk
+const JOINT = 26;           // px the joint is long where a revision coder took over
 const TIP = 54;             // how far the trunk goes on past its last step while the run goes on
 const WORDS = 160;          // px a caption is wide, as a rule
+const LANES = 9;            // px the strands of the limbs below take under the trunk on their way from the roots:
+const LANE_R = 1.7, LANE_GAP = 2.2;   // two thin ones of each role, how thick and how far apart
 const LINE_H = 20, TIME_H = 18;
-const FONT = '400 14.5px Geist, Inter, system-ui, sans-serif', NAME_FONT = '400 13px Geist, Inter, system-ui, sans-serif';
+const FACE = 'px Geist, Inter, system-ui, sans-serif', SAY = 14.5, NAME = 13;
 const ROOM = { up: 312, down: 298 };   // the room above and below the trunk that the forms below are made for
+const TALLER = 1.2;
 const LEVEL = 56;           // px between two helpers beside each other
 const CHECK_KIND = new Set(['verdict', 'escalate', 'intervene', 'decision', 'skip']);
 
@@ -37,11 +41,11 @@ export const ROOT_ORDER = ['completion', 'runtime', 'triage', 'coder', 'revision
 // behind it; clumps: [along, away from the end step, half width, half height, depth, z, where on the line its strand
 // leaves (px from the end step)].
 const FORMS = {
-  review: { path: [[0, 6], [42, 46], [66, 96], [86, 142], [106, 178]], past: [[126, 206], [150, 236]], r: 4.5, taper: 215, clumps: [
+  review: { path: [[0, 6], [36, 46], [56, 96], [73, 142], [90, 178]], past: [[108, 206], [131, 236]], r: 4.5, taper: 215, clumps: [
     [26, 70, 54, 50, 40, -4, 60], [50, 6, 40, 36, 32, -14, -14], [-28, 46, 40, 44, 30, 8, -18], [34, -50, 31, 28, 26, -20, -82], [-70, -28, 28, 34, 24, 12, -88]] },
-  adversary: { path: [[0, 12], [36, 44], [56, 88], [78, 127], [97, 160]], past: [[112, 186], [128, 210]], r: 4.6, taper: 200, clumps: [
+  adversary: { path: [[0, 12], [33, 44], [51, 88], [70, 127], [88, 160]], past: [[102, 186], [117, 210]], r: 4.6, taper: 200, clumps: [
     [10, 60, 54, 48, 38, -2, 46], [-46, 36, 42, 42, 30, 10, -24], [42, -12, 34, 28, 28, -14, -46], [-77, -26, 28, 34, 24, 14, -88]] },
-  checker: { path: [[0, 12], [38, 44], [58, 86], [80, 121], [99, 151]], past: [[112, 173], [128, 192]], r: 4.4, taper: 195, clumps: [
+  checker: { path: [[0, 12], [34, 44], [53, 86], [72, 121], [90, 151]], past: [[103, 173], [118, 192]], r: 4.4, taper: 195, clumps: [
     [31, 46, 45, 38, 34, -2, 44], [53, -8, 36, 32, 26, -12, -36], [-6, 46, 24, 25, 24, 12, -34]] },
   low: { path: [[0, 6], [30, 36], [58, 64], [92, 84], [118, 88]], past: [[138, 94], [156, 104]], r: 4.0, taper: 260, level: 88, clumps: [
     [34, 14, 30, 22, 20, -2, 30], [6, 24, 24, 16, 18, 6, -10], [-34, 20, 22, 15, 16, -10, -46]] },
@@ -70,26 +74,26 @@ const hit = (a, b, m = 0) => a[0] < b[2] + m && b[0] < a[2] + m && a[1] < b[3] +
 export function layoutTree(story, opts) { return new Layout(story, opts).run(); }
 
 class Layout {
-  // up, down: the room above and below the trunk; step: how large the steps are drawn, of their own size, when the tree is
-  // drawn smaller than it is (they do not get as small as the wood does, so they need more of it).
-  constructor(story, { up = 338, down = 350, measure, label, captions = 'story', step = 1 } = {}) {
+  // up, down: the room above and below the trunk; step, say: how large the steps and the words are, of their own size, when
+  // the tree is drawn smaller than it is (they do not get as small as the wood does, so they need more of its px).
+  constructor(story, { up = 338, down = 350, measure, label, captions = 'story', step = 1, say = 1 } = {}) {
     this.story = story;
-    this.z = step; this.gap = GAP * step;
+    this.z = step; this.w = say;
     this.measure = measure || ((text) => text.length * 7.2);
     this.label = label || clockText;
     this.words = captions !== 'hover';
-    // less room than the forms are made for: they are drawn flatter
-    this.v = clamp(Math.min((up - 14) / ROOM.up, (down - 52) / ROOM.down), 0.55, 1);
+    // less room than the forms are made for: they are drawn flatter; more of it: a little taller
+    this.v = clamp(Math.min((up - 14) / ROOM.up, (down - 52) / ROOM.down), 0.55, TALLER);
     this.up = up; this.down = down;
     this.live = !story.ended && !story.stopped;
     this.nodes = []; this.byId = new Map(); this.limbs = []; this.limbOf = new Map(); this.threads = []; this.fruits = []; this.captions = []; this.lanes = []; this.joints = [];
     this.taken = { up: [], down: [] };
     this.x = 0; this.t = -Infinity;                 // the last step placed: where, and its time
-    this.trunk = { x: FIRST - 21 - GAP, r: 0, last: null };
+    this.trunk = { x: FIRST - this.rOf({ kind: 'task' }) - WOOD, r: 0, last: null };
     this.base = { up: 0, down: 0 };                 // where the last limb left the trunk on each side
+    this.foot = 0;                                  // how far to the right the wood of a limb reaches on the trunk
     this.count = new Map();                         // limbs so far of each role
     this.end = null; this.crown = null; this.fray = null;
-    this.right = 0;
   }
 
   // ---- what happens, in order --------------------------------------------------------------------------------------
@@ -167,9 +171,10 @@ class Layout {
   placed(x, t) { this.x = Math.max(this.x, x); this.t = Math.max(this.t, t); }
 
   // ---- places that are taken ----------------------------------------------------------------------------------------
-  // How far right boxes have to go until nothing is under them (Infinity: something without an end is in their way).
-  push(boxes, side, margin = 4) {
-    const list = this.taken[side];
+  // How far right boxes have to go until nothing is under them. Something without an end (a helper that still works) is
+  // in their way for good: Infinity, or, `anyway`, as far as the rest of what is there wants it.
+  push(boxes, side, margin = 4, anyway = false) {
+    const list = anyway ? this.taken[side].filter((o) => o[2] < Infinity) : this.taken[side];
     let dx = 0;
     for (let round = 0; round < 60; round++) {
       let more = 0;
@@ -183,18 +188,18 @@ class Layout {
     }
     return Infinity;
   }
-  take(boxes, side) { for (const b of boxes) { this.taken[side].push(b); this.right = Math.max(this.right, b[2] === Infinity ? 0 : b[2]); } }
+  take(boxes, side) { this.taken[side].push(...boxes); }
   free(boxes, side) { const drop = new Set(boxes); this.taken[side] = this.taken[side].filter((b) => !drop.has(b)); }
 
   // ---- words ----------------------------------------------------------------------------------------------------------
   // A caption's lines, as few and as even as they come in its measure, never cut.
-  wrap(text, width = WORDS, most = 3, font = FONT) {
+  wrap(text, width = WORDS * this.w, most = 3, font = '400 ' + SAY * this.w + FACE) {
     const words = String(text).split(/\s+/).filter(Boolean), len = (s) => this.measure(s, font);
     const fill = (w) => { const out = []; let line = ''; for (const word of words) { const next = line ? line + ' ' + word : word; if (line && len(next) > w) { out.push(line); line = word; } else line = next; } if (line) out.push(line); return out; };
     let w = width, lines = fill(w);
     while (lines.length > most && w < 2 * width) lines = fill(w += 8);
     const n = lines.length;
-    for (let less = w - 6; less > 50 && n > 1; less -= 6) { const even = fill(less); if (even.length > n || even.some((l) => len(l) > less)) break; lines = even; }
+    for (let less = w - 6; less > 50 * this.w && n > 1; less -= 6) { const even = fill(less); if (even.length > n || even.some((l) => len(l) > less)) break; lines = even; }
     return { lines, w: Math.ceil(Math.max(...lines.map(len))) };
   }
 
@@ -202,20 +207,21 @@ class Layout {
     const text = s.kind === 'task' ? taskWords(s) : s.captioned ? s.caption : '';
     if (!text) return null;
     const { lines, w } = this.wrap(text), time = this.label(s.kind === 'verdict' && s.live && s.start != null ? s.start : s.t);
-    return { id: s.id, lines, time, w: Math.max(w, this.measure(time, '400 12px monospace')), h: lines.length * LINE_H + TIME_H };
+    return { id: s.id, lines, time, w: Math.max(w, this.measure(time, '400 ' + 12 * this.w + 'px monospace')), h: (lines.length * LINE_H + TIME_H) * this.w };
   }
 
   // The first of some places ({x0 | x1 | xc, y0 | y1 | yc}: an edge or the middle) where a caption is free of the boxes
-  // `own` and of all that is taken; `dx`: how far right everything has to go for it.
-  seat(c, places, side, own = [], least = [112, 58]) {
+  // `own` and of all that is taken; `dx`: how far right everything has to go for it. `stays`: what it is about stands
+  // already, so only a place that is free as it is will do; `inside`: it may stand before the trunk's own level (the end's).
+  seat(c, places, side, { own = [], least = [112, 58], stays = false, inside = false } = {}) {
     const w = Math.max(c.w, least[0]), h = Math.max(c.h, least[1]);
     let best = null;
     places.forEach((p, rank) => {
       const where = p.side || side, x0 = p.x0 != null ? p.x0 : p.x1 != null ? p.x1 - w : p.xc - w / 2;
       const y0 = p.y0 != null ? p.y0 : p.y1 != null ? p.y1 - h : p.yc - h / 2, box = [x0, y0, x0 + w, y0 + h];
-      if (y0 < -this.up + 8 || y0 + h > this.down - 54 || own.some((o) => hit(box, o, 3))) return;
+      if (y0 < -this.up + 8 || y0 + h > this.down - 54 || (!inside && y0 < TRUNK.far + LANES + 8 && y0 + h > -TRUNK.far - 8) || own.some((o) => hit(box, o, 3))) return;
       const dx = this.push([box], where, 6);
-      if (dx < Infinity && (!best || dx + 16 * rank < best.dx + 16 * best.rank)) best = { box, dx, rank, where, align: p.x1 != null ? 'right' : p.xc != null ? 'center' : 'left', p };
+      if (dx < Infinity && !(stays && dx) && (!best || dx + 16 * rank < best.dx + 16 * best.rank)) best = { box, dx, rank, where, align: p.x1 != null ? 'right' : p.xc != null ? 'center' : 'left', p };
     });
     return best;
   }
@@ -233,7 +239,6 @@ class Layout {
     const n = { id: s.id, step: s, x, y, r: this.rOf(s), limb: null, ...more };
     this.nodes.push(n);
     this.byId.set(s.id, n);
-    this.right = Math.max(this.right, x + n.r);
     return n;
   }
 
@@ -250,8 +255,8 @@ class Layout {
 
   onTrunk({ s, role }) {
     if (s.kind === 'end') { this.finish(s); return; }
-    const r = this.rOf(s), T = this.trunk, from = this.sources(s), back = this.resultsFor(s);
-    let x = Math.max(T.x + T.r + this.gap + r, this.after(s.t, from.length > 0 || back.length > 0));
+    const r = this.rOf(s), T = this.trunk, from = this.sources(s), back = this.resultsFor(s), joint = s.kind === 'restart' && s.icon === 'revision' ? JOINT + WOOD : 0;
+    let x = Math.max(Math.max(T.x + T.r, this.foot) + WOOD + joint + r, this.after(s.t, from.length > 0 || back.length > 0));
     for (const { L } of from) x = Math.max(x, L.node.x + 12);
     for (const h of back) x = Math.max(x, h.at[0] + 10);
     const c = this.captionOf(s);
@@ -262,13 +267,13 @@ class Layout {
     for (let round = 0; round < 12; round++) {
       let dx = 0;
       for (const [boxes, side] of needs) { const d = this.push(boxes.map((b) => [b[0] + x, b[1], b[2] + x, b[3]]), side); if (d < Infinity) dx = Math.max(dx, d); }
-      if (!dx && c) { seat = this.seat(c, trunkPlaces(s, x), 'up'); if (seat) dx = seat.dx; }
+      if (!dx && c) { seat = this.seat(c, trunkPlaces(s, x, this.z), 'up'); if (seat) dx = seat.dx; }
       if (!dx) break;
       x += dx;
     }
     const y = axisAt(x);
     const n = this.node(s, x, y, { tint: from.length ? (from.some((q) => q.L.role === 'runtime') ? 'amber' : 'fail') : null });
-    if (s.kind === 'restart' && s.icon === 'revision') this.joints.push(x);
+    if (joint) this.joints.push(x - r - WOOD - JOINT / 2);
     T.x = x; T.r = r; T.last = n;
     this.placed(x, s.t);
     if (seat) { this.take([seat.box], seat.where); this.putWords(c, seat); }
@@ -283,7 +288,7 @@ class Layout {
   // The line of a form from the trunk at x on, its end step at `end` (further right than the form has it: the line goes
   // on level to it), and how it goes on behind it.
   lineOf(form, side, x, key, end = null) {
-    const F = FORMS[form], v = this.v, y0 = axisAt(x), P = F.path.map(([a, b]) => [x + a, y0 + side * b * v]), N = P[P.length - 1];
+    const F = FORMS[form], v = form === 'low' ? Math.min(1, this.v) : this.v, y0 = axisAt(x), P = F.path.map(([a, b]) => [x + a, y0 + side * b * v]), N = P[P.length - 1];
     const to = Math.max(N[0], end != null ? end : 0), far = to - N[0];
     let ctrl = P, past = F.past.map(([a, b]) => [to + a - F.path[F.path.length - 1][0], y0 + side * b * v]);
     if (far > 3) {
@@ -294,7 +299,7 @@ class Layout {
     }
     const own = curve(ctrl), all = past.length ? curve([...ctrl, ...past]) : own;
     let line = all.map(([a, b]) => [a, b, 8]);
-    if (form !== 'skip') line = wiggle(line, new Rng(key + '/line'), 2.2, 88, 0.2);
+    if (form !== 'skip') line = wiggle(line, new Rng(key + '/line'), 1.6, 270, 0.12);   // (long and low: its steps stand on it)
     let s = 0, near = Infinity;
     line.forEach((p, i) => { const d = Math.hypot(p[0] - to, p[1] - ctrl[ctrl.length - 1][1]); if (d < near) { near = d; s = i; } });
     return { line, iEnd: s, end: [line[s][0], line[s][1]] };
@@ -322,28 +327,31 @@ class Layout {
     const n = (this.count.get(c.role) || 0) + 1, key = c.role + ':' + n;
     this.count.set(c.role, n);
     // it leaves the trunk at the step that set it off, or under the end of the limb that did
-    let x = T.x + Math.max(12, T.r * 0.62);
-    if (c.role === 'adversary') x = Math.max(x + 14, this.x - 60);
-    if (c.role === 'checker') { const a = this.last('adversary'); x = Math.max(x + 14, a && a.node ? a.node.x + 118 - FORMS.checker.path[4][0] : this.x - 20); }
-    x = Math.max(x, this.base[where] + (this.base[where] ? 30 : 0));
+    let x = T.x + T.r + WOOD + FOOT[0];
+    if (c.role === 'adversary') x = Math.max(x, this.x - 60);
+    if (c.role === 'checker') { const a = this.last('adversary'); x = Math.max(x, a && a.node ? a.node.x + 108 - FORMS.checker.path[4][0] : this.x - 20); }
+    x = Math.max(x, this.base[where] + (this.base[where] ? FOOT[0] + FOOT[1] + WOOD : 0));
     const at = (f, x0) => {
-      const L = this.lineOf(f, side, x0, key), clumps = this.clumpsOf(f, side, L.end, key, 1.12), boxes = lineBoxes(L.line, 11, 5);
+      const L = this.lineOf(f, side, x0, key), clumps = this.clumpsOf(f, side, L.end, key, 1.12), boxes = lineBoxes(L.line, 14 * this.z + 1, 5);
       boxes.push([L.end[0] - 30, L.end[1] - 30, L.end[0] + 30, L.end[1] + 30]);
       for (const q of clumps) boxes.push(...clumpBoxes(q));
       return { L, clumps, boxes };
     };
-    let P = at(form, x), dx = this.push(P.boxes, where);
-    if (dx > 120 && form === 'review') { const low = at('low', x), d = this.push(low.boxes, where); if (d < dx) { form = 'low'; P = low; dx = d; } }
+    let P = at(form, x), dx = this.push(P.boxes, where, 4, true);
+    if (dx > 120 && form === 'review') { const low = at('low', x), d = this.push(low.boxes, where, 4, true); if (d < dx) { form = 'low'; P = low; dx = d; } }
     if (dx && dx < Infinity) { x += dx; P = at(form, x); }
     const L = { id: c.id, key, role: c.role, side, form, x, line: P.L.line, iEnd: P.L.iEnd, end: P.L.end, r: FORMS[form].r, steps: [], node: null, state: 'open', work: c.work,
-      start: c.start, next: null, c, boxes: P.boxes, where, s: 30, live: c.live, ends: [] };
+      start: c.start, next: null, c, boxes: P.boxes, where, s: 0, live: c.live, ends: [], marks: [] };
     // the words it will have when it ends well, beside its leaves; free of what is there now
     if (this.words && s.kind !== 'escalate' && s.kind !== 'skip') {
-      const own = [...P.boxes], want = { w: WORDS, h: 78 }, seat = this.seat(want, limbPlaces(form, side, P.L.end, P.clumps), where, own);
+      const own = [...P.boxes], want = { w: WORDS * this.w, h: 78 * this.w }, seat = this.seat(want, limbPlaces(form, side, P.L.end, P.clumps), where, { own });
       if (seat) { L.seat = seat; if (seat.dx) { for (const b of [...L.boxes, seat.box]) { b[0] += seat.dx; b[2] += seat.dx; } this.shift(L, seat.dx); } L.boxes = [...L.boxes, seat.box]; }
     }
     this.take(L.boxes, where);
     this.base[where] = L.x;
+    this.foot = Math.max(this.foot, L.x + FOOT[1]);
+    // its first step stands where it has come out of the trunk
+    while (L.s < 60 && Math.abs(L.line[Math.round(L.s / STEP)][1] - axisAt(L.x)) < coreAt(L.x) + 2) L.s += STEP;
     this.limbs.push(L);
     this.limbOf.set(c.id, L);
     if (c.after) L.after = c.after;
@@ -358,7 +366,7 @@ class Layout {
   goOn(L, c) {
     L.next = c; L.live = c.live; L.work += c.work; L.role = 'runtime'; L.closed = false; L.state = 'open';
     this.limbOf.set(c.id, L);
-    L.s = L.s0 + 44;
+    L.s = L.s0;
   }
 
   // A step of the check itself, on its limb.
@@ -366,20 +374,22 @@ class Layout {
     if (h) { this.onHelper(s, h); return; }
     const L = this.limbOf.get(c.id), r = this.rOf(s);
     if (!L) return;
-    const need = this.after(s.t), arc = (i) => i * STEP;
-    let i = Math.ceil(Math.max(L.s + (L.steps.length ? this.gap + r : 15 + r), 0) / STEP);
-    while (i < L.line.length - 1 && L.line[i][0] < need) i++;
-    // it goes past the end step's place: the limb gets longer
-    if (arc(i) + r + this.gap > arc(L.iEnd) - 22) {
-      const P = this.lineOf(L.form, L.side, L.x, L.key, Math.max(L.end[0], need, L.line[Math.min(i, L.line.length - 1)][0]) + r + 44);
+    // free of the one before it, and with room for the end step behind it: else the limb gets longer
+    const need = this.after(s.t), last = L.marks[L.marks.length - 1], rest = r + WOOD + this.rOf({ kind: 'verdict' }) + 2;
+    const free = (i) => L.line[i][0] >= need && (last ? Math.hypot(L.line[i][0] - last.x, L.line[i][1] - last.y) >= last.r + WOOD + r : i * STEP >= L.s + WOOD + r);
+    let i = 0;
+    for (let round = 0; round < 6; round++) {
+      i = Math.ceil(L.s / STEP);
+      while (i < L.line.length - 1 && !free(i)) i++;
+      const lack = i * STEP + rest - L.iEnd * STEP;
+      if (lack <= 0) break;
+      const P = this.lineOf(L.form, L.side, L.x, L.key, Math.max(L.end[0] + lack + 1, need + rest));
       L.line = P.line; L.iEnd = P.iEnd; L.end = P.end;
-      i = Math.min(i, L.iEnd - 6);
-      while (i < L.iEnd - 6 && L.line[i][0] < need) i++;
     }
     const p = L.line[i];
-    this.node(s, p[0], p[1], { limb: L.id });
+    L.marks.push(this.node(s, p[0], p[1], { limb: L.id }));
     L.steps.push(s.id);
-    L.s = arc(i) + r;
+    L.s = i * STEP + r;
     this.placed(p[0], s.t);
   }
 
@@ -389,10 +399,11 @@ class Layout {
     if (!L) return;
     const r = this.rOf(s), first = s.kind === 'escalate' && !L.next;
     if (first) {                             // cheap triage: a middle step on the way up, the limb ends a little behind it
-      let i = Math.ceil(56 / STEP);
+      let i = Math.ceil((L.s + WOOD + r) / STEP);
       while (i < L.iEnd && L.line[i][0] < this.after(s.t)) i++;
       const p = L.line[i];
       L.node = this.node(s, p[0], p[1], { limb: L.id });
+      L.marks.push(L.node);
       L.s0 = L.s = i * STEP + r; L.iEnd = i; L.end = [p[0], p[1]]; L.state = 'stub';
       this.placed(p[0], s.t);
       return;
@@ -411,16 +422,19 @@ class Layout {
     this.free(L.boxes, L.where);
     const size = 0.84 + 0.28 * (1 - Math.exp(-L.work / 14));
     L.clumps = L.state === 'leaves' || L.state === 'bare' || L.state === 'open' ? this.clumpsOf(L.form, L.side, L.end, L.key, size) : [];
-    const boxes = [...lineBoxes(L.line.slice(0, L.state === 'leaves' ? undefined : L.iEnd + 1), 10, 5), [x - r - 7, y - r - 7, x + r + 7, y + r + 7]];
+    // (its leaves keep clear of the steps on it)
+    for (const q of L.clumps) for (let i = 0; i < 8 && L.marks.some((n) => ((q.x - n.x) / (q.rx + n.r + 4)) ** 2 + ((q.y - n.y) / (q.ry + n.r + 4)) ** 2 < 1); i++) q.x += q.x < L.end[0] ? -7 : 7;
+    const boxes = [...lineBoxes(L.line.slice(0, L.state === 'leaves' ? undefined : L.iEnd + 1), 12, 5), [x - r - 7, y - r - 7, x + r + 7, y + r + 7], ...L.marks.map((n) => [n.x - n.r - 6, n.y - n.r - 9, n.x + n.r + 9, n.y + n.r + 6])];
     const leaves = L.clumps.flatMap((q) => clumpBoxes(q));
     if (L.state !== 'dashed' && (L.state === 'leaves' || c.live)) boxes.push(...leaves);
     const w = this.words ? this.captionOf(s) : null;
     if (w) {
       // among the leaves' neighbours when it ended well, close by the step otherwise
       const well = L.state === 'leaves', moved = L.seat && L.end[0] - L.x < 125;
-      let seat = well && moved && w.w <= WORDS + 2 && w.h <= 80 ? { ...L.seat, dx: 0 } : null;
-      if (!seat) seat = this.seat(w, well ? limbPlaces(L.form, L.side, L.end, L.clumps) : barePlaces(L.side, L.end), L.where, well ? boxes : boxes.slice(0, boxes.length - (c.live ? leaves.length : 0)));
-      if (!seat || seat.dx) seat = this.seat(w, [...barePlaces(L.side, L.end), ...limbPlaces(L.form, L.side, L.end, L.clumps)], L.where, boxes) || seat;
+      let seat = well && moved && w.w <= WORDS * this.w + 2 && w.h <= 80 * this.w ? { ...L.seat, dx: 0 } : null;
+      const own = well ? boxes : boxes.slice(0, boxes.length - (c.live ? leaves.length : 0)), least = [0, 0];
+      if (!seat) seat = this.seat(w, well ? limbPlaces(L.form, L.side, L.end, L.clumps) : barePlaces(L.side, L.end, r), L.where, { own, least, stays: true });
+      if (!seat) seat = this.seat(w, [...barePlaces(L.side, L.end, r), ...limbPlaces(L.form, L.side, L.end, L.clumps), ...nearPlaces(L.end)], L.where, { own, least, stays: true });
       if (seat) { this.putWords(w, seat); boxes.push(seat.box); if (c.live && L.seat) boxes.push(L.seat.box); }
     } else if (c.live && L.seat) boxes.push(L.seat.box);
     L.boxes = boxes;
@@ -484,10 +498,11 @@ class Layout {
     }
     tries.sort((p, q) => p.cost - q.cost);
     const T = tries[0] || { side: 1, where: 'down', l: 0, H: 88, dx: 0 };
-    const rise = 58 + T.H * 0.34, x = parent ? x0 + 16 : Math.max(x0 + 34 - 9 * T.l, x0 + 6) + T.dx;
+    const rise = 58 + T.H * 0.34, x = (parent ? x0 + from.r + WOOD : x0 + (from ? from.r : 0) + WOOD + FOOT[0]) + T.dx;
     const L = { id: h.id, key, role: 'subagent', side: T.side, where: T.where, level: T.l, H: T.H, x, y0: parent ? from.y : axisAt(x), rise: parent ? 60 : rise, form: 'helper', r: 3.7, steps: [], node: null, state: 'open',
       work: h.work, start: h.start, ends: [], h, parent: parent ? parent.id : null, last: { x: x - 10, r: 0 }, live: h.open };
     L.phase = new Rng(key).range(0, 6.28);
+    if (!parent) this.foot = Math.max(this.foot, x + FOOT[1]);
     this.limbs.push(L);
     this.limbOf.set(h.id, L);
     L.boxes = [[x + 6, T.side < 0 ? -T.H : 30, x + L.rise, T.side < 0 ? -30 : T.H], [x + L.rise * 0.6, T.side * T.H - 26, Infinity, T.side * T.H + 26]];
@@ -495,7 +510,7 @@ class Layout {
     L.far = x + L.rise;
     // its name stands along it, over the limb
     const name = h.agent.name || 'Subagent';
-    L.name = { text: name, w: this.measure(name, NAME_FONT) };
+    L.name = { text: name, w: this.measure(name, '400 ' + NAME * this.w + FACE) };
   }
 
   supervised() { const roles = this.story.model && this.story.model.run.roles; return !!roles && roles.runtime !== false; }
@@ -510,7 +525,7 @@ class Layout {
   onHelper(s, h) {
     const L = this.limbOf.get(h.id), r = this.rOf(s);
     if (!L) return;
-    let x = Math.max(this.after(s.t), L.last.r ? L.last.x + L.last.r + this.gap + r : L.x + L.rise * 0.86);
+    let x = Math.max(this.after(s.t), L.last.r ? L.last.x + L.last.r + WOOD + r : L.x + L.rise * 0.86);
     const c = this.words ? this.captionOf(s) : null;
     if (L.steps.length === 1 && L.name) x = Math.max(x, L.last.x + 26);
     if (s.kind === 'split') { const d = this.push([[x + 8, L.side * L.H + L.side * 20 - (L.side < 0 ? 60 : 0), x + 90, L.side * L.H + L.side * 20 + (L.side < 0 ? 0 : 60)]], L.where); if (d < 200) x += d; }
@@ -522,7 +537,7 @@ class Layout {
     const back = this.resultsFor(s);
     for (const q of back) this.thread(q, n, 'result');
     if (c) {
-      const y = n.y, seat = this.seat(c, L.side < 0 ? [{ x1: x + 8, y1: y - r - 6 }, { x0: x - 8, y1: y - r - 6 }, { x1: x - r, y0: y + 14 }] : [{ x1: x + 8, y0: y + r + 6 }, { x0: x - 8, y0: y + r + 6 }, { x1: x - r, y1: y - 14 }], L.where, []);
+      const y = n.y, seat = this.seat(c, L.side < 0 ? [{ x1: x + 8, y1: y - r - 6 }, { x0: x - 8, y1: y - r - 6 }, { x1: x - r, y0: y + 14 }] : [{ x1: x + 8, y0: y + r + 6 }, { x0: x - 8, y0: y + r + 6 }, { x1: x - r, y1: y - 14 }], L.where);
       if (seat && !seat.dx) { this.putWords(c, seat); this.take([seat.box], seat.where); }
     }
   }
@@ -583,9 +598,7 @@ class Layout {
   // ---- the end --------------------------------------------------------------------------------------------------------------
   finish(s) {
     const T = this.trunk, r = this.rOf(s), good = s.color === 'ok', from = this.sources(s);
-    let x = Math.max(T.x + T.r + this.gap + r + (good ? 26 : 6), this.after(s.t, true) + (good ? 40 : 12));
-    const last = Math.max(this.base.up, this.base.down);
-    if (last) x = Math.max(x, last + (good ? 150 : 70));
+    let x = Math.max(Math.max(T.x + T.r, this.foot) + WOOD + (good ? Math.max(r, CROWN_FOOT) : r), this.after(s.t, true));
     const c = this.words ? this.captionOf(s) : null;
     if (good) {
       // the crown's own boxes have to be free of the last limbs, their leaves and their words
@@ -595,14 +608,13 @@ class Layout {
         boxes[side].push(...lineBoxes(L.line, 9, 9));
         for (const q of L.clumps) boxes[q.y < 0 ? 'up' : 'down'].push(...clumpBoxes(q, 2));
       }
-      const words = [34, -44, 34 + Math.max(150, c ? c.w : 0) + 12, 46];
+      const words = [r + 12, -46 * this.w, r + 18 + Math.max(140 * this.w, c ? c.w : 0) + 12, 48 * this.w];
       for (let round = 0; round < 12; round++) {
         const dx = Math.max(...['up', 'down'].map((side) => { const d = this.push([...boxes[side], words].map((b) => [b[0] + x, b[1], b[2] + x, b[3]]), side); return d < Infinity ? d : 0; }));
         if (!dx) break;
         x += dx;
       }
       this.crown = crownOf(x, this.v);
-      this.right = Math.max(this.right, ...this.crown.limbs.flatMap((L) => L.clumps.map((q) => q.x + q.rx + 14)));
     } else this.fray = { end: x + 118 };
     const n = this.node(s, x, axisAt(x));
     this.end = n;
@@ -610,10 +622,9 @@ class Layout {
     this.placed(x, s.t);
     for (const { L, kind } of from) if (kind !== 'handoff') this.thread(L, n, kind);
     if (c) {
-      const y = axisAt(x), places = good ? [{ x0: x + r + 20, yc: y - 2 }] : [{ x0: x - 20, y1: y - 40 }, { x0: x - 20, y0: y + 46 }, { x0: x + 130, yc: y }];
-      const seat = this.seat(c, places, 'up', [], [0, 0]) || { box: [x + r + 20, y - c.h / 2, x + r + 20 + c.w, y + c.h / 2], align: 'left', p: places[0], where: 'up' };
+      const y = axisAt(x), places = good ? [{ x0: x + r + 18, yc: y - 2 }] : [{ x0: x - 20, y1: y - 40 }, { x0: x - 20, y0: y + 46 }, { x0: x + 130, yc: y }];
+      const seat = this.seat(c, places, 'up', { least: [0, 0], inside: true }) || { box: [x + r + 18, y - c.h / 2, x + r + 18 + c.w, y + c.h / 2], align: 'left', p: places[0], where: 'up' };
       this.putWords(c, seat);
-      this.right = Math.max(this.right, seat.box[2]);
     }
   }
 
@@ -647,32 +658,34 @@ class Layout {
     let from = 0, red = null;
     for (const L of this.limbs) {
       if (L.role === 'subagent' || L.side < 0) {
-        L.lane = L.role === 'subagent' ? null : { key: 'lane:' + L.key, n: L.form === 'low' ? 3 : FORMS[L.form].clumps.length || 2, r: L.r, side: -1, off: (x) => coreAt(x) * 0.45, gap: 1.5, from: Math.max(0, L.x - 70), to: L.x + 60 };
+        L.lane = L.role === 'subagent' ? null : { key: 'lane:' + L.key, n: L.form === 'low' ? 3 : FORMS[L.form].clumps.length || 2, r: L.r, side: -1, off: (x) => coreAt(x) * 0.45, gap: 1.5, from: Math.max(0, L.x - 70), to: L.x + 60, under: true };
         continue;
       }
       const under = red && red.to > from ? red : null;
-      const lane = { key: 'lane:' + L.key, color: COLOR[L.role], role: L.role, n: Math.max(2, FORMS[L.form].clumps.length), r: L.r, side: 1, gap: 4, from, to: L.x - 34, at: L.x,
-        off: under ? (x) => coreAt(x) + 1 + 11 * clamp((under.to + 52 - x) / 60, 0, 1) : (x) => coreAt(x) + 1 };
+      const lane = { key: 'lane:' + L.key, color: COLOR[L.role], role: L.role, n: 2, r: LANE_R, side: 1, gap: LANE_GAP, from, to: L.x + 12, at: L.x,
+        off: under ? (x) => coreAt(x) - 0.6 + 2 * LANE_GAP * ease(clamp((under.to + 40 - x) / 60, 0, 1)) : (x) => coreAt(x) - 0.6 };
       if (L.role === 'adversary') red = lane; else from = L.x - 30;
       if (lane.to > lane.from + 12) lanes.unshift(lane);
-      L.lane = { ...lane, to: L.x + 60 };
+      L.lane = lane;
     }
     // the trunk goes as far as the run has got
     let tip = null;
     if (!this.end) tip = Math.max(T.x + T.r + TIP, this.x + 34, Math.max(this.base.up, this.base.down) + 60);
-    const right = Math.max(this.right, tip || 0, this.fray ? this.fray.end : 0, ...this.captions.map((c) => c.x1));
+    const right = Math.max(tip || 0, this.fray ? this.fray.end : 0, ...this.nodes.map((n) => n.x + n.r), ...this.captions.map((c) => c.x1), ...[...this.taken.up, ...this.taken.down].map((b) => (b[2] < Infinity ? b[2] : 0)),
+      ...(this.crown ? this.crown.limbs.flatMap((L) => L.clumps.map((q) => q.x + q.rx + 14)) : []));
     const acted = story.agents.filter((a) => a.acted && ROOT_ORDER.includes(a.role)).sort((a, b) => ROOT_ORDER.indexOf(a.role) - ROOT_ORDER.indexOf(b.role));
     return { nodes: this.nodes, byId: this.byId, knots: this.knots(), limbs: this.limbs, limbOf: this.limbOf, threads: this.threads, fruits: this.fruits, captions: this.words ? this.captions : [], lanes, joints: this.joints,
       crown: this.crown, fray: this.fray, end: this.end, tip, stopped: story.stopped, live: this.live, right: Math.ceil(right + 14), front: Math.max(this.x, tip || 0),
       names: this.limbs.filter((L) => L.nameAt).map((L) => ({ id: 'name:' + L.key, agent: L.id, text: L.name.text, x: L.nameAt[0], y: L.nameAt[1], w: L.nameAt[2] })), tipY: axisAt(tip || (this.end ? this.end.x : 0)),
       top: Math.min(-120, ...this.taken.up.map((b) => b[1])), bottom: Math.max(120, ...this.taken.down.map((b) => b[3])),
-      acted, roles: this.expected(acted), z: this.z, v: this.v, up: this.up, down: this.down };
+      acted, roles: this.expected(acted), z: this.z, w: this.w, v: this.v, up: this.up, down: this.down };
   }
 }
 
 // ---- where words may stand ------------------------------------------------------------------------------------------------
-function trunkPlaces(s, x) {
-  const above = axisAt(x) - 41, below = axisAt(x) + 54;
+function trunkPlaces(s, x, z) {
+  // (the wood swells round the step: free of it, and of the lanes under the trunk)
+  const W = coreAt(x), R = knotOf(sizeOf(s) / 2, z).R, above = axisAt(x) - Math.hypot(W, R) - 11, below = axisAt(x) + Math.hypot(W + LANES, R) + 11;
   if (s.kind === 'task') return [{ x0: x - 8, y1: above - 20 }, { x0: x - 8, y1: above }];
   if (s.kind === 'ready') return [{ x0: x - 44, y0: below, side: 'down' }, { x1: x + 40, y0: below, side: 'down' }, { x1: x + 14, y1: above }, { x0: x - 44, y0: below + 24, side: 'down' }];
   if (s.kind === 'split') return [{ x1: x + 6, y1: above }, { x1: x + 6, y0: below, side: 'down' }, { x1: x - 20, y1: above - 40 }];
@@ -684,31 +697,43 @@ function limbPlaces(form, side, end, clumps) {
   if (form === 'low') return [{ x0: end[0] + 78, yc: end[1] }, { x1: end[0] - 66, y1: end[1] - 14 }, { x0: end[0] - 20, y1: end[1] - 52 }];
   const left = Math.min(...clumps.slice(0, 3).map((c) => c.x - c.rx * 1.08)) - 7, right = Math.max(...clumps.slice(0, 3).map((c) => c.x + c.rx * 1.08)) + 7;
   const low = side * (Math.max(...clumps.slice(0, 3).map((c) => side * c.y + c.ry * 1.08)) + 7);
-  if (side < 0) return [{ x1: left - 5, y0: end[1] - 104 }, { x1: left - 5, y0: end[1] - 84 }, { x1: left - 30, y0: end[1] - 60 }, { x0: right + 6, y0: end[1] - 96 }, { x0: right + 6, y0: end[1] - 60 }];
+  if (side < 0) {
+    // (over the small clump that stands lower on its left)
+    const foot = clumps.slice(3).filter((c) => c.x < end[0])[0], over = foot ? foot.y - foot.ry * 1.08 - 12 : end[1] - 20;
+    return [{ x1: left - 5, y1: over }, { x1: left - 5, y1: over - 24 }, { x1: (foot ? foot.x - foot.rx * 1.08 : left) - 14, y0: end[1] - 60 }, { x0: right + 6, y0: end[1] - 96 }, { x0: right + 6, y0: end[1] - 60 }];
+  }
   if (form === 'checker') return [{ x0: end[0] - 12, y0: low + 4 }, { x0: right + 6, y0: end[1] + 14 }, { x0: right + 6, y0: end[1] - 40 }, { x0: end[0] + 50, y0: low - 6 }];
   return [{ x1: left - 5, y0: end[1] + 22 }, { x1: left - 5, y0: end[1] + 44 }, { x1: left - 26, y0: end[1] + 4 }, { x0: right + 6, y0: end[1] + 40 }];
 }
 
 // Close by the end step of a limb without leaves.
-function barePlaces(side, end) {
-  const [x, y] = end;
-  return [{ x1: x - 34, yc: y + side * 8 }, { x0: x + 38, yc: y + side * 14 }, { xc: x, [side < 0 ? 'y1' : 'y0']: y + side * 40 }, { x1: x - 34, yc: y + side * 40 }, { x0: x + 38, yc: y + side * 46 }];
+function barePlaces(side, end, r) {
+  const [x, y] = end, far = side < 0 ? 'y1' : 'y0', out = y + side * (r + 24);
+  return [{ x0: x + r + 20, yc: y + side * 10 }, { xc: x, [far]: out }, { x1: x + r, [far]: out }, { x0: x - r, [far]: out }, { x0: x + r + 20, yc: y + side * 46 }, { x1: x - r - 14, yc: y + side * 40 }];
+}
+
+// And wherever else around a step there may be room: the nearest places first.
+function nearPlaces([x, y]) {
+  const out = [];
+  for (const [a, b] of [[60, 0], [40, 60], [40, -60], [90, 40], [90, -40], [60, 100], [60, -100], [120, 80], [120, -80], [150, 0]]) for (const s of [1, -1]) out.push(s > 0 ? { x0: x + a, yc: y + b } : { x1: x - a, yc: y + b });
+  return out;
 }
 
 // ---- the crown ------------------------------------------------------------------------------------------------------------
 // The end of a run that completed: around the end step at x the trunk parts into six limbs. [where it leaves the trunk,
 // its line, its clumps: [how far along the line, x, y, half width, half height, depth, z]].
+const CROWN_FOOT = 76;      // how far to the left of the end the wood of the crown's first limbs reaches
 const CROWN = [
-  [-112, [[-112, -8, -6], [-56, -44, -10], [-6, -94, -14], [34, -144, -16], [62, -202, -18], [80, -248, -18]], [[0.98, 80, -272, 52, 44, 34, -16], [0.70, 68, -200, 40, 38, 28, -20], [0.80, 126, -238, 44, 40, 30, -12]]],
-  [-68, [[-68, -10, 0], [-8, -46, 4], [46, -94, 6], [96, -130, 4], [142, -164, 0], [180, -176, -4]], [[0.98, 182, -198, 54, 52, 36, -4], [0.72, 146, -212, 44, 42, 30, -14], [0.66, 150, -138, 43, 33, 28, 8]]],
-  [-28, [[-28, -12, 4], [20, -54, 6], [74, -90, 8], [134, -106, 6], [182, -98, 2], [222, -86, 0]], [[0.98, 226, -112, 47, 50, 36, 0], [0.66, 194, -76, 42, 27, 28, 10]]],
-  [-28, [[-28, -10, 4], [20, 34, 6], [74, 72, 8], [134, 84, 6], [182, 76, 2], [222, 64, 0]], [[0.98, 230, 84, 46, 48, 36, 0], [0.66, 192, 102, 41, 30, 28, 10]]],
-  [-72, [[-72, -10, 0], [-14, 32, 4], [38, 82, 6], [86, 126, 4], [132, 154, 0], [174, 168, -4]], [[0.66, 146, 128, 41, 31, 28, 8], [0.98, 184, 180, 53, 47, 36, -4], [0.72, 144, 208, 45, 40, 30, -14]]],
-  [-116, [[-116, -8, -6], [-68, 36, -10], [-30, 90, -14], [8, 138, -16], [40, 184, -18], [66, 222, -18]], [[0.80, 118, 224, 45, 38, 30, -12], [0.70, 56, 186, 40, 36, 28, -20], [0.98, 72, 242, 53, 40, 34, -16]]],
+  [-68, [[-68, -8, -6], [-32, -42, -10], [4, -94, -14], [34, -146, -16], [57, -202, -18], [73, -248, -18]], [[0.98, 73, -272, 51, 44, 34, -16], [0.70, 63, -200, 39, 38, 28, -20], [0.80, 114, -238, 43, 40, 30, -12]]],
+  [-48, [[-48, -10, 0], [0, -46, 4], [44, -94, 6], [88, -130, 4], [128, -164, 0], [162, -176, -4]], [[0.98, 164, -198, 53, 52, 36, -4], [0.72, 133, -212, 43, 42, 30, -14], [0.66, 137, -138, 42, 33, 28, 8]]],
+  [-28, [[-28, -12, 4], [18, -54, 6], [67, -90, 8], [121, -106, 6], [164, -98, 2], [200, -86, 0]], [[0.98, 204, -112, 46, 50, 36, 0], [0.66, 175, -76, 41, 27, 28, 10]]],
+  [-28, [[-28, -10, 4], [18, 34, 6], [67, 72, 8], [121, 84, 6], [164, 76, 2], [200, 64, 0]], [[0.98, 207, 84, 45, 48, 36, 0], [0.66, 173, 102, 40, 30, 28, 10]]],
+  [-50, [[-50, -10, 0], [-5, 32, 4], [36, 82, 6], [79, 126, 4], [120, 154, 0], [157, 168, -4]], [[0.66, 132, 128, 40, 31, 28, 8], [0.98, 166, 180, 52, 47, 36, -4], [0.72, 130, 208, 44, 40, 30, -14]]],
+  [-70, [[-70, -8, -6], [-40, 34, -10], [-14, 88, -14], [12, 138, -16], [38, 184, -18], [60, 222, -18]], [[0.80, 107, 224, 44, 38, 30, -12], [0.70, 52, 186, 39, 36, 28, -20], [0.98, 66, 242, 52, 40, 34, -16]]],
 ];
 function crownOf(x, v) {
   const mid = axisAt(x);
-  return { key: 'crown', x, x0: x - 172, leafColor: COLOR.crown, limbs: CROWN.map(([leave, line, clumps], i) => ({ leave: x + leave,
+  return { key: 'crown', x, x0: x - 130, leafColor: COLOR.crown, limbs: CROWN.map(([leave, line, clumps], i) => ({ leave: x + leave,
     line: wiggle(curve(line.map(([a, b, z]) => [x + a, a < 0 && Math.abs(b) < 14 ? axisAt(x + a) + b * 0.4 : mid + b * v, z])), new Rng('crown' + i), 3, 88, 0.25),
     clumps: clumps.map(([depart, a, b, rx, ry, rz, z]) => ({ depart, x: x + a, y: mid + b * v, z, rx, ry: ry * Math.max(0.72, v), rz })) })) };
 }
@@ -795,7 +820,7 @@ export function woodSpec(L) {
   const rank = list.slice().sort((p, q) => p.off - q.off);
   const strands = list.map((s) => ({ order: rank.indexOf(s) - (list.length - 1) / 2, depart: clamp(sEnd + s.leave, 24, (L.line.length - 1) * STEP), clump: s.clump }));
   return { key: L.key, color, r: L.r, line: L.line, sEnd, end: L.end, state: L.state === 'stub' ? 'open' : L.state, strands, lane: L.lane, taper: L.form === 'helper' ? 620 : FORMS[L.form].taper,
-    least: L.form === 'helper' ? 0.6 : 0.36, spacing: L.form === 'helper' || L.form === 'low' ? 9.6 : 11.6, from: L.lane ? null : L.parent ? null : trunkPart(L.x, L.side), pull: [0.2, 0],
+    least: L.form === 'helper' ? 0.6 : 0.36, spacing: L.form === 'helper' || L.form === 'low' ? 9.6 : 11.6, from: L.parent ? null : trunkPart(L.x, L.side), pull: [0.2, 0],
     leaf: L.form === 'helper' || L.form === 'low' ? { along: 2, size: [4.4, 7.4] } : { along: 2 } };
 }
 // Where a helper's strands come from inside the trunk.

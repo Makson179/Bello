@@ -19,7 +19,8 @@ const FROM = 14, TO = 60;          // px outside the wood from where the parting
 
 // The knot of a step of the radius r (drawn z times that size): the hole is a little wider than the step and longer than
 // it is wide.
-export function knotOf(r, z = 1) { const key = r > 14, R = (r + (r >= 23 ? 3.5 : key ? 2.5 : 1.8)) * z; return { R, L: R * (key ? 1.34 : 1.12) }; }
+export function knotOf(r, z = 1) { const R = (r + (r > 18 ? 2.4 : r > 14 ? 2.2 : 2)) * z; return { R, L: R * (r > 14 ? 1.36 : 1.14) }; }
+export const WOOD = 16;            // px of wood between the rims of two steps, at least
 
 // The knots of one piece of wood: [{x, y, tx, ty: the way of the wood there, R, L, open: 0 to 1}], w: half the width of
 // the wood.
