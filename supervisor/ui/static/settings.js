@@ -11,6 +11,7 @@
 import { el } from './fmt.js';
 import { LOOKS } from './festive.js';
 import { hatSeason } from './mascot.js';
+import { inRows } from './view.js';
 
 const COOKIE = 'bello_map_settings';
 const STORAGE_KEY = 'bello.runMap.settings.v1';
@@ -214,6 +215,15 @@ const PAGE_OPTIONS = [
     hint: 'Minutes since the run started, or the time of day.' },
 ];
 
+// The same settings in the words of the tree. (The New Year's dress of the view in rows is none of the tree's.)
+const TREE_WORDS = {
+  captions: { hint: 'Story: the steps that tell the story have words beside them. On hover: no words; hover a step to read it.' },
+  mascot: { hint: 'A small Bello that runs and jumps along the tree to the step that matters now.' },
+  narration: { hint: 'Plain titles and summaries for the key steps, names for the helpers and a short task title, written by a cheap model beside the run. Off: Bello\'s own titles everywhere.' },
+  terminal: { hint: 'Every action of every agent, under the tree.' },
+};
+const worded = (options) => (inRows ? options : options.filter((o) => o.key !== 'holiday').map((o) => ({ ...o, ...TREE_WORDS[o.key] })));
+
 // The settings dialog behind the gear. ``describer`` gives the line about this run's descriptions.
 export function renderSettings(root, settings, { onClose, describer }) {
   const sections = [];
@@ -243,10 +253,10 @@ export function renderSettings(root, settings, { onClose, describer }) {
     rows.push([option, group]);
     return group;
   };
-  sections.push(el('h2', { class: 'setTitle', text: 'Show on the graph', tabindex: '-1' }));
-  for (const option of GRAPH_OPTIONS) sections.push(option.choices ? choiceRow(option) : switchRow(option));
+  sections.push(el('h2', { class: 'setTitle', text: inRows ? 'Show on the graph' : 'On the tree', tabindex: '-1' }));
+  for (const option of worded(GRAPH_OPTIONS)) sections.push(option.choices ? choiceRow(option) : switchRow(option));
   sections.push(el('h3', { class: 'setSub', text: 'Page' }));
-  for (const option of PAGE_OPTIONS) sections.push(option.choices ? choiceRow(option) : switchRow(option));
+  for (const option of worded(PAGE_OPTIONS)) sections.push(option.choices ? choiceRow(option) : switchRow(option));
   const note = el('p', { class: 'setNote' });
   const head = el('div', { class: 'setHead' }, el('span', { class: 'setHeadTitle', text: 'Settings' }),
     el('button', { type: 'button', class: 'closeBtn small', 'aria-label': 'Close settings', onclick: onClose }, '×'));

@@ -111,6 +111,43 @@ body.tree {
 .tree .spNavBtn:hover { background: #17181b; }
 .tree .pop { border-color: var(--b2); border-radius: 12px; background: var(--panel); }
 
+.tree .settingsPop { width: 372px; }
+.tree .settings { padding: 18px 18px 16px; gap: 4px; }
+.tree .setHeadTitle { font-size: 16px; line-height: 22px; font-weight: 400; letter-spacing: -.2px; text-transform: none; color: var(--strong); }
+.tree .setTitle, .tree .setSub { margin: 6px 0 2px; font-size: 12.5px; line-height: 18px; font-weight: 400; color: var(--muted); }
+.tree .setSub { margin-top: 12px; }
+.tree .setRow { gap: 18px; min-height: 44px; margin: 0 -10px; padding: 8px 10px; }
+.tree .setRow:hover { background: rgba(255, 255, 255, .03); }
+.tree fieldset.setRow { grid-template-columns: minmax(0, 1fr); row-gap: 4px; }
+.tree fieldset.setRow .setSeg { grid-column: 1; grid-row: auto; justify-self: start; margin-top: 6px; }
+.tree .setName { font-size: 14px; line-height: 20px; color: var(--strong); }
+.tree .setHint { font-size: 12.5px; line-height: 18px; color: var(--muted); }
+.tree .setNarr { color: var(--body); }
+.tree .setNote { margin: 12px 0 0; padding-top: 12px; border-top: 1px solid var(--b1); font-size: 12px; line-height: 17px; }
+.tree .setSeg { gap: 2px; padding: 4px; border-color: var(--b1); border-radius: 999px; }
+.tree .setChoice span { padding: 4px 12px; border: 1px solid transparent; border-radius: 999px; font-size: 13px; line-height: 18px; color: var(--muted); }
+.tree .setChoice + .setChoice span { border-left: 1px solid transparent; }
+.tree .setChoice input:checked + span { border-color: var(--line); background: #1a1c20; color: var(--strong); font-weight: 400; }
+.tree .switch { background: #2a2d32; box-shadow: none; }
+.tree .switch::after { background: #9a9ea6; }
+.tree .switch:checked { background: #ffffff; }
+.tree .switch:checked::after { background: #0a0a0a; }
+
+/* how to read the tree (treehelp.js): each row beside a picture drawn as the map draws it */
+.tree .legend { width: min(860px, calc(100vw - 96px)); }
+.tree .legendCard { padding: 16px 22px 20px; gap: 2px; }
+.tree .legendTitle { font-size: 18px; line-height: 25px; font-weight: 400; letter-spacing: -.2px; }
+.tree .legendText { font-size: 13.5px; line-height: 20px; color: var(--sec); }
+.tree .legendCols { gap: 6px 36px; margin-top: 8px; }
+.tree .legendCol { gap: 18px; }
+.tree .legendGroup { gap: 2px; }
+.tree .legendGroupTitle { margin: 0 0 4px; font-size: 12.5px; line-height: 18px; font-weight: 400; letter-spacing: 0; text-transform: none; }
+.tree .legendRow { grid-template-columns: 96px minmax(0, 1fr); gap: 16px; min-height: 45px; font-size: 13.5px; line-height: 18px; }
+.tree .legendIcon { width: 96px; height: 44px; }
+.tree .legendIcon canvas, .tree .legendIcon svg { display: block; }
+.tHelpPic { position: relative; width: 96px; height: 44px; border-radius: 6px; overflow: hidden; }
+.tHelpPic > * { position: absolute; left: 0; top: 0; }
+
 @media (max-width: 1240px) { .tree .projectLine { display: none; } }
 @media (max-width: 1100px) { .tree .nowText { display: none; } }
 @media (max-width: 640px) {
@@ -156,6 +193,7 @@ body.tree {
 .dCap.tOut { opacity: 0 !important; pointer-events: none; }
 .tree .gSvg .tCapTime { font-family: var(--mono); }
 .tName { cursor: pointer; }
+.tSlide.hop { transition: transform .22s cubic-bezier(.23, 1, .32, 1); }
 .tName:hover text { text-decoration: underline; text-decoration-color: rgba(134, 208, 255, .5); }
 .tCount text { font-family: var(--mono); font-weight: 500; }
 .tDefs { position: absolute; }
@@ -181,4 +219,4 @@ body.tree {
 .tThread.in { animation: btPop .5s ease-out backwards; }
 .tGlow { position: absolute; border-radius: 50%; pointer-events: none; background: radial-gradient(closest-side, currentColor, transparent); opacity: .16; animation: tBreath 2.6s ease-in-out infinite; }
 @keyframes tBreath { 0%, 100% { opacity: .10 } 50% { opacity: .30 } }
-@media (prefers-reduced-motion: reduce) { .tGlow { opacity: .2; } .tStep, .dCap { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .tGlow { opacity: .2; } .tStep, .dCap, .tSlide.hop { transition: none; } }

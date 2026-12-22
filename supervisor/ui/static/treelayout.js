@@ -628,13 +628,15 @@ class Layout {
   }
 
   // A helper's name stands beside the level part of its branch, on the outer side; where something is in its way it goes
-  // along the branch to the nearest free place, and if there is none, inside.
+  // along the branch to the nearest free place, and if there is none, inside. (`nameFree`: where else along the branch it
+  // may stand, for a branch that is longer than the view.)
   placeName(L, loops) {
     const { q } = L, run = runOf(q), w = L.name.w, h = 15 * this.w, a = q.u0 + run * 0.8, b = (q.u1 != null ? q.u1 - run * 0.8 : Math.max(L.tip, a + w + 10));
     const mid = q.u1 != null ? (q.u0 + run + q.u1 - run) / 2 : q.u0 + run + w / 2 - 8, words = [...this.captions.map((c) => [c.x0, c.y0, c.x1, c.y1]), ...loops.filter((o) => o.nameBox).map((o) => o.nameBox)];
+    const nodes = this.nodes.filter((n) => Math.abs(n.y - q.side * q.level) < 80);
     const clear = (box, wood, step) => {
       if (words.some((o) => hit(box, o, 6)) || (box[1] < TRUNK.far + LANES + 6 && box[3] > -TRUNK.far - 6)) return false;
-      for (const n of this.nodes) { const dx = Math.max(box[0] - n.x, 0, n.x - box[2]), dy = Math.max(box[1] - n.y, 0, n.y - box[3]); if (Math.hypot(dx, dy) < n.r + step) return false; }
+      for (const n of nodes) { const dx = Math.max(box[0] - n.x, 0, n.x - box[2]), dy = Math.max(box[1] - n.y, 0, n.y - box[3]); if (Math.hypot(dx, dy) < n.r + step) return false; }
       for (const o of loops) {
         const from = o.q.u0, to = o.q.u1 != null ? o.q.u1 : o.tip;
         for (let u = Math.max(box[0] - 4, from); u <= Math.min(box[2] + 4, to); u += 5) { const y = branchY(o.q, u); if (y > box[1] - wood && y < box[3] + wood) return false; }
@@ -646,7 +648,16 @@ class Layout {
       const near = q.side * q.level + side * NAME_OFF, y0 = side < 0 ? near - h : near, reach = Math.max(8, (b - a) / 2 + run);
       for (let off = 0; off <= reach; off += 8) for (const s of off ? [1, -1] : [1]) {
         const x0 = mid + s * off - w / 2, box = [x0, y0, x0 + w, y0 + h];
-        if (clear(box, wood, step)) { L.nameBox = box; return; }
+        if (!clear(box, wood, step)) continue;
+        L.nameBox = box;
+        L.nameFree = [];
+        for (let u = a, from = null; b - a > 360 && u <= b - w + 8; u += 8) {
+          const ok = u + 8 <= b - w + 8 && clear([u, y0, u + w, y0 + h], wood, step);
+          if (ok && from == null) from = u;
+          if (!ok && from != null) { L.nameFree.push([from, u - 8]); from = null; }
+        }
+        L.nameSpan = [a, b];
+        return;
       }
     }
   }
@@ -733,7 +744,7 @@ class Layout {
     const acted = story.agents.filter((a) => a.acted && ROOT_ORDER.includes(a.role)).sort((a, b) => ROOT_ORDER.indexOf(a.role) - ROOT_ORDER.indexOf(b.role));
     return { nodes: this.nodes, byId: this.byId, knots: this.knots(), limbs: this.limbs, limbOf: this.limbOf, captions: this.words ? this.captions : [], lanes, joints: this.joints,
       crown: this.crown, fray: this.fray, end: this.end, tip, stopped: story.stopped, live: this.live, right: Math.ceil(right + 14), front: Math.max(this.x, tip || 0),
-      names: this.limbs.filter((L) => L.nameBox).map((L) => ({ id: 'name:' + L.key, agent: L.id, limb: L.key, text: L.name.text, box: L.nameBox })), tipY: axisAt(tip || (this.end ? this.end.x : 0)),
+      names: this.limbs.filter((L) => L.nameBox).map((L) => ({ id: 'name:' + L.key, agent: L.id, limb: L.key, text: L.name.text, box: L.nameBox, free: L.nameFree, span: L.nameSpan })), tipY: axisAt(tip || (this.end ? this.end.x : 0)),
       top: Math.min(-120, ...this.taken.up.map((b) => b[1])), bottom: Math.max(120, ...this.taken.down.map((b) => b[3])),
       acted, roles: this.expected(acted), z: this.z, w: this.w, v: this.v, up: this.up, down: this.down };
   }

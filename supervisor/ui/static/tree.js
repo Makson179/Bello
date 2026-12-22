@@ -148,7 +148,7 @@ export class TreeView extends GraphView {
       }),
       cols: order.map((n) => ({ t0: n.step.t, x: X(n.x), steps: [n.id] })),
       captions: words ? tree.captions.map((c) => ({ ...c, x0: X(c.x0), x1: X(c.x1), y0: Y(c.y0), y1: Y(c.y1), side: c.align, tag: null, color: '#fff', weight: 400 })).concat(tree.names.map((n) => ({ id: n.id, name: true, agent: n.agent, lines: [n.text], time: '', tag: null, align: 'left', side: 'name',
-        x0: X(n.box[0]), x1: X(n.box[2]), y0: Y(n.box[1]), y1: Y(n.box[3]), color: '#b9e2ff', weight: 400 }))) : [],
+        x0: X(n.box[0]), x1: X(n.box[2]), y0: Y(n.box[1]), y1: Y(n.box[3]), color: '#b9e2ff', weight: 400, free: n.free.map((r) => r.map(X)), span: n.span.map(X) }))) : [],
       connectors: [], lineSegs: [], ruler: [], main: rows.length, headWidth: ground,
       now: live ? { x: this.reach(tree, k), ya: Y(-74), yb: Y(60), label: '', cuts: [], next: this.story.next && !this.fit ? { x: X(tree.tip) + 16, y: Y(axisOf(tree)), text: 'next: ' + this.story.next } : null } : null,
       svgW: Math.max(W - ground, Math.ceil(X(tree.right))), totalH: low, contentRight: X(tree.right),
@@ -203,7 +203,9 @@ export class TreeView extends GraphView {
   }
 
   capBuild(rec) {
-    const c = rec.c, text = (content, attrs) => { const node = S('text', { 'text-anchor': c.align === 'right' ? 'end' : c.align === 'center' ? 'middle' : 'start', ...attrs }, rec.g); node.textContent = content; return node; };
+    const c = rec.c, into = rec.slide = c.name ? S('g', { class: 'tSlide' }, rec.g) : null;
+    const text = (content, attrs) => { const node = S('text', { 'text-anchor': c.align === 'right' ? 'end' : c.align === 'center' ? 'middle' : 'start', ...attrs }, into || rec.g); node.textContent = content; return node; };
+    rec.slid = 0;
     rec.g.classList.toggle('tName', !!c.name);
     rec.lines = c.lines.map((line) => text(line, { class: c.name ? 'tNameText' : 'tCapText', fill: c.color }));
     rec.timeEl = c.time ? text(c.time, { class: 'tCapTime', fill: rec.nrec && rec.nrec.n.step.kind === 'task' ? '#f1e8e3' : TREE.mute }) : null;
@@ -222,10 +224,29 @@ export class TreeView extends GraphView {
     this.dawn();
   }
 
-  // Words that come to the edge of the ground go as a whole, before they are cut.
+  // The words as the view has them: a helper's name stands over the middle of what is seen of its branch, also when that is
+  // longer than the view, and words that come to the edge of the ground go as a whole, before they are cut.
   dawn() {
-    const left = this.scroll.scrollLeft, { y0 } = this.geo;
-    for (const rec of this.capRecs.values()) { const c = rec.c; rec.g.classList.toggle('tOut', left > 1 && c.x0 - left < 14 - bend((c.y0 + c.y1) / 2 - y0)); }
+    const left = this.scroll.scrollLeft, view = this.scroll.clientWidth - this.headWidth(), { y0 } = this.geo, near = 44 * clamp(left / 40, 0, 1);
+    for (const rec of this.capRecs.values()) {
+      const c = rec.c;
+      let dx = 0;
+      if (rec.slide && c.free.length && (c.span[0] < left || c.span[1] > left + view)) {
+        const w = c.x1 - c.x0, a = Math.max(c.span[0], left + near + 6), b = Math.min(c.span[1], left + view - 12);
+        if (b - a > w * 0.6) {
+          const want = clamp((a + b - w) / 2, a, Math.max(a, b - w));
+          let best = c.x0;
+          for (const [p, q] of c.free) { const x = clamp(want, p, q); if (Math.abs(x - want) < Math.abs(best - want)) best = x; }
+          dx = best - c.x0;
+        }
+      }
+      if (rec.slide && Math.abs(dx - rec.slid) > 0.2) {
+        rec.slide.classList.toggle('hop', Math.abs(dx - rec.slid) > 28);      // (over a step in its way it goes with a small jump)
+        rec.slide.style.transform = `translateX(${f1(dx)}px)`;
+        rec.slid = dx;
+      }
+      rec.g.classList.toggle('tOut', left > 1 && c.x0 + dx - left < near - bend((c.y0 + c.y1) / 2 - y0) * 0.4);
+    }
   }
 
   // The light round the end of a run that completed. (Nothing else is drawn between the steps: what goes from one to

@@ -17,6 +17,7 @@ import { Settings, renderSettings } from './settings.js';
 import { Stats } from './stats.js';
 import { TerminalView } from './term.js';
 import { TreeView } from './tree.js';
+import { treeHelp } from './treehelp.js';
 import { inRows } from './view.js';
 
 const $ = (id) => document.getElementById(id);
@@ -528,6 +529,10 @@ const legendGroup = (title, ...rows) => el('section', { class: 'legendGroup' }, 
 
 // The legend: every mark the graph draws, grouped by kind, each drawn with the graph's own shapes and icons.
 function buildLegend() {
+  if (!inRows) {
+    const close = el('button', { type: 'button', class: 'closeBtn small', 'aria-label': 'Close', onclick: () => toggleLegend(false) }, icon('close', 14));
+    return treeHelp({ story: graph.story, close, mascot: () => spriteSvg('happy', 2.5, 1, false) });
+  }
   return el('div', { class: 'legendCard' },
     el('div', { class: 'legendHead' }, el('h2', { class: 'legendTitle', text: 'How to read the graph' }),
       el('button', { type: 'button', class: 'closeBtn small', 'aria-label': 'Close', onclick: () => toggleLegend(false) }, icon('close', 14))),
