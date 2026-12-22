@@ -111,6 +111,19 @@ export function treeStory(story) {
   // (a stretch of a group may begin after a step of another agent that the group as a whole stood before)
   const order = new Map(steps.map((s, i) => [s, i]));
   steps.sort((p, q) => (p.t - q.t) || (order.get(p) - order.get(q)));
+  // two stretches of the same kind right after each other on a branch of its own are one
+  const before = new Map(), joined = new Set();
+  for (const s of steps) {
+    if (s.hidden) continue;
+    const agent = story.agentById.get(s.agent), last = before.get(s.agent);
+    if (agent && (agent.role === 'subagent' || agent.kind === 'reviewer') && last && last.kind === 'activity' && s.kind === 'activity' && last.act === s.act) {
+      last.list = last.list.concat(s.list); last.count = last.list.length; last.t1 = s.t1; last.row = null;
+      last.title = named(last.act, last.list);
+      last.explain = `What ${last.agentName} did here, one after another. Click to see each action.`;
+      joined.add(s);
+    } else before.set(s.agent, s);
+  }
+  if (joined.size) steps.splice(0, steps.length, ...steps.filter((s) => !joined.has(s)));
   const byId = new Map(steps.map((s) => [s.id, s]));
   return {
     ...story, steps, stepById: byId,

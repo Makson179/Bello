@@ -52,6 +52,9 @@ const ICONS = {
   down: [['polyline', { points: '6 9 12 15 18 9' }]],
   up: [['polyline', { points: '6 15 12 9 18 15' }]],
   arrowDown: [['line', { x1: 12, y1: 5, x2: 12, y2: 19 }], ['polyline', { points: '19 12 12 19 5 12' }]],
+  // The rail of the tree view: the map, and the settings.
+  share: [['circle', { cx: 18, cy: 5, r: 3 }], ['circle', { cx: 6, cy: 12, r: 3 }], ['circle', { cx: 18, cy: 19, r: 3 }], ['path', { d: 'm8.6 13.5 6.8 4' }], ['path', { d: 'm15.4 6.5-6.8 4' }]],
+  sliders: [['path', { d: 'M4 6h10M18 6h2M4 12h2M10 12h10M4 18h10M18 18h2' }], ['circle', { cx: 16, cy: 6, r: 2 }], ['circle', { cx: 8, cy: 12, r: 2 }], ['circle', { cx: 16, cy: 18, r: 2 }]],
   // The run graph: results of a command, Smart Execution, a review that did not happen, follow, the graph.
   ok: [['path', { d: 'M5 12.5l4.5 4.5L19 7.5' }]],
   fail: [['path', { d: 'M7 7l10 10 M17 7L7 17' }]],

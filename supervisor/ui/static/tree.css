@@ -12,6 +12,125 @@ body.tree {
   --mono: "Geist Mono", ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
 }
 
+/* ---- the page: a header over all of it, the rail, the map, the terminal ---- */
+.tree { font-feature-settings: "tnum"; }
+.tree .shell { grid-template-columns: 56px minmax(0, 1fr); grid-template-rows: 64px minmax(0, 1fr); }
+.tree .screen { display: contents; }
+.tree .top { grid-column: 1 / -1; grid-row: 1; height: auto; padding: 0 24px 0 20px; }
+.tree .rail { grid-column: 1; grid-row: 2; padding: 12px 0 14px; }
+.tree .work { grid-column: 2; grid-row: 2; }
+.tree .railMark { display: none; }
+.tree .railBtn { width: 36px; height: 36px; border-radius: 8px; color: var(--muted); }
+.tree .railBtn:hover { background: rgba(255, 255, 255, .06); color: var(--strong); }
+.tree .railBtn[aria-current="page"], .tree .railBtn.on { border-color: var(--b1); background: #1a1c20; color: var(--strong); }
+.tree .wordmark { flex: none; display: flex; align-items: center; height: 28px; padding-right: 18px; border-right: 1px solid var(--b1); }
+.tree .wordmark img { display: block; height: 25px; }
+
+.tree .titleBox { gap: 1px; }
+.tree .taskBtn { font-size: 16px; line-height: 22px; font-weight: 400; letter-spacing: -.2px; }
+.tree .projectLine { font-size: 12px; line-height: 16px; }
+.tree .stepLine { width: 18px; height: 1px; margin: 0 8px; background: var(--b1); }
+.tree .stepLine.on { background: #2b4a3c; }
+.tree .stepDot { border: 1px solid #3f444b; color: #59d499; }
+.tree .step.done .stepDot { border: 1px solid rgba(89, 212, 153, .7); background: transparent; }
+.tree .step.done .stepDot svg { stroke-width: 3; }
+.tree .step.cur .stepDot { border: 1.5px solid #57c1ff; }
+.tree .stepCore { background: #57c1ff; }
+.tree .stepPulse { border-color: #57c1ff; }
+.tree .stepLabel { margin-left: 7px; font-size: 13px; line-height: 18px; color: #6a6e75; }
+.tree .step.done .stepLabel { color: var(--body); }
+.tree .step.cur .stepLabel { color: var(--strong); font-weight: 400; }
+.tree .stepNote { font-size: 11px; color: #ffc533; background: rgba(255, 197, 51, .12); }
+.tree .nowText { flex: none; max-width: 160px; font-size: 13px; line-height: 17px; color: var(--body); white-space: normal; overflow: visible; text-overflow: clip; text-wrap: balance; }
+.tree .status { height: 30px; padding: 0 13px; border: 1px solid var(--line); background: transparent !important; color: var(--strong) !important; font-size: 13px; font-weight: 400; }
+.tree .runClock { line-height: 20px; color: var(--strong); }
+.tree .savedWrap { margin-right: -24px; }
+.tree .savedBadge { padding: 0 24px 0 12px; }
+.tree .nb-spark { display: none; }
+.tree .nb-col { justify-items: end; width: 150px; }
+.tree .nb-v { line-height: 24px; }
+.tree .nb-word { font-size: 12px; font-weight: 400; color: var(--muted); }
+.tree .nb-num { font-size: 19px; font-weight: 400; letter-spacing: -.3px; }
+.tree .nb-v em { font-family: var(--mono); font-size: 12px; font-weight: 400; color: #59d499; }
+.tree .nb-s { font-size: 12px; line-height: 15px; }
+
+/* pills over the map: the words, the replay, Follow and Fit */
+.tree .gCaps, .tree .gControls { bottom: 16px; padding: 4px; border-radius: 999px; border-color: var(--b1); background: rgba(10, 10, 10, .86); }
+.tree .gCaps { left: 16px; }
+.tree .gCapsLabel { display: none; }
+.tree .gControls { right: 22px; gap: 2px; }
+.tree .gBtn { height: 28px; min-width: 28px; border-radius: 999px; font-size: 13px; color: var(--muted); }
+.tree .gBtn:hover { background: rgba(255, 255, 255, .07); color: var(--strong); }
+.tree .gBtn.icon { width: 28px; }
+.tree .gBtn.seg, .tree .gBtn.follow, .tree .gBtn.zoom { padding: 0 12px; }
+.tree .gBtn.seg.on, .tree .gBtn.follow.on, .tree .gBtn.zoom[aria-pressed="true"], .tree .gBtn.speed[aria-pressed="true"] { border-color: var(--line); background: #1a1c20; color: var(--strong); }
+.tree .gBtn.play { background: transparent; color: var(--strong); }
+.tree .gBtn.speed { font-size: 12px; padding: 0 7px; }
+.tree .rpos { font-size: 12px; }
+.tree .rsep { height: 18px; background: var(--b1); margin: 0 4px; }
+.tree .gScroll { scrollbar-color: #2a2d32 transparent; }
+.tree .gScroll::-webkit-scrollbar-thumb { background: #2a2d32; }
+
+/* the terminal: three lines of 28 px (term.js LINE_H) */
+.tree .term { background: var(--bg); padding: 10px 16px 0 24px; }
+.tree .termHead { height: 34px; padding: 0 8px 0 0; gap: 12px; }
+.tree .termName { font-size: 14px; line-height: 20px; font-weight: 400; color: var(--strong); }
+.tree .termTotal { font-size: 13px; color: var(--muted); }
+.tree .termSearch { width: 240px; height: 30px; padding: 0 14px; border-color: var(--b1); border-radius: 999px; background: transparent; font-size: 13px; }
+.tree .termSearch:focus { border-color: var(--line); }
+.tree .termCount { font-size: 12px; }
+.tree .termSize, .tree .latestBtn { height: 30px; padding: 0 14px; border: 1px solid var(--line); border-radius: 999px; color: var(--strong); font-size: 13px; }
+.tree .termSize:hover, .tree .latestBtn:hover { background: rgba(255, 255, 255, .07); border-color: var(--line); }
+.tree .termBody { height: 84px; margin: 2px 0 18px -8px; padding: 0; scrollbar-color: #2a2d32 transparent; }
+.tree .tl { height: 28px; gap: 14px; padding: 0 8px; border-radius: 8px; font-size: 13.5px; }
+.tree .tl:hover, .tree .tl.selected { background: #17181b; }
+.tree .tl.owned { background: rgba(255, 255, 255, .03); box-shadow: inset 2px 0 0 rgba(255, 255, 255, .35); }
+.tree .tl.info { font-size: 12.5px; }
+.tree .tl.note { line-height: 28px; }
+.tree .tlTime { width: 52px; font-size: 12px; color: var(--muted); }
+.tree .tlAgent { width: 150px; font-size: 13px; font-weight: 400; }
+.tree .tlTitle { font-size: 13.5px; }
+.tree .tlPill, .tree .tlDur { font-size: 12px; }
+.tree .tlDur { width: 48px; color: var(--muted); }
+
+/* the details, and what opens over the page */
+.tree .panel { padding: 16px 20px 28px; }
+.tree .panelHead { top: -16px; margin: -16px -20px 0; padding: 6px 20px; }
+.tree .ptitle { line-height: 25px; font-weight: 400; letter-spacing: -.2px; }
+.tree .agentLabel { font-size: 13.5px; font-weight: 400; letter-spacing: 0; text-transform: none; color: var(--strong) !important; }
+.tree .kindLabel { font-size: 13px; font-weight: 400; letter-spacing: 0; text-transform: none; }
+.tree .h3, .tree .nowCardLabel { font-size: 12.5px; font-weight: 400; letter-spacing: 0; text-transform: none; }
+.tree .closeBtn { width: 28px; height: 28px; border-radius: 999px; border-color: var(--line); }
+.tree .closeBtn:hover { background: rgba(255, 255, 255, .08); }
+.tree .btn, .tree .moreBtn { border-radius: 999px; }
+.tree .spTab { font-size: 13.5px; }
+.tree .spTab[aria-selected="true"] { border-bottom-color: var(--strong); }
+.tree .spChip { border-radius: 8px; border-color: var(--b1); background: transparent; color: var(--body); }
+.tree .spChip.bad { border-color: rgba(255, 97, 97, .45); color: #ff8f8f; }
+.tree .spNavBtn, .tree .cardBtn, .tree .linkBtn { border-radius: 8px; }
+.tree .spNavBtn:hover { background: #17181b; }
+.tree .pop { border-color: var(--b2); border-radius: 12px; background: var(--panel); }
+
+@media (max-width: 1240px) { .tree .projectLine { display: none; } }
+@media (max-width: 1100px) { .tree .nowText { display: none; } }
+@media (max-width: 640px) {
+  .tree .shell { grid-template-columns: minmax(0, 1fr); grid-template-rows: 52px minmax(0, 1fr) 50px; }
+  .tree .top { grid-column: 1; height: auto; padding: 0 12px; gap: 10px; }
+  .tree .wordmark { padding-right: 10px; }
+  .tree .wordmark img { height: 19px; }
+  .tree .work { grid-column: 1; grid-row: 2; }
+  .tree .rail { grid-column: 1; grid-row: 3; padding: 0 8px; }
+  .tree .status { height: 26px; padding: 0 10px; font-size: 12px; }
+  .tree .runClock { font-size: 13px; }
+  .tree .gCaps { left: 8px; bottom: 54px; }
+  .tree .gControls { right: 8px; bottom: 8px; }
+  .tree .term { padding: 6px 6px 0 14px; }
+  .tree .termSearch { width: 110px; }
+  .tree .tlAgent { width: 76px; }
+  .tree .panel { padding: 12px 14px 28px; }
+  .tree .panelHead { top: -12px; margin: -12px -14px 0; padding: 4px 14px; }
+}
+
 /* ---- the map ---- */
 .tree .graphArea { background: var(--bg); overflow: hidden; }
 .tSky { position: absolute; left: 0; top: 0; pointer-events: none; }

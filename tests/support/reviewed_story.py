@@ -85,7 +85,6 @@ def write_run(project: Path, *, described: bool = True) -> Path:
     _reads(run, 3, ("TASK.md", "README.md", "pyproject.toml"))
     _writes(run, 8, ("scaler/units.py", "scaler/recipe.py", "scaler/scale.py", "scaler/cli.py", "tests/test_units.py", "tests/test_scale.py"))
     run.at(21).command(SUITE, output=FAILS, exit_code=1, took=1.2)
-    _reads(run, 24, ("scaler/units.py", "scaler/scale.py", "tests/test_scale.py"))
     _writes(run, 29, ("scaler/units.py", "scaler/scale.py", "scaler/recipe.py", "tests/test_scale.py", "README.md"), every=2.6)
     run.at(44).command(SUITE, output=PASSES, took=1.1)
     run.at(57).ready("The scaler is built and all 18 tests pass. BELLO_READY_FOR_REVIEW")

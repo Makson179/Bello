@@ -16,8 +16,8 @@ import { treeStory } from './treesteps.js';
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const TALL = 688;                 // px of height the tree is made for: with more it grows, up to K_MAX, with less it is drawn a little smaller
 const K_MAX = 1.35, K_MIN = 0.82, LOWEST = 480;
-const SHRINK = 0.74;              // a tree a little wider than the area is drawn this much smaller at most, when all of it fits then
-const STEPS = 1.35, WORDS = 1.2;  // in a tree drawn smaller the steps and the words keep their size, up to so many times what they would have
+const SHRINK = 0.66;              // a tree a little wider than the area is drawn this much smaller at most, when all of it fits then
+const STEPS = 1.5, WORDS = 1.35;  // in a tree drawn smaller the steps and the words keep their size, up to so many times what they would have
 const TRUNK_AT = 0.474;           // how far down the trunk lies
 const PHONE_GROUND = 112;
 const BEND = 700;                 // ms a branch takes to another place, or back into the trunk

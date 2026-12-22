@@ -17,12 +17,11 @@ import { Settings, renderSettings } from './settings.js';
 import { Stats } from './stats.js';
 import { TerminalView } from './term.js';
 import { TreeView } from './tree.js';
+import { inRows } from './view.js';
 
 const $ = (id) => document.getElementById(id);
 const model = new MapModel();
 const settings = new Settings();
-// The run is drawn as a tree (tree.js); a link with ?view=rows opens the view in rows (graph.js), one row per agent.
-const inRows = new URLSearchParams(location.search).get('view') === 'rows';
 document.body.classList.toggle('tree', !inRows);
 const TERMINAL = new Set(['complete', 'escalated', 'stuck', 'provider_failure', 'exited']);
 const STAGES = ['Coding', 'Review', 'Adversary', 'Follow-up', 'Done'];
@@ -377,6 +376,28 @@ function renderStepper() {
   if (!kept) { box.replaceChildren(...items); state.stages = names; }
 }
 
+// The sentence about now is never cut: a short one stands on one line, any other on two, as wide as that takes.
+function fitNow(text) {
+  const node = $('nowText');
+  if (node.dataset.fit === text || !node.offsetParent) return;
+  node.dataset.fit = text;
+  node.style.maxWidth = node.style.width = '';
+  if (!text) return;
+  for (let w = 160; node.scrollHeight > 36 && w < 460; w += 20) node.style.maxWidth = w + 'px';
+  const words = document.createRange();
+  words.selectNodeContents(node);
+  node.style.width = Math.ceil(words.getBoundingClientRect().width) + 1 + 'px';
+}
+
+// The line under the title says what there is room for, part by part, and never half a word.
+function fitLine() {
+  const node = $('projectLine'), parts = projectLine().split(' · '), key = parts.join() + '|' + $('titleBox').offsetWidth;
+  if (node.dataset.fit === key) return;
+  node.dataset.fit = key;
+  for (let n = parts.length; n > 0; n--) { node.textContent = parts.slice(0, n).join(' · '); if (node.scrollWidth <= node.clientWidth) break; }
+  hint(node, parts.join(' · '));
+}
+
 function renderHeader() {
   const run = model.run;
   const short = model.taskTitle();
@@ -385,13 +406,14 @@ function renderHeader() {
   put(task, short || (run.started ? 'Task' : (state.connected ? 'Waiting for the run to start…' : task.textContent)));
   if (task.disabled !== !model.rootId()) task.disabled = !model.rootId();
   hint(task, 'The task and this run\'s settings' + (run.task && short !== run.task ? ': ' + run.task : ''));
-  put($('projectLine'), projectLine());
+  if (inRows) put($('projectLine'), projectLine());
   const pageTitle = (short ? short + ' · ' : '') + 'Bello run graph';
   if (state.pageTitle !== pageTitle) { state.pageTitle = pageTitle; document.title = pageTitle; }
   renderStepper();
   const sentence = nowSentence();
   put($('nowText'), sentence);
   hint($('nowText'), sentence);
+  if (!inRows) fitNow(sentence);
   const view = statusView();
   put($('statusText'), view.text);
   const status = $('status');
@@ -407,6 +429,7 @@ function renderHeader() {
   put($('statusLive'), view.text);
   const started = run.started;
   put($('runClock'), started != null ? clock((TERMINAL.has(run.status) && run.ended ? run.ended : nowSeconds()) - started) : '');
+  if (!inRows) fitLine();
   if (wrote || !stagesPlaced) placeStages();
 }
 
@@ -915,10 +938,22 @@ function initialView() {
   graph.setFollow(true, { scroll: true });
 }
 
+// The page's fixed words, where the run is drawn as a tree.
+function asTree() {
+  for (const [id, name, text] of [['railMap', 'aria-label', 'Run map'], ['railMap', 'title', 'Run map'], ['railHelp', 'aria-label', 'How to read the tree'], ['railHelp', 'title', 'How to read the tree (?)'],
+    ['legend', 'aria-label', 'How to read the tree'], ['graphArea', 'aria-label', 'Run map: the run as a tree, its steps left to right'], ['gCaps', 'aria-label', 'Words on the tree'],
+    ['gControls', 'aria-label', 'Map view'], ['termSearch', 'aria-label', 'Filter the terminal and highlight matching steps on the tree']]) $(id).setAttribute(name, text);
+  const [story, hover] = $('gCaps').querySelectorAll('[data-captions]');
+  story.title = 'The steps that tell the story have words beside them';
+  hover.title = 'No words on the tree: hover a step to read it, click it to open it';
+}
+
 async function boot() {
-  $('railMap').appendChild(icon('graph', 20));
-  $('railHelp').appendChild(icon('help', 20));
-  $('railSettings').appendChild(icon('gear', 20));
+  const size = inRows ? 20 : 18;
+  $('railMap').appendChild(icon(inRows ? 'graph' : 'share', size));
+  $('railHelp').appendChild(icon('help', size));
+  $('railSettings').appendChild(icon(inRows ? 'gear' : 'sliders', size));
+  if (!inRows) { asTree(); if (typeof ResizeObserver !== 'undefined') new ResizeObserver(() => { if (state.connected) fitLine(); }).observe($('titleBox')); }
   $('gFollowIcon').appendChild(icon('follow', 14));
   $('termIcon').appendChild(icon('terminal', 14));
   $('latestBtn').prepend(icon('arrowDown', 13));

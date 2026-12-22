@@ -83,6 +83,7 @@ class Layout {
   constructor(story, { up = 338, down = 350, measure, label, captions = 'story', step = 1, say = 1 } = {}) {
     this.story = story;
     this.z = step; this.w = say;
+    this.gap = WOOD * step;                         // px of wood between the rims of two steps
     this.measure = measure || ((text) => text.length * 7.2);
     this.label = label || clockText;
     this.words = captions !== 'hover';
@@ -93,7 +94,7 @@ class Layout {
     this.nodes = []; this.byId = new Map(); this.limbs = []; this.limbOf = new Map(); this.captions = []; this.lanes = []; this.joints = [];
     this.taken = { up: [], down: [] };
     this.x = 0; this.t = -Infinity;                 // the last step placed: where, and its time
-    this.trunk = { x: FIRST - this.rOf({ kind: 'task' }) - WOOD, r: 0, last: null };
+    this.trunk = { x: FIRST - this.rOf({ kind: 'task' }) - this.gap, r: 0, last: null };
     this.base = { up: 0, down: 0 };                 // where the last limb left the trunk on each side
     this.foot = 0;                                  // how far to the right the wood of a limb reaches on the trunk
     this.count = new Map();                         // limbs so far of each role
@@ -265,8 +266,8 @@ class Layout {
 
   onTrunk({ s, role }) {
     if (s.kind === 'end') { this.finish(s); return; }
-    const r = this.rOf(s), T = this.trunk, from = this.sources(s), back = this.resultsFor(s), joint = s.kind === 'restart' && s.icon === 'revision' ? JOINT + WOOD : 0;
-    let x = Math.max(Math.max(T.x + T.r, this.foot) + WOOD + joint + r, this.after(s.t, from.length > 0 || back.length > 0));
+    const r = this.rOf(s), T = this.trunk, from = this.sources(s), back = this.resultsFor(s), joint = s.kind === 'restart' && s.icon === 'revision' ? JOINT + this.gap : 0;
+    let x = Math.max(Math.max(T.x + T.r, this.foot) + this.gap + joint + r, this.after(s.t, from.length > 0 || back.length > 0));
     for (const { L } of from) x = Math.max(x, L.node.x + backRoom(L));
     for (const L of back) x = Math.max(x, this.backAt(L));
     const c = this.captionOf(s);
@@ -283,7 +284,7 @@ class Layout {
     }
     const y = axisAt(x);
     const n = this.node(s, x, y, { tint: from.length ? (from.some((q) => q.L.role === 'runtime') ? 'amber' : 'fail') : null });
-    if (joint) this.joints.push(x - r - WOOD - JOINT / 2);
+    if (joint) this.joints.push(x - r - this.gap - JOINT / 2);
     T.x = x; T.r = r; T.last = n;
     this.placed(x, s.t);
     if (seat) { this.take([seat.box], seat.where); this.putWords(c, seat); }
@@ -338,10 +339,10 @@ class Layout {
     const n = (this.count.get(c.role) || 0) + 1, key = c.role + ':' + n;
     this.count.set(c.role, n);
     // it leaves the trunk at the step that set it off, or under the end of the limb that did
-    let x = T.x + T.r + WOOD + FOOT[0];
+    let x = T.x + T.r + this.gap + FOOT[0];
     if (c.role === 'adversary') x = Math.max(x, this.x - 60);
     if (c.role === 'checker') { const a = this.last('adversary'); x = Math.max(x, a && a.node ? a.node.x + 108 - FORMS.checker.path[4][0] : this.x - 20); }
-    x = Math.max(x, this.base[where] + (this.base[where] ? FOOT[0] + FOOT[1] + WOOD : 0));
+    x = Math.max(x, this.base[where] + (this.base[where] ? FOOT[0] + FOOT[1] + this.gap : 0));
     const at = (f, x0) => {
       const L = this.lineOf(f, side, x0, key), clumps = this.clumpsOf(f, side, L.end, key, 1.12), boxes = lineBoxes(L.line, 14 * this.z + 1, 5);
       const out = f === 'under' ? 17 * this.z + 3 : 30;
@@ -389,8 +390,8 @@ class Layout {
     const L = this.limbOf.get(c.id), r = this.rOf(s);
     if (!L) return;
     // free of the one before it, and with room for the end step behind it: else the limb gets longer
-    const need = this.after(s.t), last = L.marks[L.marks.length - 1], rest = r + WOOD + this.rOf({ kind: 'verdict' }) + 2;
-    const free = (i) => L.line[i][0] >= need && (last ? Math.hypot(L.line[i][0] - last.x, L.line[i][1] - last.y) >= last.r + WOOD + r : i * STEP >= L.s + WOOD + r);
+    const need = this.after(s.t), last = L.marks[L.marks.length - 1], rest = r + this.gap + this.rOf({ kind: 'verdict' }) + 3;
+    const free = (i) => L.line[i][0] >= need && (last ? Math.hypot(L.line[i][0] - last.x, L.line[i][1] - last.y) >= last.r + this.gap + r : i * STEP >= L.s + this.gap + r);
     let i = 0;
     for (let round = 0; round < 6; round++) {
       i = Math.ceil(L.s / STEP);
@@ -413,7 +414,7 @@ class Layout {
     if (!L) return;
     const r = this.rOf(s), first = s.kind === 'escalate' && !L.next;
     if (first) {                             // cheap triage: a middle step on the way up, the limb ends a little behind it
-      let i = Math.ceil((L.s + WOOD + r) / STEP);
+      let i = Math.ceil((L.s + this.gap + r) / STEP);
       const least = this.after(s.t);
       if (L.line[L.iEnd][0] < least) { const P = this.lineOf(L.form, L.side, L.x, L.key, least + 4); L.line = P.line; L.iEnd = P.iEnd; }
       while (i < L.iEnd && L.line[i][0] < least) i++;
@@ -426,7 +427,7 @@ class Layout {
     }
     const need = Math.max(this.after(s.t), L.next ? L.line[0][0] + FORMS[L.form].path[FORMS[L.form].path.length - 1][0] : 0);
     // its end step stands behind its last one, and not left of what came before: else the limb gets longer
-    const last = L.marks[L.marks.length - 1], lack = () => (last ? last.r + WOOD + r - Math.hypot(L.end[0] - last.x, L.end[1] - last.y) : 0);
+    const last = L.marks[L.marks.length - 1], lack = () => (last ? last.r + this.gap + r - Math.hypot(L.end[0] - last.x, L.end[1] - last.y) : 0);
     for (let round = 0, more = !!L.next; round < 6 && (more || need > L.end[0] + 2 || lack() > 0.2); round++, more = false) {
       const P = this.lineOf(L.form, L.side, L.x, L.key, more ? need : Math.max(need, L.end[0] + Math.max(0, lack()) + 1));
       L.line = P.line; L.iEnd = P.iEnd; L.end = P.end;
@@ -543,7 +544,7 @@ class Layout {
   // Whether the steps of a branch would stand clear of all others on another lane, when `but` goes to `its` lane for it.
   clears(L, lane, but, its) {
     const q = { ...L.q, level: levelOf(lane) }, p = { ...but.q, level: levelOf(its) };
-    return L.marks.every((n) => { const y = branchY(q, n.x); return this.nodes.every((o) => o.limb === L.id || Math.hypot(o.x - n.x, (o.limb === but.id ? branchY(p, o.x) : o.y) - y) > o.r + n.r + WOOD); });
+    return L.marks.every((n) => { const y = branchY(q, n.x); return this.nodes.every((o) => o.limb === L.id || Math.hypot(o.x - n.x, (o.limb === but.id ? branchY(p, o.x) : o.y) - y) > o.r + n.r + this.gap); });
   }
 
   // The least x at which a branch can be back: its last step stands where it goes level still.
@@ -577,7 +578,7 @@ class Layout {
     if (!L) return;
     if (L.q.u1 != null) L = this.branch(h, null);
     const r = this.rOf(s), back = this.resultsFor(s);
-    let x = Math.max(this.after(s.t), L.last ? L.last.x + L.last.r + WOOD + r : L.first);
+    let x = Math.max(this.after(s.t), L.last ? L.last.x + L.last.r + this.gap + r : L.first);
     for (const o of back) x = Math.max(x, this.backAt(o));
     // (not where another branch passes on its way out or back)
     const cross = this.limbs.filter((o) => o !== L && o.form === 'loop' && o.side === L.side && !(back.includes(o)));
@@ -653,7 +654,7 @@ class Layout {
   // ---- the end --------------------------------------------------------------------------------------------------------------
   finish(s) {
     const T = this.trunk, r = this.rOf(s), good = s.color === 'ok';
-    let x = Math.max(Math.max(T.x + T.r, this.foot) + WOOD + (good ? Math.max(r, CROWN_FOOT) : r), this.after(s.t, true));
+    let x = Math.max(Math.max(T.x + T.r, this.foot) + this.gap + (good ? Math.max(r, CROWN_FOOT) : r), this.after(s.t, true));
     const c = this.words ? this.captionOf(s) : null;
     if (good) {
       // the crown's own boxes have to be free of the last limbs, their leaves and their words
