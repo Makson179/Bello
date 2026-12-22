@@ -408,7 +408,7 @@ function renderHeader() {
   if (task.disabled !== !model.rootId()) task.disabled = !model.rootId();
   hint(task, 'The task and this run\'s settings' + (run.task && short !== run.task ? ': ' + run.task : ''));
   if (inRows) put($('projectLine'), projectLine());
-  const pageTitle = (short ? short + ' · ' : '') + 'Bello run graph';
+  const pageTitle = (short ? short + ' · ' : '') + (inRows ? 'Bello run graph' : 'Bello run map');
   if (state.pageTitle !== pageTitle) { state.pageTitle = pageTitle; document.title = pageTitle; }
   renderStepper();
   const sentence = nowSentence();
@@ -444,12 +444,13 @@ function watchClock() {
 
 // ---- popovers: settings, the legend ---------------------------------------------------------
 function placeRail(pop, anchor) {
-  const rect = anchor.getBoundingClientRect();
+  if (!inRows && pop.id === 'legend') return;      // (it stands in the middle of the map: tree.css)
+  const rect = anchor.getBoundingClientRect(), edge = inRows ? 8 : 24;
   pop.style.left = ''; pop.style.top = ''; pop.style.right = ''; pop.style.bottom = '';
-  const phone = window.innerWidth <= 640, bottom = phone ? window.innerHeight - rect.top + 8 : Math.max(8, window.innerHeight - rect.bottom);
+  const phone = window.innerWidth <= 640, bottom = phone ? window.innerHeight - rect.top + 8 : Math.max(edge, window.innerHeight - rect.bottom);
   pop.style.setProperty('--bottom', bottom + 'px');
   pop.style.bottom = bottom + 'px';
-  if (phone) pop.style.left = pop.style.right = '8px';
+  if (phone) pop.style.left = pop.style.right = edge + 'px';
   else pop.style.left = (rect.right + 8) + 'px';
 }
 
@@ -610,6 +611,7 @@ function toggleLegend(open = !state.legend, { focus = false } = {}) {
     state.legendFrom = document.activeElement;
     legend.replaceChildren(buildLegend());
     legend.hidden = false;
+    legend.scrollTop = 0;
     placeRail(legend, $('railHelp'));
     if (focus) legend.querySelector('.closeBtn').focus({ preventScroll: true });
   } else {
@@ -648,10 +650,10 @@ function describerLine() {
   const info = narr.info || {};
   const by = model.describedBy({ b: info.by != null && narr.by[info.by] ? info.by : narr.by.length - 1 });
   const steps = [...narr.rows.keys()].filter((id) => (model.byId.get(id) || {}).key).length, names = narr.agents.size;
-  const counts = [steps ? steps + (steps === 1 ? ' step' : ' steps') : '', names ? names + (names === 1 ? ' subagent name' : ' subagent names') : '']
+  const named = inRows ? ' subagent name' : ' helper name', counts = [steps ? steps + (steps === 1 ? ' step' : ' steps') : '', names ? names + named + (names === 1 ? '' : 's') : '']
     .filter(Boolean).join(' and ');
   if (info.state === 'failed' && !steps && !names && !narr.task) {
-    return 'The describer stopped without descriptions: ' + (info.reason || 'an error') + '. The graph shows Bello\'s own titles.';
+    return 'The describer stopped without descriptions: ' + (info.reason || 'an error') + (inRows ? '. The graph' : '. The tree') + ' shows Bello\'s own titles.';
   }
   if (steps || names || narr.task) {
     let text = 'This run has descriptions from ' + (by || 'a model') + (counts ? ' (' + counts + ')' : '') + '.';

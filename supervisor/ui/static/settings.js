@@ -271,9 +271,10 @@ export function renderSettings(root, settings, { onClose, describer }) {
     }
     const line = root.querySelector('#setNarr');
     const text = describer ? describer() : '';
-    if (line && line.textContent !== text) line.textContent = text;
+    // (a model's name stays in one piece)
+    if (line && line.textContent !== text) line.replaceChildren(...text.split(/(\S+-\S+)/).map((part, i) => (i % 2 ? el('span', { class: 'setModel', text: part }) : part)));
     const port = location.port;
-    note.textContent = settings.where === 'cookie'
+    note.textContent = settings.where === 'cookie' && !inRows ? 'Kept in this browser, for every map you open.' : settings.where === 'cookie'
       ? 'Kept in this browser in a cookie for ' + (location.hostname || 'this address') + ', so every map you open with bello ui '
         + 'finds them again, whatever its port. The map server ignores it.'
       : settings.where === 'local'

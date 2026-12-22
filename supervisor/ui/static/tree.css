@@ -109,10 +109,12 @@ body.tree {
 .tree .spChip.bad { border-color: rgba(255, 97, 97, .45); color: #ff8f8f; }
 .tree .spNavBtn, .tree .cardBtn, .tree .linkBtn { border-radius: 8px; }
 .tree .spNavBtn:hover { background: #17181b; }
-.tree .pop { max-height: calc(100vh - var(--bottom, 40px) - 12px); border-color: var(--b2); border-radius: 12px; background: var(--panel); }
+/* (24 px from every edge of the window at least; the head of a dialog stays while the rest scrolls) */
+.tree .pop { max-width: calc(100vw - 48px); max-height: calc(100vh - var(--bottom, 24px) - 24px); border-color: var(--b2); border-radius: 12px; background: var(--panel); }
 
 .tree .settingsPop { width: 372px; }
-.tree .settings { padding: 18px 18px 16px; gap: 4px; }
+.tree .settings { padding: 0 18px 16px; gap: 4px; }
+.tree .setHead { position: sticky; top: 0; z-index: 1; margin: 0 -18px; padding: 16px 14px 6px 18px; background: var(--panel); }
 .tree .setHeadTitle { font-size: 16px; line-height: 22px; font-weight: 400; letter-spacing: -.2px; text-transform: none; color: var(--strong); }
 .tree .setTitle, .tree .setSub { margin: 6px 0 2px; font-size: 12.5px; line-height: 18px; font-weight: 400; color: var(--muted); }
 .tree .setSub { margin-top: 12px; }
@@ -123,6 +125,7 @@ body.tree {
 .tree .setName { font-size: 14px; line-height: 20px; color: var(--strong); }
 .tree .setHint { font-size: 12.5px; line-height: 18px; color: var(--muted); }
 .tree .setNarr { color: var(--body); }
+.tree .setModel { white-space: nowrap; }
 .tree .setNote { margin: 12px 0 0; padding-top: 12px; border-top: 1px solid var(--b1); font-size: 12px; line-height: 17px; }
 .tree .setSeg { gap: 2px; padding: 4px; border-color: var(--b1); border-radius: 999px; }
 .tree .setChoice span { padding: 4px 12px; border: 1px solid transparent; border-radius: 999px; font-size: 13px; line-height: 18px; color: var(--muted); }
@@ -134,35 +137,37 @@ body.tree {
 .tree .switch:checked::after { background: #0a0a0a; }
 
 /* how to read the tree (treehelp.js): each row beside a picture drawn as the map draws it */
-.tree .legend { width: min(1120px, calc(100vw - 96px)); }
-.tree .legendCard { padding: 16px 22px 20px; gap: 2px; }
+.tree .legend { --w: min(1180px, calc(100vw - 48px)); left: clamp(24px, calc(50vw + 28px - var(--w) / 2), calc(100vw - 24px - var(--w))); top: 0; bottom: 0; width: var(--w); height: fit-content; max-height: calc(100vh - 48px); margin: auto 0; }
+.tree .legendCard { padding: 0 26px 16px; gap: 1px; }
+.tree .legendHead { position: sticky; top: 0; z-index: 1; margin: 0 -26px; padding: 12px 18px 2px 26px; background: var(--panel); }
 .tree .legendTitle { font-size: 18px; line-height: 25px; font-weight: 400; letter-spacing: -.2px; }
 .tree .legendText { font-size: 13.5px; line-height: 20px; color: var(--sec); }
-.tree .legendCols { grid-template-columns: minmax(0, 390fr) minmax(0, 650fr); gap: 20px 36px; margin-top: 10px; }
-.tree .legendCol { gap: 22px; }
-.tree .legendGroup { gap: 14px; }
-.tree .legendGroup.two { display: grid; grid-template: auto repeat(var(--rows), auto) / repeat(2, minmax(0, 1fr)); grid-auto-flow: column; column-gap: 30px; }
+.tree .legendCols { grid-template-columns: minmax(0, 432fr) minmax(0, 660fr); gap: 18px 36px; margin-top: 5px; }
+.tree .legendCol { gap: 13px; }
+.tree .legendGroup { gap: 12px; }
+.tree .legendGroup.two { display: grid; grid-template: auto repeat(var(--rows), auto) / repeat(2, minmax(0, 1fr)); grid-auto-flow: column; column-gap: 28px; align-content: start; }
 .tree .legendGroup.two .legendGroupTitle { grid-column: 1 / -1; }
-.tree .legendGroupTitle { margin: 0 0 -8px; font-size: 12.5px; line-height: 18px; font-weight: 400; letter-spacing: 0; text-transform: none; }
-.tree .legendRow { grid-template-columns: 96px minmax(0, 1fr); gap: 16px; min-height: 45px; font-size: 13.5px; line-height: 18px; }
+.tree .legendGroup.two .legendRow { grid-template-columns: 56px minmax(0, 1fr); gap: 14px; min-height: 40px; }
+.tree .legendGroup.two .legendIcon { width: 56px; height: 40px; }
+.tree .legendGroupTitle { margin: 0 0 -6px; font-size: 12.5px; line-height: 18px; font-weight: 400; letter-spacing: 0; text-transform: none; }
+.tree .legendRow { grid-template-columns: 96px minmax(0, 1fr); gap: 16px; min-height: 44px; font-size: 13.5px; line-height: 18px; }
 .tree .legendIcon { width: 96px; height: 44px; }
 .tree .legendIcon canvas, .tree .legendIcon svg { display: block; }
-.tHelpPic { position: relative; width: 96px; height: 44px; border-radius: 6px; overflow: hidden; }
+.tHelpPic { position: relative; border-radius: 6px; overflow: hidden; }
 .tHelpPic > * { position: absolute; left: 0; top: 0; }
 
-@media (max-width: 1140px) {
-  .tree .legend { width: min(860px, calc(100vw - 96px)); }
+@media (max-width: 1000px) {
   .tree .legendCols { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
   .tree .legendGroup.two { display: flex; }
 }
+@media (max-width: 700px) { .tree .legendCols { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 1400px) { .tree .stepLine { width: 10px; margin: 0 6px; } }
 @media (max-width: 1240px) { .tree .projectLine, .tree .nowText { display: none; } }
 @media (max-width: 1100px) { .tree .stepLabel { display: none; } }
 @media (max-width: 720px) { .tree .stepper { display: none; } }
 @media (max-width: 640px) {
   .tree .shell { grid-template-columns: minmax(0, 1fr); grid-template-rows: 52px minmax(0, 1fr) 50px; }
-  .tree .legend { width: auto; }
-  .tree .legendCols { grid-template-columns: minmax(0, 1fr); }
+  .tree .legend { left: 24px; }
   .tree .top { grid-column: 1; height: auto; padding: 0 12px; gap: 10px; }
   .tree .wordmark { padding-right: 10px; }
   .tree .wordmark img { height: 19px; }

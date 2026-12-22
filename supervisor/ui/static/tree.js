@@ -89,6 +89,7 @@ export class TreeView extends GraphView {
   headFor() { return this.headWidth(); }
   captions() { return this.fit && this.fitK < 0.8 ? 'hover' : this.handlers.settings().captions; }
   setLift() {}                       // the words of a tree stand beside its steps: none has to make room for the mascot
+  fitCaps() {}                       // (the switch for the words has no word of its own here)
 
   // ---- the layout ------------------------------------------------------------------------------------------------------------
   update(force) {

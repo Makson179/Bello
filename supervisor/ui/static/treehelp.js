@@ -10,18 +10,19 @@ import { SIZE, drawStep, lookOf } from './treenodes.js';
 import { COLOR, LINE, TREE, WHOLE, paintWood } from './treepaint.js';
 import { bundleWood, crownWood, limbWood, rootWood, trunkWood } from './treewood.js';
 
-const W = 96, H = 44, SVG_NS = 'http://www.w3.org/2000/svg';
+const W = 96, H = 44, WS = 56, HS = 40, SVG_NS = 'http://www.w3.org/2000/svg';
 const AT = 600;                    // where the pictures cut their piece out of a trunk
 
 // ---- a picture ----------------------------------------------------------------------------------------------------------------
 // `draw(paint, step)` fills a view of the tree: x0, y0 the upper left corner in the tree's px, scale; `paint(wood)` paints
-// wood, `step(look, x, y, size)` puts a step on it. `cut`: where wood goes on beyond the picture, above it (-1) or below (1).
-function picture({ x0, y0, scale, thick = 1, cut = [] }, draw) {
+// wood, `step(look, x, y, size)` puts a step on it. `cut`: where wood goes on beyond the picture, above it (-1) or below (1);
+// `w`, `h`: its size on the page.
+function picture({ x0, y0, scale, thick = 1, cut = [], w = W, h = H }, draw) {
   const box = el('span', { class: 'tHelpPic', 'aria-hidden': 'true' }), canvas = document.createElement('canvas'), dpr = Math.min(3, window.devicePixelRatio || 1), ctx = canvas.getContext('2d');
   const svg = document.createElementNS(SVG_NS, 'svg');
-  canvas.width = W * dpr; canvas.height = H * dpr;
-  Object.assign(canvas.style, { width: W + 'px', height: H + 'px' });
-  svg.setAttribute('width', W); svg.setAttribute('height', H); svg.setAttribute('viewBox', `${x0} ${y0} ${W / scale} ${H / scale}`);
+  canvas.width = w * dpr; canvas.height = h * dpr;
+  for (const node of [box, canvas]) Object.assign(node.style, { width: w + 'px', height: h + 'px' });
+  svg.setAttribute('width', w); svg.setAttribute('height', h); svg.setAttribute('viewBox', `${x0} ${y0} ${w / scale} ${h / scale}`);
   ctx.setTransform(dpr * scale, 0, 0, dpr * scale, -x0 * dpr * scale, -y0 * dpr * scale);
   draw((wood) => paintWood(ctx, wood, WHOLE, LINE * thick), (look, x, y, size = 1) => {
     const g = document.createElementNS(SVG_NS, 'g');
@@ -51,8 +52,8 @@ const trunk = (x0, x1, knots = [], lanes = []) => dress(trunkWood(x0, x1, lanes)
 // One step in its piece of the trunk.
 function onTrunk(look, more = {}) {
   const x = AT, y = axisAt(x), scale = 0.78;
-  return picture({ x0: x - W / 2 / scale, y0: y - H / 2 / scale, scale, cut: [-1, 1] }, (paint, step) => {
-    paint(trunk(x - 70, x + 70, [knot(x, y, look.size)]));
+  return picture({ x0: x - WS / 2 / scale, y0: y - HS / 2 / scale, scale, cut: [-1, 1], w: WS, h: HS }, (paint, step) => {
+    paint(trunk(x - 60, x + 60, [knot(x, y, look.size)]));
     const g = step(look, x, y);
     if (more.ring) {
       const ring = document.createElementNS(SVG_NS, 'circle');
@@ -190,5 +191,5 @@ export function treeHelp({ story, close, mascot }) {
   return el('div', { class: 'legendCard' },
     el('div', { class: 'legendHead' }, el('h2', { class: 'legendTitle', text: 'How to read the tree' }), close),
     el('p', { class: 'legendText', text: 'Time runs from left to right. Hover a step to read it, click it to open it.' }),
-    el('div', { class: 'legendCols' }, el('div', { class: 'legendCol' }, group('The tree', tree)), el('div', { class: 'legendCol' }, two, group('The mascot', [last]))));
+    el('div', { class: 'legendCols' }, el('div', { class: 'legendCol' }, group('The tree', tree), group('The mascot', [last])), el('div', { class: 'legendCol' }, two)));
 }

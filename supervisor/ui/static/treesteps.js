@@ -99,6 +99,7 @@ export function treeStory(story) {
   };
   for (const s of story.steps) {
     if (s.hidden) { steps.push(s); continue; }
+    if (s.kind === 'task') { steps.push({ ...s, explain: 'The task Bello was given. The whole tree grew out of it.' }); drawn += 1; continue; }
     // (that a helper starts is what the step says that splits the work)
     if (s.kind === 'substart') { steps.push({ ...s, hidden: true }); continue; }
     if (s.kind === 'batch') { const act = mostOf((s.members || []).map((m) => ({ row: m.row, kind: (model && (model.byId.get(m.row) || {}).k) || 'exec' })), null); steps.push({ ...s, act: act === 'talk' ? 'run' : act }); drawn += 1; continue; }
