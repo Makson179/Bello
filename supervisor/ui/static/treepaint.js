@@ -1,8 +1,8 @@
-// Draws the wood of the tree view (treewood.js) on a 2D canvas: the soft light behind the leaves, the leaves behind the
-// wood, each strand's dark body with the lines on it in five steps of brightness, and the leaves before it. A part that
-// grows is drawn up to a time.
+// Draws the wood of the tree view (treewood.js, dressed by treeknots.js) on a 2D canvas: the soft light behind the leaves,
+// the leaves behind the wood, each strand's dark body with the lines on it in five steps of brightness, the leaves before
+// it and the dark holes of the steps. A part that grows is drawn up to a time.
 
-import { LEVELS } from './treewood.js';
+import { LEVELS } from './treeknots.js';
 import { clamp, ease } from './treemath.js';
 
 // The colours of the tree: each role its own (the coder blue, the completion review green, the adversary red, the
@@ -14,8 +14,8 @@ export const COLOR = { coder: 0, revision: 0, completion: 1, adversary: 2, check
 
 const LINE_ALPHA = [0.13, 0.27, 0.46, 0.70, 0.98], LINE_WHITE = [0, 0.04, 0.10, 0.18, 0.45];
 const LEAF_ALPHA = [0.16, 0.32, 0.54, 0.80, 1.0], LEAF_WHITE = [0, 0, 0.06, 0.16, 0.40];
-const BARK = '#0a0b0d';
-const LINE = 1.05;              // px a line is wide
+const BARK = '#0a0b0d', HOLE = '#0a0b0e';
+export const LINE = 1.05;       // px a line is wide
 const GLOW = 0.17;              // how strong the soft light behind a clump is
 
 const rgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
@@ -51,16 +51,18 @@ function traceTo(path, run, time) {
   trace(path, p, i, p[2 * i - 2] + (p[2 * i] - p[2 * i - 2]) * f, p[2 * i - 1] + (p[2 * i + 1] - p[2 * i - 1]) * f);
 }
 
-// A strand's body; up to a time it ends in a point.
+// A strand's body between its two edges; up to a time it ends in a point.
 function traceBody(path, b, time) {
-  const n = b.x.length, near = 0.09;
+  const n = b.t.length, near = 0.09;
   let last = n - 1;
   if (time < 2) { last = -1; while (last + 1 < n && b.t[last + 1] < time) last++; }
   if (last < 1) return;
-  const r = (i) => (time < 2 ? b.r[i] * ease(clamp((time - b.t[i]) / near, 0, 1)) : b.r[i]);
-  path.moveTo(b.x[0] + b.nx[0] * r(0), b.y[0] + b.ny[0] * r(0));
-  for (let i = 1; i <= last; i++) path.lineTo(b.x[i] + b.nx[i] * r(i), b.y[i] + b.ny[i] * r(i));
-  for (let i = last; i >= 0; i--) path.lineTo(b.x[i] - b.nx[i] * r(i), b.y[i] - b.ny[i] * r(i));
+  const put = (i, x, y, first) => {
+    if (time < 2) { const f = ease(clamp((time - b.t[i]) / near, 0, 1)); x = b.cx[i] + (x - b.cx[i]) * f; y = b.cy[i] + (y - b.cy[i]) * f; }
+    if (first) path.moveTo(x, y); else path.lineTo(x, y);
+  };
+  for (let i = 0; i <= last; i++) put(i, b.lx[i], b.ly[i], !i);
+  for (let i = last; i >= 0; i--) put(i, b.rx[i], b.ry[i], false);
   path.closePath();
 }
 
@@ -110,7 +112,7 @@ function drawGlow(ctx, g, size) {
 }
 
 // Draw a piece of wood, whole (time 2) or as far as it has grown. The context is already in the tree's own px.
-export function paintWood(ctx, wood, time = 2) {
+export function paintWood(ctx, wood, time = 2, width = LINE) {
   const whole = time >= 2;
   ctx.save();
   ctx.globalAlpha = 1;
@@ -134,7 +136,7 @@ export function paintWood(ctx, wood, time = 2) {
     ctx.fillStyle = ink.bark;
     ctx.fill(body);
     ctx.lineCap = 'butt';
-    ctx.lineWidth = LINE;
+    ctx.lineWidth = width;
     for (let k = 0; k < LEVELS; k++) {
       if (!lines[k]) continue;
       ctx.globalAlpha = ink.line[k].alpha;
@@ -143,5 +145,15 @@ export function paintWood(ctx, wood, time = 2) {
     }
   }
   drawLeaves(ctx, whole ? wood.paths.front : leafPaths(wood.front, time));
+  // the holes: darkest in their middle
+  ctx.globalAlpha = 0.97;
+  for (const h of wood.holes) {
+    const fill = ctx.createRadialGradient(h.x, h.y, 0, h.x, h.y, h.R * 1.34);
+    fill.addColorStop(0, '#050608'); fill.addColorStop(1, HOLE);
+    ctx.fillStyle = fill;
+    ctx.beginPath();
+    for (let i = 0; i < h.pts.length; i += 2) if (i) ctx.lineTo(h.pts[i], h.pts[i + 1]); else ctx.moveTo(h.pts[i], h.pts[i + 1]);
+    ctx.fill();
+  }
   ctx.restore();
 }

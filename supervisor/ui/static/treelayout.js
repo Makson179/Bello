@@ -14,13 +14,14 @@
 
 import { STEP, Rng, clamp, curve, ease, wiggle } from './treemath.js';
 import { axisAt, coreAt } from './treeform.js';
+import { knotOf } from './treeknots.js';
 import { sizeOf } from './treenodes.js';
 import { COLOR } from './treepaint.js';
 
 const SHARE = 3;            // steps of different agents within this many seconds may share an x
 const ORDER = 7;            // px from a step to the next one in time on another part of the tree, at least
-const GAP = 9;              // px between two discs on one line
-const FIRST = 30;           // where the first step stands
+const GAP = 10;             // px between two discs on one line: some wood stays between their knots
+const FIRST = 38;           // where the first step stands
 const TIP = 54;             // how far the trunk goes on past its last step while the run goes on
 const WORDS = 160;          // px a caption is wide, as a rule
 const LINE_H = 20, TIME_H = 18;
@@ -69,8 +70,11 @@ const hit = (a, b, m = 0) => a[0] < b[2] + m && b[0] < a[2] + m && a[1] < b[3] +
 export function layoutTree(story, opts) { return new Layout(story, opts).run(); }
 
 class Layout {
-  constructor(story, { up = 338, down = 350, measure, label, captions = 'story' } = {}) {
+  // up, down: the room above and below the trunk; step: how large the steps are drawn, of their own size, when the tree is
+  // drawn smaller than it is (they do not get as small as the wood does, so they need more of it).
+  constructor(story, { up = 338, down = 350, measure, label, captions = 'story', step = 1 } = {}) {
     this.story = story;
+    this.z = step; this.gap = GAP * step;
     this.measure = measure || ((text) => text.length * 7.2);
     this.label = label || clockText;
     this.words = captions !== 'hover';
@@ -81,7 +85,7 @@ class Layout {
     this.nodes = []; this.byId = new Map(); this.limbs = []; this.limbOf = new Map(); this.threads = []; this.fruits = []; this.captions = []; this.lanes = []; this.joints = [];
     this.taken = { up: [], down: [] };
     this.x = 0; this.t = -Infinity;                 // the last step placed: where, and its time
-    this.trunk = { x: FIRST - 22 - GAP, r: 0, last: null };
+    this.trunk = { x: FIRST - 21 - GAP, r: 0, last: null };
     this.base = { up: 0, down: 0 };                 // where the last limb left the trunk on each side
     this.count = new Map();                         // limbs so far of each role
     this.end = null; this.crown = null; this.fray = null;
@@ -224,8 +228,9 @@ class Layout {
   }
 
   // ---- steps ------------------------------------------------------------------------------------------------------------
+  rOf(s) { return (sizeOf(s) / 2) * this.z; }
   node(s, x, y, more = {}) {
-    const n = { id: s.id, step: s, x, y, r: sizeOf(s) / 2, limb: null, ...more };
+    const n = { id: s.id, step: s, x, y, r: this.rOf(s), limb: null, ...more };
     this.nodes.push(n);
     this.byId.set(s.id, n);
     this.right = Math.max(this.right, x + n.r);
@@ -245,9 +250,9 @@ class Layout {
 
   onTrunk({ s, role }) {
     if (s.kind === 'end') { this.finish(s); return; }
-    const r = sizeOf(s) / 2, T = this.trunk, from = this.sources(s), back = this.resultsFor(s);
-    let x = Math.max(T.x + T.r + GAP + r, this.after(s.t, from.length > 0 || back.length > 0));
-    for (const { L } of from) x = Math.max(x, L.node.x + 36);
+    const r = this.rOf(s), T = this.trunk, from = this.sources(s), back = this.resultsFor(s);
+    let x = Math.max(T.x + T.r + this.gap + r, this.after(s.t, from.length > 0 || back.length > 0));
+    for (const { L } of from) x = Math.max(x, L.node.x + 12);
     for (const h of back) x = Math.max(x, h.at[0] + 10);
     const c = this.captionOf(s);
     // a step that sets something off keeps the room for it: the review's limb over a "ready", the helpers beside a split
@@ -359,13 +364,13 @@ class Layout {
   // A step of the check itself, on its limb.
   onLimb({ s, c, h }) {
     if (h) { this.onHelper(s, h); return; }
-    const L = this.limbOf.get(c.id), r = sizeOf(s) / 2;
+    const L = this.limbOf.get(c.id), r = this.rOf(s);
     if (!L) return;
     const need = this.after(s.t), arc = (i) => i * STEP;
-    let i = Math.ceil(Math.max(L.s + (L.steps.length ? GAP + r : 14 + r), 0) / STEP);
+    let i = Math.ceil(Math.max(L.s + (L.steps.length ? this.gap + r : 15 + r), 0) / STEP);
     while (i < L.line.length - 1 && L.line[i][0] < need) i++;
     // it goes past the end step's place: the limb gets longer
-    if (arc(i) + r + GAP > arc(L.iEnd) - 22) {
+    if (arc(i) + r + this.gap > arc(L.iEnd) - 22) {
       const P = this.lineOf(L.form, L.side, L.x, L.key, Math.max(L.end[0], need, L.line[Math.min(i, L.line.length - 1)][0]) + r + 44);
       L.line = P.line; L.iEnd = P.iEnd; L.end = P.end;
       i = Math.min(i, L.iEnd - 6);
@@ -382,7 +387,7 @@ class Layout {
   close({ c }) {
     const L = this.limbOf.get(c.id), s = c.step;
     if (!L) return;
-    const r = sizeOf(s) / 2, first = s.kind === 'escalate' && !L.next;
+    const r = this.rOf(s), first = s.kind === 'escalate' && !L.next;
     if (first) {                             // cheap triage: a middle step on the way up, the limb ends a little behind it
       let i = Math.ceil(56 / STEP);
       while (i < L.iEnd && L.line[i][0] < this.after(s.t)) i++;
@@ -503,9 +508,9 @@ class Layout {
   }
 
   onHelper(s, h) {
-    const L = this.limbOf.get(h.id), r = sizeOf(s) / 2;
+    const L = this.limbOf.get(h.id), r = this.rOf(s);
     if (!L) return;
-    let x = Math.max(this.after(s.t), L.last.r ? L.last.x + L.last.r + GAP + r : L.x + L.rise * 0.86);
+    let x = Math.max(this.after(s.t), L.last.r ? L.last.x + L.last.r + this.gap + r : L.x + L.rise * 0.86);
     const c = this.words ? this.captionOf(s) : null;
     if (L.steps.length === 1 && L.name) x = Math.max(x, L.last.x + 26);
     if (s.kind === 'split') { const d = this.push([[x + 8, L.side * L.H + L.side * 20 - (L.side < 0 ? 60 : 0), x + 90, L.side * L.H + L.side * 20 + (L.side < 0 ? 0 : 60)]], L.where); if (d < 200) x += d; }
@@ -569,7 +574,7 @@ class Layout {
     L.boxes = [...lineBoxes(L.line.filter((p) => p[0] < L.x + L.rise + 6), 9, 4), [L.x + L.rise * 0.6, band - 14, h.open ? Infinity : x, band + 14], ...L.clumps.flatMap((q) => clumpBoxes(q, 5))];
     if (L.name && this.words) {
       const w = Math.min(L.name.w, Math.max(120, x - (L.x + L.rise) - 18)), x1 = L.x + L.rise + 16;
-      L.nameAt = [x1, L.helperTop = Math.min(...L.line.filter((p) => p[0] >= x1 - 4 && p[0] <= x1 + w).map((p) => p[1]), band) - 19, w];
+      L.nameAt = [x1, L.helperTop = Math.min(...L.line.filter((p) => p[0] >= x1 - 4 && p[0] <= x1 + w).map((p) => p[1]), band) - 23, w];
       L.boxes.push([x1 - 2, L.nameAt[1] - 12, x1 + w + 2, L.nameAt[1] + 4]);
     }
     this.take(L.boxes, L.where);
@@ -577,8 +582,8 @@ class Layout {
 
   // ---- the end --------------------------------------------------------------------------------------------------------------
   finish(s) {
-    const T = this.trunk, r = sizeOf(s) / 2, good = s.color === 'ok', from = this.sources(s);
-    let x = Math.max(T.x + T.r + GAP + r + (good ? 26 : 6), this.after(s.t, true) + (good ? 40 : 12));
+    const T = this.trunk, r = this.rOf(s), good = s.color === 'ok', from = this.sources(s);
+    let x = Math.max(T.x + T.r + this.gap + r + (good ? 26 : 6), this.after(s.t, true) + (good ? 40 : 12));
     const last = Math.max(this.base.up, this.base.down);
     if (last) x = Math.max(x, last + (good ? 150 : 70));
     const c = this.words ? this.captionOf(s) : null;
@@ -613,6 +618,22 @@ class Layout {
   }
 
   // ---- all of it ----------------------------------------------------------------------------------------------------------
+  // The knots the steps sit in: where, and which way the wood goes there. In the trunk, and in each limb.
+  knots() {
+    const at = (n, dx, dy) => { const L = Math.hypot(dx, dy) || 1; return { id: n.id, x: n.x, y: n.y, tx: dx / L, ty: dy / L, ...knotOf(n.r / this.z, this.z) }; }, trunk = [];
+    for (const L of this.limbs) L.knots = [];
+    for (const n of this.nodes) {
+      const L = n.limb ? this.limbOf.get(n.limb) : null;
+      if (!n.limb) { trunk.push(at(n, 2, axisAt(n.x + 1) - axisAt(n.x - 1))); continue; }
+      if (!L || L.state === 'dashed') continue;
+      let i = 0, near = Infinity;
+      L.line.forEach((p, k) => { const d = Math.hypot(p[0] - n.x, p[1] - n.y); if (d < near) { near = d; i = k; } });
+      const a = L.line[Math.max(0, i - 2)], b = L.line[Math.min(L.line.length - 1, i + 2)];
+      L.knots.push(at(n, b[0] - a[0], b[1] - a[1]));
+    }
+    return trunk;
+  }
+
   // The roles that act in this run or are sure to: the roots share the height between them.
   expected(acted) {
     const on = (this.story.model && this.story.model.run.roles) || {}, has = (role) => acted.some((a) => a.role === role);
@@ -641,17 +662,17 @@ class Layout {
     if (!this.end) tip = Math.max(T.x + T.r + TIP, this.x + 34, Math.max(this.base.up, this.base.down) + 60);
     const right = Math.max(this.right, tip || 0, this.fray ? this.fray.end : 0, ...this.captions.map((c) => c.x1));
     const acted = story.agents.filter((a) => a.acted && ROOT_ORDER.includes(a.role)).sort((a, b) => ROOT_ORDER.indexOf(a.role) - ROOT_ORDER.indexOf(b.role));
-    return { nodes: this.nodes, byId: this.byId, limbs: this.limbs, limbOf: this.limbOf, threads: this.threads, fruits: this.fruits, captions: this.words ? this.captions : [], lanes, joints: this.joints,
+    return { nodes: this.nodes, byId: this.byId, knots: this.knots(), limbs: this.limbs, limbOf: this.limbOf, threads: this.threads, fruits: this.fruits, captions: this.words ? this.captions : [], lanes, joints: this.joints,
       crown: this.crown, fray: this.fray, end: this.end, tip, stopped: story.stopped, live: this.live, right: Math.ceil(right + 14), front: Math.max(this.x, tip || 0),
       names: this.limbs.filter((L) => L.nameAt).map((L) => ({ id: 'name:' + L.key, agent: L.id, text: L.name.text, x: L.nameAt[0], y: L.nameAt[1], w: L.nameAt[2] })), tipY: axisAt(tip || (this.end ? this.end.x : 0)),
       top: Math.min(-120, ...this.taken.up.map((b) => b[1])), bottom: Math.max(120, ...this.taken.down.map((b) => b[3])),
-      roots: rootRows(acted, this.expected(acted), this.up, this.down), v: this.v, up: this.up, down: this.down };
+      acted, roles: this.expected(acted), z: this.z, v: this.v, up: this.up, down: this.down };
   }
 }
 
 // ---- where words may stand ------------------------------------------------------------------------------------------------
 function trunkPlaces(s, x) {
-  const above = axisAt(x) - 38, below = axisAt(x) + 50;
+  const above = axisAt(x) - 41, below = axisAt(x) + 54;
   if (s.kind === 'task') return [{ x0: x - 8, y1: above - 20 }, { x0: x - 8, y1: above }];
   if (s.kind === 'ready') return [{ x0: x - 44, y0: below, side: 'down' }, { x1: x + 40, y0: below, side: 'down' }, { x1: x + 14, y1: above }, { x0: x - 44, y0: below + 24, side: 'down' }];
   if (s.kind === 'split') return [{ x1: x + 6, y1: above }, { x1: x + 6, y0: below, side: 'down' }, { x1: x - 20, y1: above - 40 }];
@@ -678,12 +699,12 @@ function barePlaces(side, end) {
 // The end of a run that completed: around the end step at x the trunk parts into six limbs. [where it leaves the trunk,
 // its line, its clumps: [how far along the line, x, y, half width, half height, depth, z]].
 const CROWN = [
-  [-106, [[-106, -8, -6], [-50, -44, -10], [2, -94, -14], [52, -144, -16], [88, -202, -18], [116, -248, -18]], [[0.98, 116, -272, 54, 44, 34, -16], [0.70, 98, -202, 43, 38, 28, -20], [0.80, 168, -236, 46, 40, 30, -12]]],
-  [-62, [[-62, -10, 0], [0, -46, 4], [68, -92, 6], [134, -124, 4], [198, -160, 0], [252, -172, -4]], [[0.98, 256, -196, 56, 52, 36, -4], [0.72, 206, -216, 46, 42, 30, -14], [0.66, 208, -130, 46, 34, 28, 8]]],
-  [-24, [[-24, -12, 4], [30, -50, 6], [102, -84, 8], [184, -94, 6], [252, -78, 2], [312, -62, 0]], [[0.98, 320, -94, 50, 52, 36, 0], [0.66, 270, -48, 46, 30, 28, 10]]],
-  [-24, [[-24, -10, 4], [30, 30, 6], [102, 64, 8], [184, 70, 6], [252, 56, 2], [312, 40, 0]], [[0.98, 324, 58, 48, 54, 36, 0], [0.66, 272, 84, 44, 32, 28, 10]]],
-  [-66, [[-66, -10, 0], [-6, 32, 4], [58, 80, 6], [122, 120, 4], [186, 148, 0], [244, 162, -4]], [[0.66, 206, 118, 44, 32, 28, 8], [0.98, 260, 174, 56, 48, 36, -4], [0.72, 204, 206, 48, 40, 30, -14]]],
-  [-110, [[-110, -8, -6], [-60, 36, -10], [-22, 90, -14], [24, 138, -16], [64, 184, -18], [98, 222, -18]], [[0.80, 160, 222, 48, 38, 30, -12], [0.70, 80, 188, 42, 36, 28, -20], [0.98, 104, 242, 56, 40, 34, -16]]],
+  [-112, [[-112, -8, -6], [-56, -44, -10], [-6, -94, -14], [34, -144, -16], [62, -202, -18], [80, -248, -18]], [[0.98, 80, -272, 52, 44, 34, -16], [0.70, 68, -200, 40, 38, 28, -20], [0.80, 126, -238, 44, 40, 30, -12]]],
+  [-68, [[-68, -10, 0], [-8, -46, 4], [46, -94, 6], [96, -130, 4], [142, -164, 0], [180, -176, -4]], [[0.98, 182, -198, 54, 52, 36, -4], [0.72, 146, -212, 44, 42, 30, -14], [0.66, 150, -138, 43, 33, 28, 8]]],
+  [-28, [[-28, -12, 4], [20, -54, 6], [74, -90, 8], [134, -106, 6], [182, -98, 2], [222, -86, 0]], [[0.98, 226, -112, 47, 50, 36, 0], [0.66, 194, -76, 42, 27, 28, 10]]],
+  [-28, [[-28, -10, 4], [20, 34, 6], [74, 72, 8], [134, 84, 6], [182, 76, 2], [222, 64, 0]], [[0.98, 230, 84, 46, 48, 36, 0], [0.66, 192, 102, 41, 30, 28, 10]]],
+  [-72, [[-72, -10, 0], [-14, 32, 4], [38, 82, 6], [86, 126, 4], [132, 154, 0], [174, 168, -4]], [[0.66, 146, 128, 41, 31, 28, 8], [0.98, 184, 180, 53, 47, 36, -4], [0.72, 144, 208, 45, 40, 30, -14]]],
+  [-116, [[-116, -8, -6], [-68, 36, -10], [-30, 90, -14], [8, 138, -16], [40, 184, -18], [66, 222, -18]], [[0.80, 118, 224, 45, 38, 30, -12], [0.70, 56, 186, 40, 36, 28, -20], [0.98, 72, 242, 53, 40, 34, -16]]],
 ];
 function crownOf(x, v) {
   const mid = axisAt(x);
@@ -693,10 +714,11 @@ function crownOf(x, v) {
 }
 
 // ---- the roots ---------------------------------------------------------------------------------------------------------------
-// Each role's place on the left: its bundle of roots at `y`, its name above it (the roles above the trunk and the coder)
-// or under it. They share the height; with four roles the bundles lie where the picture has them. The room of the
+// Each role's place on the left, in px of the screen from the trunk's level (`up` and `down`: the room above and below it):
+// its bundle of roots at `y`, its name above it (the roles above the trunk and the coder) or under it. They share the
+// height; with four roles the bundles lie where the picture has them. The room of the
 // roles that are sure to act is kept from the start, so the ones that stand need not move when they do.
-function rootRows(acted, roles, up, down) {
+export function rootRows(acted, roles, up, down) {
   const top = -up + 26, bottom = down - 66, rows = [], agents = roles.map((role) => acted.find((a) => a.role === role) || { role });
   const size = { completion: [76, 38], runtime: [58, 26], triage: [44, 18], coder: [88, 42], revision: [58, 26], adversary: [74, 34], checker: [66, 30] };
   const above = agents.filter((a) => ['completion', 'runtime', 'triage', 'coder', 'revision'].includes(a.role)), below = agents.filter((a) => !above.includes(a));
@@ -763,7 +785,11 @@ export function woodSpec(L) {
     const at = (i) => clumps[clumps.length - 3 + i] || null;
     for (let i = 0; i < 3; i++) list.push({ clump: L.ends.length ? at(i) : null, leave: L.ends.length && at(i) ? at(i).leave : -i * 9 });
     for (let i = 0; i < clumps.length - 3; i++) list.push({ clump: clumps[i], leave: clumps[i].leave });
-  } else for (let i = 0; i < n; i++) list.push({ clump: clumps[i] || null, leave: clumps[i] && L.state !== 'stub' ? FORMS[L.form].clumps[i][6] : -6 - i * 7 });
+  } else {
+    // (while the check runs its first strands close round the knot of its end step)
+    const end = L.state === 'stub' ? 18 : 34;
+    for (let i = 0; i < n; i++) list.push({ clump: clumps[i] || null, leave: i < 3 && (L.state === 'open' || L.state === 'stub') ? end : FORMS[L.form].clumps[i][6] });
+  }
   const a = L.line[Math.max(0, L.iEnd - 4)], b = L.line[L.iEnd], tx = b[0] - a[0], ty = b[1] - a[1], T = Math.max(Math.hypot(tx, ty), 1e-6);
   list.forEach((s, i) => { s.off = s.clump ? (-ty / T) * (s.clump.x - b[0]) + (tx / T) * (s.clump.y - b[1]) : i; });
   const rank = list.slice().sort((p, q) => p.off - q.off);

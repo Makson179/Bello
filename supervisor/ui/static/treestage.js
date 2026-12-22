@@ -3,13 +3,15 @@
 //
 // What stands is painted once, in tiles that lie in the scrolled content: panning moves them and paints nothing. The
 // trunk has tiles of its own over those of the limbs, so a limb comes out from behind it also while it grows. Only what
-// grows is painted at every frame, on a canvas of its own, and goes into the tiles when it stands. The ground, the roots
-// and the sky stay at the left of the view, so the trunk slides out from behind the edge of the ground.
+// grows, or opens for a new step, is painted at every frame, on a canvas of its own, and goes into the tiles when it
+// stands. The ground, the roots and the sky stay at the left of the view and keep their size, however small the tree is
+// drawn: the trunk slides out from behind the edge of the ground.
 
 import { STEP, Rng, clamp, ease } from './treemath.js';
 import { axisAt, coreAt } from './treeform.js';
 import { ROOT_IN, crownWood, limbWood, rootWood, tipWood, trunkWood } from './treewood.js';
-import { COLOR, TREE, alpha, paintWood } from './treepaint.js';
+import { COLOR, LINE, TREE, alpha, paintWood } from './treepaint.js';
+import { Knots, dress } from './treeknots.js';
 import { woodSpec } from './treelayout.js';
 
 export const GROUND = 262;          // px from the left of the map to the edge of the ground
@@ -18,7 +20,10 @@ const TILE = 512;                   // px a tile is wide
 const AHEAD = 2;                    // tiles kept ready beside the ones in view
 const BRUSH = 92;                   // the trunk's last px while the run goes on: they are painted as its brush
 const BAND = [-54, 70];             // the trunk's tiles, from its middle
-const GROW = { step: 480, limb: 620, leaves: 900, crown: 1500, root: 620, row: 320 };   // ms
+const FROM = 66;                    // px from the edge of the ground where they begin: up to there it is drawn with the roots
+const TRUNK_W = 30, LIMB_W = 13;    // half the width of the wood the knots lie in (the trunk with the lanes under it)
+const EDGE = [[13, 0.07], [9.5, 0.12], [6.5, 0.2], [4, 0.3], [1.5, 1]];   // the lit edge of the ground: strokes of [width, strength]
+const GROW = { step: 480, limb: 620, leaves: 900, crown: 1500, root: 620, row: 320, knot: 350 };   // ms
 
 const bend = (y) => (y * y) / BEND;
 const easeOut = (p) => 1 - (1 - clamp(p, 0, 1)) ** 3;
@@ -75,6 +80,7 @@ export class Stage {
     this.growing = canvasOf('tGrow', canvas, svg);
     this.trunkTiles = new Tiles(box('tTrunk', canvas, svg), (ctx, i) => this.paintTrunk(ctx, i));
     this.tip = canvasOf('tTip', canvas, svg);
+    this.start = canvasOf('tStart', canvas, svg);
     this.collar = canvasOf('tCollar', box('tStick', canvas, svg));
     this.light = canvasOf('tLight', box('tStick', canvas, svg));
     this.veil = canvasOf('tVeil', heads, heads.firstChild);
@@ -84,6 +90,7 @@ export class Stage {
     this.o = null; this.tree = null;
     this.limbs = new Map();                        // key → { L, sig, wood, grow, len, state }
     this.roots = new Map();                        // role → { y, spread, wood, t, grow, ... }
+    this.known = new Set(); this.opening = new Map();   // the steps the wood has parted for, and the ones it is just opening for
     this.at = null;                                // how far the trunk is drawn, and how it ends
     this.jobs = 0;
     this.sparks = []; this.lastSpark = 0; this.lit = false;
@@ -101,6 +108,7 @@ export class Stage {
     const band = [Math.round(o.y0 + BAND[0] * o.k), Math.round((BAND[1] - BAND[0]) * o.k)];
     this.limbTiles.set(size, 0, o.height);
     this.trunkTiles.set(size, band[0], band[1]);
+    this.setKnots(moves && !first, now);
     this.setLimbs(moves && !first, now);
     this.setTrunk(moves && !first, now);
     this.setRoots(moves && !first, now, !was || size !== [was.k, was.dpr, was.y0, was.height].join('|') || was.ground !== o.ground);
@@ -108,18 +116,41 @@ export class Stage {
     this.frame(now);
   }
 
+  // The wood opens for a step that is new.
+  setKnots(moves, now) {
+    const known = new Set();
+    for (const list of [this.tree.knots, ...this.tree.limbs.map((L) => L.knots)]) {
+      for (const k of list) {
+        known.add(k.id);
+        if (moves && !this.known.has(k.id) && this.inView(k.x - 40, k.x + 40)) this.opening.set(k.id, { t0: now + (k.R > 20 ? 170 : 70) * this.pace, dur: GROW.knot * this.pace });
+      }
+    }
+    for (const id of [...this.opening.keys()]) if (!known.has(id)) this.opening.delete(id);
+    this.known = known;
+  }
+  openAt(id, now) { const q = this.opening.get(id); return q ? easeOut((now - q.t0) / q.dur) : 1; }
+  // The knots of a piece of wood from x0 to x1, each as far open as it is now.
+  knots(list, x0, x1, w, now = null) { return new Knots(list.filter((k) => k.x > x0 - 60 && k.x < x1 + 60).map((k) => ({ ...k, open: now == null ? 1 : this.openAt(k.id, now) })), w); }
+
   inView(x0, x1) { const { k, left, view } = this.o; return x1 * k > left - 200 && x0 * k < left + view + 200; }
 
   setLimbs(moves, now) {
     const seen = new Set();
     for (const L of this.tree.limbs) {
       seen.add(L.key);
-      const c = L.clumps || [], sig = [L.state, L.form, L.side, L.x.toFixed(1), L.iEnd, L.end[0].toFixed(1), L.end[1].toFixed(1), c.map((q) => q.x.toFixed(0) + ',' + q.rx.toFixed(1)).join(';')].join(' ');
+      const c = L.clumps || [], in2 = L.knots.map((k) => k.id).join(','), sig = [L.state, L.form, L.side, L.x.toFixed(1), L.iEnd, L.end[0].toFixed(1), L.end[1].toFixed(1), c.map((q) => q.x.toFixed(0) + ',' + q.rx.toFixed(1)).join(';')].join(' ');
       let rec = this.limbs.get(L.key);
-      if (rec && rec.sig === sig) { rec.L = L; continue; }
+      if (rec && rec.sig === sig) {
+        rec.L = L;
+        if (rec.in !== in2) {                                                // the same limb with another step on it
+          rec.in = in2; rec.dressed = null;
+          if (moves && L.knots.some((k) => this.opening.has(k.id)) && !rec.grow) rec.grow = { from: rec.full, to: rec.full, t0: now, dur: (GROW.knot + 80) * this.pace };
+        }
+        continue;
+      }
       const full = L.state === 'leaves' || L.state === 'bare' ? 2 : 1, len = L.iEnd * STEP + 66;
       const x1 = Math.max(L.end[0] + 60, ...c.map((q) => q.x + q.rx * 1.5 + 16)), old = rec;
-      rec = { L, sig, len, full, x: L.x, x0: L.x - 80, x1, wood: null, grow: null };
+      rec = { L, sig, in: in2, len, full, x: L.x, x0: L.x - 80, x1, wood: null, dressed: null, grow: null };
       this.limbs.set(L.key, rec);
       if (!moves || !this.inView(rec.x0, rec.x1)) continue;
       let from = 0;
@@ -142,9 +173,14 @@ export class Stage {
     return p >= 1 ? g.to : g.from + (g.to - g.from) * easeOut(p);
   }
 
-  woodOf(rec) {
+  // The wood of a limb, parted around its steps; while it opens for a new one, as far as it has got.
+  woodOf(rec, now = null) {
     if (!rec.wood) { const spec = woodSpec(rec.L); rec.wood = spec ? limbWood(spec) : 'dashed'; }
-    return rec.wood;
+    if (rec.wood === 'dashed') return rec.wood;
+    const K = rec.L.knots;
+    if (now != null && K.some((k) => this.opening.has(k.id))) return dress(rec.wood, this.knots(K, -Infinity, Infinity, LIMB_W, now));
+    if (!rec.dressed) rec.dressed = dress(rec.wood, this.knots(K, -Infinity, Infinity, LIMB_W));
+    return rec.dressed;
   }
 
   // How far the trunk goes: to its brush while the run goes on, to the crown or to where it broke off when it is over.
@@ -157,7 +193,7 @@ export class Stage {
       const from = this.tipAt(was, now);
       at.grow = { from, to, t0: now, dur: GROW.step * this.pace * (kind === 'crown' ? 0.7 : 1) };
       if (T.crown) at.crownGrow = { t0: now + at.grow.dur * 0.72, dur: GROW.crown * this.pace };
-      at.bake = Math.max(40, Math.min(from, was.bake + BRUSH) - BRUSH);
+      at.bake = Math.max(FROM, Math.min(from, was.bake + BRUSH) - BRUSH);
     }
     this.at = at;
     this.settleTrunk();
@@ -169,21 +205,21 @@ export class Stage {
   settleTrunk() {
     const at = this.at, T = this.tree;
     if (at.grow || at.crownGrow) return;
-    at.bake = Math.max(40, at.kind === 'crown' ? T.crown.x0 + 6 : at.kind === 'fray' ? T.end ? T.end.x + 6 : at.to - 150 : at.to - BRUSH);
+    at.bake = Math.max(FROM, at.kind === 'crown' ? T.crown.x0 + 6 : at.kind === 'fray' ? T.end ? T.end.x + 6 : at.to - 150 : at.to - BRUSH);
   }
 
   // ---- the tiles ----------------------------------------------------------------------------------------------------------------
   limbSig(i) {
     const { k } = this.o, x0 = (i * TILE) / k, x1 = x0 + TILE / k;
     let sig = '';
-    for (const rec of this.limbs.values()) if (rec.x1 > x0 && rec.x0 < x1 && !rec.grow) sig += rec.L.key + rec.sig + '/';
+    for (const rec of this.limbs.values()) if (rec.x1 > x0 && rec.x0 < x1 && !rec.grow) sig += rec.L.key + rec.sig + rec.in + '/';
     return sig;
   }
   trunkSig(i) {
     const { k } = this.o, x0 = (i * TILE) / k, x1 = x0 + TILE / k, end = this.at.bake;
     if (end <= x0) return 'none';
-    return (end < x1 + 420 / k ? end.toFixed(1) : '') + '|' + this.tree.lanes.filter((l) => l.to > x0 - 20 && l.from < x1 + 20).map((l) => l.key + l.from.toFixed(0) + ':' + l.to.toFixed(0)).join(';')
-      + '|' + this.tree.joints.filter((x) => x > x0 - 20 && x < x1 + 20).join(';');
+    return (end < x1 + 60 ? end.toFixed(1) : '') + '|' + this.tree.lanes.filter((l) => l.to > x0 - 20 && l.from < x1 + 20).map((l) => l.key + l.from.toFixed(0) + ':' + l.to.toFixed(0)).join(';')
+      + '|' + this.tree.joints.filter((x) => x > x0 - 20 && x < x1 + 20).join(';') + '|' + this.tree.knots.filter((q) => q.x > x0 - 60 && q.x < Math.min(x1, end) + 60).map((q) => q.id + q.x.toFixed(1)).join(';');
   }
 
   paintLimbs(ctx, i) {
@@ -191,8 +227,8 @@ export class Stage {
     this.painted += 1;
     for (const rec of this.limbs.values()) if (rec.x1 > x0 && rec.x0 < x1 && !rec.grow) this.paintLimb(ctx, rec, 2);
   }
-  paintLimb(ctx, rec, time) {
-    const wood = this.woodOf(rec);
+  paintLimb(ctx, rec, time, now = null) {
+    const wood = this.woodOf(rec, now);
     if (wood === 'dashed') this.paintDashed(ctx, rec.L, Math.min(1, time)); else paintWood(ctx, wood, time);
   }
 
@@ -222,9 +258,9 @@ export class Stage {
     const { k } = this.o, x0 = (i * TILE) / k, x1 = x0 + TILE / k, end = this.at.bake;
     this.painted += 1;
     if (end <= x0 + 1) return;
-    const from = i === 0 ? 40 : x0;
+    const from = i === 0 ? FROM : x0;
     if (Math.min(x1, end) - from < STEP) return;
-    paintWood(ctx, trunkWood(from, x1, this.tree.lanes, { first: i === 0, end: end < x1 + 420 ? end : null }));
+    paintWood(ctx, dress(trunkWood(from, x1, this.tree.lanes, { first: i === 0, end: end < x1 + 60 ? end : null }), this.knots(this.tree.knots, from, x1, TRUNK_W)));
     for (const x of this.tree.joints) if (x > x0 - 20 && x < x1 + 20) this.paintJoint(ctx, x);
   }
 
@@ -247,7 +283,7 @@ export class Stage {
     const o = this.o;
     if (!o) return;
     o.left = left; o.view = view;
-    this.veil.style.opacity = String(clamp(left / 40, 0, 1));
+    this.veil.style.opacity = this.collar.style.opacity = String(clamp(left / 40, 0, 1));
     const last = Math.max(0, Math.ceil(o.width / TILE) - 1), i0 = clamp(Math.floor(left / TILE), 0, last), i1 = clamp(Math.floor((left + view) / TILE), 0, last);
     for (let i = i0; i <= i1; i++) { this.limbTiles.show(i, this.limbSig(i), o); this.trunkTiles.show(i, this.trunkSig(i), o); }
     this.range = [Math.max(0, i0 - AHEAD), Math.min(last, i1 + AHEAD)];
@@ -272,58 +308,80 @@ export class Stage {
   ready() { return !this.jobs; }
 
   // ---- the sky and the ground ------------------------------------------------------------------------------------------------------
-  edge(y) { return this.o.ground - bend(y) * this.o.k; }   // the edge of the ground at y (the tree's px), in CSS px
+  edge(y) { return this.o.ground - bend(y); }   // the edge of the ground at y from the trunk's level, in CSS px
 
   drawSky() {
-    const o = this.o, W = o.area, H = o.height, c = this.sky, ctx = c.getContext('2d'), k = o.k, X = o.ground, Y = o.y0;
+    const o = this.o, W = o.area, H = o.height, c = this.sky, ctx = c.getContext('2d');
     c.width = Math.round(W * o.dpr); c.height = Math.round(H * o.dpr);
     Object.assign(c.style, { width: W + 'px', height: H + 'px' });
     ctx.setTransform(o.dpr, 0, 0, o.dpr, 0, 0);
-    // the light comes over the edge of the ground: violet far out, orange close by
-    for (const [rx, ry, stops] of [[496, 620, [[0, '#7c3aed', 0.20], [0.55, '#4c2fb8', 0.10], [1, '#4c2fb8', 0]]], [193, 420, [[0, '#ff8a3a', 0.40], [0.35, '#ff7a17', 0.16], [1, '#ff7a17', 0]]]]) {
-      ctx.save();
-      ctx.translate(X, Y); ctx.scale((rx / ry) * k, k);
-      const g = ctx.createRadialGradient(0, 0, 0, 0, 0, ry);
-      for (const [at, color, a] of stops) g.addColorStop(at, alpha(color, a));
-      ctx.fillStyle = g;
-      ctx.fillRect(-ry, -ry, 2 * ry, 2 * ry);
-      ctx.restore();
+    ctx.drawImage(this.dawn(W, H), 0, 0, W, H);
+    this.strokeEdge(ctx, EDGE);
+  }
+
+  // The light that comes over the edge of the ground: violet far out, orange close by, and a bright rim along the edge.
+  // Worked out for each px, with a little noise, so that no band shows in so dark a picture.
+  dawn(W, H) {
+    const o = this.o, c = document.createElement('canvas'), ctx = c.getContext('2d'), k = Math.max(1, H / 700), rng = new Rng('sky');
+    c.width = Math.max(1, Math.round(W)); c.height = Math.max(1, Math.round(H));
+    const img = ctx.createImageData(c.width, c.height), D = img.data, noise = new Float32Array(4096);
+    for (let i = 0; i < noise.length; i++) noise[i] = rng.u() - 0.5;
+    const far = Math.min(c.width, Math.ceil(o.ground + 500 * k)), rim = clamp(o.y0 / H, 0.3, 0.7);
+    for (let j = 0; j < c.height; j++) {
+      const y = j + 0.5 - o.y0, edge = this.edge(y), down = (j + 0.5) / H;
+      // how bright the rim is at this height
+      const glow = down < 0.22 ? 0.12 + (0.38 * down) / 0.22 : down < rim ? 0.5 + (0.5 * (down - 0.22)) / (rim - 0.22) : down < 0.78 ? 1 - (0.5 * (down - rim)) / (0.78 - rim) : 0.5 - (0.38 * (down - 0.78)) / 0.22;
+      const warm = clamp(1 - Math.abs(down - rim) / 0.26, 0, 1);
+      for (let i = 0; i < c.width; i++) {
+        let r = 10, g = 10, b = 10;
+        const x = i + 0.5 - o.ground;
+        if (i < far) {
+          const v = Math.hypot(x / 496, y / 620) / k, w = Math.hypot(x / 193, y / 420) / k, e = Math.abs(i + 0.5 - edge) / 29;
+          if (v < 1) { const a = v < 0.55 ? 0.20 - (0.10 * v) / 0.55 : (0.10 * (1 - v)) / 0.45, t = Math.min(1, v / 0.55); r += (124 - 48 * t - r) * a; g += (58 - 11 * t - g) * a; b += (237 - 53 * t - b) * a; }
+          if (w < 1) { const a = w < 0.35 ? 0.40 - (0.24 * w) / 0.35 : (0.16 * (1 - w)) / 0.65, t = Math.min(1, w / 0.35); r += (255 - r) * a; g += (138 - 16 * t - g) * a; b += (58 - 35 * t - b) * a; }
+          if (e < 1) { const a = 0.36 * glow * (1 - e) ** 1.35; r += (255 - r) * a; g += (178 + 68 * warm - g) * a; b += (122 + 112 * warm - b) * a; }
+        }
+        const p = 4 * (j * c.width + i), n = noise[(i * 7 + j * 131 + ((i * j) & 63)) & 4095];
+        D[p] = r + n + 0.5; D[p + 1] = g + n + 0.5; D[p + 2] = b + n + 0.5; D[p + 3] = 255;
+      }
     }
-    this.strokeEdge(ctx, [[58, 0.035], [48, 0.04], [39, 0.05], [31, 0.06], [24, 0.07], [17, 0.08], [11, 0.09]]);
+    ctx.putImageData(img, 0, 0);
+    return c;
   }
 
   // The edge of the ground, lit most where the trunk comes out: strokes of [width, strength].
   strokeEdge(ctx, strokes, x0 = 0) {
-    const o = this.o, top = -o.y0 / o.k - 6, bottom = (o.height - o.y0) / o.k + 6, g = ctx.createLinearGradient(0, 0, 0, o.height);
+    const o = this.o, top = -o.y0 - 6, bottom = o.height - o.y0 + 6, g = ctx.createLinearGradient(0, 0, 0, o.height);
     for (const [at, color, a] of [[0, '#ffb27a', 0.12], [0.22, '#ffb27a', 0.5], [clamp(o.y0 / o.height, 0.3, 0.7), '#fff6ea', 1], [0.78, '#ffb27a', 0.5], [1, '#ffb27a', 0.12]]) g.addColorStop(at, alpha(color, a));
     ctx.save();
     ctx.beginPath();
-    for (let y = top; y <= bottom; y += 8) ctx.lineTo(x0 + this.edge(y), o.y0 + y * o.k);
+    for (let y = top; y <= bottom; y += 8) ctx.lineTo(x0 + this.edge(y), o.y0 + y);
     ctx.strokeStyle = g;
     for (const [w, a] of strokes) { ctx.lineWidth = w; ctx.globalAlpha = a; ctx.stroke(); }
     ctx.restore();
   }
 
   shape(ctx, more = 0) {
-    const o = this.o, top = -o.y0 / o.k - 6, bottom = (o.height - o.y0) / o.k + 6;
+    const o = this.o, top = -o.y0 - 6, bottom = o.height - o.y0 + 6;
     ctx.beginPath();
-    for (let y = top; y <= bottom; y += 8) ctx.lineTo(this.edge(y) + more, o.y0 + y * o.k);
+    for (let y = top; y <= bottom; y += 8) ctx.lineTo(this.edge(y) + more, o.y0 + y);
     ctx.lineTo(-10, o.height + 10); ctx.lineTo(-10, -10);
     ctx.closePath();
   }
 
   setRoots(moves, now, resized) {
-    const seen = new Set();
-    let dirty = resized;
-    for (const row of this.tree.roots) {
-      const role = row.agent.role, sig = row.y.toFixed(1) + '|' + row.spread.toFixed(1) + '|' + this.o.ground;
+    const seen = new Set(), first = this.firstKnots();
+    let dirty = resized || first !== this.firstIds;
+    if (first !== this.firstIds) { this.firstIds = first; for (const rec of this.roots.values()) if (rec.wood) rec.wood = null; }
+    for (const row of this.o.rows) {
+      const role = row.agent.role, sig = row.y.toFixed(1) + '|' + row.spread.toFixed(1) + '|' + this.o.ground + ':' + this.o.k.toFixed(3);
       seen.add(role);
       const rec = this.roots.get(role);
       if (rec && rec.sig === sig) continue;
       dirty = true;
       const next = { role, row, sig, wood: null, grow: null, move: null, y: row.y, spread: row.spread };
       if (moves && !rec) next.grow = { t0: now, dur: GROW.root * this.pace };
-      if (moves && rec && rec.sig.split('|')[2] === String(this.o.ground)) next.move = { y: this.rootY(rec, now), spread: rec.spread, t0: now, dur: GROW.row * this.pace };
+      if (moves && rec && rec.sig.split('|')[2] === sig.split('|')[2]) next.move = { y: this.rootY(rec, now), spread: rec.spread, t0: now, dur: GROW.row * this.pace };
       this.roots.set(role, next);
     }
     for (const role of [...this.roots.keys()]) if (!seen.has(role)) { this.roots.delete(role); dirty = true; }
@@ -333,19 +391,22 @@ export class Stage {
 
   rootOf(rec, y) {
     if (rec.wood && rec.wood.y === y) return rec.wood;
-    const role = rec.role, own = this.tree.limbs.find((L) => L.role === role && L.lane && L.lane.side > 0 && L.lane.from === 0);
+    const role = rec.role, own = this.tree.limbs.find((L) => L.role === role && L.lane && L.lane.side > 0 && L.lane.from === 0), k = this.o.k;
     const lane = role === 'coder' ? null : own ? { ...own.lane, to: 1e6 }
       : { key: 'root:' + role, side: rec.row.above ? -1 : 1, off: rec.row.above ? (x) => coreAt(x) * (1.02 - 0.5 * Math.min(1, x / 90)) : (x) => coreAt(x) + 1, n: { completion: 9, revision: 5, runtime: 4 }[role] || 3, r: 4.3, gap: rec.row.above ? 0.8 : 4, from: 0, to: 1e6 };
-    rec.wood = rootWood([{ key: role, color: COLOR[role], y, spread: rec.spread, core: role === 'coder', lane }], (this.o.ground / this.o.k) * 0.9, bend);
-    rec.wood.y = y;
+    const raw = rootWood([{ key: role, color: COLOR[role], y, spread: rec.spread, core: role === 'coder', lane, under: role !== 'coder' && !own }], this.o.ground * 0.9, bend, k);
+    rec.wood = { y, parts: raw.parts, plain: dress(raw), parted: dress(raw, new Knots(this.tree.knots.filter((q) => q.x < ROOT_IN + 60).map((q) => ({ ...q, x: q.x * k, y: q.y * k, R: q.R * k, L: q.L * k, open: 1 })), TRUNK_W * k)), knots: this.firstKnots() };
     return rec.wood;
   }
+  firstKnots() { return this.tree.knots.filter((q) => q.x < ROOT_IN + 60).map((q) => q.id).join(); }
 
-  // The ground with the roots in it, and the first px of the trunk outside it, where they come together: over the trunk
-  // that lies there when the view has moved on, fading into it.
+  // The ground with the roots in it, and the first px of the trunk outside it, where they come together: as they are, with
+  // the first steps in them, when the tree stands at its beginning; over the trunk that lies there, fading into it, when
+  // the view has moved on.
   drawGround(now) {
     const o = this.o, ctx = fit(this.earth, 0, 0, o.ground + 48, o.height, o), list = [...this.roots.values()].sort((a, b) => (a.role === 'coder') - (b.role === 'coder'));
-    ctx.setTransform(o.dpr, 0, 0, o.dpr, 0, 0);
+    const px = (c, x, y) => c.setTransform(o.dpr, 0, 0, o.dpr, x * o.dpr, y * o.dpr), width = LINE * clamp(o.k, 0.75, 1.2);
+    px(ctx, 0, 0);
     const g = ctx.createLinearGradient(o.ground, 0, 0, 0);
     g.addColorStop(0, '#120f0e'); g.addColorStop(0.5, '#0c0b0c'); g.addColorStop(1, '#0a0a0a');
     this.shape(ctx);
@@ -353,39 +414,43 @@ export class Stage {
     ctx.fill();
     const rng = new Rng('specks'), n = Math.round((o.ground * o.height) / 860);
     ctx.fillStyle = 'rgba(255,255,255,.10)';
-    for (let i = 0; i < n; i++) { const y = rng.range(6, o.height - 6), x = rng.range(6, this.edge((y - o.y0) / o.k) - 8); ctx.beginPath(); ctx.arc(x, y, 0.8, 0, 6.3); ctx.fill(); }
-    this.strokeEdge(ctx, [[13, 0.07], [9.5, 0.12], [6.5, 0.2], [4, 0.3], [1.5, 1]]);
+    for (let i = 0; i < n; i++) { const y = rng.range(6, o.height - 6), x = rng.range(6, this.edge(y - o.y0) - 8); ctx.beginPath(); ctx.arc(x, y, 0.8, 0, 6.3); ctx.fill(); }
     ctx.save();
-    this.shape(ctx, 3);
+    this.shape(ctx, 1);
     ctx.clip();
-    ctx.setTransform(o.dpr * o.k, 0, 0, o.dpr * o.k, o.ground * o.dpr, o.y0 * o.dpr);
+    this.strokeEdge(ctx, EDGE);
+    px(ctx, o.ground, o.y0);
     const woods = list.map((rec) => [this.rootOf(rec, this.rootY(rec, now)), rec.grow ? easeOut((now - rec.grow.t0) / rec.grow.dur) : 2]);
-    for (const [wood, t] of woods) paintWood(ctx, wood, t);
+    for (const [wood, t] of woods) paintWood(ctx, wood.plain, t, width);
     ctx.restore();
     // outside the ground, under the steps
-    const w = ROOT_IN * o.k + 12, h = 190 * o.k, c = fit(this.collar, -12, o.y0 - h / 2, w, h, o);
-    for (const [wood, t] of woods) paintWood(c, wood, t);
-    c.setTransform(o.dpr, 0, 0, o.dpr, 0, 0);
-    c.globalCompositeOperation = 'destination-out';
-    const fade = c.createLinearGradient(0, 0, w, 0);
-    fade.addColorStop(0.5, 'rgba(0,0,0,0)'); fade.addColorStop(0.97, 'rgba(0,0,0,1)');
-    c.fillStyle = fade;
-    c.fillRect(0, 0, w + 2, h + 2);
-    c.globalCompositeOperation = 'source-over';
-    this.drawVeil(woods);
+    const w = ROOT_IN * o.k + 12, h = 210 * Math.max(o.k, 0.6);
+    for (const [canvas, how] of [[this.start, 'parted'], [this.collar, 'plain']]) {
+      const c = fit(canvas, -12, o.y0 - h / 2, w, h, o);
+      px(c, 12, h / 2);
+      for (const [wood, t] of woods) paintWood(c, wood[how], t, how === 'plain' ? width : LINE * o.k);
+      px(c, 0, 0);
+      c.globalCompositeOperation = 'destination-out';
+      const fade = c.createLinearGradient(0, 0, w, 0);
+      fade.addColorStop(how === 'plain' ? 0.5 : 0.86, 'rgba(0,0,0,0)'); fade.addColorStop(0.985, 'rgba(0,0,0,1)');
+      c.fillStyle = fade;
+      c.fillRect(0, 0, w + 2, h + 2);
+      c.globalCompositeOperation = 'source-over';
+    }
+    this.drawVeil(woods, width);
     this.rootsDirty = false;
   }
 
   // What of the tree has gone past the edge of the ground fades out before it: the sky once more over the first px beside
   // the edge, with the trunk that comes out there. (Not while the tree stands at its beginning: look.)
-  drawVeil(woods) {
+  drawVeil(woods, width) {
     const o = this.o, x0 = o.ground - 26, w = 74, v = fit(this.veil, x0, 0, w, o.height, o);
     v.setTransform(o.dpr, 0, 0, o.dpr, -x0 * o.dpr, 0);
     v.fillStyle = TREE.bg;
     v.fillRect(x0, 0, w, o.height);
     v.drawImage(this.sky, 0, 0, o.area, o.height);
-    v.setTransform(o.dpr * o.k, 0, 0, o.dpr * o.k, (o.ground - x0) * o.dpr, o.y0 * o.dpr);
-    for (const [wood, t] of woods) paintWood(v, wood, t);
+    v.setTransform(o.dpr, 0, 0, o.dpr, (o.ground - x0) * o.dpr, o.y0 * o.dpr);
+    for (const [wood, t] of woods) paintWood(v, wood.plain, t, width);
     v.setTransform(o.dpr, 0, 0, o.dpr, 0, 0);
     v.globalCompositeOperation = 'destination-in';
     const fade = v.createLinearGradient(26, 0, w, 0);
@@ -419,7 +484,7 @@ export class Stage {
       const o = this.o, x0 = Math.max(Math.min(...list.map((r) => r.x0)) * o.k, o.left - 300), x1 = Math.min(Math.max(...list.map((r) => r.x1)) * o.k, o.left + o.view + 300);
       if (x1 > x0) {
         const ctx = fit(this.growing, Math.floor(x0), 0, Math.ceil(x1 - x0), o.height, o);
-        for (const rec of list) this.paintLimb(ctx, rec, this.timeOf(rec, now));
+        for (const rec of list) this.paintLimb(ctx, rec, this.timeOf(rec, now), now);
         this.growing.hidden = false;
       }
     } else if (!this.growing.hidden) { this.growing.hidden = true; this.growing.width = this.growing.height = 1; }
@@ -434,20 +499,21 @@ export class Stage {
     if (at.grow && now - at.grow.t0 >= at.grow.dur) at.grow = null;
     if (at.crownGrow && now - at.crownGrow.t0 >= at.crownGrow.dur) at.crownGrow = null;
     if (at.grow || at.crownGrow) on = true;
+    for (const [id, q] of this.opening) if (now - q.t0 >= q.dur) this.opening.delete(id); else on = true;
     if (!on) { const was = at.bake; this.settleTrunk(); if (at.bake !== was) this.look(o.left, o.view); }
     const crown = at.kind === 'crown' && (!at.crownGrow || now >= at.crownGrow.t0), tip = this.tipAt(at, now);
-    const sig = on ? '' : [at.key, at.bake, o.k, o.dpr, o.y0, o.height].join('|');
+    const sig = on ? '' : [at.key, at.bake, o.k, o.dpr, o.y0, o.height, T.knots.filter((q) => q.x > at.bake - 60).map((q) => q.id + q.x.toFixed(1)).join(';')].join('|');
     if (sig && sig === at.sig) return false;
     at.sig = sig;
     const x0 = (crown ? Math.min(at.bake, T.crown.x0) : at.bake) - 6, x1 = crown ? T.crown.x + 400 : tip + 20;
     const top = crown ? 0 : o.y0 - 90 * o.k, h = crown ? o.height : 180 * o.k, left = Math.floor(x0 * o.k), ctx = fit(this.tip, left, Math.round(top), Math.ceil(x1 * o.k) - left, Math.ceil(h), o);
     if (crown) {
-      if (!at.crown) at.crown = crownWood(T.crown);
+      if (!at.crown) at.crown = dress(crownWood(T.crown), this.knots(T.knots, T.crown.x0, Infinity, TRUNK_W));
       // it grows out of the brush that is there
       const t = at.crownGrow ? 0.24 + 1.76 * ease((now - at.crownGrow.t0) / at.crownGrow.dur) : 2;
-      if (at.bake < T.crown.x0) paintWood(ctx, trunkWood(at.bake - 2, T.crown.x0 + 6, [], { first: true, end: T.crown.x0 + 6 }));
+      if (at.bake < T.crown.x0) paintWood(ctx, dress(trunkWood(at.bake - 2, T.crown.x0 + 6, [], { first: true, end: T.crown.x0 + 6 }), this.knots(T.knots, at.bake, T.crown.x0, TRUNK_W, now)));
       paintWood(ctx, at.crown, t);
-    } else paintWood(ctx, tipWood(at.bake - 4, tip, at.kind === 'fray' || T.stopped ? { fray: 112, dim: 0.34, spread: 1.15 } : {}));
+    } else paintWood(ctx, dress(tipWood(at.bake - 4, tip, at.kind === 'fray' || T.stopped ? { fray: 112, dim: 0.34, spread: 1.15 } : {}), this.knots(T.knots, at.bake, tip, TRUNK_W, now)));
     return on;
   }
 
@@ -455,6 +521,7 @@ export class Stage {
   finish() {
     for (const rec of this.limbs.values()) rec.grow = null;
     for (const rec of this.roots.values()) { if (rec.grow || rec.move) this.rootsDirty = true; rec.grow = rec.move = null; }
+    this.opening.clear();
     if (this.at) { this.at.grow = this.at.crownGrow = null; this.settleTrunk(); }
     if (this.o) { this.look(this.o.left, this.o.view); this.frame(performance.now()); }
   }
@@ -478,10 +545,10 @@ export class Stage {
     if (!this.lit) { this.lit = true; for (let i = 0; i < 9; i++) this.spark(now, Math.random() * 900); }
     if (now - this.lastSpark > 420 && this.sparks.length < 15) { this.spark(now, 0); this.lastSpark = now; }
     const a = this.light.getContext('2d'), b = this.rootLight.getContext('2d');
-    for (const [ctx, x] of [[a, -o.left], [b, o.ground]]) {
+    for (const [ctx, x, k] of [[a, -o.left, o.k], [b, o.ground, 1]]) {
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);
-      ctx.setTransform(o.dpr * o.k, 0, 0, o.dpr * o.k, x * o.dpr, o.y0 * o.dpr);
+      ctx.setTransform(o.dpr * k, 0, 0, o.dpr * k, x * o.dpr, o.y0 * o.dpr);
       ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.7; ctx.lineCap = 'round'; ctx.globalAlpha = 0.95;
     }
     for (const s of this.sparks) {

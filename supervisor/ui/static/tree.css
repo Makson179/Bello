@@ -26,7 +26,7 @@ body.tree {
 .tree .gHeadState, .tree .gHeadGhost { padding-left: 16px; font-size: 13px; line-height: 18px; color: var(--muted); text-shadow: 0 0 6px #0a0a0a, 0 0 2px #0a0a0a; }
 .tEarth, .tVeil, .tRootLight { position: absolute; left: 0; top: 0; pointer-events: none; }
 .tBack, .tTrunk { position: absolute; left: 0; top: 0; width: 0; height: 0; pointer-events: none; }
-.tTile, .tGrow, .tTip { position: absolute; display: block; pointer-events: none; }
+.tTile, .tGrow, .tTip, .tStart { position: absolute; display: block; pointer-events: none; }
 /* what stays with the view while the tree is panned: where the trunk comes out of the ground, and the light on its way */
 .tStick { position: sticky; left: 0; top: 0; width: 0; height: 0; pointer-events: none; }
 .tStick canvas { position: absolute; }
@@ -36,14 +36,28 @@ body.tree {
 .tree .gSvg .tCapTime { font-family: var(--mono); }
 .tName { cursor: pointer; }
 .tName:hover text { text-decoration: underline; text-decoration-color: rgba(134, 208, 255, .5); }
-.tCount { font-family: var(--mono) !important; }
-.tNext { font-size: 12.5px; }
-.dNode .tDisc { transition: stroke-width .09s ease-out, fill .09s ease-out; }
-.dNode.hot .tDisc { fill: #23262c; stroke-width: 3; }
-.dNode.hot .tHalo { stroke-opacity: .9; }
+.tCount text { font-family: var(--mono); font-weight: 500; }
+.tDefs { position: absolute; }
+.tNext { font-size: 12.5px; fill: var(--muted); }
+/* a step answers to the pointer: it comes forward, larger and brighter */
+.tStep { transition: transform .16s cubic-bezier(.2, .9, .3, 1.25), filter .16s; }
+.tLift { pointer-events: none; }
+.tLift.on .tStep, .dSel.on .tStep { transform: scale(1.42); }
+.tLift.on .tStep { filter: brightness(1.18); }
 .tree .dNode:focus-visible > :first-child, .tree .dMark:focus-visible > :first-child { stroke: none; }
 .tree .dNode:focus-visible .tDisc { stroke: #fff; stroke-width: 3; }
+.tree .gTip { --gap: 24px; padding: 8px 12px 9px; border-radius: 8px; background: #121418; border-color: #363a3f; box-shadow: 0 10px 30px rgba(0, 0, 0, .45); transform: translate(-50%, calc(-100% - var(--gap))); }
+.tree .gTip.below { transform: translate(-50%, var(--gap)); }
+.tree .gTip.left { transform: translate(calc(-100% + 24px), calc(-100% - var(--gap))); }
+.tree .gTip.left.below { transform: translate(calc(-100% + 24px), var(--gap)); }
+.tree .gTipTitle { position: relative; padding-left: 16px; font-size: 14px; line-height: 20px; font-weight: 400; }
+.tree .gTipTitle::before { content: ""; position: absolute; left: 0; top: 6px; width: 8px; height: 8px; border-radius: 50%; background: var(--ink); }
+.tree .gTipText { padding-left: 16px; font-size: 12.5px; line-height: 17px; color: var(--sec); }
+.tree .gTipMeta { padding-left: 16px; font-size: 12px; line-height: 17px; color: #a3a8ae; }
+.tTipList { margin: 5px 0 0; padding: 0 0 0 16px; list-style: none; font-size: 12.5px; line-height: 18px; color: var(--body); }
+.tTipList li { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tTipList .more { color: var(--muted); }
 .tThread.in { animation: btPop .5s ease-out backwards; }
 .tGlow { position: absolute; border-radius: 50%; pointer-events: none; background: radial-gradient(closest-side, currentColor, transparent); opacity: .16; animation: tBreath 2.6s ease-in-out infinite; }
 @keyframes tBreath { 0%, 100% { opacity: .10 } 50% { opacity: .30 } }
-@media (prefers-reduced-motion: reduce) { .tGlow { opacity: .2; } }
+@media (prefers-reduced-motion: reduce) { .tGlow { opacity: .2; } .tStep { transition: none; } }

@@ -6,15 +6,18 @@
 import { GraphView } from './graph.js';
 import { still } from './motion.js';
 import { storyOf } from './story.js';
-import { clockText, layoutTree } from './treelayout.js';
+import { clockText, layoutTree, rootRows } from './treelayout.js';
 import { drawStep, lookOf, REACH } from './treenodes.js';
+import { clamp } from './treemath.js';
 import { COLOR, TREE } from './treepaint.js';
 import { GROUND, Stage } from './treestage.js';
+import { treeStory } from './treesteps.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const TALL = 688;                 // px of height the tree is made for: with more it grows, up to K_MAX, with less it is drawn a little smaller
 const K_MAX = 1.35, K_MIN = 0.82, LOWEST = 480;
-const SHRINK = 0.86;              // a tree a little wider than the area is drawn this much smaller at most, when all of it fits then
+const SHRINK = 0.8;               // a tree a little wider than the area is drawn this much smaller at most, when all of it fits then
+const STEPS = 1.25;               // in a tree drawn smaller the steps keep their size, up to so many times what the wood's would be
 const TRUNK_AT = 0.474;           // how far down the trunk lies
 const PHONE_GROUND = 112;
 const STILL = { d: 0, off: null, from: 0, born: 0, row: 0, y: 0 };   // the steps of a tree belong to no row that could move
@@ -62,8 +65,8 @@ export class TreeView extends GraphView {
     const box = this.svg.getBoundingClientRect(), x = p.x - box.left, y = p.y - box.top;
     let best = '', near = Infinity;
     for (const n of geo.nodes) {
-      const d = Math.hypot(n.x - x, n.y - y) - n.r;
-      if (d < near && d + n.r <= Math.max(REACH, n.r + 6)) { near = d; best = n.id; }
+      const d = Math.max(0, Math.hypot(n.x - x, n.y - y) - Math.max(0, n.r - 10));
+      if (d < near && d <= REACH) { near = d; best = n.id; }
     }
     return best;
   }
@@ -71,9 +74,23 @@ export class TreeView extends GraphView {
   setHover() {
     const id = this.pick(), was = this.hover;
     super.setHover(id);
-    if (id === was) return;
-    for (const [step, on] of [[was, false], [id, true]]) { const rec = step && this.nodeRecs.get(step); if (rec) rec.g.classList.toggle('hot', on); }
     this.scroll.classList.toggle('onStep', !!id);
+    if (id !== was) this.lift();
+  }
+
+  // The step the pointer means comes forward at once: drawn once more over the others, there it grows.
+  lift() {
+    const rec = this.hover && this.nodeRecs.get(this.hover), was = this.lifted;
+    if (was && (!rec || was.id !== this.hover)) { was.el.classList.remove('on'); setTimeout(() => was.el.remove(), 180); this.lifted = null; }
+    if (this.ringEl) this.ringEl.classList.toggle('on', !!rec && rec === this.ringOf);
+    if (!rec || this.lifted) return;
+    const own = rec.g.querySelector('.tPlace');
+    if (!own) return;
+    const el = S('g', { class: 'tLift', 'aria-hidden': 'true' }, this.layers.over);
+    el.appendChild(own.cloneNode(true));
+    this.lifted = { id: this.hover, el };
+    void el.getBoundingClientRect();
+    el.classList.add('on');
   }
 
   headWidth() { return this.headW || GROUND; }
@@ -93,40 +110,50 @@ export class TreeView extends GraphView {
     if (view !== this.viewKey) this.instant = true;
     this.leapt();
     this.viewKey = view;
-    this.story = storyOf(model, now);
+    this.story = treeStory(storyOf(model, now));
     this.lay(box.clientWidth || 1200, box.clientHeight || 600);
     return true;
   }
 
   // The tree at the size that suits the area: as large as its height has room for, but no larger than fits the width; one
-  // that is wider at its normal size scrolls. "Fit" shows all of it in the width.
+  // that is wider at its normal size scrolls. A tree that grows keeps the size its height gives it, also when it has come
+  // to its end before somebody's eyes: what stands does not move. Nor does the size change when the details take a part of
+  // the width. "Fit" shows all of it in the width there is.
   lay(W, H) {
-    const phone = this.phone(), tall = Math.max(H, LOWEST), kh = tall / TALL, make = (k, ground) => {
-      const up = (tall * TRUNK_AT) / k, tree = layoutTree(this.story, { up, down: tall / k - up, measure: this.measure, label: this.handlers.timeLabel });
-      return { k, tree, ground };
+    const phone = this.phone(), full = this.fit ? W : Math.max(W, window.innerWidth - this.scroll.getBoundingClientRect().left), tall = Math.max(H, LOWEST), stepOf = (k) => (k < 1 ? Math.min(1 / k, STEPS) : 1);
+    // (`base`: the size the room above and below is counted at: a tree drawn smaller to fit the width is the same tree)
+    const make = (k, ground, base = k) => {
+      const up = (tall * TRUNK_AT) / base;
+      return { k, ground, tree: layoutTree(this.story, { up, down: tall / base - up, measure: this.measure, label: this.handlers.timeLabel, step: stepOf(k) }) };
     };
     const groundAt = (k) => (phone ? PHONE_GROUND : Math.round(GROUND * Math.max(0.86, Math.min(k, 1.2))));
-    let g = make(Math.min(K_MAX, Math.max(K_MIN, kh)), 0);
-    g.ground = groundAt(g.k);
-    if (g.k > 1 && g.ground + g.tree.right * g.k > W) { const k = Math.max(1, (W - groundAt(1)) / g.tree.right); g = make(k, groundAt(k)); }
-    const room = (W - g.ground) / g.tree.right;
-    if (!phone && room < g.k && room >= SHRINK * Math.min(1, g.k)) g = { ...g, k: room };
-    this.fitK = 1;
-    if (this.fit) {
-      const k = Math.min(g.k, Math.max(0.04, (W - g.ground - 6) / g.tree.right));
-      this.fitK = k;
-      g = { ...g, k };
+    // the whole of it in the width, if it need not be smaller than `least` for that
+    const whole = (g, least) => {
+      const room = (k) => full - Math.min(g.ground, groundAt(k)) - 6;
+      let k = Math.min(g.k, room(g.k) / g.tree.right), own = g;
+      for (let i = 0; i < 4 && k < g.k && k >= least; i++) { own = make(k, Math.min(g.ground, groundAt(k)), g.k); const fits = room(k) / own.tree.right; if (fits >= k - 0.001) break; k = fits; }
+      return k >= least ? { ...own, k } : null;
+    };
+    const kh = Math.min(K_MAX, Math.max(K_MIN, tall / TALL)), area = [full, H, this.fit, phone].join('|');
+    let g = make(kh, groundAt(kh));
+    const grown = this.grewIn === area && !this.instant;
+    this.grewIn = g.tree.live || grown ? area : '';
+    if (!this.grewIn) {
+      if (g.k > 1 && g.ground + g.tree.right * g.k > full) { const k = Math.max(1, (full - groundAt(1)) / g.tree.right); g = make(k, groundAt(k)); }
+      if (!phone) g = whole(g, SHRINK * Math.min(1, g.k)) || g;
     }
+    this.fitK = 1;
+    if (this.fit) { g = whole(g, 0.04) || g; this.fitK = g.k; }
     const { k, tree, ground } = g, y0 = Math.round(this.fit ? tall * TRUNK_AT : Math.max(tall * TRUNK_AT, 8 - tree.top * k)), low = Math.max(tall, Math.ceil(y0 + (tree.bottom + 10) * k));
     const live = tree.live, words = this.captions() !== 'hover', X = (x) => x * k, Y = (y) => y0 + y * k;
-    const ks = k >= 1 ? k : this.fitK < 0.8 ? Math.max(k, 0.46) : 1;   // (a tree drawn smaller keeps its steps as large as they are)
-    const order = tree.nodes.slice().sort((p, q) => p.x - q.x), rows = tree.roots.map((r) => ({ agent: r.agent, depth: 0, y: Y(r.name + 20), color: roleInk(r.agent.role) }));
+    const ks = k * tree.z;
+    const order = tree.nodes.slice().sort((p, q) => p.x - q.x), roots = rootRows(tree.acted, tree.roles, y0, low - y0), rows = roots.map((r) => ({ agent: r.agent, depth: 0, y: y0 + r.name + 20, color: roleInk(r.agent.role) }));
     this.headW = ground;
     this.geo = {
-      level: 0, hover: !words, fit: this.fit, k, R: 11 * k, pitch: 100, lines: 3, head: 0, FS: { cap: 14.5 * k, time: 12 * k, tag: 10.5 * k }, tree, y0, ks, rows, nameSize: phone ? 11 : 15,
+      level: 0, hover: !words, fit: this.fit, k, R: 11 * k, pitch: 100, lines: 3, head: 0, FS: { cap: 14.5 * k, time: 12 * k, tag: 10.5 * k }, tree, y0, ks, rows, roots, nameSize: phone ? 11 : 15,
       nodes: order.map((n, i) => {
         const agent = this.story.agentById.get(n.step.agent), look = lookOf(n.step, agent ? agent.role : 'coder', n);
-        return { id: n.id, step: n.step, x: X(n.x), y: Y(n.y), r: n.r * ks, row: rows.length, col: i, color: look.color, rowColor: [look.sign, look.text, look.open, look.dashed, look.bad].join('|'), look, inline: null, limb: n.limb };
+        return { id: n.id, step: n.step, x: X(n.x), y: Y(n.y), r: n.r * k, row: rows.length, col: i, color: look.color, rowColor: [look.sign, look.text, look.open, look.dashed, look.bad].join('|'), look, inline: null, limb: n.limb };
       }),
       cols: order.map((n) => ({ t0: n.step.t, x: X(n.x), steps: [n.id] })),
       captions: words ? tree.captions.map((c) => ({ ...c, x0: X(c.x0), x1: X(c.x1), y0: Y(c.y0), y1: Y(c.y1), side: c.align, tag: null, color: '#fff', weight: 400 })).concat(tree.names.map((n) => ({ id: n.id, name: true, agent: n.agent, lines: [n.text], time: '', tag: null, align: 'left', side: 'name',
@@ -143,16 +170,22 @@ export class TreeView extends GraphView {
     this.rowTracks[this.geo.rows.length] = STILL;
   }
 
-  drawNode(g, n) {
-    drawStep(S('g', { transform: `translate(${f1(n.x)} ${f1(n.y)})${this.geo.ks === 1 ? '' : ` scale(${this.geo.ks.toFixed(3)})`}` }, g), n.look);
+  place(n, parent) { return S('g', { class: 'tPlace', transform: `translate(${f1(n.x)} ${f1(n.y)})${this.geo.ks === 1 ? '' : ` scale(${this.geo.ks.toFixed(3)})`}` }, parent); }
+  drawNode(g, n) { drawStep(S('g', { class: 'tStep' }, this.place(n, g)), n.look); }
+
+  // The step that is open has a white ring outside its own.
+  ring(n) {
+    const g = S('g', { class: 'dSel' + (this.lifted && this.lifted.id === n.id ? ' on' : '') });
+    S('circle', { class: 'tStep', r: f1(n.look.size / 2 + 4), fill: 'none', stroke: '#fff', 'stroke-width': '2' }, this.place(n, g));
+    return g;
   }
 
   syncNodes(moves, now) {
     super.syncNodes(moves, now);
+    if (this.lifted) { this.lifted.el.remove(); this.lifted = null; this.lift(); }   // (it may look different now, or stand elsewhere)
     // a step comes when the wood has grown as far as it
     if (!moves) return;
     for (const rec of this.live.nodes) if (rec.born === this.pass && rec.e) rec.e.t0 = now + (rec.n.step.kind === 'end' ? 420 : rec.n.look.size >= 40 ? 260 : 140) * this.pace();
-    if (this.hover) { const rec = this.nodeRecs.get(this.hover); if (rec) rec.g.classList.add('hot'); }
   }
 
   capBuild(rec) {
@@ -220,7 +253,7 @@ export class TreeView extends GraphView {
   syncSegs(moves, now) {
     const geo = this.geo, box = this.scroll;
     if (!this.stage) this.stage = new Stage({ area: box.parentNode, canvas: this.canvas, heads: this.heads, svg: this.svg });
-    this.stage.set(geo.tree, { k: geo.k, dpr: Math.min(3, window.devicePixelRatio || 1), y0: geo.y0, ground: this.headWidth(), width: geo.svgW, height: geo.totalH, area: box.clientWidth, left: box.scrollLeft, view: box.clientWidth - this.headWidth() }, moves, now, this.pace());
+    this.stage.set(geo.tree, { k: geo.k, dpr: Math.min(3, window.devicePixelRatio || 1), y0: geo.y0, ground: this.headWidth(), rows: geo.roots, width: geo.svgW, height: geo.totalH, area: box.clientWidth, left: box.scrollLeft, view: box.clientWidth - this.headWidth() }, moves, now, this.pace());
   }
 
   // Where the run goes on: a soft glow at the ends that are at work, and what comes next beyond the trunk's end.
@@ -266,6 +299,51 @@ export class TreeView extends GraphView {
     const live = this.live;
     return !this.frame && !this.growing && !(this.stage && !this.stage.ready()) && !this.scrollOff.on && !this.tipLive && !this.fading.size
       && !['rows', 'heads', 'nodes', 'caps'].some((name) => live[name].size);
+  }
+
+  // The card says for a step that stands for several actions what they were.
+  renderTip() {
+    super.renderTip();
+    const rec = this.hover && this.geo ? this.nodeRecs.get(this.hover) : null, tip = this.tip;
+    if (!rec) return;
+    const s = rec.n.step, list = s.kind === 'activity' && s.list.length > 1 ? s.list : s.kind === 'batch' ? s.members || [] : [];
+    tip.style.setProperty('--ink', rec.n.look.color);
+    tip.style.setProperty('--gap', f1(rec.n.r * 1.42 + 14) + 'px');
+    const sig = this.tipSig + list.length, was = tip.querySelector('.tTipList');
+    if (was && was.dataset.sig === sig) return;
+    if (was) was.remove();
+    if (!list.length) return;
+    const ul = document.createElement('ul');
+    ul.className = 'tTipList';
+    ul.dataset.sig = sig;
+    for (const x of list.length > 7 ? list.slice(0, 6) : list) ul.appendChild(document.createElement('li')).textContent = x.title;
+    if (list.length > 7) Object.assign(ul.appendChild(document.createElement('li')), { className: 'more', textContent: `and ${list.length - 6} more` });
+    tip.insertBefore(ul, tip.querySelector('.gTipMeta'));
+  }
+
+  // ---- what stays in view ------------------------------------------------------------------------------------------------------------
+  // Follow goes no further than keeps the step that is open in view; in a run that is over the view then moves only as far
+  // as it takes to show that step.
+  followNow(instant) {
+    const n = this.chosen(), geo = this.geo;
+    if (!n || this.fit) { super.followNow(instant); return; }
+    if (!geo.now) { this.keepChosen(instant); return; }
+    const glide = this.glideTo;
+    this.glideTo = (left, now, here) => glide.call(this, Math.min(left, Math.max(0, n.x - 60)), now, here);
+    try { super.followNow(instant); } finally { delete this.glideTo; }
+  }
+  chosen() { return (this.sel && this.geo && this.geo.nodes.find((n) => n.id === this.sel)) || null; }
+  keepChosen(instant) {
+    const n = this.chosen(), box = this.scroll;
+    if (!n || this.fit) return;
+    const view = this.viewWidth() - this.headWidth() - this.cover, side = Math.min(90, view / 4), at = this.aim(), to = clamp(at, n.x - view + side, n.x - Math.min(60, view / 4));
+    if (Math.abs(to - at) > 1) this.glideTo(to, instant);
+    if (n.y - 60 < box.scrollTop || n.y + 60 > box.scrollTop + box.clientHeight) { box.scrollTop = Math.max(0, n.y - box.clientHeight / 2); this.own.top = box.scrollTop; }
+  }
+  render(force) {
+    const resized = this.resized;
+    super.render(force);
+    if (resized && !this.follow) this.keepChosen(true);     // (the details take a part of the width)
   }
 
   // ---- the keyboard -----------------------------------------------------------------------------------------------------------------

@@ -947,6 +947,7 @@ async function boot() {
   });
   mascot = attachMascot(graph, settings.get('mascot'));
   mascot.holiday.set(holiday());
+  if (!inRows) mascot.hat = false;
   term = new TerminalView(model, {
     root: $('term'), body: $('termBody'), inner: $('termInner'), search: $('termSearch'),
     count: $('termCount'), latest: $('latestBtn'), size: $('termSize'), empty: $('termEmpty'),
