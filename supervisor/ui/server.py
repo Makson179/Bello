@@ -43,11 +43,23 @@ STATIC_FILES = {
     "term.js": "text/javascript; charset=utf-8",
     "settings.js": "text/javascript; charset=utf-8",
     "festive.js": "text/javascript; charset=utf-8",
+    "tree.js": "text/javascript; charset=utf-8",
+    "treelayout.js": "text/javascript; charset=utf-8",
+    "treeform.js": "text/javascript; charset=utf-8",
+    "treemath.js": "text/javascript; charset=utf-8",
+    "treewood.js": "text/javascript; charset=utf-8",
+    "treepaint.js": "text/javascript; charset=utf-8",
+    "treestage.js": "text/javascript; charset=utf-8",
+    "treenodes.js": "text/javascript; charset=utf-8",
     "charts.js": "text/javascript; charset=utf-8",
     "stats.js": "text/javascript; charset=utf-8",
     "style.css": "text/css; charset=utf-8",
     "stats.css": "text/css; charset=utf-8",
     "festive.css": "text/css; charset=utf-8",
+    "tree.css": "text/css; charset=utf-8",
+    "wordmark.svg": "image/svg+xml",
+    "geist-latin-wght-normal.woff2": "font/woff2",
+    "geist-mono-latin-wght-normal.woff2": "font/woff2",
 }
 MAX_BODY = 4096
 SSE_KEEPALIVE_SECONDS = 15.0

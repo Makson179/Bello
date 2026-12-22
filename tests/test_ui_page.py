@@ -215,9 +215,18 @@ def _leave(browser: Browser) -> None:
     browser.errors.clear()
 
 
+def _in_rows(url: str) -> str:
+    """The link to the view these tests are about: the run in rows, one for each agent. (The page opens as a tree without
+    it: tests/test_ui_tree_page.py.)"""
+
+    base, _, frag = url.partition("#")
+    return url if "view=" in url else base + ("&" if "?" in base else "?") + "view=rows" + ("#" + frag if frag else "")
+
+
 @contextlib.contextmanager
 def opened(browser: Browser, url: str, *, width: int = 1440, height: int = 900, keep_cookies: bool = False,
            keep_storage: bool = False, holiday: bool | str | None = False) -> Iterator[Browser]:
+    url = _in_rows(url)
     # The New Year mood is on in its season: the tests start without it unless they ask for it (True: its full look, or
     # the look named; None: what this viewer keeps, as without a link).
     if "holiday=" not in url and holiday is not None:
@@ -244,9 +253,9 @@ def opened(browser: Browser, url: str, *, width: int = 1440, height: int = 900, 
 
 def _reload(page: Browser) -> None:
     # (the page drops the link's ?holiday= from its address once it has opened: it comes back with the New Year mood's look
-    # it has, or without the mood, as before)
+    # it has, or without the mood, as before; the view in rows stays in its address)
     page.eval("(() => { const look = window.__belloMap.settings.get('holiday'); window.__belloStale = true; "
-              "location.replace(location.pathname + '?holiday=' + encodeURIComponent(look)); })(); 0")
+              "location.replace(location.pathname + '?view=rows&holiday=' + encodeURIComponent(look)); })(); 0")
     page.wait_for(READY, timeout=20, message="the reloaded page")
 
 
@@ -4562,7 +4571,7 @@ def test_each_viewer_picks_the_new_year_look_in_the_settings_and_it_applies_at_o
         # what this viewer keeps: no snow where they had turned the mood off, the dots where they never chose
         for kept, look in (("off", "none"), (None, "dots"), ("quiet", "quiet")):
             store = "localStorage.removeItem(K)" if kept is None else f"localStorage.setItem(K, {_js(kept)})"
-            page.eval(f"(() => {{ const K = 'bello.runMap.holiday.v2'; {store}; window.__belloStale = true; location.replace(location.pathname); }})(); 0")
+            page.eval(f"(() => {{ const K = 'bello.runMap.holiday.v2'; {store}; window.__belloStale = true; location.replace(location.pathname + '?view=rows'); }})(); 0")
             page.wait_for(READY, timeout=20, message=f"the page with {kept} kept")
             assert page.eval("window.__belloMap.settings.get('holiday')") == look, kept
         _paused(page)

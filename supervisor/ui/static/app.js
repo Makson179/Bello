@@ -16,10 +16,14 @@ import { Panel } from './panel.js';
 import { Settings, renderSettings } from './settings.js';
 import { Stats } from './stats.js';
 import { TerminalView } from './term.js';
+import { TreeView } from './tree.js';
 
 const $ = (id) => document.getElementById(id);
 const model = new MapModel();
 const settings = new Settings();
+// The run is drawn as a tree (tree.js); a link with ?view=rows opens the view in rows (graph.js), one row per agent.
+const inRows = new URLSearchParams(location.search).get('view') === 'rows';
+document.body.classList.toggle('tree', !inRows);
 const TERMINAL = new Set(['complete', 'escalated', 'stuck', 'provider_failure', 'exited']);
 const STAGES = ['Coding', 'Review', 'Adversary', 'Follow-up', 'Done'];
 const STAGES_MS = 300;        // for the stages to glide to a new place in the header (a fast replay shortens it)
@@ -50,7 +54,7 @@ async function openSession() {
     headers: { 'Content-Type': 'application/json', 'X-Bello-CSRF': '1' },
     body: JSON.stringify({ token: match[1] }),
   });
-  history.replaceState(null, '', location.pathname);
+  history.replaceState(null, '', location.pathname + (inRows ? '?view=rows' : ''));
 }
 
 function connectStream() {
@@ -633,6 +637,9 @@ function describerLine() {
     + 'A run started with --ui describes itself as it goes.';
 }
 
+// The New Year mood is made for the view in rows: the tree has none for now.
+function holiday() { return inRows ? settings.get('holiday') : 'off'; }
+
 function graphSettings() {
   return { captions: settings.get('captions') };
 }
@@ -651,7 +658,7 @@ function applySettings() {
   if (term.query) term.setQuery(term.query);
   if (narrated) renderHeader();
   if (mascot) mascot.setShow(settings.get('mascot'));
-  if (mascot && mascot.holiday) mascot.holiday.set(settings.get('holiday'));
+  if (mascot && mascot.holiday) mascot.holiday.set(holiday());
   if (refreshSettings) refreshSettings();
 }
 
@@ -927,7 +934,7 @@ async function boot() {
     const query = window.matchMedia('(prefers-reduced-motion: reduce)');
     if (query.addEventListener) query.addEventListener('change', standStages);
   }
-  graph = new GraphView(model, {
+  graph = new (inRows ? GraphView : TreeView)(model, {
     scroll: $('gScroll'), row: $('gRow'), heads: $('gHeads'), canvas: $('gCanvas'), svg: $('gSvg'), tip: $('gTip'),
     ctl: { follow: $('gFollow'), fit: $('gFit') }, caps: $('gCaps'),
   }, {
@@ -939,7 +946,7 @@ async function boot() {
     timeLabel: (sec) => timeText(model, (model.run.started != null ? model.run.started : 0) + sec),
   });
   mascot = attachMascot(graph, settings.get('mascot'));
-  mascot.holiday.set(settings.get('holiday'));
+  mascot.holiday.set(holiday());
   term = new TerminalView(model, {
     root: $('term'), body: $('termBody'), inner: $('termInner'), search: $('termSearch'),
     count: $('termCount'), latest: $('latestBtn'), size: $('termSize'), empty: $('termEmpty'),
