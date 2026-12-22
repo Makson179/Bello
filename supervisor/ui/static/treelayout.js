@@ -13,7 +13,7 @@
 // later goes further right until it has room. So a tree that grew step by step equals one drawn at once.
 
 import { STEP, Rng, clamp, curve, ease, wiggle } from './treemath.js';
-import { BACK, INSIDE, backY, branchY, levelOf, lineOver, runOf } from './treeloop.js';
+import { BACK, IN, INSIDE, backY, branchY, levelOf, lineOver, runOf } from './treeloop.js';
 import { TRUNK, axisAt, coreAt } from './treeform.js';
 import { WOOD, knotOf } from './treeknots.js';
 import { sizeOf } from './treenodes.js';
@@ -616,7 +616,7 @@ class Layout {
       const { q } = L;
       for (const n of L.marks) n.y = branchY(q, n.x);
       if (q.u1 == null && L.tip == null) L.tip = Math.max(L.last ? L.last.x + L.last.r : L.first, L.first) + 30;
-      const a = q.u0 - INSIDE, b = q.u1 != null ? q.u1 + INSIDE : L.tip;
+      const a = q.u0 - INSIDE, b = q.u1 != null ? q.u1 + IN : L.tip;
       L.line = lineOver((u) => branchY(q, u), a, b);
       L.iEnd = L.line.length - 1;
       L.end = q.u1 != null ? [q.u1, branchY(q, q.u1)] : [L.tip, branchY(q, L.tip)];
@@ -860,7 +860,7 @@ export function woodSpec(L) {
   const rank = list.slice().sort((p, q) => p.off - q.off);
   const strands = list.map((s) => ({ order: rank.indexOf(s) - (list.length - 1) / 2, depart: clamp(sEnd + s.leave, 24, (L.line.length - 1) * STEP), clump: s.clump })), small = L.form === 'low' || L.form === 'under';
   return { key: L.key, color, r: L.r, line: L.line, sEnd, end: L.end, state: L.state === 'stub' ? 'open' : L.state, strands, lane: L.lane, taper: FORMS[L.form].taper, least: 0.36, spacing: small ? 9.6 : 11.6, from: trunkPart(L.x, L.side), pull: [0.2, 0],
-    leaf: small ? { along: 2, size: [4.4, 7.4] } : { along: 2 }, back: L.back ? { line: lineOver((u) => backY(L.back, u), L.back.u0, L.back.u1 + 70), color: COLOR[L.back.color] } : null };
+    leaf: small ? { along: 2, size: [4.4, 7.4] } : { along: 2 }, back: L.back ? { line: lineOver((u) => backY(L.back, u), L.back.u0, L.back.u1 + IN), color: COLOR[L.back.color] } : null };
 }
 // Where a limb's strands come from inside the trunk.
 function trunkPart(x, side) { const out = []; for (let q = x - 60; q < x - 6; q += STEP) out.push([q, axisAt(q) + side * coreAt(q) * 0.5, -6]); return out; }

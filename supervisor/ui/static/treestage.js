@@ -96,6 +96,7 @@ export class Stage {
     this.at = null;                                // how far the trunk is drawn, and how it ends
     this.jobs = 0;
     this.sparks = []; this.lastSpark = 0; this.lit = false;
+    this.layouts = 0;                              // (a spark finds its way anew in each)
     this.painted = 0;                              // tiles painted so far (tests: what stands is not painted again)
   }
 
@@ -113,6 +114,7 @@ export class Stage {
     this.setKnots(moves && !first, now);
     this.setLimbs(moves && !first, now);
     this.setTrunk(moves && !first, now);
+    this.layouts += 1;
     this.setRoots(moves && !first, now, !was || size !== [was.k, was.dpr, was.y0, was.height].join('|') || was.ground !== o.ground);
     this.look(o.left, o.view);
     this.frame(now);
@@ -153,7 +155,7 @@ export class Stage {
         continue;
       }
       const full = loop ? 1 : L.back ? 3 : L.state === 'leaves' || L.state === 'bare' ? 2 : 1, len = loop ? (L.line.length - 1) * STEP : L.iEnd * STEP + 66;
-      const x1 = loop ? last[0] + 16 : Math.max(L.end[0] + 60, ...c.map((k) => k.x + k.rx * 1.5 + 16), L.back ? L.back.u1 + 76 : 0), old = rec;
+      const x1 = loop ? last[0] + 16 : Math.max(L.end[0] + 60, ...c.map((k) => k.x + k.rx * 1.5 + 16), L.back ? L.back.u1 + 30 : 0), old = rec;
       rec = { L, sig, ids, len, full, x: L.x, x0: L.x - (loop ? INSIDE + 16 : 80), x1, wood: null, dressed: null, grow: null };
       this.limbs.set(L.key, rec);
       if (!moves || !this.inView(rec.x0, rec.x1)) continue;
@@ -550,12 +552,20 @@ export class Stage {
       const tail = 22;
       if (s.at - tail < s.rootLen) this.trail(b, s.root, s.at - tail, Math.min(s.at, s.rootLen), 0);
       if (s.at > s.rootLen) {
-        if (!s.wood) s.wood = this.course(s);
-        this.trail(a, s.wood, Math.max(0, s.at - tail - s.rootLen), s.at - s.rootLen, 0);
-        if (s.at - s.rootLen - tail > s.wood.len) s.over = true;
+        if (s.layout !== this.layouts) this.course(s);
+        if (!s.wood) { s.over = true; continue; }
+        const at = s.at - s.rootLen, end = s.limb ? Math.min(s.wood.len, s.into + this.grown(s.limb, now)) : s.wood.len;
+        this.trail(a, s.wood, Math.max(0, at - tail), Math.min(at, end), 0);
+        if (at - tail > end) s.over = true;
       }
     }
     this.sparks = this.sparks.filter((s) => !s.over);
+  }
+
+  // How much of a limb is there, from the trunk on.
+  grown(key, now) {
+    const rec = this.limbs.get(key);
+    return !rec || (rec.grow && rec.grow.bend) ? 0 : Math.min(1, this.timeOf(rec, now)) * rec.len - 24;
   }
 
   spark(now, ahead) {
@@ -563,19 +573,29 @@ export class Stage {
     if (!roles.length) return;
     const pick = roles[Math.random() < 0.45 ? roles.findIndex((r) => r.role === 'coder') : Math.floor(Math.random() * roles.length)] || roles[0], part = pick.wood.parts[Math.floor(Math.random() * pick.wood.parts.length)];
     const P = part.line.filter((p) => p[0] < 30).map((p) => [p[0], p[1]]).reverse(), root = measured(P);
-    this.sparks.push({ role: pick.role, side: pick.row.above && pick.role !== 'coder' ? -1 : 1, root, rootLen: root.len, at: ahead, speed: 200 + Math.random() * 60, wood: null, over: false });
+    this.sparks.push({ role: pick.role, side: pick.row.above && pick.role !== 'coder' ? -1 : 1, root, rootLen: root.len, at: ahead, speed: 200 + Math.random() * 60, wood: null, layout: null, over: false });
   }
 
-  // Its way from the edge of the ground on: along the part of the trunk in view, and up a limb of its role there.
+  // Its way from the edge of the ground on, as the tree lies now: along the part of the trunk that was in view when it came
+  // out, and up a limb of its role there. It keeps its way as long as the limb stands as it stood; else it goes out.
   course(s) {
-    const o = this.o, from = Math.max(26, o.left / o.k), P = [], end = this.at.kind === 'crown' ? this.tree.crown.x0 : this.tipAt(this.at, this.lastLight) - 30;
-    const mine = this.tree.limbs.filter((L) => (s.role === 'coder' ? L.role === 'subagent' : L.role === s.role) && L.x > from + 20 && L.x * o.k < o.left + o.view && !L.over);
-    const L = mine.length && (s.role !== 'coder' || Math.random() < 0.5) ? mine[Math.floor(Math.random() * mine.length)] : null, stop = L ? L.x : s.role === 'coder' ? end : Math.min(end, from + 420);
-    const f = s.role === 'coder' ? Math.random() * 1.3 - 0.75 : s.side * 0.92, low = s.role !== 'coder' && s.side > 0 ? 6 : 0;
-    for (let x = from; x < stop; x += STEP) P.push([x, axisAt(x) + coreAt(x) * f + low]);
+    const o = this.o;
+    if (s.layout == null) {
+      s.from = Math.max(26, o.left / o.k);
+      const mine = this.tree.limbs.filter((L) => (s.role === 'coder' ? L.role === 'subagent' : L.role === s.role) && L.x > s.from + 20 && L.x * o.k < o.left + o.view && !L.over);
+      const L = mine.length && (s.role !== 'coder' || Math.random() < 0.5) ? mine[Math.floor(Math.random() * mine.length)] : null;
+      s.limb = L ? L.key : ''; s.sig = L ? this.limbs.get(L.key).sig : ''; s.f = s.role === 'coder' ? Math.random() * 1.3 - 0.75 : s.side * 0.92; s.pick = Math.floor(Math.random() * 6);
+    }
+    s.layout = this.layouts; s.wood = null;
+    const rec = s.limb ? this.limbs.get(s.limb) : null, L = rec && rec.L;
+    if (s.limb && (!rec || rec.sig !== s.sig)) return;
+    const crown = this.at.kind === 'crown' ? this.tree.crown : null, end = crown ? crown.x0 : this.tipAt(this.at, this.lastLight) - 30, P = [];
+    const stop = L ? L.x : s.role === 'coder' ? end : Math.min(end, s.from + 420), low = s.role !== 'coder' && s.side > 0 ? 6 : 0;
+    for (let x = s.from; x < stop; x += STEP) P.push([x, axisAt(x) + coreAt(x) * s.f + low]);
+    s.into = Math.max(0, stop - s.from);
     if (L && L.form === 'loop') { for (const p of L.line) if (p[0] > L.x + 20 && (L.q.u1 == null || p[0] < L.q.u1)) P.push([p[0], p[1]]); } else if (L) for (const p of L.line.slice(3, L.iEnd - 2)) P.push([p[0], p[1]]);
-    else if (s.role === 'coder' && this.at.kind === 'crown') { const c = this.tree.crown.limbs[Math.floor(Math.random() * 6)]; for (const p of c.line) if (p[0] > stop) P.push([p[0], p[1]]); }
-    return measured(P.length > 2 ? P : [[from, axisAt(from)], [from + 8, axisAt(from + 8)], [from + 16, axisAt(from + 16)]]);
+    else if (s.role === 'coder' && crown && !this.at.crownGrow) for (const p of crown.limbs[s.pick].line) if (p[0] > stop) P.push([p[0], p[1]]);
+    if (P.length > 2) s.wood = measured(P);
   }
 
   trail(ctx, way, a, b) {

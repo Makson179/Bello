@@ -9,7 +9,7 @@
 // what moved goes there from where it is (motion.js). An element on its way carries a transform or an opacity
 // and loses it when it arrives: the settled graph is the layout and nothing else.
 
-import { el } from './fmt.js';
+import { counted, el } from './fmt.js';
 import { icon } from './icons.js';
 import { arrowOf, clockText, f1, isMilestone, layoutGraph, rowsOf } from './layout.js';
 import { Off, run, still, stop } from './motion.js';
@@ -217,7 +217,7 @@ function statusText(agent, story, own) {
   if (agent.role === 'checker') {
     if (!verdict) return 'done';
     if (/^no findings kept/.test(verdict.verdict)) return 'kept no findings';
-    return /^(\d+) kept/.test(verdict.verdict) ? 'confirmed ' + verdict.verdict.replace(/ kept.*$/, '') + ' findings' : 'passed nothing on';
+    return /^(\d+) kept/.test(verdict.verdict) ? 'confirmed ' + counted(parseInt(verdict.verdict, 10), 'finding') : 'passed nothing on';
   }
   const times = (n) => (n === 1 ? 'once' : n === 2 ? 'twice' : n + ' times');
   if (agent.role === 'runtime') { const n = own.filter((s) => s.kind === 'intervene').length; return n ? 'stepped in ' + times(n) : 'watched; no action'; }
@@ -226,7 +226,7 @@ function statusText(agent, story, own) {
   const doing = agent.doing || '';
   if (/^done/i.test(doing)) {
     const m = /(\d+) of (\d+) tests? pass/.exec(doing);
-    return m ? (m[1] === m[2] ? `done · all ${m[2]} tests pass` : `done · ${m[1]} of ${m[2]} tests pass`) : 'done';
+    return m ? (m[2] === '1' ? (m[1] === '1' ? 'done · its test passes' : 'done · its test fails') : m[1] === m[2] ? `done · all ${m[2]} tests pass` : `done · ${m[1]} of ${m[2]} tests pass`) : 'done';
   }
   return 'done';
 }

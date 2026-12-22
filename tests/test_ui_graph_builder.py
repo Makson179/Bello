@@ -735,7 +735,7 @@ def test_claude_codes_own_compaction_is_not_nnfc(tmp_path: Path) -> None:
 
 def test_the_review_that_did_not_happen_is_on_the_completion_lane(tmp_path: Path) -> None:
     _engine, builder = build(team_run(tmp_path / "proj").project)
-    finish = one(builder, "^Review budget used up")
+    finish = one(builder, "^Bello ends the run: review budget used up")
     end = one(builder, "^Done: review budget used up")
     ready = one(builder, "Declare ready again")
     assert finish["ga"] == "completion" and finish["sk"] == 1
@@ -755,7 +755,7 @@ def test_a_finish_after_a_review_that_sent_nothing_follows_from_its_verdict(tmp_
         engine.step()
     builder = engine.builder
     check = one(builder, "^Findings checked: nothing for the coder")
-    finish = one(builder, "^Nothing for the coder and no review left")
+    finish = one(builder, "^Bello ends the run: nothing left for the coder")
     assert finish["sk"] == 1
     graph_edges = {(edge["f"], edge["to"]): edge["g"] for edge in builder.edges}
     assert graph_edges[(check["id"], finish["id"])] == "skipped"

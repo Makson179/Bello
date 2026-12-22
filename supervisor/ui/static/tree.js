@@ -150,9 +150,15 @@ export class TreeView extends GraphView {
       captions: words ? tree.captions.map((c) => ({ ...c, x0: X(c.x0), x1: X(c.x1), y0: Y(c.y0), y1: Y(c.y1), side: c.align, tag: null, color: '#fff', weight: 400 })).concat(tree.names.map((n) => ({ id: n.id, name: true, agent: n.agent, lines: [n.text], time: '', tag: null, align: 'left', side: 'name',
         x0: X(n.box[0]), x1: X(n.box[2]), y0: Y(n.box[1]), y1: Y(n.box[3]), color: '#b9e2ff', weight: 400 }))) : [],
       connectors: [], lineSegs: [], ruler: [], main: rows.length, headWidth: ground,
-      now: live ? { x: X(tree.front), ya: Y(-74), yb: Y(60), label: '', cuts: [], next: this.story.next && !this.fit ? { x: X(tree.tip) + 16, y: Y(axisOf(tree)), text: 'next: ' + this.story.next } : null } : null,
+      now: live ? { x: this.reach(tree, k), ya: Y(-74), yb: Y(60), label: '', cuts: [], next: this.story.next && !this.fit ? { x: X(tree.tip) + 16, y: Y(axisOf(tree)), text: 'next: ' + this.story.next } : null } : null,
       svgW: Math.max(W - ground, Math.ceil(X(tree.right))), totalH: low, contentRight: X(tree.right),
     };
+  }
+
+  // Where Follow has to see to: the end of the trunk with what comes next beyond it, and the words of the checks at work.
+  reach(tree, k) {
+    const next = this.story.next && !this.fit ? this.measure('next: ' + this.story.next, '400 11px sans-serif') + 10 : 0, busy = new Set(tree.limbs.filter((L) => L.live && L.node).map((L) => L.node.id));
+    return Math.max(tree.front, ...tree.captions.filter((c) => busy.has(c.id)).map((c) => c.x1 + 10 - next / k)) * k;
   }
 
   // ---- drawing ------------------------------------------------------------------------------------------------------------------

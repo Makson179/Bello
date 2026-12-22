@@ -200,11 +200,11 @@ def test_g3_a_finish_with_review_off_says_so_and_invents_no_completion_agent(tmp
     assert "completion" not in builder.agents and "adversary" not in builder.agents
     finish = one(builder, r"^Review is off")
     assert finish["t"] == "Review is off: Bello finishes without a review"
-    assert (finish["a"], finish["l"]) == ("bello", 1) and ["not reviewed", "warn"] in finish["p"]
+    assert (finish["a"], finish["l"]) == ("bello", 1) and ["review is off", "muted"] in finish["p"]
     assert edge(builder, one(builder, r"^Declare ready$"), finish, "signal")
     patch = one(builder, r"^Patch applied")
     assert "accepted" not in builder.node_details(patch["id"])["text"]
-    assert "No review checked them: review is off" in builder.node_details(patch["id"])["text"]
+    assert "Review is off for this run, so they are left for you to check" in builder.node_details(patch["id"])["text"]
     end = one(builder, r"^Done")
     assert end["t"] == "Done without review: completion review and the adversary are off"
     assert ready_seq
@@ -254,12 +254,12 @@ def test_g8_a_budget_finish_says_the_last_changes_were_not_reviewed(tmp_path: Pa
     run.finish("complete", "completed normally", accepted=None, files=["textkit/slug.py"])
     _engine, builder = build(tmp_path / "p")
     assert not titled(builder, r"^Review budget reached"), [row["t"] for row in rows(builder)]
-    finish = one(builder, r"^Review budget used up")
-    assert finish["a"] == "bello" and ["last changes not reviewed", "warn"] in finish["p"]
+    finish = one(builder, r"^Bello ends the run: review budget used up")
+    assert finish["a"] == "bello" and ["last edits left for you to check", "muted"] in finish["p"]
     end = one(builder, r"^Done")
-    assert end["t"] == "Done: review budget used up; the last changes were not reviewed"
+    assert end["t"] == "Done: review budget used up; the last edits are left for you to check"
     text = builder.node_details(end["id"])["text"]
-    assert "changed files after the last review (the adversary's attack), at 01:" in text
+    assert "edited files after the last review (the adversary's attack), at 01:" in text
     assert edit
 
 
@@ -828,7 +828,7 @@ def test_g8_a_scratch_file_after_the_review_is_not_an_unreviewed_change(tmp_path
     run.finish("complete", "completed normally", files=["textkit/slug.py"])
     _engine, builder = build(tmp_path / "p")
     assert one(builder, r"^Done")["t"] == "Done: review budget used up"
-    assert not titled(builder, r"not reviewed"), [row["t"] for row in rows(builder)]
+    assert not titled(builder, r"left for you to check"), [row["t"] for row in rows(builder)]
 
 
 def test_g8_a_kept_checkpoint_of_the_last_run_does_not_end_a_resumed_run(tmp_path: Path) -> None:

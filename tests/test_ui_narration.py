@@ -95,7 +95,7 @@ def test_narration_records_are_checked_again_on_the_way_to_the_page():
     assert parsed["agents"] == [{"key": "sub:x", "name": "Slug helper"}] and parsed["task"] == "Short task title here"
     assert N.parse_record({**good, "v": 2}) is None and N.parse_record("text") is None
     assert N.parse_record({**good, "by": {"model": "<script>"}}) is None
-    bad_steps = [{"key": "item:a:b", "title": "one two three four five six seven eight nine", "summary": "x"},
+    bad_steps = [{"key": "item:a:b", "title": "one two three four five six seven eight nine ten eleven", "summary": "x"},
                  {"key": "bad key with spaces", "title": "Fine", "summary": "Fine."},
                  {"key": "item:c:d", "title": "<b>bold</b>", "summary": "One. Two. Three. Four. Five."},
                  {"key": "item:e:f", "title": "Line\nbreak‮and bidi", "summary": "A" * 700}]

@@ -12,7 +12,7 @@
 // panel already has, so a run described by describer-v1, or not at all, reads plainly too. Nothing here
 // animates or asks for frames.
 
-import { PILL, dur, el, num, timeText } from './fmt.js';
+import { PILL, counted, dur, el, num, timeText } from './fmt.js';
 import { agentColor, subagentOf, displayName } from './palette.js';
 import { secs } from './story.js';
 
@@ -229,7 +229,7 @@ function smallAction(someone, node, d, commands) {
     } else if (listing) {
       const shown = listing.filter((l) => l !== '__pycache__' && l !== '__pycache__/');
       parts.push('It worked. The listing showed ' + shown.length + ' entr' + (shown.length === 1 ? 'y' : 'ies') + ': ' + listWords(shown.slice(0, 8)) + (shown.length > 8 ? ' and ' + (shown.length - 8) + ' more' : '') + '.');
-      out.facts.push(shown.length + ' entries');
+      out.facts.push(counted(shown.length, 'entry', 'entries'));
     } else {
       parts.push(c.ok === true ? 'It worked.' : 'Its result is not recorded.');
       if (node.k === 'list' && /\bls\b/.test(block.cmd || '') && !head) {
@@ -259,10 +259,10 @@ function derive(model, node, d, step, commands) {
   if (kind === 'test' || (tests && commands.length === 1)) {
     const all = tests && tests.passed === tests.total;
     out.summary = someone + ' ran the project\'s automatic tests, small programs that check the code does what the task asks.';
-    out.outcome = tests ? (all ? 'All ' + num(tests.total) + ' tests passed.' : num(tests.passed) + ' of ' + num(tests.total) + ' tests passed; the others still fail.')
+    out.outcome = tests ? (all ? (tests.total === 1 ? 'The test passed.' : 'All ' + num(tests.total) + ' tests passed.') : num(tests.passed) + ' of ' + num(tests.total) + ' tests passed; the others still fail.')
       : (allOk ? 'The tests ran without errors.' : failed ? 'Some tests failed.' : 'The result was not recorded.');
     out.why = all ? 'Passing tests are the run\'s main proof that the code works.' : 'The failing tests show what is still left to do.';
-    if (tests) out.facts.push((all ? num(tests.total) + ' tests passed' : num(tests.passed) + ' of ' + num(tests.total) + ' passed'));
+    if (tests) out.facts.push((all ? counted(tests.total, 'test') + ' passed' : num(tests.passed) + ' of ' + num(tests.total) + ' passed'));
     out.record = !!tests;
     out.story = ['Started the project\'s automatic tests.', 'Read the result.'];
   } else if (kind === 'batch') {
@@ -289,8 +289,8 @@ function derive(model, node, d, step, commands) {
     const attempt = kvValue(d, 'Attempt');
     if (decision) out.facts.push(accept ? 'Accepted' : 'Sent back');
     if (attempt != null && Number(attempt) > 0) out.facts.push(Number(attempt) === 1 ? 'First attempt' : 'Attempt ' + attempt);
-    if (tests) out.facts.push(tests.passed === tests.total ? num(tests.total) + ' tests passed' : num(tests.passed) + ' of ' + num(tests.total) + ' tests passed');
-    else if (files && files.items) out.facts.push(files.items.length + (files.more || 0) + ' files checked');
+    if (tests) out.facts.push(tests.passed === tests.total ? counted(tests.total, 'test') + ' passed' : num(tests.passed) + ' of ' + num(tests.total) + ' tests passed');
+    else if (files && files.items) out.facts.push(counted(files.items.length + (files.more || 0), 'file') + ' checked');
     out.record = !!decision;
     out.story = ['Read the task and the finished work.', ...g.map((x) => x.label + (x.n > 1 ? ' (' + x.n + ' times)' : '') + '.')];
   } else if (kind === 'verdict' || decision) {
@@ -308,10 +308,10 @@ function derive(model, node, d, step, commands) {
     const helper = model.agents.get((blockOf(d, 'links') || { items: [{}] }).items[0].agent);
     const name = helper ? model.agentLabel(helper) : 'a helper';
     out.summary = 'The helper "' + name + '" finished its part of the work and reported back to the coder.';
-    out.outcome = tests ? 'Its ' + num(tests.total) + ' tests pass.' : 'Its part is done.';
+    out.outcome = tests ? (tests.total === 1 ? 'Its test passes.' : 'Its ' + num(tests.total) + ' tests pass.') : 'Its part is done.';
     out.why = 'The coder puts this part together with the other helpers\' parts.';
     out.facts.push('Part done');
-    if (tests) out.facts.push(num(tests.total) + ' tests passed');
+    if (tests) out.facts.push(counted(tests.total, 'test') + ' passed');
     out.story = ['The helper "' + name + '" got one part of the task from the coder.', 'It wrote that part and tested it.', 'It sent its result back to the coder.'];
   } else if (SMALL.has(node.k) && (!step || step.kind !== 'batch') && smallAction(someone, node, d, commands)) {
     Object.assign(out, smallAction(someone, node, d, commands));

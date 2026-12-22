@@ -47,7 +47,7 @@ from supervisor.ui.engine import Engine, pid_alive
 from supervisor.ui.mapbuilder import KIND_LABEL, TERMINAL
 from supervisor.ui.safe_files import RunFiles, UnsafePath
 
-PROMPT_VERSION = "describer-v3"
+PROMPT_VERSION = "describer-v4"
 DEFAULT_EFFORT = "medium"
 NO_EFFORT = "default"
 
@@ -525,6 +525,10 @@ Describe only what \
 the recorded text shows; never guess. Never call a helper "Subagent 1". Plain text only: no Markdown, no \
 quotes around titles.
 
+Tone: calm and factual, the way a colleague reports. An ordinary event is not a failure: do not write "never", \
+"failed to", "unfortunately" or "lost" about it. When a run ends because the review budget is used up, that is a \
+normal end; say what is left for the person to look at.
+
 Good and bad, by kind of step:
 - A review that sends the work back. Bad: "A separate reviewer checked the finished work. The record did not \
 match the steps the task required. The work was sent back." Good: "The reviewer sent the work back. The code \
@@ -549,7 +553,8 @@ run the failing tests once and read each failure before changing anything."
 - A coder step with test runs. Bad: "The coder ran the tests." Good: "The coder ran all 413 tests after \
 adding the version line. All passed, so the last failure is fixed and the work can go to review."
 - The end of the run. Bad: "The run ended." Good: "The run ended because the review budget was used up. \
-The coder's last change was copied into the project without another review."
+The coder's last change was copied into the project without another review." Title, bad: "Run ends: last changes \
+were never reviewed". Title, good: "Run ends: last edits left for you to check".
 
 Also:
 - "task_title": if TASK says "title wanted", the task in at most {N.TASK_WORDS} words; otherwise "".

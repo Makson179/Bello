@@ -139,7 +139,7 @@ def test_answers_are_checked_and_anything_malformed_or_too_long_is_dropped(tmp_p
     def answer(steps, subs, prompt):
         out = []
         for index, step in enumerate(steps):
-            title = ["Tests pass", "one two three four five six seven eight nine", "<i>markup</i>", "Fine"][index % 4]
+            title = ["Tests pass", "one two three four five six seven eight nine ten eleven", "<i>markup</i>", "Fine"][index % 4]
             summary = ["One. Two.", "One.", "One. Two. Three. Four. Five.", "x" * 700][index % 4]
             out.append({"id": step, "title": title, "summary": summary})
         out.append({"id": "99", "title": "Unknown id", "summary": "Never asked."})
@@ -597,13 +597,15 @@ def test_v2_asks_for_plain_texts_shows_the_next_step_and_keeps_the_plain_object(
     describer = _describer(project, model, lambda: 10_000.0)
     asyncio.run(describer.describe_once(final=True))
     prompt = model.prompts[0]
-    assert D.PROMPT_VERSION == "describer-v3" and "for a person who does not program" in prompt
+    assert D.PROMPT_VERSION == "describer-v4" and "for a person who does not program" in prompt
+    # calm words: a run whose review budget is used up ended as planned, and says what is left to look at
+    assert "Tone: calm and factual" in prompt and "Run ends: last edits left for you to check" in prompt
     assert '"commands": one plain label per command' in prompt and "NEXT on the map: " in prompt
     # Every step but the last key step of the run shows what came next.
     steps = re.split(r"\n(?=\d+\. \[)", prompt.split("STEPS:\n", 1)[1])
     assert sum("NEXT on the map: " in step for step in steps) >= len(steps) - 1
     record = _records(project)[0]
-    assert record["v"] == 1 and record["by"]["prompt"] == "describer-v3"
+    assert record["v"] == 1 and record["by"]["prompt"] == "describer-v4"
     plain = record["steps"][0]["plain"]
     # The fact check: the title's count is a repeat, "3 files" contradicts "2 files".
     # (no outcome is kept: the summary says what came out, and the page shows no second result sentence)
