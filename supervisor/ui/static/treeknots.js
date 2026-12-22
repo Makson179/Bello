@@ -174,5 +174,5 @@ export function dress(wood, knots = null) {
     return { color: p.color, bodies: p.bodies.map((b) => edges(b, K)), runs };
   });
   const aside = (list) => (K ? list.map((q) => { K.at(q.x, q.y); return K.c ? { ...q, x: K.px, y: K.py } : q; }) : list);
-  return { parts, back: aside(wood.back), front: aside(wood.front), glows: wood.glows, holes: K ? K.list.map(holeOf).filter(Boolean) : [] };
+  return { parts, back: aside(wood.back), front: aside(wood.front), glows: wood.glows, whole: wood.whole, holes: K ? K.list.map(holeOf).filter(Boolean) : [] };
 }

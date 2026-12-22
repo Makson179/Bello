@@ -1,16 +1,16 @@
 // The tree view: the run as a tree that lies along the time axis (treelayout.js says where everything stands, treestage.js
 // paints the wood, treenodes.js the steps). What both views of the run have in common, how a view follows the run, is
 // panned, shows its card and keeps what is selected, is GraphView's (graph.js, the view in rows); here is what a tree
-// does its own way: its layout, its steps and words, its threads and fruit, and which step the pointer means.
+// does its own way: its layout, its steps and words, and which step the pointer means.
 
 import { GraphView } from './graph.js';
-import { still } from './motion.js';
+import { Off, still } from './motion.js';
 import { storyOf } from './story.js';
 import { clockText, layoutTree, rootRows } from './treelayout.js';
 import { drawStep, lookOf, REACH } from './treenodes.js';
 import { clamp } from './treemath.js';
 import { COLOR, TREE } from './treepaint.js';
-import { GROUND, Stage } from './treestage.js';
+import { GROUND, Stage, bend } from './treestage.js';
 import { treeStory } from './treesteps.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -20,8 +20,7 @@ const SHRINK = 0.74;              // a tree a little wider than the area is draw
 const STEPS = 1.35, WORDS = 1.2;  // in a tree drawn smaller the steps and the words keep their size, up to so many times what they would have
 const TRUNK_AT = 0.474;           // how far down the trunk lies
 const PHONE_GROUND = 112;
-const STILL = { d: 0, off: null, from: 0, born: 0, row: 0, y: 0 };   // the steps of a tree belong to no row that could move
-const THREAD = { fail: TREE.fail, amber: TREE.amber, helper: TREE.helper };
+const BEND = 700;                 // ms a branch takes to another place, or back into the trunk
 
 const f1 = (v) => (Math.round(v * 10) / 10).toString();
 function S(tag, attrs, parent) {
@@ -30,12 +29,6 @@ function S(tag, attrs, parent) {
   if (parent) parent.appendChild(node);
   return node;
 }
-function pathOf(P, k, y0, dx = 0) {
-  let d = '';
-  for (let i = 0; i < P.length; i++) d += (i ? 'L' : 'M') + f1((P[i][0] + dx) * k) + ' ' + f1(y0 + P[i][1] * k);
-  return d;
-}
-
 export class TreeView extends GraphView {
   // The steps are picked by the nearest one to the pointer, so a near miss counts; the rest of the input is GraphView's.
   wire() {
@@ -43,7 +36,7 @@ export class TreeView extends GraphView {
     const track = (event) => { this.pointer = { x: event.clientX, y: event.clientY, over: !(event.target.closest && event.target.closest('button,input,.askBubble,.gHeads')) }; };
     this.scroll.addEventListener('pointermove', (event) => { track(event); if (!this.drag || !this.drag.moved) this.setHover(); }, { passive: true });
     this.scroll.addEventListener('pointerleave', () => { this.pointer = null; this.setHover(); });
-    this.scroll.addEventListener('scroll', () => { if (this.stage && this.geo) this.stage.look(this.scroll.scrollLeft, this.scroll.clientWidth - this.headWidth()); if (this.hover) this.setHover(); }, { passive: true });
+    this.scroll.addEventListener('scroll', () => { if (this.stage && this.geo) { this.stage.look(this.scroll.scrollLeft, this.scroll.clientWidth - this.headWidth()); this.dawn(); } if (this.hover) this.setHover(); }, { passive: true });
     // (before GraphView's own click, which takes the step under the pointer)
     this.canvas.addEventListener('click', (event) => {
       if (this.dragged) return;
@@ -151,11 +144,11 @@ export class TreeView extends GraphView {
       level: 0, hover: !words, fit: this.fit, k, R: 11 * k, pitch: 100, lines: 3, head: 0, FS: { cap: 14.5 * k * tree.w, time: 12 * k * tree.w, tag: 10.5 * k }, tree, y0, ks, rows, roots, nameSize: phone ? 11 : 15,
       nodes: order.map((n, i) => {
         const agent = this.story.agentById.get(n.step.agent), look = lookOf(n.step, agent ? agent.role : 'coder', n);
-        return { id: n.id, step: n.step, x: X(n.x), y: Y(n.y), r: n.r * k, row: rows.length, col: i, color: look.color, rowColor: [look.sign, look.text, look.open, look.dashed, look.bad].join('|'), look, inline: null, limb: n.limb };
+        return { id: n.id, step: n.step, x: X(n.x), y: Y(n.y), r: n.r * k, row: rows.length + i, col: i, color: look.color, rowColor: [look.sign, look.count, look.open, look.full, look.size].join('|'), look, inline: null, limb: n.limb };
       }),
       cols: order.map((n) => ({ t0: n.step.t, x: X(n.x), steps: [n.id] })),
       captions: words ? tree.captions.map((c) => ({ ...c, x0: X(c.x0), x1: X(c.x1), y0: Y(c.y0), y1: Y(c.y1), side: c.align, tag: null, color: '#fff', weight: 400 })).concat(tree.names.map((n) => ({ id: n.id, name: true, agent: n.agent, lines: [n.text], time: '', tag: null, align: 'left', side: 'name',
-        x0: X(n.x), x1: X(n.x + n.w), y0: Y(n.y - 14), y1: Y(n.y + 4), color: TREE.helper, weight: 400 }))) : [],
+        x0: X(n.box[0]), x1: X(n.box[2]), y0: Y(n.box[1]), y1: Y(n.box[3]), color: '#b9e2ff', weight: 400 }))) : [],
       connectors: [], lineSegs: [], ruler: [], main: rows.length, headWidth: ground,
       now: live ? { x: X(tree.front), ya: Y(-74), yb: Y(60), label: '', cuts: [], next: this.story.next && !this.fit ? { x: X(tree.tip) + 16, y: Y(axisOf(tree)), text: 'next: ' + this.story.next } : null } : null,
       svgW: Math.max(W - ground, Math.ceil(X(tree.right))), totalH: low, contentRight: X(tree.right),
@@ -163,9 +156,26 @@ export class TreeView extends GraphView {
   }
 
   // ---- drawing ------------------------------------------------------------------------------------------------------------------
+  // (The steps of a tree belong to no row: each has a track of its own, on which it goes along when its branch bends to
+  // another place, in step with the wood: treestage.js.)
   syncRows(moves, now) {
     super.syncRows(moves, now);
-    this.rowTracks[this.geo.rows.length] = STILL;
+    const rows = this.geo.rows.length, tracks = this.stepTracks = this.stepTracks || new Map(), seen = new Set();
+    this.geo.nodes.forEach((n, i) => {
+      seen.add(n.id);
+      let t = tracks.get(n.id);
+      if (!t) tracks.set(n.id, t = { d: 0, off: null, from: 0, born: 0, row: 0, y: n.y });
+      else if (t.y !== n.y) {
+        if (moves && this.inView(n.x) && Math.abs(t.y + t.d - n.y) > 0.5) {
+          t.off = (t.off || new Off()).push(now, t.y - n.y, BEND * this.pace());
+          t.d = t.off.at(now);
+          this.live.rows.add(t);
+        } else if (t.off) { t.off.snap(); t.d = 0; }
+        t.y = n.y;
+      }
+      this.rowTracks[rows + i] = t;
+    });
+    for (const id of tracks.keys()) if (!seen.has(id)) tracks.delete(id);
   }
 
   place(n, parent) { return S('g', { class: 'tPlace', transform: `translate(${f1(n.x)} ${f1(n.y)})${this.geo.ks === 1 ? '' : ` scale(${this.geo.ks.toFixed(3)})`}` }, parent); }
@@ -201,51 +211,28 @@ export class TreeView extends GraphView {
     rec.px = x0; rec.py = y0; rec.pk = k;
   }
 
-  // The threads that take a result back to the trunk, the fruit between the adversary and the checker, and the light
-  // round the end.
-  syncLinks(moves) {
-    const { tree, k, y0 } = this.geo, layer = this.layers.links, seen = new Set();
-    this.threads = this.threads || new Map();
-    const put = (id, sig, draw) => {
-      seen.add(id);
-      let rec = this.threads.get(id);
-      if (rec && rec.sig === sig) return;
-      if (!rec) { rec = { g: S('g', { class: 'tThread' }, layer), sig: '' }; this.threads.set(id, rec); if (moves) rec.g.classList.add('in'); }
-      rec.sig = sig;
-      rec.g.replaceChildren();
-      draw(rec.g);
-    };
-    const size = k.toFixed(3) + y0;
-    if (tree.crown && tree.end) {
-      put('sun', size + tree.end.x, (g) => {
-        const x = f1(tree.end.x * k), y = f1(y0 + tree.end.y * k), defs = S('radialGradient', { id: 'tSun' }, S('defs', {}, g));
-        for (const [at, color, a] of [[0, '#ffffff', 0.30], [0.4, '#cfe6ff', 0.10], [1, '#cfe6ff', 0]]) S('stop', { offset: at, 'stop-color': color, 'stop-opacity': a }, defs);
-        S('circle', { cx: x, cy: y, r: f1(120 * k), fill: 'url(#tSun)' }, g);
-      });
-    }
-    for (const t of tree.threads) {
-      put(t.id, size + t.pts[0].join() + t.pts[t.pts.length - 1].join() + t.n, (g) => {
-        for (let i = 0; i < t.n; i++) {
-          const d = pathOf(t.pts, k, y0, (i - (t.n - 1) / 2) * 5.6);
-          if (t.color !== 'helper') S('path', { d, fill: 'none', stroke: TREE.bg, 'stroke-opacity': '.5', 'stroke-width': f1(4.6 * k) }, g);
-          S('path', { class: 'tLine', d, pathLength: '1', fill: 'none', stroke: THREAD[t.color], 'stroke-opacity': t.color === 'helper' ? '.5' : '.95', 'stroke-width': f1((t.color === 'helper' ? 1.2 : 1.7) * k) }, g);
-        }
-      });
-    }
-    tree.fruits.forEach((q, i) => put('fruit' + q.limb + ':' + i, size + q.x.toFixed(1) + q.y.toFixed(1) + q.kept, (g) => {
-      const x = q.x * k, y = y0 + q.y * k, r = 6 * k;
-      S('path', { d: pathOf(q.line, k, y0), fill: 'none', stroke: TREE.bg, 'stroke-opacity': '.55', 'stroke-width': f1(5 * k) }, g);
-      S('path', { d: pathOf(q.line, k, y0), fill: 'none', stroke: TREE.adversary, 'stroke-opacity': q.kept ? '.95' : '.5', 'stroke-width': f1(1.5 * k), 'stroke-dasharray': q.kept ? null : '3 4' }, g);
-      S('circle', { cx: f1(x), cy: f1(y), r: f1(r + 3 * k), fill: TREE.bg, 'fill-opacity': '.6' }, g);
-      if (q.kept) {
-        S('circle', { cx: f1(x), cy: f1(y), r: f1(r), fill: TREE.adversary, stroke: TREE.bg, 'stroke-width': '1.5' }, g);
-        S('circle', { cx: f1(x - 1.8 * k), cy: f1(y - 2 * k), r: f1(1.5 * k), fill: '#fff', 'fill-opacity': '.85' }, g);
-      } else {
-        S('circle', { cx: f1(x), cy: f1(y), r: f1(r), fill: TREE.bg, stroke: TREE.adversary, 'stroke-opacity': '.8', 'stroke-width': '1.4' }, g);
-        S('path', { d: `M${f1(x - 2.3 * k)} ${f1(y - 2.3 * k)}l${f1(4.6 * k)} ${f1(4.6 * k)}M${f1(x + 2.3 * k)} ${f1(y - 2.3 * k)}l${f1(-4.6 * k)} ${f1(4.6 * k)}`, stroke: TREE.adversary, 'stroke-opacity': '.9', 'stroke-width': '1.2', 'stroke-linecap': 'round', fill: 'none' }, g);
-      }
-    }));
-    for (const [id, rec] of this.threads) if (!seen.has(id)) { rec.g.remove(); this.threads.delete(id); }
+  syncCaps(moves, now) {
+    super.syncCaps(moves, now);
+    this.dawn();
+  }
+
+  // Words that come to the edge of the ground go as a whole, before they are cut.
+  dawn() {
+    const left = this.scroll.scrollLeft, { y0 } = this.geo;
+    for (const rec of this.capRecs.values()) { const c = rec.c; rec.g.classList.toggle('tOut', left > 1 && c.x0 - left < 14 - bend((c.y0 + c.y1) / 2 - y0)); }
+  }
+
+  // The light round the end of a run that completed. (Nothing else is drawn between the steps: what goes from one to
+  // another goes through the wood.)
+  syncLinks() {
+    const { tree, k, y0 } = this.geo, layer = this.layers.links, end = tree.crown && tree.end, sig = end ? [k, y0, end.x].join('|') : '';
+    if (sig === this.sunSig) return;
+    this.sunSig = sig;
+    layer.replaceChildren();
+    if (!end) return;
+    const defs = S('radialGradient', { id: 'tSun' }, S('defs', {}, layer));
+    for (let i = 0; i <= 10; i++) { const p = i / 10; S('stop', { offset: p, 'stop-color': p < 0.3 ? '#ffffff' : '#cfe6ff', 'stop-opacity': (0.19 * (1 - p) ** 2.6).toFixed(4) }, defs); }
+    S('circle', { cx: f1(end.x * k), cy: f1(y0 + end.y * k), r: f1(190 * k), fill: 'url(#tSun)' }, layer);
   }
 
   syncSegs(moves, now) {
@@ -382,8 +369,8 @@ export class TreeView extends GraphView {
       nodes: geo.nodes.map((n) => ({ id: n.id, kind: n.step.kind, x: n.x, y: n.y, r: n.r, t: n.step.t, agent: n.step.agent, limb: n.limb })),
       captions: geo.captions.filter((c) => !c.name).map((c) => ({ id: c.id, x0: c.x0, y0: c.y0, x1: c.x1, y1: c.y1, lines: c.lines, time: c.time })),
       names: t.names.map((n) => n.text), rows: geo.rows.map((r) => ({ id: r.agent.id, role: r.agent.role, name: r.agent.name, y: r.y })),
-      limbs: t.limbs.map((L) => ({ id: L.id, key: L.key, role: L.role, side: L.side, state: L.state, x: L.x, end: L.end, live: !!L.live, leaves: L.state === 'leaves' ? L.clumps.length : 0 })),
-      threads: t.threads.map((q) => ({ id: q.id, to: q.to, color: q.color, n: q.n })), fruits: t.fruits.map((q) => q.kept), crown: !!t.crown, frayed: !!t.fray || !!t.stopped,
+      limbs: t.limbs.filter((L) => L.form !== 'loop').map((L) => ({ id: L.id, key: L.key, role: L.role, side: L.side, state: L.state, x: L.x, end: L.end, live: !!L.live, leaves: L.state === 'leaves' ? L.clumps.length : 0 })),
+      loops: t.limbs.filter((L) => L.form === 'loop').map((L) => ({ id: L.id, lane: L.lane, side: L.side, from: L.q.u0, to: L.q.u1, bare: !!L.bare })), backs: t.limbs.filter((L) => L.back).map((L) => ({ id: L.id, to: L.back.to })), crown: !!t.crown, frayed: !!t.fray || !!t.stopped,
       now: geo.now ? { x: geo.now.x, next: geo.now.next ? geo.now.next.text : null } : null, start: this.story.start,
     };
   }

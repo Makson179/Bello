@@ -449,8 +449,56 @@ export function limbWood(limb) {
   const rng = new Rng(limb.key + '/leaves');
   const leaves = limb.state === 'leaves' ? foliage(strands, clumps, limb.leafColor != null ? limb.leafColor : limb.color, rng, limb.leaf) : NO_LEAVES;
   const glows = limb.state === 'leaves' ? clumps.map((c) => ({ x: c.x, y: c.y, rx: c.rx * 1.35, ry: c.ry * 1.35, color: limb.leafColor != null ? limb.leafColor : limb.color, t: 1.45 })) : [];
-  return woodOf(parts, leaves, glows);
+  // what the check found, on its way back to the coder: behind its strands, before the leaves furthest back
+  if (limb.back) parts.unshift(...bundle({ key: limb.key + '/back', color: limb.back.color, line: limb.back.line, r: 2, n: 4, end: 'back' }, 2.02, 3));
+  return { ...woodOf(parts, leaves, glows), whole: limb.back ? 3 : 2 };
 }
+
+// ---- bundles -----------------------------------------------------------------------------------------------------------
+// A helper's branch, or the way back of what a check found: strands that lie side by side along a line and turn slowly
+// round each other. {key, color, line, r, n: how many, end: 'back' (both its ends are hidden in the trunk), 'open' (it goes
+// on: its strands run out one after another, brightest at their tips) or 'bare' (it breaks off)}. What lies at a place
+// along the line depends on how far along that is only, so a branch that gets longer stays as it was.
+function bundle(b, t0 = 0, t1 = 1) {
+  const L = b.line, n = L.length, S = (n - 1) * STEP, half = b.n * b.r * 0.65 + b.r, parts = [], fade = b.end === 'bare' ? 60 : 66;
+  const N = L.map((_, i) => { const p = L[Math.max(0, i - 1)], q = L[Math.min(n - 1, i + 1)], T = Math.max(Math.hypot(q[0] - p[0], q[1] - p[1]), 1e-6); return [-(q[1] - p[1]) / T, (q[0] - p[0]) / T]; });
+  for (let i = 0; i < b.n; i++) {
+    const rng = new Rng(b.key + '/' + i), o = i - (b.n - 1) / 2, r0 = b.r * [1.12, 0.92, 1.05, 0.86, 1.0, 0.95][i % 6], ph = rng.range(0, 6.28), p1 = rng.range(0, 6.28), p2 = rng.range(0, 6.28), k = b.r / 2.55;
+    const stop = b.end === 'back' ? S : S - rng.range(0, 0.7) * fade, m = Math.max(2, Math.min(n, Math.floor(stop / STEP) + 1));
+    const lat = (s) => o * b.r * 1.3 + k * (1.7 * Math.sin(s / 86 + ph) + 0.8 * Math.sin(s / 15.3 + p1) + 0.35 * Math.sin(s / 6.6 + p2));
+    const thick = (s) => r0 * (0.3 + 0.7 * clamp(s / 42, 0, 1)) * (b.end === 'back' ? 0.3 + 0.7 * clamp((S - s) / 42, 0, 1) : 1 - 0.86 * clamp((s - stop + fade) / fade, 0, 1) ** 1.3);
+    // each line lies on its strand for a few hundred px, then it sinks in and another one comes
+    const lines = [], slots = Math.max(3, Math.round(DENSITY * Math.PI * b.r));
+    for (let j = 0; j < slots; j++) {
+      const slot = new Slot(b.key + '/' + i + ':' + j);
+      for (let p = 0, more = true; more; p++) {
+        const next = slot.end(p), i0 = Math.max(0, Math.ceil(slot.from[p] / STEP)), i1 = Math.min(m - 1, Math.floor((next + 22) / STEP));
+        more = next < stop;
+        if (i1 - i0 < 2) continue;
+        const w = i1 - i0 + 1, X = new Float32Array(w), Y = new Float32Array(w), B = new Float32Array(w), T = new Float32Array(w);
+        for (let q = i0; q <= i1; q++) {
+          const s = q * STEP, off = lat(s), phi = slot.phi[p] + TWIST * s, sin = Math.sin(phi), nz = Math.cos(phi), across = off + sin * thick(s) * 0.94;
+          // the light on the bundle as on one round limb: a line high on it is bright
+          const lean = clamp(off / half, -1, 1) * 0.72 - 0.14, u = 0.48 * sin + 0.95 * lean, z = 0.48 * nz + 0.95 * Math.sqrt(1 - lean * lean), [nx, ny] = N[q];
+          const lit = (u * (nx * LIGHT[0] + ny * LIGHT[1]) + z * LIGHT[2]) / Math.max(Math.hypot(u, z), 1e-6);
+          const tip = b.end === 'back' ? 0 : clamp((s - S + 130) / 100, 0, 1);
+          X[q - i0] = L[q][0] + nx * across; Y[q - i0] = L[q][1] + ny * across; T[q - i0] = t0 + ((t1 - t0) * s) / S;
+          B[q - i0] = nz < HIDDEN ? -1 : Math.min(1, (0.14 + 0.86 * clamp(lit, 0, 1)) * (b.end === 'open' ? 1 + 0.55 * tip : 1 - 0.55 * tip));
+        }
+        lines.push({ x: X, y: Y, b: B, t: T });
+      }
+    }
+    const body = { x: [], y: [], nx: [], ny: [], r: [], t: [] };
+    for (let q = 0; ; q = Math.min(m - 1, q + 2)) {
+      const s = q * STEP, off = lat(s), [nx, ny] = N[q];
+      body.x.push(L[q][0] + nx * off); body.y.push(L[q][1] + ny * off); body.nx.push(nx); body.ny.push(ny); body.r.push(thick(s) + 1); body.t.push(t0 + ((t1 - t0) * s) / S);
+      if (q === m - 1) break;
+    }
+    parts.push({ color: b.color, bodies: [body], lines, order: -Math.abs(o) });
+  }
+  return parts.sort((p, q) => p.order - q.order);
+}
+export function bundleWood(b) { return { ...woodOf(bundle(b), NO_LEAVES, []), whole: 1 }; }
 
 // ---- the crown ---------------------------------------------------------------------------------------------------------
 // The end of the trunk: from x0 on its strands leave it for the crown's limbs, the uppermost for the uppermost limb.

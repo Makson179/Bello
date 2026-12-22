@@ -33,6 +33,8 @@ body.tree {
 .tree .gSvg { position: relative; }
 .tree .gSvg text { font-family: var(--sans); }
 .tCapText { letter-spacing: -.1px; }
+.dCap { transition: opacity .18s ease-out; }
+.dCap.tOut { opacity: 0 !important; pointer-events: none; }
 .tree .gSvg .tCapTime { font-family: var(--mono); }
 .tName { cursor: pointer; }
 .tName:hover text { text-decoration: underline; text-decoration-color: rgba(134, 208, 255, .5); }
@@ -60,4 +62,4 @@ body.tree {
 .tThread.in { animation: btPop .5s ease-out backwards; }
 .tGlow { position: absolute; border-radius: 50%; pointer-events: none; background: radial-gradient(closest-side, currentColor, transparent); opacity: .16; animation: tBreath 2.6s ease-in-out infinite; }
 @keyframes tBreath { 0%, 100% { opacity: .10 } 50% { opacity: .30 } }
-@media (prefers-reduced-motion: reduce) { .tGlow { opacity: .2; } .tStep { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .tGlow { opacity: .2; } .tStep, .dCap { transition: none; } }

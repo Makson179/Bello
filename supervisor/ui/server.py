@@ -53,6 +53,7 @@ STATIC_FILES = {
     "treenodes.js": "text/javascript; charset=utf-8",
     "treeknots.js": "text/javascript; charset=utf-8",
     "treesteps.js": "text/javascript; charset=utf-8",
+    "treeloop.js": "text/javascript; charset=utf-8",
     "charts.js": "text/javascript; charset=utf-8",
     "stats.js": "text/javascript; charset=utf-8",
     "style.css": "text/css; charset=utf-8",

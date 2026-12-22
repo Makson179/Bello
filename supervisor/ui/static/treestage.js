@@ -9,8 +9,9 @@
 
 import { STEP, Rng, clamp, ease } from './treemath.js';
 import { axisAt, coreAt } from './treeform.js';
-import { ROOT_IN, crownWood, limbWood, rootWood, tipWood, trunkWood } from './treewood.js';
-import { COLOR, LINE, TREE, alpha, paintWood } from './treepaint.js';
+import { ROOT_IN, bundleWood, crownWood, limbWood, rootWood, tipWood, trunkWood } from './treewood.js';
+import { COLOR, LINE, TREE, WHOLE, alpha, paintWood } from './treepaint.js';
+import { INSIDE, branchY, lineOver } from './treeloop.js';
 import { Knots, dress } from './treeknots.js';
 import { woodSpec } from './treelayout.js';
 
@@ -21,13 +22,14 @@ const AHEAD = 2;                    // tiles kept ready beside the ones in view
 const BRUSH = 92;                   // the trunk's last px while the run goes on: they are painted as its brush
 const BAND = [-54, 70];             // the trunk's tiles, from its middle
 const FROM = 66;                    // px from the edge of the ground where they begin: up to there it is drawn with the roots
-const TRUNK_W = 34, LIMB_W = 13;    // half the width of the wood the knots lie in (the trunk with the lanes under it)
+const TRUNK_W = 34, LIMB_W = 13, BRANCH_W = 10;    // half the width of the wood the knots lie in (the trunk with the lanes under it)
 const EDGE = [[13, 0.07], [9.5, 0.12], [6.5, 0.2], [4, 0.3], [1.5, 1]];   // the lit edge of the ground: strokes of [width, strength]
-const GROW = { step: 480, limb: 620, leaves: 900, crown: 1500, root: 620, row: 320, knot: 350 };   // ms
+const GROW = { step: 480, limb: 620, back: 700, leaves: 900, crown: 1500, root: 620, row: 320, knot: 350 };   // ms
 
-const bend = (y) => (y * y) / BEND;
+export const bend = (y) => (y * y) / BEND;
 const easeOut = (p) => 1 - (1 - clamp(p, 0, 1)) ** 3;
 const easeBoth = (p) => ease(p);
+const smooth = (p) => { p = clamp(p, 0, 1); return p * p * (3 - 2 * p); };   // (as the steps glide: motion.js)
 
 function canvasOf(cls, parent, before = null) {
   const c = document.createElement('canvas');
@@ -138,48 +140,63 @@ export class Stage {
     const seen = new Set();
     for (const L of this.tree.limbs) {
       seen.add(L.key);
-      const c = L.clumps || [], in2 = L.knots.map((k) => k.id).join(','), sig = [L.state, L.form, L.side, L.x.toFixed(1), L.iEnd, L.end[0].toFixed(1), L.end[1].toFixed(1), c.map((q) => q.x.toFixed(0) + ',' + q.rx.toFixed(1)).join(';')].join(' ');
+      const loop = L.form === 'loop', q = L.q, c = L.clumps, ids = L.knots.map((k) => k.id).join(','), last = L.line[L.line.length - 1];
+      const sig = loop ? [L.state, L.side, q.level, q.u0.toFixed(1), last[0].toFixed(1)].join(' ')
+        : [L.state, L.form, L.side, L.x.toFixed(1), L.iEnd, L.end[0].toFixed(1), L.end[1].toFixed(1), c.map((k) => k.x.toFixed(0) + ',' + k.rx.toFixed(1)).join(';'), L.back ? L.back.u1.toFixed(1) : ''].join(' ');
       let rec = this.limbs.get(L.key);
       if (rec && rec.sig === sig) {
         rec.L = L;
-        if (rec.in !== in2) {                                                // the same limb with another step on it
-          rec.in = in2; rec.dressed = null;
+        if (rec.ids !== ids) {                                               // the same limb with another step on it
+          rec.ids = ids; rec.dressed = null;
           if (moves && L.knots.some((k) => this.opening.has(k.id)) && !rec.grow) rec.grow = { from: rec.full, to: rec.full, t0: now, dur: (GROW.knot + 80) * this.pace };
         }
         continue;
       }
-      const full = L.state === 'leaves' || L.state === 'bare' ? 2 : 1, len = L.iEnd * STEP + 66;
-      const x1 = Math.max(L.end[0] + 60, ...c.map((q) => q.x + q.rx * 1.5 + 16)), old = rec;
-      rec = { L, sig, in: in2, len, full, x: L.x, x0: L.x - 80, x1, wood: null, dressed: null, grow: null };
+      const full = loop ? 1 : L.back ? 3 : L.state === 'leaves' || L.state === 'bare' ? 2 : 1, len = loop ? (L.line.length - 1) * STEP : L.iEnd * STEP + 66;
+      const x1 = loop ? last[0] + 16 : Math.max(L.end[0] + 60, ...c.map((k) => k.x + k.rx * 1.5 + 16), L.back ? L.back.u1 + 76 : 0), old = rec;
+      rec = { L, sig, ids, len, full, x: L.x, x0: L.x - (loop ? INSIDE + 16 : 80), x1, wood: null, dressed: null, grow: null };
       this.limbs.set(L.key, rec);
       if (!moves || !this.inView(rec.x0, rec.x1)) continue;
+      if (loop) {
+        // it goes on, or it comes back, or it makes place for another one: from how it lay it bends to how it lies now
+        const was = old && Math.abs(old.x - L.x) < 1 ? old : null, bends = !!was && (was.L.q.level !== q.level || (was.L.q.u1 == null) !== (q.u1 == null) || was.L.bare !== L.bare);
+        rec.grow = { from: was ? Math.min(1, (this.timeOf(was, now) * was.len) / len) : INSIDE / len, to: 1, t0: now, dur: (bends ? GROW.back : was ? GROW.step : GROW.limb) * this.pace, even: bends, bend: bends ? { from: was.L.q, to: q } : null };
+        continue;
+      }
       let from = 0;
       if (old) {
         if (Math.abs(old.x - L.x) > 1) continue;                            // it stands elsewhere now: it is there at once
         from = Math.min(1, this.timeOf(old, now)) * (old.len / len);
         if (full === old.full && from > 0.999) continue;
-        if (old.full === 2 && full === 2) from = Math.max(1, this.timeOf(old, now));
+        if (old.full >= 2 && full >= 2) from = Math.max(1, this.timeOf(old, now));
       }
-      const last = from >= 0.98 && full === 2;
-      rec.grow = { from, to: full, t0: now, dur: (last ? GROW.leaves : full === 2 ? GROW.limb + GROW.leaves : GROW.limb) * this.pace };
+      const leaves = from >= 0.98 && full >= 2;
+      rec.grow = { from, to: full, t0: now, dur: (from >= 1.98 ? GROW.back : leaves ? GROW.leaves : full >= 2 ? GROW.limb + GROW.leaves : GROW.limb) * this.pace };
     }
     for (const key of [...this.limbs.keys()]) if (!seen.has(key)) this.limbs.delete(key);
+    // from the back to the front: the outer branches, the inner ones, the limbs
+    const depth = (rec) => (rec.L.form === 'loop' ? -rec.L.q.level : 1);
+    this.order = [...this.limbs.values()].sort((a, b) => depth(a) - depth(b));
   }
 
   timeOf(rec, now) {
     const g = rec.grow;
     if (!g) return rec.full;
     const p = (now - g.t0) / g.dur;
-    return p >= 1 ? g.to : g.from + (g.to - g.from) * easeOut(p);
+    return p >= 1 ? g.to : g.from + (g.to - g.from) * (g.even ? smooth(p) : easeOut(p));
   }
 
-  // The wood of a limb, parted around its steps; while it opens for a new one, as far as it has got.
+  // The wood of a limb, parted around its steps; while it opens for a new one or bends to another place, as far as that is.
   woodOf(rec, now = null) {
-    if (!rec.wood) { const spec = woodSpec(rec.L); rec.wood = spec ? limbWood(spec) : 'dashed'; }
-    if (rec.wood === 'dashed') return rec.wood;
-    const K = rec.L.knots;
-    if (now != null && K.some((k) => this.opening.has(k.id))) return dress(rec.wood, this.knots(K, -Infinity, Infinity, LIMB_W, now));
-    if (!rec.dressed) rec.dressed = dress(rec.wood, this.knots(K, -Infinity, Infinity, LIMB_W));
+    const L = rec.L, K = L.knots, w = L.form === 'loop' ? BRANCH_W : LIMB_W, spec = () => woodSpec(L), make = (s) => (s.loop ? bundleWood(s) : limbWood(s));
+    if (now != null && rec.grow && rec.grow.bend) {
+      const { from, to } = rec.grow.bend, e = smooth((now - rec.grow.t0) / rec.grow.dur), y = (u) => { const a = branchY(from, u); return a + (branchY(to, u) - a) * e; };
+      const knots = K.map((k) => { const d = y(k.x + 1) - y(k.x - 1), T = Math.hypot(2, d); return { ...k, y: y(k.x), tx: 2 / T, ty: d / T }; }), at = L.line;
+      return dress(make({ ...spec(), line: lineOver(y, at[0][0], at[at.length - 1][0]) }), this.knots(knots, -Infinity, Infinity, w, now));
+    }
+    if (!rec.wood) rec.wood = make(spec());
+    if (now != null && K.some((k) => this.opening.has(k.id))) return dress(rec.wood, this.knots(K, -Infinity, Infinity, w, now));
+    if (!rec.dressed) rec.dressed = dress(rec.wood, this.knots(K, -Infinity, Infinity, w));
     return rec.dressed;
   }
 
@@ -212,7 +229,7 @@ export class Stage {
   limbSig(i) {
     const { k } = this.o, x0 = (i * TILE) / k, x1 = x0 + TILE / k;
     let sig = '';
-    for (const rec of this.limbs.values()) if (rec.x1 > x0 && rec.x0 < x1 && !rec.grow) sig += rec.L.key + rec.sig + rec.in + '/';
+    for (const rec of this.order) if (rec.x1 > x0 && rec.x0 < x1 && !rec.grow) sig += rec.L.key + rec.sig + rec.ids + '/';
     return sig;
   }
   trunkSig(i) {
@@ -225,34 +242,9 @@ export class Stage {
   paintLimbs(ctx, i) {
     const { k } = this.o, x0 = (i * TILE) / k, x1 = x0 + TILE / k;
     this.painted += 1;
-    for (const rec of this.limbs.values()) if (rec.x1 > x0 && rec.x0 < x1 && !rec.grow) this.paintLimb(ctx, rec, 2);
+    for (const rec of this.order) if (rec.x1 > x0 && rec.x0 < x1 && !rec.grow) this.paintLimb(ctx, rec, WHOLE);
   }
-  paintLimb(ctx, rec, time, now = null) {
-    const wood = this.woodOf(rec, now);
-    if (wood === 'dashed') this.paintDashed(ctx, rec.L, Math.min(1, time)); else paintWood(ctx, wood, time);
-  }
-
-  // A check that did not happen, or never finished: three dashed lines where its limb would be.
-  paintDashed(ctx, L, time) {
-    const n = Math.max(4, Math.round(L.iEnd * time)), P = L.line.slice(2, n);
-    if (P.length < 3) return;
-    ctx.save();
-    ctx.strokeStyle = L.role === 'completion' && L.form === 'skip' && L.c.step.kind === 'skip' ? TREE.amber : [TREE.coder, TREE.completion, TREE.adversary, TREE.checker, TREE.amber][COLOR[L.role]] || TREE.amber;
-    ctx.lineWidth = 1.3; ctx.lineCap = 'round';
-    for (const side of [-1, 0, 1]) {
-      ctx.globalAlpha = side ? 0.34 : 0.75;
-      ctx.setLineDash(side ? [3, 7] : [6, 6]);
-      ctx.lineDashOffset = side * 4;
-      ctx.beginPath();
-      P.forEach((p, i) => {
-        const a = P[Math.max(0, i - 1)], b = P[Math.min(P.length - 1, i + 1)], tx = b[0] - a[0], ty = b[1] - a[1], T = Math.hypot(tx, ty) || 1, off = side * 4.4 * (1 - (0.5 * i) / P.length);
-        const x = p[0] - (ty / T) * off, y = p[1] + (tx / T) * off;
-        if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y);
-      });
-      ctx.stroke();
-    }
-    ctx.restore();
-  }
+  paintLimb(ctx, rec, time, now = null) { paintWood(ctx, this.woodOf(rec, now), time); }
 
   paintTrunk(ctx, i) {
     const { k } = this.o, x0 = (i * TILE) / k, x1 = x0 + TILE / k, end = this.at.bake;
@@ -422,7 +414,7 @@ export class Stage {
     ctx.clip();
     this.strokeEdge(ctx, EDGE);
     px(ctx, o.ground, o.y0);
-    const woods = list.map((rec) => [this.rootOf(rec, this.rootY(rec, now)), rec.grow ? easeOut((now - rec.grow.t0) / rec.grow.dur) : 2]);
+    const woods = list.map((rec) => [this.rootOf(rec, this.rootY(rec, now)), rec.grow ? easeOut((now - rec.grow.t0) / rec.grow.dur) : WHOLE]);
     for (const [wood, t] of woods) paintWood(ctx, wood.plain, t, width);
     ctx.restore();
     // outside the ground, under the steps
@@ -476,7 +468,7 @@ export class Stage {
     // the limbs: painted into the tiles when they stand
     const list = [];
     let done = false;
-    for (const rec of this.limbs.values()) {
+    for (const rec of this.order || []) {
       if (!rec.grow) continue;
       if (now - rec.grow.t0 >= rec.grow.dur) { rec.grow = null; done = true; } else list.push(rec);
     }
@@ -512,7 +504,7 @@ export class Stage {
     if (crown) {
       if (!at.crown) at.crown = dress(crownWood(T.crown), this.knots(T.knots, T.crown.x0, Infinity, TRUNK_W));
       // it grows out of the brush that is there
-      const t = at.crownGrow ? 0.24 + 1.76 * ease((now - at.crownGrow.t0) / at.crownGrow.dur) : 2;
+      const t = at.crownGrow ? 0.24 + 1.76 * ease((now - at.crownGrow.t0) / at.crownGrow.dur) : WHOLE;
       if (at.bake < T.crown.x0) paintWood(ctx, dress(trunkWood(at.bake - 2, T.crown.x0 + 6, [], { first: true, end: T.crown.x0 + 6 }), this.knots(T.knots, at.bake, T.crown.x0, TRUNK_W, now)));
       paintWood(ctx, at.crown, t);
     } else paintWood(ctx, dress(tipWood(at.bake - 4, tip, at.kind === 'fray' || T.stopped ? { fray: 112, dim: 0.34, spread: 1.15 } : {}), this.knots(T.knots, at.bake, tip, TRUNK_W, now)));
@@ -577,11 +569,11 @@ export class Stage {
   // Its way from the edge of the ground on: along the part of the trunk in view, and up a limb of its role there.
   course(s) {
     const o = this.o, from = Math.max(26, o.left / o.k), P = [], end = this.at.kind === 'crown' ? this.tree.crown.x0 : this.tipAt(this.at, this.lastLight) - 30;
-    const mine = this.tree.limbs.filter((L) => (s.role === 'coder' ? L.role === 'subagent' : L.role === s.role) && L.x > from + 20 && L.x * o.k < o.left + o.view && L.state !== 'dashed' && !L.parent);
+    const mine = this.tree.limbs.filter((L) => (s.role === 'coder' ? L.role === 'subagent' : L.role === s.role) && L.x > from + 20 && L.x * o.k < o.left + o.view && !L.over);
     const L = mine.length && (s.role !== 'coder' || Math.random() < 0.5) ? mine[Math.floor(Math.random() * mine.length)] : null, stop = L ? L.x : s.role === 'coder' ? end : Math.min(end, from + 420);
     const f = s.role === 'coder' ? Math.random() * 1.3 - 0.75 : s.side * 0.92, low = s.role !== 'coder' && s.side > 0 ? 6 : 0;
     for (let x = from; x < stop; x += STEP) P.push([x, axisAt(x) + coreAt(x) * f + low]);
-    if (L) for (const p of L.line.slice(3, L.iEnd - 2)) P.push([p[0], p[1]]);
+    if (L && L.form === 'loop') { for (const p of L.line) if (p[0] > L.x + 20 && (L.q.u1 == null || p[0] < L.q.u1)) P.push([p[0], p[1]]); } else if (L) for (const p of L.line.slice(3, L.iEnd - 2)) P.push([p[0], p[1]]);
     else if (s.role === 'coder' && this.at.kind === 'crown') { const c = this.tree.crown.limbs[Math.floor(Math.random() * 6)]; for (const p of c.line) if (p[0] > stop) P.push([p[0], p[1]]); }
     return measured(P.length > 2 ? P : [[from, axisAt(from)], [from + 8, axisAt(from + 8)], [from + 16, axisAt(from + 16)]]);
   }

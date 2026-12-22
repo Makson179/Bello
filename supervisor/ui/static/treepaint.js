@@ -8,7 +8,7 @@ import { clamp, ease } from './treemath.js';
 // The colours of the tree: each role its own (the coder blue, the completion review green, the adversary red, the
 // findings checker yellow, the supervisor and triage amber, a helper a lighter blue), and the leaves of the crown.
 export const TREE = { bg: '#0a0a0a', coder: '#57c1ff', completion: '#59d499', adversary: '#ff6161', checker: '#ffc533', amber: '#ff9d47',
-  helper: '#86d0ff', crown: '#cfe6fb', white: '#ffffff', fail: '#ff6161', ink: '#ffffff', body: '#dadbdf', mute: '#7d8187', line: '#212327' };
+  helper: '#8ed3ff', crown: '#cfe6fb', white: '#ffffff', fail: '#ff6161', ink: '#ffffff', body: '#dadbdf', mute: '#7d8187', line: '#212327' };
 export const WOOD_COLORS = [TREE.coder, TREE.completion, TREE.adversary, TREE.checker, TREE.amber, TREE.helper, TREE.crown];
 export const COLOR = { coder: 0, revision: 0, completion: 1, adversary: 2, checker: 3, runtime: 4, triage: 4, subagent: 5, crown: 6 };
 
@@ -16,7 +16,7 @@ const LINE_ALPHA = [0.13, 0.27, 0.46, 0.70, 0.98], LINE_WHITE = [0, 0.04, 0.10, 
 const LEAF_ALPHA = [0.16, 0.32, 0.54, 0.80, 1.0], LEAF_WHITE = [0, 0, 0.06, 0.16, 0.40];
 const BARK = '#0a0b0d', HOLE = '#0a0b0e';
 export const LINE = 1.05;       // px a line is wide
-const GLOW = 0.17;              // how strong the soft light behind a clump is
+const GLOW = 0.125;             // how strong the soft light behind a clump is
 
 const rgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
 export function blend(a, b, t) { const A = rgb(a), B = rgb(b); return 'rgb(' + A.map((v, i) => Math.round(v + (B[i] - v) * t)).join(',') + ')'; }
@@ -55,10 +55,10 @@ function traceTo(path, run, time) {
 function traceBody(path, b, time) {
   const n = b.t.length, near = 0.09;
   let last = n - 1;
-  if (time < 2) { last = -1; while (last + 1 < n && b.t[last + 1] < time) last++; }
+  if (time < WHOLE) { last = -1; while (last + 1 < n && b.t[last + 1] < time) last++; }
   if (last < 1) return;
   const put = (i, x, y, first) => {
-    if (time < 2) { const f = ease(clamp((time - b.t[i]) / near, 0, 1)); x = b.cx[i] + (x - b.cx[i]) * f; y = b.cy[i] + (y - b.cy[i]) * f; }
+    if (time < WHOLE) { const f = ease(clamp((time - b.t[i]) / near, 0, 1)); x = b.cx[i] + (x - b.cx[i]) * f; y = b.cy[i] + (y - b.cy[i]) * f; }
     if (first) path.moveTo(x, y); else path.lineTo(x, y);
   };
   for (let i = 0; i <= last; i++) put(i, b.lx[i], b.ly[i], !i);
@@ -104,16 +104,17 @@ function drawGlow(ctx, g, size) {
   ctx.save();
   ctx.translate(g.x, g.y);
   ctx.scale(1, g.ry / g.rx);
-  const c = INKS[g.color].glow, r = g.rx, fill = ctx.createRadialGradient(0, 0, 0, 0, 0, r);
-  fill.addColorStop(0, alpha(c, GLOW * size)); fill.addColorStop(0.6, alpha(c, GLOW * 0.45 * size)); fill.addColorStop(1, alpha(c, 0));
+  const c = INKS[g.color].glow, r = g.rx * 1.22, fill = ctx.createRadialGradient(0, 0, 0, 0, 0, r);
+  for (let i = 0; i <= 8; i++) fill.addColorStop(i / 8, alpha(c, (GLOW * size * (1 - (i / 8) ** 2) ** 2.4).toFixed(4)));   // (it falls off to nothing, without an edge)
   ctx.fillStyle = fill;
   ctx.fillRect(-r, -r, 2 * r, 2 * r);
   ctx.restore();
 }
 
-// Draw a piece of wood, whole (time 2) or as far as it has grown. The context is already in the tree's own px.
-export function paintWood(ctx, wood, time = 2, width = LINE) {
-  const whole = time >= 2;
+// Draw a piece of wood, whole or as far as it has grown (a time). The context is already in the tree's own px.
+export const WHOLE = 9;
+export function paintWood(ctx, wood, time = WHOLE, width = LINE) {
+  const whole = time >= (wood.whole || 2);
   ctx.save();
   ctx.globalAlpha = 1;
   for (const g of wood.glows) { const size = whole ? 1 : ease(clamp((time - g.t) / 0.5, 0, 1)); if (size > 0) drawGlow(ctx, g, size); }
@@ -123,7 +124,7 @@ export function paintWood(ctx, wood, time = 2, width = LINE) {
     let body = whole ? part.bodyPath : null, lines = whole ? part.linePaths : null;
     if (!body) {
       body = new Path2D();
-      for (const b of part.bodies) traceBody(body, b, time);
+      for (const b of part.bodies) traceBody(body, b, whole ? WHOLE : time);
       lines = Array.from({ length: LEVELS }, () => null);
       for (const run of part.runs) {
         const path = lines[run.level] || (lines[run.level] = new Path2D());
