@@ -51,6 +51,7 @@ function fit(canvas, x, y, w, h, o) {
   const W = Math.max(1, Math.round(w * o.dpr)), H = Math.max(1, Math.round(h * o.dpr)), ctx = canvas.getContext('2d');
   if (canvas.width !== W || canvas.height !== H) { canvas.width = W; canvas.height = H; } else { ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, W, H); }
   Object.assign(canvas.style, { left: x + 'px', top: y + 'px', width: w + 'px', height: h + 'px' });
+  canvas.at = [x, y, w, h];
   ctx.setTransform(o.dpr * o.k, 0, 0, o.dpr * o.k, -x * o.dpr, (o.y0 - y) * o.dpr);
   return ctx;
 }
@@ -511,6 +512,35 @@ export class Stage {
       paintWood(ctx, at.crown, t);
     } else paintWood(ctx, dress(tipWood(at.bake - 4, tip, at.kind === 'fray' || T.stopped ? { fray: 112, dim: 0.34, spread: 1.15 } : {}), this.knots(T.knots, at.bake, tip, TRUNK_W, now)));
     return on;
+  }
+
+  // ---- for the mascot (treejumper.js) -------------------------------------------------------------------------------------------------------
+  // The middle of a branch at x as it is drawn now, also while it bends to another place.
+  heightOf(L, x, now) {
+    const rec = this.limbs.get(L.key), g = rec && rec.grow;
+    if (!g || !g.bend) return branchY(L.q, x);
+    const a = branchY(g.bend.from, x);
+    return a + (branchY(g.bend.to, x) - a) * smooth((now - g.t0) / g.dur);
+  }
+  // How far the trunk (key '') or a branch is there by now.
+  front(key, now) {
+    if (!key) return this.at ? this.tipAt(this.at, now) : Infinity;
+    const rec = this.limbs.get(key);
+    if (!rec || !rec.grow || rec.grow.bend) return Infinity;
+    const line = rec.L.line;
+    return line[Math.min(line.length - 1, Math.floor((Math.min(1, this.timeOf(rec, now)) * rec.len) / STEP))][0];
+  }
+  // The wood as it is painted now within a square of the tree (its corner and its side in CSS px), on another canvas.
+  copy(ctx, x, y, n) {
+    const put = (c, [left, top, w, h]) => {
+      const a = Math.max(x, left), b = Math.min(x + n, left + w), p = Math.max(y, top), q = Math.min(y + n, top + h), d = c.width / w;
+      if (b - a > 1 && q - p > 1) ctx.drawImage(c, (a - left) * d, (p - top) * d, (b - a) * d, (q - p) * d, a - x, p - y, b - a, q - p);
+    };
+    const tiles = (list) => { for (let i = Math.floor(x / TILE); i <= Math.floor((x + n) / TILE); i++) { const t = list.get(i); if (t) put(t.canvas, t.canvas.at); } };
+    tiles(this.limbTiles.list);
+    if (!this.growing.hidden && this.growing.at) put(this.growing, this.growing.at);
+    tiles(this.trunkTiles.list);
+    for (const c of [this.tip, this.start]) if (c.at) put(c, c.at);
   }
 
   // Everything that grows is there.

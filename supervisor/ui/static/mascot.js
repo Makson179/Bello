@@ -42,7 +42,7 @@ const HAT = [
   [9, -6, 'h'], [10, -6, 'h'], [9, -5, 'h'], [10, -5, 'h'],
 ];
 const HAT_ROWS = 6;
-const MASK = ['...xxx.xxx...', '.xxxxx.xxxxx.', '.xxxxxxxxxxx.', 'xxxxxxxxxxxxx', 'xxxxxxxxxxxxx', 'xxxxxxxxxxxxx', 'xxxxxxxxxxxxx', 'xxxxxxxxxxxxx', 'xxxxxxxxxxxxx', '.xxxxxxxxxxx.'];
+export const MASK = ['...xxx.xxx...', '.xxxxx.xxxxx.', '.xxxxxxxxxxx.', 'xxxxxxxxxxxxx', 'xxxxxxxxxxxxx', 'xxxxxxxxxxxxx', 'xxxxxxxxxxxxx', 'xxxxxxxxxxxxx', 'xxxxxxxxxxxxx', '.xxxxxxxxxxx.'];
 
 function body(px, dy, eyes) {
   for (let y = 0; y < MASK.length; y++) {
@@ -147,7 +147,7 @@ frame('happy', (px) => {
 });
 export const POSES = Object.keys(FRAME_FNS);
 // The nap's z's: drawn apart from the sprite, on the side with room for them (or not at all).
-const ZZ = [[13, -2], [14, -2], [15, -2], [16, -2], [17, -2], [16, -1], [15, 0], [14, 1], [13, 2], [14, 2], [15, 2], [16, 2], [17, 2],
+export const ZZ = [[13, -2], [14, -2], [15, -2], [16, -2], [17, -2], [16, -1], [15, 0], [14, 1], [13, 2], [14, 2], [15, 2], [16, 2], [17, 2],
   [19, -7], [20, -7], [21, -7], [22, -7], [21, -6], [20, -5], [19, -4], [20, -4], [21, -4], [22, -4]];
 
 // The judge of the savings panel (stats.js): a hand up with a score paddle, and a question mark on it for a score.
@@ -325,7 +325,7 @@ const BELLO_KINDS = new Set(['task', 'ready', 'verdict', 'escalate', 'decision',
 const TRIP_KINDS = new Set(['verdict', 'intervene', 'restart', 'end']);
 
 // What it does on a step: its pose there and its line in the step's panel.
-function activity(step, agentName) {
+export function activity(step, agentName) {
   const k = step.kind;
   if (k === 'verdict') {
     if (step.role === 'attack' || step.icon === 'attack') return { pose: 'read', text: 'Bello is reading the adversary’s report' };
@@ -357,7 +357,7 @@ const ROAM_FRAME = 33;                                      // ms between two of
 const ease = (p) => (p <= 0 ? 0 : p >= 1 ? 1 : p * p * (3 - 2 * p));
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
-class Mascot {
+export class Mascot {
   constructor(graph) {
     this.graph = graph;
     this.show = true;
@@ -1241,6 +1241,8 @@ class Mascot {
     this.refreshPanel();
   }
 
+  picture(pose) { return spriteSvg(pose, 2, 1); }
+
   refreshPanel() {
     const root = this.panel;
     if (!root) return;
@@ -1254,7 +1256,7 @@ class Mascot {
     const sig = n.id + '|' + act.pose;
     if (old && old.dataset.sig === sig && old.isConnected) return;
     const note = el('div', { class: 'mascotNote', 'data-sig': sig }, el('span', { class: 'mascotPic' }), el('span', { class: 'mascotText', text: act.text }));
-    note.firstChild.appendChild(spriteSvg(act.pose, 2, 1));
+    note.firstChild.appendChild(this.picture(act.pose));
     if (old) old.remove();
     // at the top of whatever view is mounted: after its header when it has one, else first
     const view = root.lastElementChild && root.lastElementChild.tagName !== 'svg' ? root.lastElementChild : root;
@@ -2161,10 +2163,10 @@ class Ask {
 
 let mascot = null;
 
-// The page puts it on the graph (app.js).
-export function attachMascot(graph, show = true) {
+// The page puts it on the graph (app.js); the tree has a mascot of its own (treejumper.js).
+export function attachMascot(graph, show = true, Body = Mascot) {
   if (mascot) return mascot;
-  mascot = new Mascot(graph);
+  mascot = new Body(graph);
   mascot.show = !!show;
   mascot.holiday = new Holiday(graph);
   mascot.ask = new Ask(mascot);

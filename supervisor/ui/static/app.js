@@ -8,6 +8,7 @@
 import { clock, el, hexA, humanDur, isBusy, isPausedReplay, isStopped, timeText } from './fmt.js';
 import { GraphView } from './graph.js';
 import { attachMascot, spriteSvg } from './mascot.js';
+import { Jumper } from './treejumper.js';
 import { icon } from './icons.js';
 import { MapModel } from './model.js';
 import { Off, motion, run as everyFrame, still } from './motion.js';
@@ -531,7 +532,7 @@ const legendGroup = (title, ...rows) => el('section', { class: 'legendGroup' }, 
 function buildLegend() {
   if (!inRows) {
     const close = el('button', { type: 'button', class: 'closeBtn small', 'aria-label': 'Close', onclick: () => toggleLegend(false) }, icon('close', 14));
-    return treeHelp({ story: graph.story, close, mascot: () => spriteSvg('happy', 2.5, 1, false) });
+    return treeHelp({ story: graph.story, close });
   }
   return el('div', { class: 'legendCard' },
     el('div', { class: 'legendHead' }, el('h2', { class: 'legendTitle', text: 'How to read the graph' }),
@@ -986,9 +987,8 @@ async function boot() {
     setCaptions: (mode) => settings.set('captions', mode),
     timeLabel: (sec) => timeText(model, (model.run.started != null ? model.run.started : 0) + sec),
   });
-  mascot = attachMascot(graph, settings.get('mascot'));
+  mascot = attachMascot(graph, settings.get('mascot'), inRows ? undefined : Jumper);
   mascot.holiday.set(holiday());
-  if (!inRows) mascot.hat = false;
   term = new TerminalView(model, {
     root: $('term'), body: $('termBody'), inner: $('termInner'), search: $('termSearch'),
     count: $('termCount'), latest: $('latestBtn'), size: $('termSize'), empty: $('termEmpty'),

@@ -233,6 +233,8 @@ body.tree {
 .tTipList li { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tTipList .more { color: var(--muted); }
 .tThread.in { animation: btPop .5s ease-out backwards; }
+/* the mascot (treejumper.js), and under the steps the light it throws on the wood */
+.tJumper, .tJumperLight { position: absolute; left: 0; top: 0; pointer-events: none; will-change: transform; }
 .tGlow { position: absolute; border-radius: 50%; pointer-events: none; background: radial-gradient(closest-side, currentColor, transparent); opacity: .16; animation: tBreath 2.6s ease-in-out infinite; }
 @keyframes tBreath { 0%, 100% { opacity: .10 } 50% { opacity: .30 } }
 @media (prefers-reduced-motion: reduce) { .tGlow { opacity: .2; } .tStep, .dCap, .tSlide.hop { transition: none; } }

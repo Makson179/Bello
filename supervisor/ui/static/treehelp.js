@@ -8,6 +8,7 @@ import { Knots, dress, knotOf } from './treeknots.js';
 import { INSIDE, backY, branchY, lineOver } from './treeloop.js';
 import { SIZE, drawStep, lookOf } from './treenodes.js';
 import { COLOR, LINE, TREE, WHOLE, paintWood } from './treepaint.js';
+import { rigPicture } from './treerig.js';
 import { bundleWood, crownWood, limbWood, rootWood, trunkWood } from './treewood.js';
 
 const W = 96, H = 44, WS = 56, HS = 40, SVG_NS = 'http://www.w3.org/2000/svg';
@@ -144,8 +145,8 @@ function crown() {
 // ---- the dialog ----------------------------------------------------------------------------------------------------------------------
 const row = (draw, text) => { const icon = el('span', { class: 'legendIcon' }); return { icon, draw, node: el('div', { class: 'legendRow' }, icon, el('span', { text })) }; };
 
-// `story`: the run on the map (signs that only some runs have are explained when this one has them); `mascot`: draws the mascot.
-export function treeHelp({ story, close, mascot }) {
+// `story`: the run on the map (signs that only some runs have are explained when this one has them).
+export function treeHelp({ story, close }) {
   const has = (test) => !!story && story.steps.some((s) => !s.hidden && test(s)), verdict = (icon, more) => ({ icon, color: 'ok', ...more });
   const only = (test, ...of) => (has(test) ? [row(...of)] : []);
   const tree = [
@@ -180,7 +181,7 @@ export function treeHelp({ story, close, mascot }) {
     row(on(act('run', { count: 8 })), 'A number: this many actions in one step.'),
     row(on(stepLook('ready'), { ring: true }), 'White ring: the step you opened.'),
   ];
-  const last = row(mascot, 'Bello\'s mascot goes to the step that matters now. Click it to ask about the run.');
+  const last = row(() => rigPicture('sit', 2.5, W, H), 'Bello\'s mascot goes to the step that matters now. Click it to ask about the run.');
   const group = (title, rows, cls = '') => el('section', { class: 'legendGroup ' + cls }, el('h3', { class: 'legendGroupTitle', text: title }), ...rows.map((r) => r.node));
   const two = group('Steps', steps, 'two');
   two.style.setProperty('--rows', Math.ceil(steps.length / 2));
