@@ -387,7 +387,8 @@ def test_the_pages_clock_goes_by_the_frames_drawn_however_slowly_the_machine_dra
         times = [time for time, _ in got["frames"]]
         assert all(abs(b - a - 1000 / 60) < 1e-6 for a, b in zip(times, times[1:])), times
         assert all(now == time for time, now in got["frames"]), "a frame's time is the page's time in it"
-        assert len(got["fired"]) == 1 and 100 <= got["fired"][0] < 100 + 1000 / 60, got["fired"]
+        # (100 ms are six frames to the dot: which side of it the difference of two such times falls on is a matter of rounding)
+        assert len(got["fired"]) == 1 and 100 - 1e-6 <= got["fired"][0] < 100 + 1000 / 60 + 1e-6, got["fired"]
         # the transition: the same way in every frame, from nothing to all of it
         fade = got["fade"]
         steps = [round(b - a, 4) for a, b in zip(fade, fade[1:]) if 0 < b < 1]
