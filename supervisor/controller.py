@@ -1047,7 +1047,7 @@ class BelloController:
             server_request_handler=self._on_server_request,
             transport_error_handler=self._on_transport_error,
         )
-        self.tui = tui or TerminalTUI()
+        self.tui = tui or TerminalTUI(self.project_root)
         self.supervisor: StatelessSupervisorAgent | None = None
         self.completion_supervisor: StatelessSupervisorAgent | None = None
         self.adv_report_controller: StatelessSupervisorAgent | None = None

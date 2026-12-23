@@ -110,7 +110,7 @@ def line(run: RunNumbers, *, width: int | None = None, colour: bool = False, asc
     """The live line, or how the run ended; never longer than *width*."""
 
     if run.state != RUNNING:
-        took = duration(run.seconds)
+        took = _took(run.seconds)
         saved = f", saved {run.saving.percent}%" if run.state == DONE and run.saving else ""
         ended = f"bello done in {took}{saved}" if run.state == DONE else f"bello {run.state} after {took}"
         return ended if width is None else ended[:max(0, width)]
@@ -129,7 +129,7 @@ def line(run: RunNumbers, *, width: int | None = None, colour: bool = False, asc
 def summary(run: RunNumbers, *, width: int | None = None, colour: bool = False, ascii_only: bool = False) -> list[str]:
     """What there is to say about a run that has ended, line by line."""
 
-    took = duration(run.seconds)
+    took = _took(run.seconds)
     first = [f"done in {took}." if run.state == DONE else f"{run.state} after {took}.", *run.found]
     if run.reason:
         first.append(run.reason.rstrip(".") + ".")
@@ -146,6 +146,10 @@ def duration(seconds: float) -> str:
     if minutes < 1:
         return "under 1 min"
     return f"{minutes} min" if minutes < 60 else f"{minutes // 60} h {minutes % 60:02d} min"
+
+
+def _took(seconds: float) -> str:
+    return "less than a minute" if seconds < 60 else duration(seconds)
 
 
 def _saving_lines(saving: Saving, width: int | None, colour: bool, block: str) -> list[str]:

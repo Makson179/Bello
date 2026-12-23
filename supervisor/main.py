@@ -458,7 +458,9 @@ def cli(
             stop_with_run(ui_process)
         if line_process is not None:
             from supervisor.run_line_writer import end_with_run
-            end_with_run(line_process, exit_code)
+            if end_with_run(line_process, exit_code):
+                from supervisor.tui import print_run_summary
+                print_run_summary(Path.cwd())
 
 
 def _run_cli_body(ctx: click.Context, *, is_watchdog_worker: bool, recover: bool, auto_recover: bool, watch_cli: Any,

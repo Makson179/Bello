@@ -188,6 +188,11 @@ def test_duration(seconds: float, text: str) -> None:
     assert duration(seconds) == text
 
 
+def test_a_run_of_seconds_reads_as_a_sentence() -> None:
+    assert line(ended("stopped", now=17.0)) == "bello stopped after less than a minute"
+    assert summary(ended("stopped", now=17.0))[0] == "bello  stopped after less than a minute."
+
+
 # ---- the file
 
 

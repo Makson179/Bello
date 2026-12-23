@@ -300,6 +300,7 @@ def watch_command(
 
 
 def watch_cli(args: list[str], *, explicit_recovery: bool = False) -> int:
+    from supervisor.tui import report
     command = [sys.executable, "-m", "supervisor.main", *args]
     def resume_command(state: dict[str, Any]) -> list[str]:
         result = [*command, "--start-over", "false", "--clean", "false"]
@@ -310,5 +311,5 @@ def watch_cli(args: list[str], *, explicit_recovery: bool = False) -> int:
         return result
     return watch_command(
         command, recovery_command=resume_command,
-        project_root=Path.cwd(), explicit_recovery=explicit_recovery,
+        project_root=Path.cwd(), explicit_recovery=explicit_recovery, report=report,
     )
