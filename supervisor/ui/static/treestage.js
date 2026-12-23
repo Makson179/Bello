@@ -10,10 +10,12 @@
 import { STEP, Rng, clamp, ease } from './treemath.js';
 import { axisAt, coreAt } from './treeform.js';
 import { ROOT_IN, bundleWood, crownWood, limbWood, rootWood, tipWood, trunkWood } from './treewood.js';
-import { COLOR, LINE, TREE, WHOLE, alpha, paintWood } from './treepaint.js';
+import { COLOR, DAY, LINE, NIGHT, TREE, WHOLE, alpha, atNight, paintWood } from './treepaint.js';
 import { INSIDE, branchY, lineOver } from './treeloop.js';
 import { Knots, dress } from './treeknots.js';
 import { woodSpec } from './treelayout.js';
+import { GROUND_INK } from './treenight.js';
+import { Winter } from './treewinter.js';
 
 export const GROUND = 262;          // px from the left of the map to the edge of the ground
 const BEND = 5200;                  // the edge of the ground is an arc: at y it lies y² / BEND px to the left
@@ -90,7 +92,7 @@ class Tiles {
 
 export class Stage {
   constructor({ area, canvas, heads, svg, before }) {
-    this.area = area; this.host = canvas; this.heads = heads;
+    this.area = area; this.host = canvas; this.heads = heads; this.svg = svg;
     this.sky = canvasOf('tSky', area, area.firstChild);
     this.limbTiles = new Tiles(box('tBack', canvas, svg), (ctx, i) => this.paintLimbs(ctx, i));
     this.growing = canvasOf('tGrow', canvas, svg);
@@ -110,6 +112,7 @@ export class Stage {
     this.known = new Set(); this.opening = new Map();   // the steps the wood has parted for, and the ones it is just opening for
     this.at = null;                                // how far the trunk is drawn, and how it ends
     this.lone = '';                                // the limb that is lit by itself (focus)
+    this.winter = null;                            // the snow and the night, while it is winter (treewinter.js)
     this.jobs = 0;
     this.sparks = []; this.lastSpark = 0; this.lit = false;
     this.layouts = 0;                              // (a spark finds its way anew in each)
@@ -118,13 +121,15 @@ export class Stage {
 
   // ---- a new layout -----------------------------------------------------------------------------------------------------------
   // o: { k: the size, dpr, y0: where the trunk's middle lies, ground: the width of the ground, width, height: of the tree in
-  // CSS px, left, view: what is seen of it }. `moves`: what is new grows; else it is there at once.
+  // CSS px, left, view: what is seen of it, words: the boxes of the words, winter, seed: the run's own }. `moves`: what is new
+  // grows; else it is there at once.
   set(tree, o, moves, now, pace = 1) {
-    const was = this.o, first = !this.tree;
+    const was = this.o, first = !this.tree, sized = (q) => [q.k, q.dpr, q.y0, q.height, q.winter ? 'winter' : ''].join('|'), size = sized(o);
     this.tree = tree; this.o = o; this.pace = pace;
     this.stick.style.left = o.ground + 'px';
-    const size = [o.k, o.dpr, o.y0, o.height].join('|');
-    if (!was || size !== [was.k, was.dpr, was.y0, was.height].join('|') || was.ground !== o.ground || was.area !== o.area) this.drawSky();
+    if (!!o.winter !== !!this.winter) { if (this.winter) this.winter.remove(); this.winter = o.winter ? new Winter(this, { canvasOf, box }) : null; if (this.at) this.at.sig = null; }
+    const other = !was || size !== sized(was) || was.ground !== o.ground;
+    if (other || was.area !== o.area) this.drawSky();
     const band = [Math.round(o.y0 + BAND[0] * o.k), Math.round((BAND[1] - BAND[0]) * o.k)];
     this.limbTiles.set(size, 0, o.height);
     this.trunkTiles.set(size, band[0], band[1]);
@@ -132,7 +137,8 @@ export class Stage {
     this.setLimbs(moves && !first, now);
     this.setTrunk(moves && !first, now);
     this.layouts += 1;
-    this.setRoots(moves && !first, now, !was || size !== [was.k, was.dpr, was.y0, was.height].join('|') || was.ground !== o.ground);
+    this.setRoots(moves && !first, now, other);
+    if (this.winter) this.winter.set(now);
     this.look(o.left, o.view);
     this.frame(now);
   }
@@ -154,6 +160,12 @@ export class Stage {
   openAt(id, now) { const q = this.opening.get(id); return q ? easeOut((now - q.t0) / q.dur) : 1; }
   // The knots of a piece of wood from x0 to x1, each as far open as it is now.
   knots(list, x0, x1, w, now = null) { return new Knots(list.filter((k) => k.x > x0 - 60 && k.x < x1 + 60).map((k) => ({ ...k, open: now == null ? 1 : this.openAt(k.id, now) })), w); }
+
+  // What the lights on the wood lie under: the snow, or the steps.
+  get lid() { return this.winter ? this.winter.host : null; }
+  // Wood in the colours of the season.
+  paint(ctx, wood, time, width) { paintWood(ctx, wood, time, width, this.winter ? NIGHT : DAY); }
+  tileSpan(i) { const { k } = this.o; return [(i * TILE) / k, ((i + 1) * TILE) / k]; }
 
   inView(x0, x1) { const { k, left, view } = this.o; return x1 * k > left - 200 && x0 * k < left + view + 200; }
 
@@ -209,6 +221,11 @@ export class Stage {
 
   // The wood of a limb, parted around its steps; while it opens for a new one or bends to another place, as far as that is.
   woodOf(rec, now = null) {
+    if (now == null || !(rec.grow && rec.grow.bend) && !rec.L.knots.some((k) => this.opening.has(k.id))) return this.woodAt(rec, null);
+    if (rec.when !== now) { rec.when = now; rec.then = this.woodAt(rec, now); }
+    return rec.then;
+  }
+  woodAt(rec, now) {
     const L = rec.L, K = L.knots, w = L.form === 'loop' ? BRANCH_W : LIMB_W, spec = () => woodSpec(L), make = (s) => (s.loop ? bundleWood(s) : limbWood(s));
     if (now != null && rec.grow && rec.grow.bend) {
       const { from, to } = rec.grow.bend, e = smooth((now - rec.grow.t0) / rec.grow.dur), y = (u) => { const a = branchY(from, u); return a + (branchY(to, u) - a) * e; };
@@ -253,8 +270,8 @@ export class Stage {
     for (const rec of this.order) if (rec.x1 > x0 && rec.x0 < x1 && !rec.grow) sig += rec.L.key + rec.sig + rec.ids + '/';
     return sig;
   }
-  trunkSig(i) {
-    const { k } = this.o, x0 = (i * TILE) / k, x1 = x0 + TILE / k, end = this.at.bake;
+  trunkSig(i, end = this.at.bake) {
+    const { k } = this.o, x0 = (i * TILE) / k, x1 = x0 + TILE / k;
     if (end <= x0) return 'none';
     return (end < x1 + 60 ? end.toFixed(1) : '') + '|' + this.tree.lanes.filter((l) => l.to > x0 - 20 && l.from < x1 + 20).map((l) => l.key + l.from.toFixed(0) + ':' + l.to.toFixed(0)).join(';')
       + '|' + this.tree.joints.filter((x) => x > x0 - 20 && x < x1 + 20).join(';') + '|' + this.tree.knots.filter((q) => q.x > x0 - 60 && q.x < Math.min(x1, end) + 60).map((q) => q.id + q.x.toFixed(1)).join(';');
@@ -265,7 +282,7 @@ export class Stage {
     this.painted += 1;
     for (const rec of this.order) if (rec.x1 > x0 && rec.x0 < x1 && !rec.grow) this.paintLimb(ctx, rec, WHOLE);
   }
-  paintLimb(ctx, rec, time, now = null) { paintWood(ctx, this.woodOf(rec, now), time); }
+  paintLimb(ctx, rec, time, now = null) { this.paint(ctx, this.woodOf(rec, now), time); }
 
   paintTrunk(ctx, i) {
     const { k } = this.o, x0 = (i * TILE) / k, x1 = x0 + TILE / k, end = this.at.bake;
@@ -273,7 +290,7 @@ export class Stage {
     if (end <= x0 + 1) return;
     const from = i === 0 ? FROM : x0;
     if (Math.min(x1, end) - from < STEP) return;
-    paintWood(ctx, dress(trunkWood(from, x1, this.tree.lanes, { first: i === 0, end: end < x1 + 60 ? end : null }), this.knots(this.tree.knots, from, x1, TRUNK_W)));
+    this.paint(ctx, dress(trunkWood(from, x1, this.tree.lanes, { first: i === 0, end: end < x1 + 60 ? end : null }), this.knots(this.tree.knots, from, x1, TRUNK_W)));
     for (const x of this.tree.joints) if (x > x0 - 20 && x < x1 + 20) this.paintJoint(ctx, x);
   }
 
@@ -282,6 +299,7 @@ export class Stage {
     const rec = key ? this.limbs.get(key) : null, o = this.o, { alone } = this;
     for (const el of [this.limbTiles.host, this.growing]) el.classList.toggle('tFaint', !!rec);
     alone.classList.toggle('on', !!rec);
+    if (this.winter) this.winter.focus(rec ? key : '');
     if (!rec) { this.lone = ''; return; }
     const x0 = Math.max(rec.x0 * o.k, o.left - 300), x1 = Math.min(rec.x1 * o.k, o.left + o.view + 300), sig = [key, rec.sig, rec.ids, !!rec.grow, o.k, o.y0].join('|');
     if (x1 <= x0 || (sig === this.lone && alone.at[0] <= Math.max(rec.x0 * o.k, o.left) + 1 && alone.at[0] + alone.at[2] >= Math.min(rec.x1 * o.k, o.left + o.view) - 1)) return;
@@ -303,7 +321,7 @@ export class Stage {
       ctx.beginPath();
       ctx.moveTo(x + dx - 3, y - h);
       ctx.quadraticCurveTo(x + dx + 6, y, x + dx - 3, y + h);
-      ctx.strokeStyle = color; ctx.lineWidth = w; ctx.globalAlpha = a; ctx.lineCap = 'round';
+      ctx.strokeStyle = this.winter ? atNight(color) : color; ctx.lineWidth = w; ctx.globalAlpha = a; ctx.lineCap = 'round';
       ctx.stroke();
     }
     ctx.restore();
@@ -316,10 +334,11 @@ export class Stage {
     o.left = left; o.view = view;
     this.veil.style.opacity = String(clamp(left / 40, 0, 1));
     const last = Math.max(0, Math.ceil(o.width / TILE) - 1), i0 = clamp(Math.floor(left / TILE), 0, last), i1 = clamp(Math.floor((left + view) / TILE), 0, last);
-    for (let i = i0; i <= i1; i++) { this.limbTiles.show(i, this.limbSig(i), o); this.trunkTiles.show(i, this.trunkSig(i), o); }
+    for (let i = i0; i <= i1; i++) { this.limbTiles.show(i, this.limbSig(i), o); this.trunkTiles.show(i, this.trunkSig(i), o); if (this.winter) this.winter.show(i); }
     this.range = [Math.max(0, i0 - AHEAD), Math.min(last, i1 + AHEAD)];
     this.limbTiles.keep(i0 - 2 * AHEAD, i1 + 2 * AHEAD);
     this.trunkTiles.keep(i0 - 2 * AHEAD, i1 + 2 * AHEAD);
+    if (this.winter) { this.winter.keep(i0 - 2 * AHEAD, i1 + 2 * AHEAD); this.winter.showLights(); }
     this.ahead();
   }
 
@@ -328,6 +347,7 @@ export class Stage {
     const next = () => {
       for (let i = this.range[0]; i <= this.range[1]; i++) {
         for (const [tiles, sig] of [[this.limbTiles, this.limbSig(i)], [this.trunkTiles, this.trunkSig(i)]]) if (tiles.stale(i, sig)) return () => tiles.show(i, sig, this.o);
+        if (this.winter && this.winter.stale(i)) return () => this.winter.show(i);
       }
       return null;
     };
@@ -346,6 +366,7 @@ export class Stage {
     c.width = Math.round(W * o.dpr); c.height = Math.round(H * o.dpr);
     Object.assign(c.style, { width: W + 'px', height: H + 'px' });
     ctx.setTransform(o.dpr, 0, 0, o.dpr, 0, 0);
+    if (this.winter) { this.winter.drawSky(ctx, W, H); return; }
     ctx.drawImage(this.dawn(W, H), 0, 0, W, H);
     this.strokeEdge(ctx, EDGE);
   }
@@ -440,7 +461,7 @@ export class Stage {
     const px = (c, x, y) => c.setTransform(o.dpr, 0, 0, o.dpr, x * o.dpr, y * o.dpr), width = LINE * clamp(o.k, 0.75, 1.2);
     px(ctx, 0, 0);
     const g = ctx.createLinearGradient(o.ground, 0, 0, 0);
-    g.addColorStop(0, '#120f0e'); g.addColorStop(0.5, '#0c0b0c'); g.addColorStop(1, '#0a0a0a');
+    (this.winter ? GROUND_INK : ['#120f0e', '#0c0b0c', '#0a0a0a']).forEach((c, i) => g.addColorStop(i / 2, c));
     this.shape(ctx);
     ctx.fillStyle = g;
     ctx.fill();
@@ -450,15 +471,15 @@ export class Stage {
     ctx.save();
     this.shape(ctx, 1);
     ctx.clip();
-    this.strokeEdge(ctx, EDGE);
+    if (this.winter) this.winter.edge(ctx); else this.strokeEdge(ctx, EDGE);
     px(ctx, o.ground, o.y0);
     const woods = list.map((rec) => [this.rootOf(rec, this.rootY(rec, now)), rec.grow ? easeOut((now - rec.grow.t0) / rec.grow.dur) : WHOLE]);
-    for (const [wood, t] of woods) paintWood(ctx, wood.plain, t, width);
+    for (const [wood, t] of woods) this.paint(ctx, wood.plain, t, width);
     ctx.restore();
     // outside the ground, under the steps
     const w = ROOT_IN * o.k + 12, h = 210 * Math.max(o.k, 0.6), c = fit(this.start, -12, o.y0 - h / 2, w, h, o);
     px(c, 12, h / 2);
-    for (const [wood, t] of woods) paintWood(c, wood.parted, t, LINE * o.k);
+    for (const [wood, t] of woods) this.paint(c, wood.parted, t, LINE * o.k);
     px(c, 0, 0);
     c.globalCompositeOperation = 'destination-out';
     const fade = c.createLinearGradient(0, 0, w, 0);
@@ -479,7 +500,8 @@ export class Stage {
     v.fillRect(x0, 0, w, o.height);
     v.drawImage(this.sky, 0, 0, o.area, o.height);
     v.setTransform(o.dpr, 0, 0, o.dpr, (o.ground - x0) * o.dpr, o.y0 * o.dpr);
-    for (const [wood, t] of woods) paintWood(v, wood.plain, t, width);
+    for (const [wood, t] of woods) this.paint(v, wood.plain, t, width);
+    if (this.winter) this.winter.veil(v, woods, w - 26);
     v.setTransform(o.dpr, 0, 0, o.dpr, 0, 0);
     v.globalCompositeOperation = 'destination-in';
     const fade = v.createLinearGradient(26, 0, w, 0);
@@ -518,8 +540,12 @@ export class Stage {
       }
     } else if (!this.growing.hidden) { this.growing.hidden = true; this.growing.width = this.growing.height = 1; }
     if (this.frameTrunk(now)) on = true;
+    if (this.winter && this.winter.frame(now)) on = true;
     return on;
   }
+  // The wood of the crown, and how far it is by now: it grows out of the brush that is there.
+  crownOf() { return this.at.crown || (this.at.crown = dress(crownWood(this.tree.crown), this.knots(this.tree.knots, this.tree.crown.x0, Infinity, TRUNK_W))); }
+  crownTime(now, g = this.at.crownGrow) { return g ? 0.24 + 1.76 * ease((now - g.t0) / g.dur) : WHOLE; }
 
   frameTrunk(now) {
     const at = this.at, o = this.o, T = this.tree;
@@ -537,12 +563,9 @@ export class Stage {
     const x0 = (crown ? Math.min(at.bake, T.crown.x0) : at.bake) - 6, x1 = crown ? Math.max(T.right, o.width / o.k) : tip + 20;
     const top = crown ? 0 : o.y0 - 90 * o.k, h = crown ? o.height : 180 * o.k, left = Math.floor(x0 * o.k), ctx = fit(this.tip, left, Math.round(top), Math.ceil(x1 * o.k) - left, Math.ceil(h), o);
     if (crown) {
-      if (!at.crown) at.crown = dress(crownWood(T.crown), this.knots(T.knots, T.crown.x0, Infinity, TRUNK_W));
-      // it grows out of the brush that is there
-      const t = at.crownGrow ? 0.24 + 1.76 * ease((now - at.crownGrow.t0) / at.crownGrow.dur) : WHOLE;
-      if (at.bake < T.crown.x0) paintWood(ctx, dress(trunkWood(at.bake - 2, T.crown.x0 + 6, [], { first: true, end: T.crown.x0 + 6 }), this.knots(T.knots, at.bake, T.crown.x0, TRUNK_W, now)));
-      paintWood(ctx, at.crown, t);
-    } else paintWood(ctx, dress(tipWood(at.bake - 4, tip, at.kind === 'fray' || T.stopped ? { fray: 112, dim: 0.34, spread: 1.15 } : {}), this.knots(T.knots, at.bake, tip, TRUNK_W, now)));
+      if (at.bake < T.crown.x0) this.paint(ctx, dress(trunkWood(at.bake - 2, T.crown.x0 + 6, [], { first: true, end: T.crown.x0 + 6 }), this.knots(T.knots, at.bake, T.crown.x0, TRUNK_W, now)));
+      this.paint(ctx, this.crownOf(), this.crownTime(now));
+    } else this.paint(ctx, dress(tipWood(at.bake - 4, tip, at.kind === 'fray' || T.stopped ? { fray: 112, dim: 0.34, spread: 1.15 } : {}), this.knots(T.knots, at.bake, tip, TRUNK_W, now)));
     return on;
   }
 
@@ -610,6 +633,7 @@ export class Stage {
     for (const rec of this.roots.values()) { if (rec.grow || rec.move) this.rootsDirty = true; rec.grow = rec.move = null; }
     this.opening.clear();
     if (this.at) { this.at.grow = this.at.crownGrow = null; this.settleTrunk(); }
+    if (this.winter) this.winter.finish(performance.now());
     if (this.o) { this.look(this.o.left, this.o.view); this.frame(performance.now()); }
   }
 

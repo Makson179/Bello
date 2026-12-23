@@ -55,7 +55,8 @@ export class Jumper extends Mascot {
       this.mover = this.root;
       this.graph.scroll.addEventListener('scroll', () => { if (this.away && this.inView()) this.breathe(); }, { passive: true });
     }
-    if (this.light.nextSibling !== svg) host.insertBefore(this.light, svg);
+    const lid = (this.graph.stage && this.graph.stage.lid) || svg;
+    if (this.light.nextSibling !== lid) host.insertBefore(this.light, lid);
     if (this.root.previousSibling !== svg) svg.after(this.root);
     for (const c of [this.root, this.light]) c.style.display = this.show ? '' : 'none';
     return true;
@@ -109,6 +110,7 @@ export class Jumper extends Mascot {
       this.net = { byId: this.ways.nodes };
       const dpr = Math.min(2, Math.max(1, window.devicePixelRatio || 1));
       if (this.R) this.R.size(this.unit(), dpr); else this.R = new Rig(this.unit(), dpr);
+      if (!!this.R.hat !== !!geo.winter) { this.R.wear(geo.winter); if (this.mode === 'sit') this.draw(); }
       this.litAt = '';
       if (this.mode && this.goal && this.net.byId.has(this.goal)) this.moved(same);
     }

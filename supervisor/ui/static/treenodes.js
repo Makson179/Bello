@@ -5,6 +5,7 @@
 // the flag, the shield, the crosshair, the funnel, the end. Kept apart from the rest of the tree, so another look can take
 // its place: treelayout.js asks only for sizeOf, tree.js for lookOf and drawStep. (The signs of the key steps: Lucide, ISC.)
 
+import { Rng } from './treemath.js';
 import { TREE } from './treepaint.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -107,6 +108,29 @@ function gradient(kind, color) {
   const g = S('radialGradient', kind === 'small' || kind === 'key' ? { id, cx: '.5', cy: kind === 'small' ? '.3' : '.28', r: '.62' } : { id }, defs);
   for (const [at, c, a] of stops) S('stop', { offset: at, 'stop-color': c, 'stop-opacity': a }, g);
   return id;
+}
+
+// In winter a key step wears a cap of snow on its upper rim, each its own (`name`).
+const CAP = (62 * Math.PI) / 180;    // it reaches this far round the step on each side
+export function drawCap(g, look, name) {
+  if (look.size < SIZE.key) return;
+  const r = look.size / 2 - 0.6, rng = new Rng('cap' + name), up = [], low = [], n = 15;
+  for (let i = 0; i <= n; i++) {
+    const a = (2 * CAP * i) / n - CAP, q = 1 - Math.abs((2 * i) / n - 1) ** 2.2, h = q * (5.2 + rng.range(-1.1, 1.3)) + 0.2, sin = Math.sin(a), cos = -Math.cos(a);
+    up.push([sin * (r + 0.6 * q + h * 0.55), cos * (r + 0.8) - h * 0.72]); low.push([sin * (r - 0.2 - q * rng.range(0.1, 1)), cos * (r - 0.2 - q * rng.range(0.1, 1))]);
+  }
+  const soft = (P) => P.slice(0, -1).map((p, i) => { const o = P[Math.max(0, i - 1)], q = P[i + 1], z = P[Math.min(P.length - 1, i + 2)]; return 'C' + [p[0] + (q[0] - o[0]) / 6, p[1] + (q[1] - o[1]) / 6, q[0] - (z[0] - p[0]) / 6, q[1] - (z[1] - p[1]) / 6, q[0], q[1]].map(f1).join(' '); }).join('');
+  const to = (letter, p) => letter + f1(p[0]) + ' ' + f1(p[1]), shine = up.slice(2, -3).map(([x, y]) => [x * 0.93 - 0.5, y + 1.5]), cap = S('g', { class: 'tCap' }, g);
+  S('path', { d: to('M', up[0]) + soft(up) + to('L', low[n]) + soft(low.slice().reverse()) + 'z', fill: `url(#${snow()})`, stroke: 'rgba(20,34,58,.55)', 'stroke-width': '.7' }, cap);
+  S('path', { d: to('M', shine[0]) + soft(shine), fill: 'none', stroke: '#fff', 'stroke-width': '1.7', 'stroke-linecap': 'round' }, cap);
+}
+function snow() {
+  if (made.has('snow')) return 'tn-snow';
+  gradient('small', TREE.coder);                       // (so that there is a place for it)
+  made.add('snow');
+  const g = S('linearGradient', { id: 'tn-snow', x1: '.32', y1: '0', x2: '.62', y2: '1' }, defs);
+  for (const [at, c] of [[0, '#ffffff'], [0.48, '#e6effb'], [1, '#8fa8cd']]) S('stop', { offset: at, 'stop-color': c }, g);
+  return 'tn-snow';
 }
 
 // Draw a step into `g` around its place (0, 0).

@@ -671,7 +671,7 @@ function describerLine() {
 function holiday() { return inRows ? settings.get('holiday') : 'off'; }
 
 function graphSettings() {
-  return { captions: settings.get('captions') };
+  return { captions: settings.get('captions'), winter: !inRows && settings.get('winter') };
 }
 
 function applySettings() {

@@ -123,6 +123,9 @@ class Strand {
     }
   }
 
+  // The wood of its twigs as short pieces [x, y, x, y, half its width, time]: what the snow lies on (treewinter.js).
+  thin() { const out = []; for (let i = this.main; i < this.x.length; i++) { const p = this.par[i]; out.push([this.x[p], this.y[p], this.x[i], this.y[i], this.r[i], this.t[i]]); } return out; }
+
   // The nodes of a twig, from where it leaves the strand's own line to its tip.
   twig(tip) {
     const out = [];
@@ -291,6 +294,13 @@ function coreLine(s, x) {
   return [axisAt(x) + W * s.q * sin, W * s.q * cos, (W / PACK) * s.fat, up / L, cos / L];
 }
 
+// The trunk's upper edge at a whole px x, as its strands' bodies give it: for what lies on it (treewinter.js).
+const upper = [];
+export function trunkTop(x) {
+  if (upper[x] == null) upper[x] = Math.min(...coreStrands.map((s) => { const p = coreLine(s, x); return p[0] - p[2] - 1.1; }));
+  return upper[x];
+}
+
 // The lines on a strand given by at(x) → [y, z, r, ny, nz] in the piece from x0 to x1 and a little on either side of it, so
 // that the pieces of a trunk fit together. `whole`: nothing of the strand is left of x0.
 function straightLines(at, slots, x0, x1, { whole = false, dim = null, end = null, pad = 48 } = {}) {
@@ -443,7 +453,7 @@ export function limbWood(limb) {
     for (let q = path.length; q < st.x.length; q++) st.t[q] = Math.min(1.88, st.t[st.par[q]] + 0.011);
     strands.push(st);
     const lines = st.fibres(rng, { slots: own && pre.length ? { at: 1, phi: own.slots.map((s) => s.at(path[1][0])) } : null, dim: limb.dim });
-    parts.push({ color: limb.color, bodies: [st.body()], lines, order: front ? front[left.indexOf(sp.order)] : i });
+    parts.push({ color: limb.color, bodies: [st.body()], lines, thin: st.thin(), order: front ? front[left.indexOf(sp.order)] : i });
   });
   parts.sort((p, q) => p.order - q.order);
   const rng = new Rng(limb.key + '/leaves');
@@ -537,7 +547,7 @@ export function crownWood(crown) {
     strands.push(st);
     clumps.push(c);
     const lines = st.fibres(rng, { slots: { at: 1, phi: s.slots.map((slot) => slot.at(P[1][0])) } });
-    parts.push({ color: 0, bodies: [st.body()], lines, order: s.z });
+    parts.push({ color: 0, bodies: [st.body()], lines, thin: st.thin(), order: s.z });
   });
   parts.sort((p, q) => p.order - q.order);
   const leaves = foliage(strands, clumps, crown.leafColor, new Rng(crown.key + '/leaves'), { along: 2 });

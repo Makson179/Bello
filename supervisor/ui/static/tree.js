@@ -8,7 +8,7 @@ import { Off, still } from './motion.js';
 import { storyOf } from './story.js';
 import { clockText, layoutTree, rootRows } from './treelayout.js';
 import { axisAt, coreAt } from './treeform.js';
-import { drawStep, lookOf, REACH } from './treenodes.js';
+import { drawCap, drawStep, lookOf, REACH } from './treenodes.js';
 import { clamp } from './treemath.js';
 import { COLOR, TREE } from './treepaint.js';
 import { GROUND, Stage, bend } from './treestage.js';
@@ -128,6 +128,7 @@ export class TreeView extends GraphView {
     el.classList.add('on');
   }
 
+  winter() { return !!this.handlers.settings().winter; }
   headWidth() { return this.headW || GROUND; }
   headFor() { return this.headWidth(); }
   captions() { return this.fit && this.fitK < 0.8 ? 'hover' : this.handlers.settings().captions; }
@@ -180,15 +181,15 @@ export class TreeView extends GraphView {
     this.fitK = 1;
     if (this.fit) { g = whole(g, 0.04) || g; this.fitK = g.k; }
     const { k, tree, ground } = g, y0 = Math.round(this.fit ? tall * TRUNK_AT : Math.max(tall * TRUNK_AT, 8 - tree.top * k)), low = Math.max(tall, Math.ceil(y0 + (tree.bottom + 10) * k));
-    const live = tree.live, words = this.captions() !== 'hover', X = (x) => x * k, Y = (y) => y0 + y * k;
+    const live = tree.live, winter = this.winter(), words = this.captions() !== 'hover', X = (x) => x * k, Y = (y) => y0 + y * k;
     const ks = k * tree.z;
     const order = tree.nodes.slice().sort((p, q) => p.x - q.x), roots = rootRows(tree.acted, tree.roles, y0, low - y0), rows = roots.map((r) => ({ agent: r.agent, depth: 0, y: y0 + r.name + 20, color: roleInk(r.agent.role) }));
     this.headW = ground;
     this.geo = {
-      level: 0, hover: !words, fit: this.fit, k, R: 11 * k, pitch: 100, lines: 3, head: 0, FS: { cap: 14.5 * k * tree.w, time: 12 * k * tree.w, tag: 10.5 * k }, tree, y0, ks, rows, roots, nameSize: phone ? 11 : 15,
+      level: 0, hover: !words, fit: this.fit, k, R: 11 * k, pitch: 100, lines: 3, head: 0, FS: { cap: 14.5 * k * tree.w, time: 12 * k * tree.w, tag: 10.5 * k }, tree, y0, ks, rows, roots, winter, nameSize: phone ? 11 : 15,
       nodes: order.map((n, i) => {
         const agent = this.story.agentById.get(n.step.agent), look = lookOf(n.step, agent ? agent.role : 'coder', n);
-        return { id: n.id, step: n.step, x: X(n.x), y: Y(n.y), r: n.r * k, row: rows.length + i, col: i, color: look.color, rowColor: [look.sign, look.count, look.open, look.full, look.size].join('|'), look, inline: null, limb: n.limb };
+        return { id: n.id, step: n.step, x: X(n.x), y: Y(n.y), r: n.r * k, row: rows.length + i, col: i, color: look.color, rowColor: [look.sign, look.count, look.open, look.full, look.size, winter].join('|'), look, inline: null, limb: n.limb };
       }),
       cols: order.map((n) => ({ t0: n.step.t, x: X(n.x), steps: [n.id] })),
       captions: words ? tree.captions.map((c) => ({ ...c, x0: X(c.x0), x1: X(c.x1), y0: Y(c.y0), y1: Y(c.y1), side: c.align, tag: null, color: '#fff', weight: 400 })).concat(tree.names.map((n) => ({ id: n.id, name: true, agent: n.agent, lines: [n.text], time: '', tag: null, align: 'left', side: 'name',
@@ -229,7 +230,7 @@ export class TreeView extends GraphView {
   }
 
   place(n, parent) { return S('g', { class: 'tPlace', transform: `translate(${f1(n.x)} ${f1(n.y)})${this.geo.ks === 1 ? '' : ` scale(${this.geo.ks.toFixed(3)})`}` }, parent); }
-  drawNode(g, n) { drawStep(S('g', { class: 'tStep' }, this.place(n, g)), n.look); }
+  drawNode(g, n) { const step = S('g', { class: 'tStep' }, this.place(n, g)); drawStep(step, n.look); if (this.geo.winter) drawCap(step, n.look, n.id); }
 
   // The step that is open has a white ring outside its own.
   ring(n) {
@@ -309,7 +310,8 @@ export class TreeView extends GraphView {
   syncSegs(moves, now) {
     const geo = this.geo, box = this.scroll;
     if (!this.stage) this.stage = new Stage({ area: box.parentNode, canvas: this.canvas, heads: this.heads, svg: this.svg });
-    this.stage.set(geo.tree, { k: geo.k, dpr: Math.min(3, window.devicePixelRatio || 1), y0: geo.y0, ground: this.headWidth(), rows: geo.roots, width: geo.svgW, height: geo.totalH, area: box.clientWidth, left: box.scrollLeft, view: box.clientWidth - this.headWidth() }, moves, now, this.pace());
+    this.stage.set(geo.tree, { k: geo.k, dpr: Math.min(3, window.devicePixelRatio || 1), y0: geo.y0, ground: this.headWidth(), rows: geo.roots, width: geo.svgW, height: geo.totalH, area: box.clientWidth, left: box.scrollLeft, view: box.clientWidth - this.headWidth(),
+      words: geo.captions, winter: geo.winter, seed: String(this.story.start || '') }, moves, now, this.pace());
     if (moves) this.comeWithWood(now);
     this.lightLimb();
   }
@@ -341,7 +343,7 @@ export class TreeView extends GraphView {
     for (const [id, x, y, r, color] of want) {
       seen.add(id);
       let el = this.glows.get(id);
-      if (!el) { el = document.createElement('div'); el.className = 'tGlow'; el.setAttribute('aria-hidden', 'true'); this.canvas.insertBefore(el, this.svg); this.glows.set(id, el); }
+      if (!el) { el = document.createElement('div'); el.className = 'tGlow'; el.setAttribute('aria-hidden', 'true'); this.canvas.insertBefore(el, (this.stage && this.stage.lid) || this.svg); this.glows.set(id, el); }
       el.place = [x, y, r];
       Object.assign(el.style, { width: f1(2 * r * geo.k) + 'px', height: f1(2 * r * geo.k) + 'px', color });
     }

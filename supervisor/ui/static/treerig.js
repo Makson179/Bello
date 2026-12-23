@@ -4,6 +4,7 @@
 
 import { MASK, ZZ } from './mascot.js';
 import { clamp, mix } from './treemath.js';
+import { Hat } from './treehat.js';
 
 const SKIN = ['#2b6d99', '#3f9fc6', '#6fd3e6', '#a4eef5', '#d9fbfd', '#f6ffff'], INK = '#082029', DARK = 'rgba(6,20,27,.86)';
 // Where the hands are, from the middle of the body, in units.
@@ -52,9 +53,11 @@ export class Rig {
     this.eye = { x: 0, y: 0, tx: 0, ty: 0 }; this.blink = 2; this.mood = 'open';   // open, shut, joy
     this.sheet = 0; this.sheetT = 0;                     // the sheet it reads: how much of it is there
     this.zs = false;
+    this.hat = null;                                     // (in winter: treehat.js)
     this.size(u, dpr);
   }
-  size(u, dpr) { if (u === this.u && dpr === this.dpr) return; this.u = u; this.dpr = dpr; this.pic = bodyPicture(u, dpr); }
+  size(u, dpr) { if (u === this.u && dpr === this.dpr) return; this.u = u; this.dpr = dpr; this.pic = bodyPicture(u, dpr); if (this.hat) this.wear(true); }
+  wear(hat) { this.hat = hat ? new Hat(this, isPx) : null; if (hat) this.hat.put(); }
 
   put(x, y) {
     this.x = x; this.y = y;
@@ -62,6 +65,7 @@ export class Rig {
     this.low = this.lowT; this.sheet = this.sheetT;
     this.stand(2.6);
     this.hands(0);
+    if (this.hat) this.hat.put();
   }
   stand(wide) { this.f.forEach((f, i) => { f.x = this.x + (i ? 1 : -1) * wide * this.u; f.y = this.y; f.on = true; }); }
 
@@ -96,6 +100,7 @@ export class Rig {
       this.blink -= d;
       if (this.blink < -0.12) this.blink = 1.6 + Math.random() * 3;
       this.hands(d);
+      if (this.hat) this.hat.step(d);
     }
   }
 
@@ -134,6 +139,7 @@ export class Rig {
         c.restore();
       });
     }
+    if (this.hat) this.hat.draw(c);
     if (this.zs) { c.fillStyle = '#9FDDE6'; for (const [x, y] of ZZ) c.fillRect(this.x + (x - 7) * u * 0.8, this.y + (y - 13) * u * 0.8, u * 0.8 + 0.2, u * 0.8 + 0.2); }
     c.restore();
   }
@@ -166,12 +172,13 @@ export class Rig {
 }
 
 // The mascot by itself, at rest in one of its poses, on a canvas of w by h px (the help, the details of a step).
-export function rigPicture(pose, u, w, h) {
+export function rigPicture(pose, u, w, h, hat = false) {
   const c = document.createElement('canvas'), dpr = Math.min(3, window.devicePixelRatio || 1), g = c.getContext('2d'), rig = new Rig(u, dpr);
   c.width = Math.round(w * dpr); c.height = Math.round(h * dpr);
   c.className = 'mascotSprite'; c.setAttribute('aria-hidden', 'true');
   Object.assign(c.style, { width: w + 'px', height: h + 'px' });
   poseRig(rig, pose);
+  if (hat) rig.wear(true);
   rig.put(w / 2, h - 1.2 * u);
   rig.blink = 9;
   rig.step(0.6);
