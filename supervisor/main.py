@@ -794,6 +794,14 @@ def _register_ui_command() -> None:
 _register_ui_command()
 
 
+@cli.command("card-server", hidden=True)
+def card_server_command() -> None:
+    """The server behind a run's card in the Codex app (MCP over stdio); the Bello plugin starts it."""
+    from supervisor.run_card import serve
+
+    serve(sys.stdin.buffer, sys.stdout.buffer)
+
+
 @cli.group("plugin")
 def plugin_group() -> None:
     """Add the Bello plugin to your coding agents (Codex, Claude Code)."""
