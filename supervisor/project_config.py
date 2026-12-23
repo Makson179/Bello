@@ -9,6 +9,7 @@ from typing import Any, Iterable
 from supervisor.review_limits import (
     EXPLICIT_REVIEW_LIMIT_FORMAT,
     REVIEW_LIMIT_FORMAT_FIELD,
+    RUN_MAP_DEFAULT_FIELD,
     ReviewLimit,
     normalize_review_limit,
     normalize_review_limit_payload,
@@ -1034,6 +1035,7 @@ def _runtime_updates_for_fields(config: ProjectConfig, fields: Iterable[str]) ->
         updates["describer"] = config.describer.to_json_data()
     if "run_map" in selected:
         updates["run_map"] = config.run_map
+        updates[RUN_MAP_DEFAULT_FIELD] = "off"
     if "start_over" in selected:
         updates["start_over"] = config.start_over
     if "clean" in selected:

@@ -157,12 +157,13 @@ def saved_run_map(project: Path) -> str:
     """The project's saved ``run_map`` setting; never raises: anything unreadable means the default, off."""
 
     from supervisor.project_config import RUN_MAP_CHOICES, project_config_path
+    from supervisor.review_limits import normalize_review_limit_payload
 
     try:
         data = json.loads(project_config_path(Path(project)).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return "off"
-    value = data.get("run_map") if isinstance(data, dict) else None
+    value = normalize_review_limit_payload(data).get("run_map") if isinstance(data, dict) else None
     value = value.strip().lower() if isinstance(value, str) else value
     return value if value in RUN_MAP_CHOICES else "off"
 

@@ -202,6 +202,8 @@ def _normalize(payload: dict[str, Any], *, config_exists: bool) -> dict[str, Any
         no_need_for_context = copy.deepcopy(raw_context)
 
     run_map = _normalized_choice(payload["run_map"]) if payload.get("run_map") is not None else "off"
+    if run_map == "open" and "run_map_default" not in payload:
+        run_map = "off"  # Bello 0.9.0 wrote its default into every config: nobody chose it.
     return {
         "review_limit_format": "explicit",
         "task": _optional_nonempty_string(_first(payload, ("task", "task_path"), None, skip_none=True)),

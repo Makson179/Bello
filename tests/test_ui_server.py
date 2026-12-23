@@ -1328,7 +1328,8 @@ def root_run(monkeypatch, tmp_path) -> SimpleNamespace:
 
     def save(run_map: Any) -> None:
         (cwd / ".supervisor").mkdir(exist_ok=True)
-        (cwd / ".supervisor" / "config.json").write_text(json.dumps({"run_map": run_map}), encoding="utf-8")
+        (cwd / ".supervisor" / "config.json").write_text(
+            json.dumps({"run_map": run_map, "run_map_default": "off"}), encoding="utf-8")
 
     state.save = save
     return state

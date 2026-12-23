@@ -7,7 +7,8 @@ from pathlib import Path
 import pytest
 
 from supervisor.project_config import (RUN_MAP_CHOICES, ProjectConfig, ProjectConfigError, _config_from_payload,
-                                       changed_project_config_fields, load_project_config, save_project_config)
+                                       changed_project_config_fields, load_project_config, save_project_config,
+                                       sync_runtime_config_fields)
 
 
 def test_run_map_is_written_only_when_set_and_read_strictly():
@@ -61,6 +62,31 @@ def test_a_run_start_keeps_the_saved_setting(tmp_path, saved):
     assert controller._saved_run_map() == saved
 
 
+def test_an_open_that_090_wrote_by_itself_opens_no_map_but_a_choice_does(tmp_path):
+    from supervisor.config_apply import merged_config
+    from supervisor.state import StateStore
+    from supervisor.ui.cli import run_map_switches
+
+    save_project_config(tmp_path, ProjectConfig(task="TASK.md"))
+    path = tmp_path / ".supervisor" / "config.json"
+    # 0.9.0 wrote its default, open, into every config, and no word about the default.
+    old = {key: value for key, value in json.loads(path.read_text()).items() if key != "run_map_default"}
+    path.write_text(json.dumps({**old, "run_map": "open"}))
+    config = load_project_config(tmp_path, create=False)
+    assert config.run_map == StateStore(tmp_path).get_bello_config().run_map == "off"
+    assert run_map_switches(tmp_path, ui=None, no_open=False, environ={}) == (False, False)
+    # Saving another setting does not turn it into a choice.
+    sync_runtime_config_fields(tmp_path, ProjectConfig(task="TASK.md", speed="fast"), ("speed",))
+    assert run_map_switches(tmp_path, ui=None, no_open=False, environ={}) == (False, False)
+    # What a person sets from now on, in the editor or with --apply, is one.
+    path.write_text(json.dumps({**old, "run_map": "open"}))
+    chosen = merged_config(config, {"run_map": "open"})
+    assert changed_project_config_fields(config, chosen) == ("run_map",)
+    sync_runtime_config_fields(tmp_path, chosen, ("run_map",))
+    assert load_project_config(tmp_path, create=False).run_map == "open"
+    assert run_map_switches(tmp_path, ui=None, no_open=False, environ={}) == (True, True)
+
+
 def test_changing_it_after_a_complete_run_is_a_saved_setting_change():
     from supervisor.controller_recovery import _saved_setting_keys
 
@@ -106,7 +132,8 @@ def test_doctor_says_what_a_run_here_does_with_its_map(monkeypatch, tmp_path, en
     monkeypatch.setattr(ui_cli.sys, "platform", platform)
     if saved is not None:
         (tmp_path / ".supervisor").mkdir()
-        (tmp_path / ".supervisor" / "config.json").write_text(json.dumps({"run_map": saved}), encoding="utf-8")
+        (tmp_path / ".supervisor" / "config.json").write_text(
+            json.dumps({"run_map": saved, "run_map_default": "off"}), encoding="utf-8")
     result = doctor._run_map_result()
     assert (result.level, result.message.split(";")[0] if level == "info" else result.message) == (
         level, text.split(";")[0] if level == "info" else text)

@@ -151,7 +151,7 @@ def test_saved_run_map_reads_only_a_usable_value(tmp_path):
     config = tmp_path / ".supervisor" / "config.json"
     for value, expected in [("link", "link"), (" Off ", "off"), ("open", "open"), ("never", "off"), (None, "off"),
                             (["open"], "off")]:
-        config.write_text(json.dumps({"run_map": value}), encoding="utf-8")
+        config.write_text(json.dumps({"run_map": value, "run_map_default": "off"}), encoding="utf-8")
         assert saved_run_map(tmp_path) == expected
     config.write_text("[1, 2]", encoding="utf-8")
     assert saved_run_map(tmp_path) == "off"

@@ -236,6 +236,8 @@ class BelloConfig(BaseModel):
 
     # The saved run map setting (see ProjectConfig.run_map); never part of the run itself.
     run_map: str = "off"
+    # Tells a chosen "open" from the one 0.9.0 wrote unasked (see normalize_review_limit_payload).
+    run_map_default: str = "off"
 
     @field_validator("run_map", mode="before")
     @classmethod
