@@ -20,6 +20,12 @@ def _no_run_map_unless_asked(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _no_run_line_process(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every run starts the small process behind its live line; a test starts it itself."""
+    monkeypatch.setattr("supervisor.run_line_writer.start_with_run", lambda project: None)
+
+
+@pytest.fixture(autouse=True)
 def _sign_in_checks_read_unknown(monkeypatch):
     """No test asks a real official CLI whether it is signed in: every subscription reads as unknown
     (Bello's Codex defaults, as before the check) unless a test replaces the checks itself."""

@@ -397,6 +397,8 @@ def cli(
     # controller restarts; a watchdog worker reuses the link it inherited.
     ui_process = None
     describer_process = None
+    line_process = None
+    exit_code = None
     if not is_watchdog_worker:
         from supervisor.ui.cli import UI_ENV_OPEN, browser_unavailable, run_map_switches, start_with_run
         os.environ.pop(UI_ENV_OPEN, None)
@@ -415,6 +417,9 @@ def cli(
                                                     runtime_model=(runtime_model or legacy_supervisor_model
                                                                    or picked_runtime_model),
                                                     async_tools=async_tools)
+        # The numbers for the terminal's live line, for every run, also from a process of its own.
+        from supervisor.run_line_writer import start_with_run as start_run_line
+        line_process = start_run_line(Path.cwd())
     try:
         _run_cli_body(ctx, is_watchdog_worker=is_watchdog_worker, recover=recover, auto_recover=auto_recover,
                       watch_cli=watch_cli, PERMIT_ENV=PERMIT_ENV, task_path=task_path, task_text=task_text,
@@ -434,6 +439,15 @@ def cli(
                       log_distiller_enabled=log_distiller_enabled, distiller_model_path=distiller_model_path,
                       describer_enabled=describer_enabled,
                       completion_review=completion_review, adversary=adversary, adversary_runs=adversary_runs)
+    except SystemExit as stop:
+        exit_code = stop.code
+        raise
+    except KeyboardInterrupt:
+        exit_code = 130
+        raise
+    except Exception:
+        exit_code = 1
+        raise
     finally:
         if describer_process is not None:
             from supervisor.describer import stop_with_run as stop_describer
@@ -442,6 +456,9 @@ def cli(
             from supervisor.ui.cli import UI_ENV_OPEN, stop_with_run
             os.environ.pop(UI_ENV_OPEN, None)
             stop_with_run(ui_process)
+        if line_process is not None:
+            from supervisor.run_line_writer import end_with_run
+            end_with_run(line_process, exit_code)
 
 
 def _run_cli_body(ctx: click.Context, *, is_watchdog_worker: bool, recover: bool, auto_recover: bool, watch_cli: Any,
