@@ -84,8 +84,8 @@ export class Stage {
     this.trunkTiles = new Tiles(box('tTrunk', canvas, svg), (ctx, i) => this.paintTrunk(ctx, i));
     this.tip = canvasOf('tTip', canvas, svg);
     this.start = canvasOf('tStart', canvas, svg);
-    this.collar = canvasOf('tCollar', box('tStick', canvas, svg));
-    this.light = canvasOf('tLight', box('tStick', canvas, svg));
+    this.stick = box('tStick', canvas, svg);        // (stays at the edge of the ground while the tree is panned)
+    this.light = canvasOf('tLight', this.stick);
     this.veil = canvasOf('tVeil', heads, heads.firstChild);
     this.earth = canvasOf('tEarth', heads, this.veil.nextSibling);
     this.rootLight = canvasOf('tLight tRootLight', heads, this.earth.nextSibling);
@@ -107,6 +107,7 @@ export class Stage {
   set(tree, o, moves, now, pace = 1) {
     const was = this.o, first = !this.tree;
     this.tree = tree; this.o = o; this.pace = pace;
+    this.stick.style.left = o.ground + 'px';
     const size = [o.k, o.dpr, o.y0, o.height].join('|');
     if (!was || size !== [was.k, was.dpr, was.y0, was.height].join('|') || was.ground !== o.ground || was.area !== o.area) this.drawSky();
     const band = [Math.round(o.y0 + BAND[0] * o.k), Math.round((BAND[1] - BAND[0]) * o.k)];
@@ -278,7 +279,7 @@ export class Stage {
     const o = this.o;
     if (!o) return;
     o.left = left; o.view = view;
-    this.veil.style.opacity = this.collar.style.opacity = String(clamp(left / 40, 0, 1));
+    this.veil.style.opacity = String(clamp(left / 40, 0, 1));
     const last = Math.max(0, Math.ceil(o.width / TILE) - 1), i0 = clamp(Math.floor(left / TILE), 0, last), i1 = clamp(Math.floor((left + view) / TILE), 0, last);
     for (let i = i0; i <= i1; i++) { this.limbTiles.show(i, this.limbSig(i), o); this.trunkTiles.show(i, this.trunkSig(i), o); }
     this.range = [Math.max(0, i0 - AHEAD), Math.min(last, i1 + AHEAD)];
@@ -397,9 +398,8 @@ export class Stage {
   }
   firstKnots() { return this.tree.knots.filter((q) => q.x < ROOT_IN + 60).map((q) => q.id).join(); }
 
-  // The ground with the roots in it, and the first px of the trunk outside it, where they come together: as they are, with
-  // the first steps in them, when the tree stands at its beginning; over the trunk that lies there, fading into it, when
-  // the view has moved on.
+  // The ground with the roots in it, and the first px of the trunk outside it, where they come together, with the first
+  // steps in them (they scroll with the tree; what stands at the edge of the ground after that: drawVeil).
   drawGround(now) {
     const o = this.o, ctx = fit(this.earth, 0, 0, o.ground + 48, o.height, o), list = [...this.roots.values()].sort((a, b) => (a.role === 'coder') - (b.role === 'coder'));
     const px = (c, x, y) => c.setTransform(o.dpr, 0, 0, o.dpr, x * o.dpr, y * o.dpr), width = LINE * clamp(o.k, 0.75, 1.2);
@@ -421,19 +421,16 @@ export class Stage {
     for (const [wood, t] of woods) paintWood(ctx, wood.plain, t, width);
     ctx.restore();
     // outside the ground, under the steps
-    const w = ROOT_IN * o.k + 12, h = 210 * Math.max(o.k, 0.6);
-    for (const [canvas, how] of [[this.start, 'parted'], [this.collar, 'plain']]) {
-      const c = fit(canvas, -12, o.y0 - h / 2, w, h, o);
-      px(c, 12, h / 2);
-      for (const [wood, t] of woods) paintWood(c, wood[how], t, how === 'plain' ? width : LINE * o.k);
-      px(c, 0, 0);
-      c.globalCompositeOperation = 'destination-out';
-      const fade = c.createLinearGradient(0, 0, w, 0);
-      fade.addColorStop(how === 'plain' ? 0.5 : 0.86, 'rgba(0,0,0,0)'); fade.addColorStop(0.985, 'rgba(0,0,0,1)');
-      c.fillStyle = fade;
-      c.fillRect(0, 0, w + 2, h + 2);
-      c.globalCompositeOperation = 'source-over';
-    }
+    const w = ROOT_IN * o.k + 12, h = 210 * Math.max(o.k, 0.6), c = fit(this.start, -12, o.y0 - h / 2, w, h, o);
+    px(c, 12, h / 2);
+    for (const [wood, t] of woods) paintWood(c, wood.parted, t, LINE * o.k);
+    px(c, 0, 0);
+    c.globalCompositeOperation = 'destination-out';
+    const fade = c.createLinearGradient(0, 0, w, 0);
+    fade.addColorStop(0.86, 'rgba(0,0,0,0)'); fade.addColorStop(0.985, 'rgba(0,0,0,1)');
+    c.fillStyle = fade;
+    c.fillRect(0, 0, w + 2, h + 2);
+    c.globalCompositeOperation = 'source-over';
     this.drawVeil(woods, width);
     this.rootsDirty = false;
   }

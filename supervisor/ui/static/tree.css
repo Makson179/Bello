@@ -199,8 +199,8 @@ body.tree {
 .tEarth, .tVeil, .tRootLight { position: absolute; left: 0; top: 0; pointer-events: none; }
 .tBack, .tTrunk { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }   /* (the last tile goes on past the tree's end) */
 .tTile, .tGrow, .tTip, .tStart { position: absolute; display: block; pointer-events: none; }
-/* what stays with the view while the tree is panned: where the trunk comes out of the ground, and the light on its way */
-.tStick { position: sticky; left: 0; top: 0; width: 0; height: 0; pointer-events: none; }
+/* what stays at the edge of the ground while the tree is panned: the light on its way (treestage.js) */
+.tStick { position: sticky; top: 0; width: 0; height: 0; pointer-events: none; }
 .tStick canvas { position: absolute; }
 .tree .gSvg { position: relative; }
 .tree .gSvg text { font-family: var(--sans); }
