@@ -16,6 +16,7 @@
     "multi-provider"
   ],
   "skills": "./skills/",
+  "mcpServers": "./codex/mcp.json",
   "interface": {
     "displayName": "Bello",
     "shortDescription": "Choose configs and delegate tasks to Bello.",
