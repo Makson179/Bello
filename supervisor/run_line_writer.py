@@ -10,6 +10,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -27,6 +28,7 @@ BUSY_SHARE = 10          # after a look that took long, wait this many times as 
 CLOCK_SLACK = 1.0
 FINISH_SECONDS = 5.0     # how long the end of a run waits for the last numbers
 NOTHING_WRITTEN = 3
+TESTS = re.compile(r"\d+ of \d+ pass")
 _STOPPED_CODES = {None, 0, 130, 143}
 
 
@@ -84,10 +86,22 @@ class Writer:
             state = {"complete": DONE, "exited": STOPPED}.get(status, FAILED)
             return RunNumbers.from_view(view, state=state, reason=end_title(status, builder.end_detail).title)
         if not over:
-            return RunNumbers.from_view(view, state=RUNNING)
+            return RunNumbers.from_view(view, state=RUNNING, tests=self._tests(), paused=status == "paused")
         # Its controller is gone without a last word: the run took until now.
         seconds = time.time() - run["started"] if run.get("started") else None
         return RunNumbers.from_view(view, state=STOPPED if exit_code in _STOPPED_CODES else FAILED, seconds=seconds)
+
+    def _tests(self) -> str:
+        """The numbers the map shows at the coder's last test run that had any."""
+
+        builder = self.engine.builder
+        for name in reversed(builder.rows):
+            node = builder.nodes[name]
+            if node.get("a") in {"coder", "revision"} and node.get("k") == "exec":
+                for pill in node.get("p") or []:
+                    if found := TESTS.search(pill[0]):
+                        return found[0]
+        return ""
 
     def _read_on(self) -> None:
         while self.engine.step():
