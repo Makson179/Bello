@@ -241,9 +241,9 @@ export class TreeView extends GraphView {
   syncNodes(moves, now) {
     super.syncNodes(moves, now);
     if (this.lifted) { this.lifted.el.remove(); this.lifted = null; this.lift(); }   // (it may look different now, or stand elsewhere)
-    // a step comes when the wood has grown as far as it
+    // a step comes a moment later, and not before the wood has grown as far as it (comeWithWood)
     if (!moves) return;
-    for (const rec of this.live.nodes) if (rec.born === this.pass && rec.e) rec.e.t0 = now + (rec.n.step.kind === 'end' ? 420 : rec.n.look.size >= 40 ? 260 : 140) * this.pace();
+    for (const rec of this.live.nodes) if (rec.born === this.pass && rec.e) rec.e.t0 = rec.due = now + (rec.n.step.kind === 'end' ? 420 : rec.n.look.size >= 40 ? 260 : 140) * this.pace();
   }
 
   capBuild(rec) {
@@ -310,11 +310,27 @@ export class TreeView extends GraphView {
     const geo = this.geo, box = this.scroll;
     if (!this.stage) this.stage = new Stage({ area: box.parentNode, canvas: this.canvas, heads: this.heads, svg: this.svg });
     this.stage.set(geo.tree, { k: geo.k, dpr: Math.min(3, window.devicePixelRatio || 1), y0: geo.y0, ground: this.headWidth(), rows: geo.roots, width: geo.svgW, height: geo.totalH, area: box.clientWidth, left: box.scrollLeft, view: box.clientWidth - this.headWidth() }, moves, now, this.pace());
+    if (moves) this.comeWithWood(now);
     this.lightLimb();
   }
 
+  // The steps that are still to come wait for the wood they stand in, and their words for them. (Asked again at every
+  // drawing: the wood may have further to go by then.)
+  comeWithWood(now) {
+    const { byId } = this.geo.tree;
+    for (const rec of this.live.nodes) {
+      if (!rec.e || !rec.e.on || (rec.born !== this.pass && rec.e.t0 <= now)) continue;
+      rec.e.t0 = Math.max(rec.due, this.stage.reaches(byId.get(rec.id), now));
+      this.stage.openFor(rec.id, rec.e.t0, now);
+    }
+    for (const rec of this.live.caps) {
+      const e = rec.nrec && rec.nrec.e;
+      if (e && e.on && e.t0 > now && rec.e && rec.e.on && rec.e.t0 >= now) rec.e.t0 = e.t0;
+    }
+  }
+
   // Where the run goes on: a soft glow at the ends that are at work, and what comes next beyond the trunk's end.
-  syncNow() {
+  syncNow(moves, now) {
     const geo = this.geo, tree = geo.tree, want = [];
     if (tree.live) {
       if (tree.tip) want.push(['tip', tree.tip - 26, axisOf(tree), 46, TREE.coder]);
@@ -326,9 +342,11 @@ export class TreeView extends GraphView {
       seen.add(id);
       let el = this.glows.get(id);
       if (!el) { el = document.createElement('div'); el.className = 'tGlow'; el.setAttribute('aria-hidden', 'true'); this.canvas.insertBefore(el, this.svg); this.glows.set(id, el); }
-      Object.assign(el.style, { left: f1((x - r) * geo.k) + 'px', top: f1(geo.y0 + (y - r) * geo.k) + 'px', width: f1(2 * r * geo.k) + 'px', height: f1(2 * r * geo.k) + 'px', color });
+      el.place = [x, y, r];
+      Object.assign(el.style, { width: f1(2 * r * geo.k) + 'px', height: f1(2 * r * geo.k) + 'px', color });
     }
     for (const [id, el] of this.glows) if (!seen.has(id)) { el.remove(); this.glows.delete(id); }
+    this.placeGlows(now);
     const next = geo.now && geo.now.next;
     if (!next) { if (this.nextEl) this.nextEl.remove(); this.nextEl = null; return []; }
     if (!this.nextEl) this.nextEl = S('text', { class: 'dNext tNext' });
@@ -337,12 +355,22 @@ export class TreeView extends GraphView {
     return [this.nextEl];
   }
 
+  // They go along with the wood while it grows.
+  placeGlows(now) {
+    const { k, y0 } = this.geo;
+    for (const [id, el] of this.glows || []) {
+      const [x, y, r] = el.place, end = id === 'tip' ? [Math.min(x, this.stage.front('', now) - 26), y] : this.stage.endOf(id, now) || [x, y];
+      el.style.left = f1((end[0] - r) * k) + 'px'; el.style.top = f1(y0 + (end[1] - r) * k) + 'px';
+    }
+  }
+
   // One frame: what grows, the light along the fibres, then all that GraphView moves.
   step(now) {
     let on = false;
     if (this.stage && this.geo && this.layers) {
       if (now === Infinity) this.stage.finish();
       else on = this.stage.frame(now);
+      if (on || this.growing) this.placeGlows(now);
       this.growing = on;
       const shines = now !== Infinity && this.handlers.moving() && !still();
       this.stage.shine(now, shines);

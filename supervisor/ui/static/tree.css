@@ -212,6 +212,7 @@ body.tree {
 .tree .gSvg text { font-family: var(--sans); }
 .tCapText { letter-spacing: -.1px; }
 .dCap { transition: opacity .18s ease-out; }
+.dCap[style*="opacity"] { transition: none; }   /* (the page itself fades them in: graph.js) */
 .dCap.tOut { opacity: 0 !important; pointer-events: none; }
 .tree .gSvg .tCapTime { font-family: var(--mono); }
 .tName { cursor: pointer; }

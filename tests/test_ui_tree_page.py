@@ -92,3 +92,26 @@ def test_the_limb_under_the_pointer_stands_out_and_the_others_step_back(browser:
         page.hover(700, 860)
         page.wait_for("!window.__belloMap.graph.limbLit", message="no limb lit")
         assert page.eval(LIT) == {"key": "", "alone": False, "wood": False, "back": []}
+
+
+# At every frame: the steps on the trunk that are seen though the trunk has not grown as far as they stand, and the words
+# that are seen before their step.
+WATCH = """(() => { const g = window.__belloMap.graph, seen = window.__early = { steps: {}, words: {} }, known = new Set(g.nodeRecs.keys());
+    const shown = (rec, now) => 1 - (rec.e && rec.e.on ? rec.e.at(now) : 0);
+    const look = (now) => { const { byId } = g.geo.tree, { at } = g.stage, front = g.stage.front('', now);
+      for (const rec of g.nodeRecs.values()) { const n = byId.get(rec.id); if (known.has(rec.id) || !n || n.limb || n.x > at.to || shown(rec, now) < 0.1) continue;
+        seen.steps[rec.id] = Math.max(seen.steps[rec.id] || 0, Math.round(n.x - n.r - front)); }
+      for (const rec of g.capRecs.values()) if (rec.nrec && !known.has(rec.id) && Number(rec.g.style.opacity || 1) > 0.1 && shown(rec.nrec, now) === 0) seen.words[rec.id] = getComputedStyle(rec.g).opacity;
+      requestAnimationFrame(look); };
+    requestAnimationFrame(look); return 0; })()"""
+
+
+def test_a_step_and_its_words_come_when_the_wood_has_grown_as_far(browser: Browser, tmp_path: Path) -> None:  # noqa: F811
+    project, sample = _project("fanout", tmp_path)
+    with serving(project, sample=sample, speed=30) as url, tree(browser, url) as page:
+        page.eval(WATCH)
+        page.wait_for("window.__belloMap.graph.story.ended", timeout=90, message="the end of the run")
+        page.wait_for(SETTLED, timeout=30, message="the finished tree")
+        early = page.eval("window.__early")
+        assert len(early["steps"]) >= 5, early
+        assert all(px <= 0 for px in early["steps"].values()) and not early["words"], early

@@ -30,6 +30,19 @@ export const bend = (y) => (y * y) / BEND;
 const easeOut = (p) => 1 - (1 - clamp(p, 0, 1)) ** 3;
 const easeBoth = (p) => ease(p);
 const smooth = (p) => { p = clamp(p, 0, 1); return p * p * (3 - 2 * p); };   // (as the steps glide: motion.js)
+// How far along its line a limb is there at a time of its growth, and the time for a place. (Its strands set out in the
+// trunk, a little before the line begins: treewood.js.)
+const runUp = (L) => (L.form === 'loop' || !L.lane ? 0 : Math.min(66, L.line[0][0] - L.lane.from));
+const lengthOf = (L) => (L.form === 'loop' ? L.line.length - 1 : L.iEnd) * STEP;
+const alongAt = (L, t) => clamp(Math.min(1, t) * (lengthOf(L) + runUp(L)) - runUp(L), 0, lengthOf(L));
+const timeAlong = (L, s) => Math.min(1, (s + runUp(L)) / (lengthOf(L) + runUp(L)));
+// When something that grows ({from, to, t0, dur}, along a curve) has come to a value.
+function whenAt(g, curve, value) {
+  if (value <= g.from) return g.t0;
+  let a = 0, b = 1;
+  for (let i = 0; i < 12; i++) { const m = (a + b) / 2; if (g.from + (g.to - g.from) * curve(m) < value) a = m; else b = m; }
+  return g.t0 + g.dur * b;
+}
 
 function canvasOf(cls, parent, before = null) {
   const c = document.createElement('canvas');
@@ -136,6 +149,8 @@ export class Stage {
     for (const id of [...this.opening.keys()]) if (!known.has(id)) this.opening.delete(id);
     this.known = known;
   }
+  // It opens no sooner than a moment before its step comes.
+  openFor(id, comes, now) { const q = this.opening.get(id); if (q && q.t0 > now) q.t0 = Math.max(q.t0, comes - 90 * this.pace); }
   openAt(id, now) { const q = this.opening.get(id); return q ? easeOut((now - q.t0) / q.dur) : 1; }
   // The knots of a piece of wood from x0 to x1, each as far open as it is now.
   knots(list, x0, x1, w, now = null) { return new Knots(list.filter((k) => k.x > x0 - 60 && k.x < x1 + 60).map((k) => ({ ...k, open: now == null ? 1 : this.openAt(k.id, now) })), w); }
@@ -531,6 +546,36 @@ export class Stage {
     return on;
   }
 
+  // When the wood that grows now will have come past a step: the piece it stands on, and what flows into it there.
+  reaches(n, now) {
+    const { at } = this, own = n.limb && this.tree.limbOf.get(n.limb), T = this.tree;
+    let t = now;
+    if (at && !own) {
+      if (T.crown && n.x > at.to) { if (at.crownGrow) t = whenAt({ ...at.crownGrow, from: 0.24, to: 2 }, ease, (1.5 * (n.x + n.r - T.crown.x0)) / (T.crown.length || 420)); }
+      else if (at.grow) t = whenAt(at.grow, easeBoth, Math.min(at.to, n.x + n.r));
+    }
+    for (const rec of this.limbs.values()) {
+      const g = rec.grow, L = rec.L, loop = L.form === 'loop';
+      if (!g) continue;
+      let to = 0;
+      if (L === own) {
+        let best = 0, d = Infinity;
+        L.line.forEach((p, i) => { const q = Math.hypot(p[0] - n.x, p[1] - n.y); if (q < d) { d = q; best = i; } });
+        to = Math.min(0.97, timeAlong(L, best * STEP + n.r));      // (the last px take long: they grow under it)
+      } else if (loop ? L.q.u1 === n.x : L.back && L.back.to === n.id) to = loop ? 0.9 : 2.9;
+      if (to) t = Math.max(t, whenAt(g, g.even ? smooth : easeOut, to));
+    }
+    return t;
+  }
+
+  // Where a limb or a branch ends by now; null when it goes as far as it will.
+  endOf(key, now) {
+    const rec = this.limbs.get(key), t = rec && rec.grow ? this.timeOf(rec, now) : 1;
+    if (t >= 1) return null;
+    const p = rec.L.line[Math.floor(alongAt(rec.L, t) / STEP)];
+    return [p[0], rec.grow.bend ? this.heightOf(rec.L, p[0], now) : p[1]];
+  }
+
   // ---- for the mascot (treejumper.js) -------------------------------------------------------------------------------------------------------
   // The middle of a branch at x as it is drawn now, also while it bends to another place.
   heightOf(L, x, now) {
@@ -544,8 +589,7 @@ export class Stage {
     if (!key) return this.at ? this.tipAt(this.at, now) : Infinity;
     const rec = this.limbs.get(key);
     if (!rec || !rec.grow || rec.grow.bend) return Infinity;
-    const line = rec.L.line;
-    return line[Math.min(line.length - 1, Math.floor((Math.min(1, this.timeOf(rec, now)) * rec.len) / STEP))][0];
+    return rec.L.line[Math.floor(alongAt(rec.L, this.timeOf(rec, now)) / STEP)][0];
   }
   // The wood as it is painted now within a square of the tree (its corner and its side in CSS px), on another canvas.
   copy(ctx, x, y, n) {
