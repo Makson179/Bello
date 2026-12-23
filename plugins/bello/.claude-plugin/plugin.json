@@ -17,5 +17,6 @@
     "supervisor",
     "multi-provider"
   ],
-  "skills": "./skills/"
+  "skills": "./skills/",
+  "hooks": "./claude-code/hooks.json"
 }

@@ -95,6 +95,18 @@ def test_codex_and_claude_manifests_share_one_versioned_skill() -> None:
     assert not list(PLUGIN.rglob("marketplace.json"))
 
 
+def test_the_line_under_the_prompt_is_for_claude_code_alone() -> None:
+    codex = json.loads((PLUGIN / ".codex-plugin" / "plugin.json").read_text(encoding="utf-8"))
+    claude = json.loads((PLUGIN / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
+    hooks = PLUGIN / claude["hooks"]
+    described = json.loads(hooks.read_text(encoding="utf-8"))
+
+    # Codex loads hooks/hooks.json by itself; a Claude Code without mods reads "hooks" and finds nothing to run.
+    assert "hooks" not in codex and not (PLUGIN / "hooks").exists()
+    assert described["hooks"] == {}
+    assert [(hooks.parent / module).is_file() for module in described["modules"]] == [True]
+
+
 def test_skill_uses_saved_configuration_without_frontend_model_inference() -> None:
     skill = (PLUGIN / "skills" / "bello-delegate" / "SKILL.md").read_text(encoding="utf-8")
 
