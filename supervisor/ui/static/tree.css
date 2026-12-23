@@ -198,7 +198,13 @@ body.tree {
 .tree .gHeadState, .tree .gHeadGhost { padding-left: 16px; font-size: 13px; line-height: 18px; color: var(--muted); text-shadow: 0 0 6px #0a0a0a, 0 0 2px #0a0a0a; }
 .tEarth, .tVeil, .tRootLight { position: absolute; left: 0; top: 0; pointer-events: none; }
 .tBack, .tTrunk { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }   /* (the last tile goes on past the tree's end) */
-.tTile, .tGrow, .tTip, .tStart { position: absolute; display: block; pointer-events: none; }
+.tTile, .tGrow, .tTip, .tStart, .tAlone { position: absolute; display: block; pointer-events: none; }
+/* the pointer is on a limb: it stands out, the other ones step back */
+.tBack, .tGrow, .tAlone, .tSoft .dNode, .tSoft .dMark { transition: opacity .18s ease-out; }
+.tAlone { opacity: 0; }
+.tAlone.on { opacity: 1; }
+.tFaint { opacity: .34; }
+.tFaint.dim { opacity: .2; }
 /* what stays at the edge of the ground while the tree is panned: the light on its way (treestage.js) */
 .tStick { position: sticky; top: 0; width: 0; height: 0; pointer-events: none; }
 .tStick canvas { position: absolute; }
@@ -237,4 +243,4 @@ body.tree {
 .tJumper, .tJumperLight { position: absolute; left: 0; top: 0; pointer-events: none; will-change: transform; }
 .tGlow { position: absolute; border-radius: 50%; pointer-events: none; background: radial-gradient(closest-side, currentColor, transparent); opacity: .16; animation: tBreath 2.6s ease-in-out infinite; }
 @keyframes tBreath { 0%, 100% { opacity: .10 } 50% { opacity: .30 } }
-@media (prefers-reduced-motion: reduce) { .tGlow { opacity: .2; } .tStep, .dCap, .tSlide.hop { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .tGlow { opacity: .2; } .tStep, .dCap, .tSlide.hop, .tBack, .tGrow, .tAlone, .tSoft .dNode, .tSoft .dMark { transition: none; } }

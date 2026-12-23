@@ -81,6 +81,7 @@ export class Stage {
     this.sky = canvasOf('tSky', area, area.firstChild);
     this.limbTiles = new Tiles(box('tBack', canvas, svg), (ctx, i) => this.paintLimbs(ctx, i));
     this.growing = canvasOf('tGrow', canvas, svg);
+    this.alone = canvasOf('tAlone', canvas, svg);
     this.trunkTiles = new Tiles(box('tTrunk', canvas, svg), (ctx, i) => this.paintTrunk(ctx, i));
     this.tip = canvasOf('tTip', canvas, svg);
     this.start = canvasOf('tStart', canvas, svg);
@@ -95,6 +96,7 @@ export class Stage {
     this.roots = new Map();                        // role → { y, spread, wood, t, grow, ... }
     this.known = new Set(); this.opening = new Map();   // the steps the wood has parted for, and the ones it is just opening for
     this.at = null;                                // how far the trunk is drawn, and how it ends
+    this.lone = '';                                // the limb that is lit by itself (focus)
     this.jobs = 0;
     this.sparks = []; this.lastSpark = 0; this.lit = false;
     this.layouts = 0;                              // (a spark finds its way anew in each)
@@ -258,6 +260,24 @@ export class Stage {
     if (Math.min(x1, end) - from < STEP) return;
     paintWood(ctx, dress(trunkWood(from, x1, this.tree.lanes, { first: i === 0, end: end < x1 + 60 ? end : null }), this.knots(this.tree.knots, from, x1, TRUNK_W)));
     for (const x of this.tree.joints) if (x > x0 - 20 && x < x1 + 20) this.paintJoint(ctx, x);
+  }
+
+  // One limb or branch stands out, the others step back; '' ends it.
+  focus(key) {
+    const rec = key ? this.limbs.get(key) : null, o = this.o, { alone } = this;
+    for (const el of [this.limbTiles.host, this.growing]) el.classList.toggle('tFaint', !!rec);
+    alone.classList.toggle('on', !!rec);
+    if (!rec) { this.lone = ''; return; }
+    const x0 = Math.max(rec.x0 * o.k, o.left - 300), x1 = Math.min(rec.x1 * o.k, o.left + o.view + 300), sig = [key, rec.sig, rec.ids, !!rec.grow, o.k, o.y0].join('|');
+    if (x1 <= x0 || (sig === this.lone && alone.at[0] <= Math.max(rec.x0 * o.k, o.left) + 1 && alone.at[0] + alone.at[2] >= Math.min(rec.x1 * o.k, o.left + o.view) - 1)) return;
+    this.lone = sig;
+    const ys = rec.L.line.map((p) => p[1]).concat(rec.L.clumps.flatMap((c) => [c.y - c.ry * 1.6, c.y + c.ry * 1.6])), top = Math.max(0, Math.floor(o.y0 + (Math.min(...ys) - 40) * o.k)), low = Math.min(o.height, Math.ceil(o.y0 + (Math.max(...ys) + 40) * o.k));
+    const ctx = fit(alone, Math.floor(x0), top, Math.ceil(x1 - x0), low - top, o), now = performance.now();
+    this.paintLimb(ctx, rec, this.timeOf(rec, now) >= rec.full ? WHOLE : this.timeOf(rec, now), rec.grow ? now : null);
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = 0.4;
+    ctx.drawImage(alone, 0, 0);
+    ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1;
   }
 
   // Where a revision coder took over: a knot round the trunk.

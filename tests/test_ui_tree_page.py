@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 from tests.support.browser import Browser
-from tests.test_ui_page import CHROME, NEXT_FRAMES, _project, browser, opened, serving  # noqa: F401 (a fixture)
+from tests.test_ui_page import CHROME, NEXT_FRAMES, SETTLED, _js, _project, browser, opened, serving  # noqa: F401 (a fixture)
 
 pytestmark = pytest.mark.skipif(CHROME is None, reason="no Chrome, Chromium or Edge installed")
 
@@ -64,3 +64,31 @@ def test_the_light_runs_on_the_wood_wherever_the_tree_is_scrolled_to(browser: Br
                 looks.append(page.eval(SPARKS))
                 page.wait_for(NEXT_FRAMES)
             assert sum(on for on, _ in looks) > 0 and all(beside == 0 for _, beside in looks), (left, looks)
+
+
+# A point on the wood of a limb, in the window.
+ON_LIMB = """((key) => { const g = window.__belloMap.graph, L = g.geo.tree.limbs.find((q) => q.key === key), box = g.svg.getBoundingClientRect(),
+    p = L.line[Math.round((L.line.length - 1) * 0.42)]; return [box.left + p[0] * g.geo.k, box.top + g.geo.y0 + p[1] * g.geo.k]; })"""
+# The limb that is lit, and the limbs whose steps and words are drawn back.
+LIT = """(() => { const g = window.__belloMap.graph, t = g.geo.tree, back = new Set();
+    for (const el of document.querySelectorAll('#gSvg .tFaint[data-step]')) { const n = t.byId.get(el.dataset.step); if (n && n.limb) back.add(t.limbOf.get(n.limb).key); }
+    return {key: g.limbLit || '', alone: document.querySelector('.tAlone').classList.contains('on'), wood: document.querySelector('.tBack').classList.contains('tFaint'), back: [...back].sort()}; })()"""
+
+
+def test_the_limb_under_the_pointer_stands_out_and_the_others_step_back(browser: Browser, tmp_path: Path) -> None:  # noqa: F811
+    project, sample = _project("fanout", tmp_path)
+    with serving(project, sample=sample) as url, tree(browser, url) as page:
+        page.wait_for(SETTLED, message="the finished tree")
+        _scroll(page, 0)
+        keys = page.eval("window.__belloMap.graph.geo.tree.limbs.filter((L) => { const v = window.__belloMap.graph; return L.key.startsWith('helper') && L.line[L.line.length - 1][0] * v.geo.k < v.scroll.clientWidth - 320; }).map((L) => L.key)")
+        assert len(keys) >= 2, keys
+        for key in keys[:2]:
+            page.hover(*page.eval(f"{ON_LIMB}({_js(key)})"))
+            page.wait_for(f"window.__belloMap.graph.limbLit === {_js(key)}", message=f"{key} is lit")
+            lit = page.eval(LIT)
+            assert lit["alone"] and lit["wood"], lit
+            assert key not in lit["back"] and set(keys) - {key} <= set(lit["back"]), lit
+        # over the ground, away from everything, all of it is as before
+        page.hover(700, 860)
+        page.wait_for("!window.__belloMap.graph.limbLit", message="no limb lit")
+        assert page.eval(LIT) == {"key": "", "alone": False, "wood": False, "back": []}

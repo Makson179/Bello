@@ -7,6 +7,7 @@ import { GraphView } from './graph.js';
 import { Off, still } from './motion.js';
 import { storyOf } from './story.js';
 import { clockText, layoutTree, rootRows } from './treelayout.js';
+import { axisAt, coreAt } from './treeform.js';
 import { drawStep, lookOf, REACH } from './treenodes.js';
 import { clamp } from './treemath.js';
 import { COLOR, TREE } from './treepaint.js';
@@ -33,7 +34,7 @@ export class TreeView extends GraphView {
   // The steps are picked by the nearest one to the pointer, so a near miss counts; the rest of the input is GraphView's.
   wire() {
     this.pointer = null;
-    const track = (event) => { this.pointer = { x: event.clientX, y: event.clientY, over: !(event.target.closest && event.target.closest('button,input,.askBubble,.gHeads')) }; };
+    const track = (event) => { this.pointer = { x: event.clientX, y: event.clientY, over: !(event.target.closest && event.target.closest('button,input,.askBubble,.gHeads')), name: this.nameAt(event.target) }; };
     this.scroll.addEventListener('pointermove', (event) => { track(event); if (!this.drag || !this.drag.moved) this.setHover(); }, { passive: true });
     this.scroll.addEventListener('pointerleave', () => { this.pointer = null; this.setHover(); });
     this.scroll.addEventListener('scroll', () => { if (this.stage && this.geo) { this.stage.look(this.scroll.scrollLeft, this.scroll.clientWidth - this.headWidth()); this.dawn(); } if (this.hover) this.setHover(); }, { passive: true });
@@ -48,6 +49,12 @@ export class TreeView extends GraphView {
       if (id) this.open(id);
     }, true);
     super.wire();
+  }
+
+  // The branch whose name an element is.
+  nameAt(target) {
+    const el = target.closest ? target.closest('.tName') : null, rec = el && this.capRecs.get(el.dataset.step);
+    return rec ? rec.c.id.slice(5) : '';
   }
 
   // The step nearest to the pointer, within REACH px of it.
@@ -68,6 +75,42 @@ export class TreeView extends GraphView {
     super.setHover(id);
     this.scroll.classList.toggle('onStep', !!id);
     if (id !== was) this.lift();
+    // (over the wood alone it takes a moment, so that nothing flickers under a pointer that only passes)
+    const key = this.limbAt(id);
+    if (key === this.limbSoon) return;
+    this.limbSoon = key;
+    clearTimeout(this.limbTimer);
+    this.limbTimer = setTimeout(() => this.lightLimb(key), key && !id ? 90 : key ? 0 : 60);
+  }
+
+  // The limb or the branch the pointer is on: the one its step stands on, whose name it is over, or whose wood or leaves
+  // lie under it.
+  limbAt(id) {
+    const p = this.pointer, geo = this.geo, n = id && geo.nodes.find((q) => q.id === id), { tree, k, y0 } = geo;
+    if (n) return n.limb && tree.limbOf.get(n.limb) ? tree.limbOf.get(n.limb).key : '';
+    if (!p || !p.over || (this.drag && this.drag.moved)) return '';
+    if (p.name) return p.name;
+    const box = this.svg.getBoundingClientRect(), x = (p.x - box.left) / k, y = (p.y - box.top - y0) / k, near = 11 / Math.min(1, k);
+    if (x < 0 || Math.abs(y - axisAt(x)) < coreAt(x) + 8) return '';
+    let best = '', least = near;
+    for (const L of tree.limbs) {
+      if (L.state === 'leaves' && L.clumps.some((c) => ((x - c.x) / c.rx) ** 2 + ((y - c.y) / c.ry) ** 2 < 1.1)) return L.key;
+      if (x < L.x - near || x > L.line[L.line.length - 1][0] + near) continue;
+      for (const q of L.line) { const d = Math.hypot(q[0] - x, q[1] - y); if (d < least) { least = d; best = L.key; } }
+    }
+    return best;
+  }
+
+  // The whole of it stands out, with its steps and words, and the other ones step back.
+  lightLimb(key = this.limbLit || '') {
+    const { tree } = this.geo, of = (id) => { const n = tree.byId.get(id), L = n && n.limb ? tree.limbOf.get(n.limb) : null; return L ? L.key : ''; };
+    if (key && !tree.limbs.some((L) => L.key === key)) key = '';
+    if (!key && !this.limbLit) return;
+    if (key !== this.limbLit) { this.svg.classList.add('tSoft'); clearTimeout(this.softTimer); this.softTimer = setTimeout(() => this.svg.classList.remove('tSoft'), 260); }
+    this.limbLit = key;
+    this.stage.focus(key);
+    for (const rec of this.nodeRecs.values()) { const own = of(rec.n.id); rec.g.classList.toggle('tFaint', !!key && !!own && own !== key); }
+    for (const rec of this.capRecs.values()) { const own = rec.c.name ? rec.c.id.slice(5) : of(rec.c.id); rec.g.classList.toggle('tFaint', !!key && !!own && own !== key); }
   }
 
   // The step the pointer means comes forward at once: drawn once more over the others, there it grows.
@@ -267,6 +310,7 @@ export class TreeView extends GraphView {
     const geo = this.geo, box = this.scroll;
     if (!this.stage) this.stage = new Stage({ area: box.parentNode, canvas: this.canvas, heads: this.heads, svg: this.svg });
     this.stage.set(geo.tree, { k: geo.k, dpr: Math.min(3, window.devicePixelRatio || 1), y0: geo.y0, ground: this.headWidth(), rows: geo.roots, width: geo.svgW, height: geo.totalH, area: box.clientWidth, left: box.scrollLeft, view: box.clientWidth - this.headWidth() }, moves, now, this.pace());
+    this.lightLimb();
   }
 
   // Where the run goes on: a soft glow at the ends that are at work, and what comes next beyond the trunk's end.
