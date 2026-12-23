@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import datetime, timezone
 import importlib.util
 from importlib import metadata
 import json
@@ -306,6 +307,34 @@ def test_stale_lock_names_its_own_path(tmp_path: Path, monkeypatch: pytest.Monke
         launcher.start(tmp_path)
     assert str(run_dir / "active.lock") in str(error.value)
     assert (run_dir / "active.lock").read_text(encoding="utf-8") == "old lock"
+
+
+def test_status_returns_the_texts_of_this_launch_only(tmp_path: Path) -> None:
+    launcher = _load_launcher()
+    file = tmp_path / ".supervisor" / "run_line.json"
+    file.parent.mkdir()
+    begun = 1_000_000_000
+
+    def texts(updated: object, **run: object) -> tuple[str, list[str]]:
+        file.write_text(json.dumps({"updated": updated, **run}), encoding="utf-8")
+        observed = launcher.status(tmp_path)
+        return observed["line"], observed["summary"]
+
+    done = {"line": "bello done in 47 min, saved 33%", "summary": ["bello  done in 47 min.", "", "saved 33%"]}
+    assert texts(begun, **done) == (done["line"], done["summary"])
+
+    run_dir = launcher._run_directory(tmp_path, create=True)
+    state = {"status": "running", "startedAt": datetime.fromtimestamp(begun, timezone.utc).isoformat()}
+    (run_dir / "state.json").write_text(json.dumps(state), encoding="utf-8")
+    assert texts(begun + 5, line="bello  code ●  1 min", summary=[]) == ("bello  code ●  1 min", [])
+    assert texts(begun - 5, **done) == ("", [])
+
+    # A file that is missing or broken never keeps the status back.
+    assert texts("yesterday", **done) == ("", []) and texts(begun + 5) == ("", [])
+    file.write_text("{", encoding="utf-8")
+    assert launcher.status(tmp_path)["line"] == ""
+    file.unlink()
+    assert launcher.status(tmp_path)["summary"] == []
 
 
 def test_status_reads_a_launch_by_an_earlier_helper_and_says_so(tmp_path: Path) -> None:
