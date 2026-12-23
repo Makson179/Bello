@@ -402,7 +402,7 @@ class AdvisorValidationTests(unittest.TestCase):
             self.assertEqual(validate(inspected["current_project_config"]), [])
             # A run writes the default too (its state mirror): read as Bello reads it.
             written = {**actual, "run_map": run_map}
-            self.assertEqual(INSPECTOR._normalize(written, config_exists=True).get("run_map", "open"), run_map)
+            self.assertEqual(INSPECTOR._normalize(written, config_exists=True).get("run_map", "off"), run_map)
         candidate = config()
         candidate["run_map"] = "sometimes"
         self.assertIn("run_map: expected one of open, link, off", validate(candidate))

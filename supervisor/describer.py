@@ -1451,7 +1451,7 @@ async def describe_run(path: Path, settings: DescriberSettings, *, model: Model 
     view.poll()
     if _live(view):
         raise click.ClickException("this run is still going; its describer runs next to its map "
-                                   "(the map is on by default). Run bello describe once it has finished.")
+                                   "(start Bello with --ui). Run bello describe once it has finished.")
     model = model or RuntimeModel(settings, prepare=True)
     describer = Describer(view, model, log=echo, again=again)
     describer.collect()

@@ -261,7 +261,7 @@ class BelloClickGroup(click.Group):
     "describer_enabled",
     default=None,
     help=("Turn the run map's describer on or off for this run only (default: the saved describer setting, "
-          "on). It runs only with the run map (on by default): a cheap model, the runtime model by default, "
+          "on). It runs only with the run map (see --ui): a cheap model, the runtime model by default, "
           "gives the map's key steps short plain titles and descriptions."),
 )
 @click.option(
@@ -304,14 +304,14 @@ class BelloClickGroup(click.Group):
     "ui_choice",
     default=None,
     help="Start the live run map (local, read-only) with this run, print its link and open it in the browser "
-         "once the run has started: on by default. --no-ui runs without it; BELLO_UI=0 and the saved "
-         "run_map setting (open, link or off) turn it off too.",
+         "once the run has started: off by default. BELLO_UI=1 and the saved run_map setting (open or link) "
+         "turn it on too; --no-ui runs without it. `bello ui` opens a run's map at any time.",
 )
 @click.option(
     "--no-open",
     "no_open",
     is_flag=True,
-    help="Start the run map and print its link, but do not open a browser (the saved run_map=link does the "
+    help="With the run map on, print its link but do not open a browser (the saved run_map=link does the "
          "same). A browser is never opened under CI or over SSH without a display.",
 )
 @click.option(

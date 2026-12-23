@@ -57,8 +57,7 @@ def test_arming_writes_one_identifying_line_and_connects_the_runtime_observer(tm
 def test_the_hint_line_names_the_command_or_the_started_map(tmp_path, monkeypatch):
     controller = _controller(tmp_path, overwrite=True, restored=False)
     monkeypatch.delenv("BELLO_UI_URL", raising=False)
-    hint = controller._run_map_hint()
-    assert hint.startswith("run map: ") and f"bello ui {tmp_path}" in hint and "--ui" in hint
+    assert controller._run_map_hint() == "run map: open it with `bello ui`"
     monkeypatch.setenv("BELLO_UI_URL", "http://127.0.0.1:5555/#t=abc")
     assert controller._run_map_hint() == "run map: http://127.0.0.1:5555/#t=abc"
     # The link is handed over once and never left for agents to inherit.
@@ -115,7 +114,7 @@ def test_bello_ui_help_and_missing_run(tmp_path):
     assert result.exit_code != 0 and "no Bello run" in result.output
     help_text = runner.invoke(cli, ["--help"]).output
     help_text = " ".join(help_text.split())
-    assert "--ui / --no-ui" in help_text and "--no-open" in help_text and "on by default" in help_text
+    assert "--ui / --no-ui" in help_text and "--no-open" in help_text and "off by default" in help_text
 
 
 # --------------------------------------------------------------------------- the map with every run, and the browser
@@ -147,15 +146,15 @@ def test_the_browser_opens_only_where_a_desktop_session_is_likely(environ, platf
 def test_saved_run_map_reads_only_a_usable_value(tmp_path):
     from supervisor.ui.cli import saved_run_map
 
-    assert saved_run_map(tmp_path) == "open"
+    assert saved_run_map(tmp_path) == "off"
     (tmp_path / ".supervisor").mkdir()
     config = tmp_path / ".supervisor" / "config.json"
-    for value, expected in [("link", "link"), (" Off ", "off"), ("open", "open"), ("never", "open"), (None, "open"),
-                            (["off"], "open")]:
+    for value, expected in [("link", "link"), (" Off ", "off"), ("open", "open"), ("never", "off"), (None, "off"),
+                            (["open"], "off")]:
         config.write_text(json.dumps({"run_map": value}), encoding="utf-8")
         assert saved_run_map(tmp_path) == expected
     config.write_text("[1, 2]", encoding="utf-8")
-    assert saved_run_map(tmp_path) == "open"
+    assert saved_run_map(tmp_path) == "off"
 
 
 def _child(monkeypatch, code: str) -> None:

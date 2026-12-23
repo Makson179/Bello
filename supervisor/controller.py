@@ -1325,7 +1325,7 @@ class BelloController:
             if open_wanted and not getattr(self._durable_run, "restored", False):
                 open_in_browser(url, report=lambda line: print(line, file=sys.stderr, flush=True))
             return f"run map: {url}"
-        return f"run map: open it with `bello ui {self.project_root}`, or start Bello with --ui"
+        return "run map: open it with `bello ui`"
 
 
     async def run(self) -> None:

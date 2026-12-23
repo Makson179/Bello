@@ -1,4 +1,4 @@
-"""A first run and its resume with the run map on by default, the task given as text and Claude Code
+"""A first run and its resume with the run map asked for (--ui), the task given as text and Claude Code
 as the only signed-in subscription: every role, cheap triage and the map's describer on Claude Code.
 
 The run itself (`_run_bello`), the map server and the describer process are replaced; the sign-in
@@ -30,7 +30,7 @@ SONNET, HAIKU = defaults.CLAUDE_SONNET, defaults.CLAUDE_HAIKU
 @pytest.fixture
 def first_run(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
-    monkeypatch.delenv("BELLO_UI")  # on by default; tests/conftest.py turns it off for the other tests
+    monkeypatch.delenv("BELLO_UI")  # tests/conftest.py turns the map off for the other tests
     monkeypatch.delenv("BELLO_RUNTIME_TRIAGE_MODEL", raising=False)  # cheap triage follows the runtime supervisor
     monkeypatch.setattr("supervisor.main._startup_update_gate", lambda: None)
     answers = {"openai-codex": SubscriptionStatus("openai-codex", "not-signed-in"),
@@ -69,7 +69,7 @@ def _bello(*args: str):
 def test_a_first_run_from_text_runs_every_role_and_the_describer_on_claude_code(first_run):
     root, asked, maps, describers, runs = first_run
 
-    result = _bello(TASK)
+    result = _bello(TASK, "--ui")
 
     assert result.exit_code == 0, result.output
     assert "[SYSTEM] models: Claude Code, from your Claude Code sign-in (max), because Codex is not signed in" \
@@ -94,7 +94,7 @@ def test_a_first_run_from_text_runs_every_role_and_the_describer_on_claude_code(
 
 def test_its_resume_keeps_the_text_the_models_and_the_map(first_run):
     root, asked, maps, describers, runs = first_run
-    assert _bello(TASK).exit_code == 0
+    assert _bello(TASK, "--ui").exit_code == 0
     task = runs[0][0].task_path
     # An interrupted run leaves its record; a plain `bello` resumes it.
     record = root / ".supervisor" / "controller" / "run.json"
@@ -102,7 +102,7 @@ def test_its_resume_keeps_the_text_the_models_and_the_map(first_run):
     record.write_text(json.dumps({"task_path": str(task)}), encoding="utf-8")
     asked.clear()
 
-    result = _bello()
+    result = _bello("--ui")
 
     assert result.exit_code == 0, result.output
     assert asked == []  # a resumed run keeps its models: no sign-in check
@@ -128,7 +128,7 @@ def test_the_plugins_task_text_option_is_the_same_task_as_text_in_the_command(fi
 def test_a_run_without_the_map_starts_no_describer(first_run):
     root, asked, maps, describers, runs = first_run
 
-    result = _bello(TASK, "--no-ui")
+    result = _bello(TASK)
 
     assert result.exit_code == 0, result.output
     assert maps == [] and describers == [] and runs[0][1] is None

@@ -1336,17 +1336,17 @@ def root_run(monkeypatch, tmp_path) -> SimpleNamespace:
 
 ROOT_CASES = [
     # name, args, env, map starts, watchdog worker, browser asked for
-    ("no flag", [], {}, True, False, True),
+    ("no flag", [], {}, False, False, False),
     ("--ui", ["--ui"], {}, True, False, True),
     ("--no-ui", ["--no-ui"], {}, False, False, False),
-    ("--no-open", ["--no-open"], {}, True, False, False),
+    ("--no-open", ["--no-open"], {}, False, False, False),
     ("--ui --no-open", ["--ui", "--no-open"], {}, True, False, False),
     ("BELLO_UI=1", [], {"BELLO_UI": "1"}, True, False, True),
     ("BELLO_UI padded", [], {"BELLO_UI": " 1 "}, True, False, True),
     ("BELLO_UI=true", [], {"BELLO_UI": "true"}, True, False, True),
     ("BELLO_UI=0", [], {"BELLO_UI": "0"}, False, False, False),
     ("BELLO_UI=off", [], {"BELLO_UI": "Off"}, False, False, False),
-    ("BELLO_UI empty", [], {"BELLO_UI": ""}, True, False, True),
+    ("BELLO_UI empty", [], {"BELLO_UI": ""}, False, False, False),
     ("--ui over BELLO_UI=0", ["--ui"], {"BELLO_UI": "0"}, True, False, True),
     ("--no-ui over BELLO_UI=1", ["--no-ui"], {"BELLO_UI": "1"}, False, False, False),
     ("no flag in a watchdog worker", [], {WORKER_ENV: "1"}, False, True, False),
@@ -1357,7 +1357,7 @@ ROOT_CASES = [
 
 @pytest.mark.parametrize(("args", "env", "starts", "worker", "opens"), [case[1:] for case in ROOT_CASES],
                          ids=[case[0] for case in ROOT_CASES])
-def test_the_root_command_starts_the_map_by_default_and_only_outermost(root_run, args, env, starts, worker, opens):
+def test_the_root_command_starts_the_map_only_when_asked_and_only_outermost(root_run, args, env, starts, worker, opens):
     result = root_run.invoke(args, env)
     assert result.exit_code == 0, result.output
     if starts:
@@ -1380,9 +1380,11 @@ def test_the_root_command_starts_the_map_by_default_and_only_outermost(root_run,
     ("link", ["--no-ui"], {}, False, False),
     ("open", [], {}, True, True),
     ("open", [], {"BELLO_UI": "0"}, False, False),
+    ("open", ["--no-ui"], {}, False, False),
+    ("open", ["--no-open"], {}, True, False),
     (" OFF ", [], {}, False, False),
-    ("sometimes", [], {}, True, True),  # unusable: the default
-    (7, [], {}, True, True),
+    ("sometimes", [], {}, False, False),  # unusable: the default
+    (7, [], {}, False, False),
 ])
 def test_the_saved_run_map_setting_decides_when_no_switch_does(root_run, saved, args, env, starts, opens):
     root_run.save(saved)
@@ -1392,17 +1394,17 @@ def test_the_saved_run_map_setting_decides_when_no_switch_does(root_run, saved, 
     assert root_run.opens is opens
 
 
-def test_an_unreadable_saved_config_still_gives_the_map(root_run):
+def test_an_unreadable_saved_config_means_no_map(root_run):
     (root_run.cwd / ".supervisor").mkdir()
     (root_run.cwd / ".supervisor" / "config.json").write_text("{not json", encoding="utf-8")
     assert root_run.invoke([]).exit_code == 0
-    assert root_run.events[0] == ("start", root_run.cwd) and root_run.opens is True
+    assert root_run.events == [("run", False)] and root_run.opens is False
 
 
 @pytest.mark.parametrize("why", ["CI", "no display", "an SSH session without a display"])
 def test_no_browser_is_asked_for_where_none_can_open_but_the_map_starts(root_run, why):
     root_run.no_browser = why
-    result = root_run.invoke([])
+    result = root_run.invoke(["--ui"])
     assert result.exit_code == 0, result.output
     assert root_run.events[0] == ("start", root_run.cwd) and root_run.opens is False
     assert why not in result.output  # the link is printed as usual; no extra line
@@ -1410,7 +1412,7 @@ def test_no_browser_is_asked_for_where_none_can_open_but_the_map_starts(root_run
 
 def test_a_map_that_could_not_start_asks_for_no_browser(root_run):
     root_run.process = None
-    result = root_run.invoke([])
+    result = root_run.invoke(["--ui"])
     assert result.exit_code == 0, result.output
     assert "run map: could not start; open it later with `bello ui`" in result.output
     assert root_run.opens is False
@@ -1418,7 +1420,7 @@ def test_a_map_that_could_not_start_asks_for_no_browser(root_run):
 
 def test_a_stale_open_request_never_reaches_the_run(root_run, monkeypatch):
     monkeypatch.setenv(ui_cli.UI_ENV_OPEN, "1")
-    assert root_run.invoke(["--no-ui"]).exit_code == 0
+    assert root_run.invoke([]).exit_code == 0
     assert root_run.opens is False
 
 
