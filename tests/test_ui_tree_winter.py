@@ -19,11 +19,13 @@ SNOW_THINGS = "document.querySelectorAll('.tLights, .tSnow, .tAir').length"
 # The switches in the settings, once they are open, and the one of the New Year mood.
 SWITCHES = "((document.querySelector('[role=switch]') || document.getElementById('railSettings').click()), [...document.querySelectorAll('[role=switch]')])"
 MOOD = "(e) => /New Year/.test((e.getAttribute('aria-label') || '') + (e.closest('label, li, div') || e).textContent)"
-# The sky, the ground and the wood as they are drawn: a number for each canvas.
-PICTURE = """[...document.querySelectorAll('.tSky, .tBack canvas, .tTrunk canvas, .tTip, .tStart, .tVeil, .tEarth')].filter((c) => c.width > 1).map((c) => {
+# The sky, the ground and the wood as they are drawn: a number for each canvas in view. (Which ones there are beside the
+# view, and in which order, depends on the way there.)
+PICTURE = """[...document.querySelectorAll('.tSky, .tBack canvas, .tTrunk canvas, .tTip, .tStart, .tVeil, .tEarth')].filter((c) => {
+    const b = c.getBoundingClientRect(); return c.width > 1 && b.right > 0 && b.left < innerWidth; }).map((c) => {
     const d = new Uint32Array(c.getContext('2d').getImageData(0, 0, c.width, c.height).data.buffer); let h = 0;
     for (let i = 0; i < d.length; i++) h = (Math.imul(h, 31) + d[i]) | 0;
-    return [c.className, c.style.left, c.width, c.height, h]; })"""
+    return [c.parentNode.className, c.className, c.style.left, c.width, c.height, h].join(' '); }).sort()"""
 
 
 @contextlib.contextmanager
@@ -42,7 +44,7 @@ def test_the_season_brings_the_winter_and_one_switch_takes_it_away(browser: Brow
         with tree(browser, url, holiday=None) as page:
             page.wait_for(SETTLED, message="the finished tree")
             plain = page.eval(PICTURE)
-            assert page.eval(f"[{WINTER}, {SNOW_THINGS}, !!window.__belloMap.mascot().R.hat]") == [None, 0, False]
+            assert page.eval(f"[!!{WINTER}, {SNOW_THINGS}, !!window.__belloMap.mascot().R.hat]") == [False, 0, False]
             assert page.eval(f"[{SWITCHES}.length > 1, {SWITCHES}.some({MOOD})]") == [True, False]
         with winter(browser, url) as page:
             page.wait_for(SETTLED, message="the finished tree")
@@ -54,7 +56,7 @@ def test_the_season_brings_the_winter_and_one_switch_takes_it_away(browser: Brow
             assert page.eval(f"[{SNOW_THINGS}, !!window.__belloMap.mascot().R.hat]") == [0, False]
             assert page.eval(PICTURE) == plain
         with _dated(browser, 12, 20), tree(browser, url, holiday=None) as page:
-            assert page.eval(WINTER) is None, "it is still off when the page opens again"
+            assert not page.eval(f"!!{WINTER}"), "it is still off when the page opens again"
 
 
 # Of the snow that is in view: how many px of it lie in the words, how much of the trunk has some, and how much of the wood
