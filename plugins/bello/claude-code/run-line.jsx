@@ -1,12 +1,14 @@
-// This project's Bello run in Claude Code: its line under the prompt, and a card that /bello opens and closes. It only
-// reads the small file a run keeps (supervisor/run_line.py) and asks no model. card.jsx does the drawing.
+// This project's Bello run in Claude Code: its line under the prompt, and a card that /bello opens and closes. It reads the
+// small file a run keeps (supervisor/run_line.py), asks no model, and starts something only when a button of the card is
+// pressed. card.jsx does the drawing.
 import { card, lineButton, lineOf, lineRow, linesOf } from './card.jsx'
 import { cellsOf, PACE, poseAt } from './mascot.js'
-import { runOf } from './run.js'
+import { refusalOf, runOf } from './run.js'
 
 const FILE = '.supervisor/run_line.json'
 const LOOK_MS = 2000
 const STALE_MS = 60000 // a run writes every ten seconds: older numbers belong to one that is gone
+const SAVE_MS = 180000 // saving a setting looks at the live model catalog
 const BAND = 'above-prompt' // what Claude Code calls the place of the card
 
 let project = ''
@@ -27,6 +29,7 @@ let pose = ''
 let mascotRows = 0 // how much of the mascot is on screen
 let isStill = false // the person asked for less motion
 let map // the map's server, once it was opened here
+let pressed = {} // what a press on the saver's button did: isOn, isSaving, refusal
 
 async function look($) {
   const before = [run?.updated, run?.state, hasLine].join()
@@ -40,6 +43,7 @@ async function look($) {
   run = latest && (latest.state !== 'running' || now - latest.updated * 1000 < STALE_MS) ? latest : undefined
   hasLine = Boolean(run) && (run.state === 'running' || run.updated * 1000 >= since)
   if (run?.state !== state) tick = 0
+  if (run?.state === 'running') pressed = {} // it will name its own saver
   // Claude Code puts the plugin's name before this text.
   const text = hasLine && isFullscreen === false && !hasStatusLine
     ? lineOf(run, Infinity).slice(1).map(part => part.text).join('').trim() : undefined
@@ -92,6 +96,22 @@ async function openMap($) {
     isWell = false
   }
   if (!isWell) $.ui.toast('The map did not start. In a terminal: bello ui')
+}
+
+/** Saves the saver's switch as `bello config --apply` does: it holds for all runs of the project from now on. */
+async function turnSaver($, isOn) {
+  if (!run?.saver || pressed.isSaving) return
+  const was = pressed.isOn
+  const input = JSON.stringify({ [run.saver.setting]: { enabled: isOn } })
+  pressed = { isOn: was, isSaving: true }
+  $.ui.invalidate('ui.render')
+  try {
+    const done = await $.process.run(['bello', 'config', '--apply', '-'], { cwd: project, stdin: input, timeoutMs: SAVE_MS })
+    pressed = done.exitCode ? { isOn: was, refusal: refusalOf(done.stdout) } : { isOn }
+  } catch {
+    pressed = { isOn: was, refusal: 'bello did not answer' }
+  }
+  $.ui.invalidate('ui.render')
 }
 
 export function register(on) {
@@ -163,8 +183,8 @@ export function register(on) {
 
     if (run) pose = poseAt(run.state, tick, isStill || !isTerminal)
     const space = { columns, width: e.viewport?.columns ?? columns, rows: maxRows, isTerminal }
-    const act = { toggle: () => toggle($), openMap: () => void openMap($) }
-    const drawn = card(run, space, isTerminal ? background : 'unknown', pose, elements, act)
+    const act = { toggle: () => toggle($), openMap: () => void openMap($), turnSaver: isOn => void turnSaver($, isOn) }
+    const drawn = card(run?.saver ? { ...run, saver: { ...run.saver, ...pressed } } : run, space, isTerminal ? background : 'unknown', pose, elements, act)
     mascotRows = isTerminal ? drawn.mascot : 0
     return (
       <Box flexDirection="column">

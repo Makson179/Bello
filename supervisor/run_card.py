@@ -136,7 +136,7 @@ def _card(project: Path, state: str, text: str, head: str, time: str = "", sente
 
 
 def turn_saver(project: Path, on: Any) -> dict[str, Any]:
-    """Save the named saver's switch for the project's next run, as ``bello config --apply`` does."""
+    """Save the named saver's switch, as ``bello config --apply`` does: it holds for all runs of the project from now on."""
 
     named = named_saver(numbers_of(project))
     if named is None or not isinstance(on, bool):
@@ -149,7 +149,7 @@ def turn_saver(project: Path, on: Any) -> dict[str, Any]:
     if done.returncode:
         why = [line.partition("] ")[2] for line in done.stdout.splitlines() if line.startswith("- error [")]
         raise Refused(f"Not saved. {why[0]}"[:300] if why else "The setting was not saved. Try it with: bello config")
-    return {"on": on, "text": f"{named.label} is {'on' if on else 'off'} for the next run."}
+    return {"on": on, "text": f"{named.label} is {'used' if on else 'not used'} from the next run on."}
 
 
 class Maps:
@@ -221,7 +221,7 @@ class Server:
                    "never from inside another tool or a script, or no card appears.", by="model", page=self.page),
              lambda project, given: card(project)),
             (_tool("run_numbers", "The run's present numbers", "For the card.", by="app"), lambda project, given: card(project)),
-            (_tool("turn_saver", "Turn the named saver on or off for the next run", "For the card's switch, after a press.",
+            (_tool("turn_saver", "Turn the named saver on or off from the next run on", "For the card's switch, after a press.",
                    by="app", reads=False, more={"on": {"type": "boolean"}}), lambda project, given: turn_saver(project, given.get("on"))),
             (_tool("open_map", "Open the run map in the browser", "For the card's button, after a press.", by="app", reads=False),
              lambda project, given: maps.show(project)),

@@ -3,8 +3,8 @@
 const STATES = ['running', 'done', 'failed', 'stopped']
 const ROLES = ['coder', 'review', 'adversary', 'rest']
 const STAGE = /^(code|review|adversary|fixes)( \d+)?$/
-/** What turns a saver on. Only these commands are ever shown, never one that stands in the file alone. */
-const COMMANDS = ['bello --log-distiller']
+/** The savers the card can turn on, by the name a run gives them: their sections of Bello's saved settings. */
+const SAVERS = new Map([['log distiller', 'log_distiller']])
 
 const list = (value, limit) => (Array.isArray(value) ? value.slice(0, limit) : [])
 const share = value => (value > 0 && value <= 1 ? value : 0)
@@ -20,8 +20,13 @@ function savingOf(value) {
 }
 
 function saverOf(value) {
-  const [name, note] = [plain(value?.name, 40), plain(value?.note)]
-  return name && percent(value?.percent) && COMMANDS.includes(value.command) ? { ...value, name, note } : undefined
+  const setting = SAVERS.get(value?.name)
+  return setting && percent(value.percent) ? { name: value.name, percent: value.percent, note: plain(value.note), setting } : undefined
+}
+
+/** Why Bello did not save a setting, in the few words that begin its own message (`- error [run] Bello run active: ...`). */
+export function refusalOf(said) {
+  return plain(/^- error \[[^\]]*\] ([^:]+)/m.exec(said)?.[1], 60) || 'bello config gave an error'
 }
 
 /** The run a file tells of; undefined when the file is not one of ours. */

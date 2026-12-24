@@ -290,8 +290,8 @@ def test_an_answer_is_always_strict_json(run, key: str, wrong: float, tmp_path: 
 
 
 @pytest.mark.parametrize("on", [True, False])
-def test_the_switch_saves_the_setting_for_the_next_run(on: bool, tmp_path: Path, started: list) -> None:
-    assert run_card.turn_saver(keep(tmp_path, ended()), on) == {"on": on, "text": f"Log distiller is {'on' if on else 'off'} for the next run."}
+def test_the_switch_saves_the_setting_from_the_next_run_on(on: bool, tmp_path: Path, started: list) -> None:
+    assert run_card.turn_saver(keep(tmp_path, ended()), on) == {"on": on, "text": f"Log distiller is {'used' if on else 'not used'} from the next run on."}
     [(command, how)] = started
     assert command == COMMANDS["settings"] and command[-3:] == ("config", "--apply", "-")
     assert how["cwd"] == tmp_path and "shell" not in how
@@ -306,6 +306,12 @@ def test_bello_config_takes_the_switchs_setting(tmp_path: Path, started: list) -
     run_card.turn_saver(keep(tmp_path, ended()), True)
     after = merged_config(before, read_input(started[0][1]["input"]))
     assert (before.log_distiller.enabled, after.log_distiller.enabled) == (False, True)
+
+
+def test_the_card_in_claude_code_presses_the_same_savers() -> None:
+    script = Path(__file__).resolve().parents[1] / "plugins" / "bello" / "claude-code" / "run.js"
+    [savers] = re.findall(r"^const SAVERS = new Map\((.*)\)$", script.read_text(encoding="utf-8"), re.M)
+    assert dict(re.findall(r"\['([^']+)', '([^']+)'\]", savers)) == {name: saver.setting for name, saver in run_card.SAVERS.items()}
 
 
 @pytest.mark.parametrize("on", [None, 1, "true", {"command": "id"}])

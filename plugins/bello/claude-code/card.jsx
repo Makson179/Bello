@@ -116,9 +116,10 @@ function factsOf(run) {
     add('review', { text: run.checks })
     add('models', { text: run.wrote && `${run.wrote} wrote it` }, { text: run.checked && `${run.wrote && ', '}${run.checked} checked it` })
     if (saver) {
-      add('next', { text: `${saver.name} on: about ${saver.percent}% less${saver.note ? ',' : ''}` })
+      add('next', { text: `${saver.name} on${saver.isOn ? ' from the next run' : ''}: about ${saver.percent}% less${saver.note ? ',' : ''}` })
       const price = /score was (.+ points lower)/.exec(saver.note)
       add('', { text: price ? `score ${price[1]} in our tests` : saver.note, dim: true })
+      add('', { text: saver.refusal && `not saved: ${saver.refusal}` })
     }
   }
   return facts
@@ -161,14 +162,19 @@ function legend(costs, width, look, { Text }) {
 }
 
 /** What can be done, in as many rows as it takes. */
-function actions(run, width, look, { Box, Text, Button }, act) {
+function actions({ state, saver }, width, look, { Box, Text, Button }, act) {
   const all = [ // each with its width
     ['[ Open the map ]'.length, <Button key="map" label="Open the map" onPress={act.openMap} />],
     ['[ Close ]'.length, <Button key="close" role="dismiss" label="Close" dimColor onPress={act.toggle} />],
   ]
-  // Bello's own command for it is a flag of a run and starts one: that is for the person to do.
-  const command = run.saver && run.state === 'done' ? `Turn it on: ${run.saver.command}` : ''
-  if (command) all.unshift([command.length, <Text>{command}</Text>])
+  if (saver && state === 'done') {
+    const label = saver.isOn ? 'Turn it off' : 'Turn it on'
+    const length = `[ ${label} ]`.length
+    // While it is saved the same button stands there, as wide as before: without it the next Enter would press its neighbour.
+    all.unshift([length, saver.isSaving
+      ? <Button key="saver" label={'saving'.padEnd(length)} plain dimColor onPress={() => {}} />
+      : <Button key="saver" label={label} onPress={() => act.turnSaver(!saver.isOn)} />])
+  }
   const rows = [[]]
   let used = 0
   for (const [length, element] of all) {
@@ -240,8 +246,9 @@ function plainCard(run, { columns, rows: most }, { Box, Text, Button }, act) {
 }
 
 /**
- * The open card. `space` is the room for it: `columns` and `rows`, and `width` of the whole terminal. `act` has what the
- * buttons do. Gives back the tree, how many rows it takes and how many of them the mascot has (0: there is none).
+ * The open card. `space` is the room for it: `columns` and `rows`, and `width` of the whole terminal. The run's saver also
+ * has what a press did: `isOn`, `isSaving`, or the `refusal`. `act` has what the buttons do. Gives back the tree, how many
+ * rows it takes and how many of them the mascot has (0: there is none).
  */
 export function card(run, space, look, pose, elements, act) {
   if (!run || space.width < PLAIN_BELOW) return { tree: plainCard(run, space, elements, act), height: space.rows, mascot: 0 }
