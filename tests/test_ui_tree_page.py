@@ -6,13 +6,14 @@ view in rows (``?view=rows``). Here is what only the tree has.
 from __future__ import annotations
 
 import contextlib
+import math
 from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
 
 from tests.support.browser import Browser
-from tests.test_ui_page import CHROME, NEXT_FRAMES, SETTLED, _js, _project, browser, opened, serving  # noqa: F401 (a fixture)
+from tests.test_ui_page import CHROME, GEO, NEXT_FRAMES, SETTLED, _js, _project, browser, opened, serving  # noqa: F401 (a fixture)
 
 pytestmark = pytest.mark.skipif(CHROME is None, reason="no Chrome, Chromium or Edge installed")
 
@@ -80,7 +81,7 @@ def test_the_limb_under_the_pointer_stands_out_and_the_others_step_back(browser:
     with serving(project, sample=sample) as url, tree(browser, url) as page:
         page.wait_for(SETTLED, message="the finished tree")
         _scroll(page, 0)
-        keys = page.eval("window.__belloMap.graph.geo.tree.limbs.filter((L) => { const v = window.__belloMap.graph; return L.key.startsWith('helper') && L.line[L.line.length - 1][0] * v.geo.k < v.scroll.clientWidth - 320; }).map((L) => L.key)")
+        keys = page.eval("window.__belloMap.graph.geo.tree.limbs.filter((L) => { const v = window.__belloMap.graph; return L.key.startsWith('helper') && L.line[Math.round((L.line.length - 1) * 0.42)][0] * v.geo.k < v.scroll.clientWidth - 320; }).map((L) => L.key)")
         assert len(keys) >= 2, keys
         for key in keys[:2]:
             page.hover(*page.eval(f"{ON_LIMB}({_js(key)})"))
@@ -115,3 +116,83 @@ def test_a_step_and_its_words_come_when_the_wood_has_grown_as_far(browser: Brows
         early = page.eval("window.__early")
         assert len(early["steps"]) >= 5, early
         assert all(px <= 0 for px in early["steps"].values()) and not early["words"], early
+
+
+# What of the names of the subagents' branches is seen: the ones over a branch (they stand in for a plate out of view).
+NAMES_SEEN = """[...window.__belloMap.graph.capRecs.values()].filter((r) => r.c.name && !r.g.classList.contains('tOut')).map((r) => r.c.limb).sort()"""
+
+
+def test_each_subagents_branch_carries_its_name_in_the_wood(browser: Browser, tmp_path: Path) -> None:  # noqa: F811
+    project, sample = _project("fanout", tmp_path)
+    with serving(project, sample=sample) as url, tree(browser, url) as page:
+        page.wait_for(SETTLED, message="the finished tree")
+        geo = page.eval(GEO)
+        plates, loops, k = geo["plates"], {loop["id"]: loop for loop in geo["loops"]}, geo["k"]
+        assert sorted(p["lines"][0] for p in plates) == sorted(f"Subagent {n + 1}" for n in range(len(loops))) and len(plates) >= 10, plates
+        for p in plates:
+            # on its own branch, where that has left the trunk and before it goes back
+            loop = loops[p["agent"]]
+            assert loop["from"] * k < p["x0"] < p["x1"] < loop["to"] * k, (p, loop)
+            # no step and no other plate stands in it
+            for n in geo["nodes"]:
+                gap = math.hypot(max(p["x0"] - n["x"], 0, n["x"] - p["x1"]), max(p["y0"] - n["y"], 0, n["y"] - p["y1"]))
+                assert gap > n["r"], (p, n)
+            assert not any(q is not p and q["x0"] < p["x1"] and p["x0"] < q["x1"] and q["y0"] < p["y1"] and p["y0"] < q["y1"] for q in plates), p
+        # while a plate is seen its branch has no second name; once it has gone past the edge of the ground, it has one
+        _scroll(page, 0)
+        first = [p["limb"] for p in plates if p["x1"] < 900]
+        assert first and not set(first) & set(page.eval(NAMES_SEEN)), first
+        _scroll(page, int(max(p["x1"] for p in plates if p["limb"] in first)) + 40)
+        assert set(first) & set(page.eval(NAMES_SEEN)), first
+
+
+def test_a_name_that_comes_later_moves_no_step(browser: Browser, tmp_path: Path) -> None:  # noqa: F811
+    project, sample = _project("fanout", tmp_path)
+    with serving(project, sample=sample) as url, tree(browser, url) as page:
+        page.wait_for(SETTLED, message="the finished tree")
+        before = page.eval(GEO)
+        agent = before["plates"][0]["agent"]
+        page.eval(f"window.__belloMap.model.apply([['narr', {{agents: {{[{_js(agent)}]: {{n: 'Slug and title functions'}}}}}}]]); 0")
+        page.wait_for(f"{GEO}.plates.some((p) => p.lines.length === 2)", message="what it works on, under its name")
+        after = page.eval(GEO)
+        plate = next(p for p in after["plates"] if p["agent"] == agent)
+        assert plate["lines"][0] == before["plates"][0]["lines"][0] and plate["lines"][1].startswith("Slug and title"), plate
+        assert [(n["id"], n["x"], n["y"]) for n in after["nodes"]] == [(n["id"], n["x"], n["y"]) for n in before["nodes"]]
+
+
+# The px of the trunk's own pictures that are of another colour than its blue.
+NOT_BLUE = """[...document.querySelectorAll('.tTrunk canvas')].reduce((n, c) => { const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+    for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 60 && d[i] > d[i + 2] + 24) n++; return n; }, 0)"""
+
+
+def test_the_findings_checker_goes_on_from_the_adversarys_last_step(browser: Browser, tmp_path: Path) -> None:  # noqa: F811
+    project, sample = _project("fanout", tmp_path)
+    with serving(project, sample=sample) as url, tree(browser, url) as page:
+        page.wait_for(SETTLED, message="the finished tree")
+        limbs = {limb["role"]: limb for limb in page.eval(GEO)["limbs"]}
+        red, yellow = limbs["adversary"], limbs["checker"]
+        # its limb begins at that step and goes on nearly level: one way through both checks
+        assert yellow["x"] == red["end"][0] and yellow["end"][0] > red["end"][0] + 100 and abs(yellow["end"][1] - red["end"][1]) < 16, (red, yellow)
+        # nothing of theirs runs along the trunk on the way there
+        for left in (0, 1500, 3000):
+            _scroll(page, left)
+            assert page.eval(NOT_BLUE) == 0, left
+
+
+# The crown as it is drawn, seen from the end step: how far out (px of the tree) the last lit px lies in each direction from
+# -80 to 80 degrees, and how many lit px lie in the words of the end.
+CROWN = """(() => { const g = window.__belloMap.graph, t = g.geo.tree, c = document.querySelector('.tTip'), k = g.geo.k, s = c.width / c.at[2], d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+    const lit = (x, y) => { const X = Math.round((x * k - c.at[0]) * s), Y = Math.round((g.geo.y0 + y * k - c.at[1]) * s); return X >= 0 && Y >= 0 && X < c.width && Y < c.height && d[4 * (Y * c.width + X) + 3] > 90; };
+    const far = []; for (let a = -80; a <= 80; a += 5) { let r = 420; while (r > 0 && !lit(t.end.x + r * Math.cos(a * Math.PI / 180), t.end.y + r * Math.sin(a * Math.PI / 180))) r -= 1; far.push(r); }
+    const w = t.captions.find((q) => q.id === t.end.id); let inside = 0;
+    for (let y = w.y0; y < w.y1; y += 1) for (let x = w.x0; x < w.x1; x += 1) if (lit(x, y)) inside++;
+    return { far, inside, leaves: t.crown.limbs.reduce((n, L) => n + L.clumps.length, 0) }; })()"""
+
+
+def test_the_crown_is_closed_all_round_and_leaves_the_words_of_the_end_free(browser: Browser, tmp_path: Path) -> None:  # noqa: F811
+    project, sample = _project("fanout", tmp_path)
+    with serving(project, sample=sample) as url, tree(browser, url) as page:
+        page.wait_for(SETTLED, message="the finished tree")
+        _scroll(page, page.eval("(() => { const s = window.__belloMap.graph.scroll; return s.scrollWidth - s.clientWidth; })()"))
+        crown = page.eval(CROWN)
+        assert min(crown["far"]) > 200 and crown["inside"] == 0, crown

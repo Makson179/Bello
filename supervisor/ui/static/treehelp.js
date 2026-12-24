@@ -4,7 +4,7 @@
 import { el } from './fmt.js';
 import { STEP, curve } from './treemath.js';
 import { axisAt } from './treeform.js';
-import { Knots, dress, knotOf } from './treeknots.js';
+import { Knots, dress, knotOf, plateKnot } from './treeknots.js';
 import { INSIDE, backY, branchY, lineOver } from './treeloop.js';
 import { SIZE, drawStep, lookOf } from './treenodes.js';
 import { COLOR, LINE, TREE, WHOLE, paintWood } from './treepaint.js';
@@ -48,7 +48,7 @@ function picture({ x0, y0, scale, thick = 1, cut = [], w = W, h = H }, draw) {
 }
 
 const knot = (x, y, size, z = 1, tx = 1, ty = 0) => { const T = Math.hypot(tx, ty) || 1; return { id: x + ':' + y, x, y, tx: tx / T, ty: ty / T, open: 1, ...knotOf(size / 2, z) }; };
-const trunk = (x0, x1, knots = [], lanes = []) => dress(trunkWood(x0, x1, lanes), new Knots(knots, 34));
+const trunk = (x0, x1, knots = []) => dress(trunkWood(x0, x1), new Knots(knots, 34));
 
 // One step in its piece of the trunk.
 function onTrunk(look, more = {}) {
@@ -70,16 +70,16 @@ const stepLook = (kind, more = {}, role = 'coder', state = {}) => lookOf({ kind,
 // The limb of a check: up (side -1) or down from the trunk, with its last step at the end of it.
 const LINE_UP = [[0, 6], [24, 30], [48, 52], [80, 66], [110, 70]], PAST = [[134, 75], [152, 84]];
 const CLUMPS = [[34, 4, 38, 30, 26, -2, 30], [2, 26, 36, 18, 20, 6, -10], [-46, 20, 28, 20, 18, -10, -46]];
-function limb(role, side, { look, leaves = true, small = null, back = false, label = role }) {
+function limb(role, side, { look, leaves = true, small = null, label = role }) {
   const scale = 0.312, x = AT, y0 = axisAt(x), z = 1.4, tall = H / scale;
-  return picture({ x0: x - (back ? 34 : 72), y0: side < 0 ? y0 + 9 - tall : y0 - 9, scale, thick: 1.45, cut: [-side] }, (paint, step) => {
+  return picture({ x0: x - 72, y0: side < 0 ? y0 + 9 - tall : y0 - 9, scale, thick: 1.45, cut: [-side] }, (paint, step) => {
     const line = curve([...LINE_UP, ...PAST].map(([a, b]) => [x + a, y0 + side * b])), end = [x + 110, y0 + side * 70];
     let iEnd = 0;
     line.forEach((p, i) => { if (Math.hypot(p[0] - end[0], p[1] - end[1]) < Math.hypot(line[iEnd][0] - end[0], line[iEnd][1] - end[1])) iEnd = i; });
     const clumps = leaves ? CLUMPS.map(([a, b, rx, ry, rz, cz, leave]) => ({ x: end[0] + a, y: end[1] + side * b, z: cz, rx, ry, rz, leave })) : [];
     const spec = { key: 'help:' + label, color: COLOR[role], r: 4.2, line, sEnd: iEnd * STEP, end, state: leaves ? 'leaves' : 'bare', strands: [-1, 0, 1].map((order, i) => ({ order, depart: iEnd * STEP + (leaves ? CLUMPS[i][6] : [26, 12, 22][i]), clump: clumps[i] || null })),
       lane: null, taper: 260, least: 0.4, spacing: 9.6, pull: [0.2, 0], leaf: { along: 2, size: [6, 9.6] },
-      from: Array.from({ length: 9 }, (_, i) => [x - 60 + i * STEP, y0 + side * 12, -6]), back: back ? { color: COLOR.adversary, line: lineOver((u) => backY({ side, u0: end[0], v0: end[1], u1: x + 232 }, u), end[0], x + 252) } : null };
+      from: Array.from({ length: 9 }, (_, i) => [x - 60 + i * STEP, y0 + side * 12, -6]), back: null };
     const knots = [knot(end[0], end[1], look.size, z, line[iEnd + 1][0] - line[iEnd - 1][0], line[iEnd + 1][1] - line[iEnd - 1][1])];
     let on = null;
     if (small) { on = line[Math.round(66 / STEP)]; knots.push(knot(on[0], on[1], SIZE.small, z, 1, side)); }
@@ -95,7 +95,7 @@ function roots() {
   const scale = 0.34;
   return picture({ x0: -238, y0: -112, scale, thick: 1.5, cut: [-1] }, (paint) => {
     const bend = (y) => (y * y) / 5200;
-    paint(dress(rootWood([{ key: 'completion', color: COLOR.completion, y: -196, spread: 30, core: false, n: 7, r: 4.3, lane: { key: 'help:root', side: -1, off: (x) => 24 * (1.02 - 0.5 * Math.min(1, x / 90)), n: 7, r: 4.3, gap: 0.8, from: 0, to: 1e6, under: true } }], 236, bend, 1)));
+    paint(dress(rootWood([{ key: 'completion', color: COLOR.completion, y: -196, spread: 30, core: false, n: 7, r: 4.3, lane: { key: 'help:root', side: -1, off: (x) => 24 * (1.02 - 0.5 * Math.min(1, x / 90)), n: 7, r: 4.3, gap: 0.8, from: 0, to: 1e6 } }], 236, bend, 1)));
     paint(dress(rootWood([{ key: 'coder', color: 0, y: -56, spread: 36, core: true, lane: null, n: 16, r: 4.3 }], 236, bend, 1)));
   });
 }
@@ -109,13 +109,29 @@ function trunkPicture() {
 }
 
 function branch() {
-  const scale = 0.31, u0 = AT, q = { side: -1, level: 88, u0, u1: u0 + 300, ph: 1, over: null }, at = [u0 + 128, u0 + 178], look = [act('write'), stepLook('test', { color: 'ok' }, 'subagent')], z = 1.35;
-  look[0].color = TREE.helper;
-  return picture({ x0: u0 - 6, y0: axisAt(u0) - 118, scale, thick: 1.5, cut: [1] }, (paint, step) => {
-    const line = lineOver((u) => branchY(q, u), u0 - INSIDE, q.u1 + 22);
-    paint(dress(bundleWood({ key: 'help:branch', color: COLOR.subagent, line, r: 2.55, n: 6, end: 'back' }), new Knots(at.map((u, i) => knot(u, branchY(q, u), look[i].size, z)), 10)));
+  const scale = 0.31, u0 = AT, q = { side: -1, level: 88, u0, u1: u0 + 305, ph: 1, over: null }, u = u0 + 152, y = branchY(q, u), w = 108, h = 40;
+  return picture({ x0: u0 - 6, y0: axisAt(u0) - 122, scale, thick: 1.5, cut: [1] }, (paint, step) => {
+    const line = lineOver((x) => branchY(q, x), u0 - INSIDE, q.u1 + 22);
+    paint(dress(bundleWood({ key: 'help:branch', color: COLOR.subagent, line, r: 2.55, n: 6, end: 'back' }), new Knots([{ id: 'plate', x: u, y, tx: 1, ty: 0, open: 1, ...plateKnot(w, h) }], 10)));
     paint(trunk(u0 - 60, u0 + 370));
-    at.forEach((u, i) => step(look[i], u, branchY(q, u), z));
+    const g = step(act('read'), u, y), text = document.createElementNS(SVG_NS, 'text');
+    for (const [k, v] of [['y', 9], ['text-anchor', 'middle'], ['font-size', 25], ['font-weight', 600], ['fill', '#fff']]) text.setAttribute(k, v);
+    text.textContent = 'Subagent';
+    g.replaceChildren(text);
+  });
+}
+
+// From the adversary's last step on to the findings checker's, and back to the trunk.
+function onward() {
+  const scale = 0.312, x = AT, y0 = axisAt(x), z = 1.4, back = { side: 1, u0: x + 168, v0: y0 + 76, u1: x + 286 };
+  return picture({ x0: x - 20, y0: y0 - 9, scale, thick: 1.45, cut: [1] }, (paint, step) => {
+    const wood = (key, color, line, end, more) => limbWood({ key: 'help:' + key, color, r: 4.2, line, sEnd: end * STEP, end: line[end], state: 'bare', strands: [-1, 0, 1].map((order) => ({ order, depart: end * STEP, clump: null })), lane: null, taper: 260, least: 0.4, from: null, back: null, ...more });
+    const red = curve([[0, 6], [20, 34], [42, 58], [66, 70]].map(([a, b]) => [x + a, y0 + b])), yellow = curve([[66, 70], [100, 78], [134, 79], [168, 76], [190, 82]].map(([a, b]) => [x + a, y0 + b])), n = Math.round(102 / STEP);
+    paint(dress(wood('onward', COLOR.checker, yellow, n, { back: { color: COLOR.adversary, line: lineOver((u) => backY(back, u), back.u0, back.u1 + 20) } }), new Knots([knot(back.u0, back.v0, SIZE.key, z)], 13)));
+    paint(dress(wood('before', COLOR.adversary, red, red.length - 1, { from: Array.from({ length: 9 }, (_, i) => [x - 60 + i * STEP, y0 + 12, -6]) }), new Knots([knot(x + 66, y0 + 70, SIZE.key, z, 1, 0.6)], 13)));
+    paint(trunk(x - 60, x + 340));
+    step(stepLook('verdict', { icon: 'attack', color: 'ok' }, 'adversary'), x + 66, y0 + 70, z);
+    step(stepLook('verdict', { icon: 'funnel', color: 'ok' }, 'checker'), back.u0, back.v0, z);
   });
 }
 
@@ -132,10 +148,10 @@ function twig() {
 
 function crown() {
   const scale = 0.2, x = AT, y = axisAt(x), look = stepLook('end', { icon: 'ok', color: 'ok' }), z = 1.7;
-  const limbs = [[-60, [[-60, -8], [6, -44], [70, -68], [130, -74]], [[0.98, 138, -72, 48, 24], [0.6, 82, -52, 38, 18]]], [-36, [[-36, -8], [30, -26], [110, -34], [200, -26]], [[0.98, 212, -32, 48, 26], [0.6, 160, -14, 36, 16]]],
-    [-36, [[-36, 8], [30, 26], [110, 36], [200, 30]], [[0.98, 214, 30, 48, 26], [0.6, 164, 48, 36, 16]]], [-60, [[-60, 8], [6, 42], [70, 66], [130, 74]], [[0.98, 140, 72, 48, 24], [0.6, 84, 54, 36, 18]]]];
+  const limbs = [[-60, [[-60, -8], [6, -44], [70, -68], [130, -74]], [[0.98, 138, -74, 52, 28], [0.6, 76, -62, 42, 24]]], [-36, [[-36, -8], [30, -26], [110, -34], [200, -26]], [[0.98, 212, -34, 48, 32], [0.6, 156, -34, 46, 24]]],
+    [-36, [[-36, 8], [30, 26], [110, 36], [200, 30]], [[0.98, 212, 32, 48, 32], [0.6, 158, 36, 46, 24]]], [-60, [[-60, 8], [6, 42], [70, 66], [130, 74]], [[0.98, 140, 74, 52, 28], [0.6, 78, 60, 42, 24]]]];
   return picture({ x0: x - 160, y0: y - H / 2 / scale, scale, thick: 2 }, (paint, step) => {
-    const spec = { key: 'help:crown', x, x0: x - 130, leafColor: COLOR.crown, length: 380, limbs: limbs.map(([leave, line, clumps]) => ({ leave: x + leave, line: curve(line.map(([a, b]) => [x + a, y + b, 0])), clumps: clumps.map(([depart, a, b, rx, ry]) => ({ depart, x: x + a, y: y + b, z: 0, rx, ry, rz: 28 })) })) };
+    const spec = { key: 'help:crown', x, x0: x - 130, leafColor: COLOR.crown, length: 380, spacing: 9.6, leaf: { along: 3, size: [8, 14], bright: 1.3 }, limbs: limbs.map(([leave, line, clumps]) => ({ leave: x + leave, line: curve(line.map(([a, b]) => [x + a, y + b, 0])), clumps: clumps.map(([depart, a, b, rx, ry]) => ({ depart, x: x + a, y: y + b, z: 0, rx, ry, rz: 28 })) })) };
     paint(trunk(x - 230, x - 124));
     paint(dress(crownWood(spec), new Knots([knot(x, y, look.size, z)], 34)));
     step(look, x, y, z);
@@ -152,10 +168,10 @@ export function treeHelp({ story, close }) {
   const tree = [
     row(roots, 'Roots: the agents of this run. A root grows when its agent starts to work.'),
     row(trunkPicture, 'Trunk: the coder, step by step.'),
-    row(branch, 'A light blue branch that comes back: a helper. It takes a part of the work and brings the result back.'),
+    row(branch, 'A light blue branch with a name: a subagent. It takes a part of the work and brings the result back.'),
     row(() => limb('completion', -1, { look: stepLook('verdict', verdict('review'), 'completion'), small: lookOf({ kind: 'activity', act: 'read' }, 'completion') }), 'A green branch up: the completion review. Leaves mean it accepted the work.'),
     row(() => limb('adversary', 1, { look: stepLook('verdict', verdict('attack'), 'adversary'), small: lookOf({ kind: 'activity', act: 'run' }, 'adversary') }), 'A red branch down: the adversary tries to break the work.'),
-    row(() => limb('checker', 1, { look: stepLook('verdict', verdict('funnel'), 'checker'), back: true }), 'A yellow branch: the findings checker keeps only the claims it can confirm. The red strands take them back to the coder.'),
+    row(onward, 'A yellow branch that goes on from it: the findings checker keeps only the claims it can confirm and sends them back to the coder.'),
     row(() => limb('runtime', -1, { look: stepLook('intervene', {}, 'runtime'), leaves: false }), 'An amber branch: Bello itself looks at the coder\'s progress, or steps in.'),
     row(() => limb('completion', -1, { look: stepLook('verdict', verdict('review', { verdict: 'sent back' }), 'completion'), leaves: false, label: 'bare' }), 'A bare branch with a red end: the work was sent back.'),
     row(twig, 'A short bare twig: a review that was not held.'),
@@ -166,8 +182,8 @@ export function treeHelp({ story, close }) {
     row(on(act('read')), 'Read files.'), row(on(act('write')), 'Wrote files.'), row(on(act('run')), 'Ran a command.'),
     row(on(stepLook('test', { color: 'ok' })), 'Tests pass.'), row(on(stepLook('test', { color: 'fail' })), 'Tests fail.'),
     row(on(stepLook('deliver', {}, 'coder', { tint: 'fail' })), 'Findings came back to the coder.'),
-    row(on(stepLook('split')), 'The coder splits the work between helpers.'),
-    ...only((s) => s.kind === 'merge', on(stepLook('merge')), 'The coder takes a helper\'s result.'),
+    row(on(stepLook('split')), 'The coder splits the work between subagents.'),
+    ...only((s) => s.kind === 'merge', on(stepLook('merge')), 'The coder takes a subagent\'s result.'),
     row(on(stepLook('ready')), 'The coder says the work is ready.'),
     row(on(stepLook('intervene', {}, 'runtime')), 'Bello stepped in.'),
     ...only((s) => s.kind === 'escalate', on(stepLook('escalate', {}, 'triage')), 'A quick look woke Bello.'),

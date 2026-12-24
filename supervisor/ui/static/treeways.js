@@ -107,6 +107,12 @@ export class Ways {
       jump({ on: 'wood', way: b, x }); run(b, to.x);
       return out;
     }
+    const A = this.limbs.get(a), B = this.limbs.get(b);
+    if (A && B && B.before === A) {                             // from a limb on along the one that goes on from its last step
+      if (!direct) [...this.stairs(a, from, { on: 'limb', key: a, i: A.iEnd }), ...this.stairs(b, null, to)].forEach((p) => jump(p));
+      jump(to);
+      return out;
+    }
     // down to the trunk
     let x = start;
     if (a === 'end') { x = trunk.to; jump({ on: 'wood', way: '', x }); }
@@ -134,13 +140,14 @@ export class Ways {
     return out;
   }
 
-  // Beside the foot of a limb, on the side it comes from or goes to (`way` < 0: the left).
-  door(key, way) { const L = this.limbs.get(key); return L.x + (L.side < 0 ? DOOR.up : DOOR.down)[way < 0 ? 0 : 1]; }
+  // Beside the foot of a limb, on the side it comes from or goes to (`way` < 0: the left). One that goes on from another limb
+  // has no foot on the trunk: it is left at its end.
+  door(key, way) { const L = this.limbs.get(key); return L.before && way >= 0 ? L.end[0] + 58 : L.x + (L.side < 0 ? DOOR.up : DOOR.down)[way < 0 ? 0 : 1]; }
 
   // The landings on a limb between two places on it (null: the trunk): its steps, and the wood where they are far apart.
   stairs(key, from, to) {
     const L = this.limbs.get(key), k = this.geo.k, at = (i) => L.line[Math.min(i, L.line.length - 1)], out = [];
-    const foot = Math.max(1, L.line.findIndex((p) => Math.abs(p[1] - axisAt(p[0])) > coreAt(p[0]) + 2)), i0 = from ? this.along(from) : foot, i1 = to ? this.along(to) : foot, sign = i1 > i0 ? 1 : -1;
+    const foot = Math.max(1, L.line.findIndex((p) => Math.abs(p[1] - axisAt(p[0])) > coreAt(p[0]) + 2)), i0 = from ? this.along(from) : foot, i1 = to ? this.along(to) : L.before ? L.iEnd : foot, sign = i1 > i0 ? 1 : -1;
     const steps = [...L.marks, ...(L.node && !L.marks.includes(L.node) ? [L.node] : [])].filter((n) => this.nodes.has(n.id)).map((n) => ({ on: 'step', id: n.id })).map((p) => [this.along(p), p])
       .filter(([i, p]) => (i - i0) * sign > 0 && (i1 - i) * sign > 0 && !(to && p.id === to.id) && !(from && p.id === from.id)).sort((p, q) => (p[0] - q[0]) * sign);
     let last = i0;

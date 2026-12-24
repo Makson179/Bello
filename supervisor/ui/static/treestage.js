@@ -7,12 +7,12 @@
 // stands. The ground, the roots and the sky stay at the left of the view and keep their size, however small the tree is
 // drawn: the trunk slides out from behind the edge of the ground.
 
-import { STEP, Rng, clamp, ease } from './treemath.js';
+import { STEP, Rng, allOf, clamp, ease } from './treemath.js';
 import { axisAt, coreAt } from './treeform.js';
-import { ROOT_IN, bundleWood, crownWood, limbWood, rootWood, tipWood, trunkWood } from './treewood.js';
+import { ROOT_IN, bundleWood, crownWork, limbWood, rootWood, tipWood, trunkWood } from './treewood.js';
 import { COLOR, LINE, TREE, WHOLE, alpha, paintWood } from './treepaint.js';
 import { INSIDE, branchY, lineOver } from './treeloop.js';
-import { Knots, dress } from './treeknots.js';
+import { Knots, dress, dressing } from './treeknots.js';
 import { woodSpec } from './treelayout.js';
 
 export const GROUND = 262;          // px from the left of the map to the edge of the ground
@@ -22,7 +22,9 @@ const AHEAD = 2;                    // tiles kept ready beside the ones in view
 const BRUSH = 92;                   // the trunk's last px while the run goes on: they are painted as its brush
 const BAND = [-54, 70];             // the trunk's tiles, from its middle
 const FROM = 66;                    // px from the edge of the ground where they begin: up to there it is drawn with the roots
-const TRUNK_W = 34, LIMB_W = 13, BRANCH_W = 10;    // half the width of the wood the knots lie in (the trunk with the lanes under it)
+const AWHILE = 7;                   // ms of a frame that go into the wood of the crown before it grows
+const JOIN = 24;                    // px over which the trunk goes over into the crown
+const TRUNK_W = 34, LIMB_W = 13, BRANCH_W = 10;    // half the width of the wood the knots lie in
 const EDGE = [[13, 0.07], [9.5, 0.12], [6.5, 0.2], [4, 0.3], [1.5, 1]];   // the lit edge of the ground: strokes of [width, strength]
 const GROW = { step: 480, limb: 620, back: 700, leaves: 900, crown: 1500, root: 620, row: 320, knot: 350 };   // ms
 
@@ -181,7 +183,7 @@ export class Stage {
       if (loop) {
         // it goes on, or it comes back, or it makes place for another one: from how it lay it bends to how it lies now
         const was = old && Math.abs(old.x - L.x) < 1 ? old : null, bends = !!was && (was.L.q.level !== q.level || (was.L.q.u1 == null) !== (q.u1 == null) || was.L.bare !== L.bare);
-        rec.grow = { from: was ? Math.min(1, (this.timeOf(was, now) * was.len) / len) : INSIDE / len, to: 1, t0: now, dur: (bends ? GROW.back : was ? GROW.step : GROW.limb) * this.pace, even: bends, bend: bends ? { from: was.L.q, to: q } : null };
+        rec.grow = { from: was ? Math.min(1, (this.timeOf(was, now) * was.len) / len) : INSIDE / len, to: 1, t0: now, dur: (bends ? GROW.back : was ? GROW.step : GROW.limb) * this.pace, even: bends, bend: bends ? { from: was.L.q, to: q } : null, fresh: !was };
         continue;
       }
       let from = 0;
@@ -192,11 +194,12 @@ export class Stage {
         if (old.full >= 2 && full >= 2) from = Math.max(1, this.timeOf(old, now));
       }
       const leaves = from >= 0.98 && full >= 2;
-      rec.grow = { from, to: full, t0: now, dur: (from >= 1.98 ? GROW.back : leaves ? GROW.leaves : full >= 2 ? GROW.limb + GROW.leaves : GROW.limb) * this.pace };
+      rec.grow = { from, to: full, t0: now, dur: (from >= 1.98 ? GROW.back : leaves ? GROW.leaves : full >= 2 ? GROW.limb + GROW.leaves : GROW.limb) * this.pace, fresh: !old && !L.before };
     }
     for (const key of [...this.limbs.keys()]) if (!seen.has(key)) this.limbs.delete(key);
-    // from the back to the front: the outer branches, the inner ones, the limbs
-    const depth = (rec) => (rec.L.form === 'loop' ? -rec.L.q.level : 1);
+    // from the back to the front: the outer branches, the inner ones, the limbs (one that goes on from another comes out from
+    // behind its last step)
+    const depth = (rec) => (rec.L.form === 'loop' ? -rec.L.q.level : rec.L.before ? 1 : 2);
     this.order = [...this.limbs.values()].sort((a, b) => depth(a) - depth(b));
   }
 
@@ -223,10 +226,10 @@ export class Stage {
 
   // How far the trunk goes: to its brush while the run goes on, to the crown or to where it broke off when it is over.
   setTrunk(moves, now) {
-    const T = this.tree, kind = T.crown ? 'crown' : T.fray ? 'fray' : 'tip', to = T.crown ? T.crown.x0 + 74 : T.fray ? T.fray.end : T.tip, was = this.at;
+    const T = this.tree, kind = T.crown ? 'crown' : T.fray ? 'fray' : 'tip', to = T.crown ? T.crown.x - 56 : T.fray ? T.fray.end : T.tip, was = this.at;
     const key = kind + '|' + to.toFixed(1) + '|' + (T.crown ? T.crown.x.toFixed(1) : '') + '|' + (T.stopped ? 1 : 0);
     if (was && was.key === key) return;
-    const at = { key, kind, to, tip: to, bake: 0, grow: null, crown: null, crownGrow: null };
+    const at = { key, kind, to, tip: to, bake: 0, grow: null, crown: null, crownGrow: null, work: T.crown ? this.crownWork(T) : null };
     if (moves && was && to > was.tip - 8 && this.inView(was.tip - 100, to + 40)) {
       const from = this.tipAt(was, now);
       at.grow = { from, to, t0: now, dur: GROW.step * this.pace * (kind === 'crown' ? 0.7 : 1) };
@@ -235,7 +238,12 @@ export class Stage {
     }
     this.at = at;
     this.settleTrunk();
+    // (a new limb sets out when the trunk has grown as far as it leaves it)
+    if (at.grow) for (const { L, grow } of this.limbs.values()) if (grow && grow.fresh && grow.t0 === now) grow.t0 = whenAt(at.grow, easeBoth, Math.min(at.to, L.x));
   }
+
+  // The wood of the crown, made in small pieces while the trunk still grows towards it (frameTrunk).
+  *crownWork(T) { const wood = yield* crownWork(T.crown); return yield* dressing(wood, this.knots(T.knots, T.crown.x0, Infinity, TRUNK_W)); }
 
   tipAt(at, now) { const g = at.grow; if (!g) return at.tip; const p = (now - g.t0) / g.dur; return p >= 1 ? g.to : g.from + (g.to - g.from) * easeBoth(p); }
 
@@ -243,7 +251,7 @@ export class Stage {
   settleTrunk() {
     const at = this.at, T = this.tree;
     if (at.grow || at.crownGrow) return;
-    at.bake = Math.max(FROM, at.kind === 'crown' ? T.crown.x0 + 6 : at.kind === 'fray' ? T.end ? T.end.x + 6 : at.to - 150 : at.to - BRUSH);
+    at.bake = Math.max(FROM, at.kind === 'crown' ? T.crown.x0 + JOIN + 2 : at.kind === 'fray' ? T.end ? T.end.x + 6 : at.to - 150 : at.to - BRUSH);
   }
 
   // ---- the tiles ----------------------------------------------------------------------------------------------------------------
@@ -256,8 +264,7 @@ export class Stage {
   trunkSig(i) {
     const { k } = this.o, x0 = (i * TILE) / k, x1 = x0 + TILE / k, end = this.at.bake;
     if (end <= x0) return 'none';
-    return (end < x1 + 60 ? end.toFixed(1) : '') + '|' + this.tree.lanes.filter((l) => l.to > x0 - 20 && l.from < x1 + 20).map((l) => l.key + l.from.toFixed(0) + ':' + l.to.toFixed(0)).join(';')
-      + '|' + this.tree.joints.filter((x) => x > x0 - 20 && x < x1 + 20).join(';') + '|' + this.tree.knots.filter((q) => q.x > x0 - 60 && q.x < Math.min(x1, end) + 60).map((q) => q.id + q.x.toFixed(1)).join(';');
+    return (end < x1 + 60 ? end.toFixed(1) : '') + '|' + this.tree.joints.filter((x) => x > x0 - 20 && x < x1 + 20).join(';') + '|' + this.tree.knots.filter((q) => q.x > x0 - 60 && q.x < Math.min(x1, end) + 60).map((q) => q.id + q.x.toFixed(1)).join(';');
   }
 
   paintLimbs(ctx, i) {
@@ -273,7 +280,7 @@ export class Stage {
     if (end <= x0 + 1) return;
     const from = i === 0 ? FROM : x0;
     if (Math.min(x1, end) - from < STEP) return;
-    paintWood(ctx, dress(trunkWood(from, x1, this.tree.lanes, { first: i === 0, end: end < x1 + 60 ? end : null }), this.knots(this.tree.knots, from, x1, TRUNK_W)));
+    paintWood(ctx, dress(trunkWood(from, x1, { first: i === 0, end: end < x1 + 60 ? end : null }), this.knots(this.tree.knots, from, x1, TRUNK_W)));
     for (const x of this.tree.joints) if (x > x0 - 20 && x < x1 + 20) this.paintJoint(ctx, x);
   }
 
@@ -422,11 +429,11 @@ export class Stage {
 
   rootOf(rec, y) {
     if (rec.wood && rec.wood.y === y) return rec.wood;
-    const role = rec.role, own = this.tree.limbs.find((L) => L.role === role && L.lane && L.lane.side > 0 && L.lane.from === 0), k = this.o.k, above = rec.row.above;
-    // (the roots of a role without a limb below the trunk end under it)
+    const role = rec.role, k = this.o.k, above = rec.row.above;
+    // (the coder's roots are the trunk's own strands, another role's end under them)
     const n = { completion: 9, revision: 5, runtime: 4, adversary: 4 }[role] || 3, r = 4.3;
-    const lane = role === 'coder' ? null : own ? { ...own.lane, to: 1e6 }
-      : { key: 'root:' + role, side: above ? -1 : 1, off: above ? (x) => coreAt(x) * (1.02 - 0.5 * Math.min(1, x / 90)) : (x) => coreAt(x) * (0.98 - 0.4 * Math.min(1, x / 90)), n, r, gap: above ? 0.8 : 1.6, from: 0, to: 1e6, under: true };
+    const lane = role === 'coder' ? null
+      : { key: 'root:' + role, side: above ? -1 : 1, off: above ? (x) => coreAt(x) * (1.02 - 0.5 * Math.min(1, x / 90)) : (x) => coreAt(x) * (0.98 - 0.4 * Math.min(1, x / 90)), n, r, gap: above ? 0.8 : 1.6, from: 0, to: 1e6 };
     const raw = rootWood([{ key: role, color: COLOR[role], y, spread: rec.spread, core: role === 'coder', lane, n, r }], this.o.ground * 0.9, bend, k);
     rec.wood = { y, parts: raw.parts, plain: dress(raw), parted: dress(raw, new Knots(this.tree.knots.filter((q) => q.x < ROOT_IN + 60).map((q) => ({ ...q, x: q.x * k, y: q.y * k, R: q.R * k, L: q.L * k, open: 1 })), TRUNK_W * k)), knots: this.firstKnots() };
     return rec.wood;
@@ -530,6 +537,11 @@ export class Stage {
     if (at.grow || at.crownGrow) on = true;
     for (const [id, q] of this.opening) if (now - q.t0 >= q.dur) this.opening.delete(id); else on = true;
     if (!on) { const was = at.bake; this.settleTrunk(); if (at.bake !== was) this.look(o.left, o.view); }
+    if (at.work && at.crownGrow) {
+      // (the crown waits until all of its wood is made)
+      for (const until = performance.now() + AWHILE; at.work && performance.now() < until;) { const step = at.work.next(); if (step.done) { at.crown = step.value; at.work = null; } }
+      if (at.work && now >= at.crownGrow.t0) at.crownGrow.t0 = now + 1;
+    }
     const crown = at.kind === 'crown' && (!at.crownGrow || now >= at.crownGrow.t0), tip = this.tipAt(at, now);
     const sig = on ? '' : [at.key, at.bake, o.k, o.dpr, o.y0, o.height, T.knots.filter((q) => q.x > at.bake - 60).map((q) => q.id + q.x.toFixed(1)).join(';')].join('|');
     if (sig && sig === at.sig) return false;
@@ -537,11 +549,22 @@ export class Stage {
     const x0 = (crown ? Math.min(at.bake, T.crown.x0) : at.bake) - 6, x1 = crown ? Math.max(T.right, o.width / o.k) : tip + 20;
     const top = crown ? 0 : o.y0 - 90 * o.k, h = crown ? o.height : 180 * o.k, left = Math.floor(x0 * o.k), ctx = fit(this.tip, left, Math.round(top), Math.ceil(x1 * o.k) - left, Math.ceil(h), o);
     if (crown) {
-      if (!at.crown) at.crown = dress(crownWood(T.crown), this.knots(T.knots, T.crown.x0, Infinity, TRUNK_W));
+      if (at.work) { at.crown = allOf(at.work); at.work = null; }
       // it grows out of the brush that is there
       const t = at.crownGrow ? 0.24 + 1.76 * ease((now - at.crownGrow.t0) / at.crownGrow.dur) : WHOLE;
-      if (at.bake < T.crown.x0) paintWood(ctx, dress(trunkWood(at.bake - 2, T.crown.x0 + 6, [], { first: true, end: T.crown.x0 + 6 }), this.knots(T.knots, at.bake, T.crown.x0, TRUNK_W, now)));
+      if (at.bake < T.crown.x0) paintWood(ctx, dress(trunkWood(at.bake - 2, T.crown.x0 + 6, { first: true, end: T.crown.x0 + 6 }), this.knots(T.knots, at.bake, T.crown.x0, TRUNK_W, now)));
       paintWood(ctx, at.crown, t);
+      if (!on) {
+        // (it comes out of the trunk's last tile without an edge)
+        const a = o.dpr * (T.crown.x0 * o.k - left), b = a + o.dpr * JOIN * o.k, fade = ctx.createLinearGradient(a, 0, b, 0);
+        fade.addColorStop(0, 'rgba(0,0,0,1)'); fade.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.save();
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.globalCompositeOperation = 'destination-out';
+        ctx.fillStyle = fade;
+        ctx.fillRect(0, 0, b, ctx.canvas.height);
+        ctx.restore();
+      }
     } else paintWood(ctx, dress(tipWood(at.bake - 4, tip, at.kind === 'fray' || T.stopped ? { fray: 112, dim: 0.34, spread: 1.15 } : {}), this.knots(T.knots, at.bake, tip, TRUNK_W, now)));
     return on;
   }
@@ -673,7 +696,7 @@ export class Stage {
     const o = this.o;
     if (s.layout == null) {
       s.from = Math.max(26, o.left / o.k);
-      const mine = this.tree.limbs.filter((L) => (s.role === 'coder' ? L.role === 'subagent' : L.role === s.role) && L.x > s.from + 20 && L.x * o.k < o.left + o.view && !L.over);
+      const mine = this.tree.limbs.filter((L) => (s.role === 'coder' ? L.role === 'subagent' : L.role === s.role) && (L.before || L).x > s.from + 20 && L.x * o.k < o.left + o.view && !L.over);
       const L = mine.length && (s.role !== 'coder' || Math.random() < 0.5) ? mine[Math.floor(Math.random() * mine.length)] : null;
       s.limb = L ? L.key : ''; s.sig = L ? this.limbs.get(L.key).sig : ''; s.f = s.role === 'coder' ? Math.random() * 1.3 - 0.75 : s.side * 0.92; s.pick = Math.floor(Math.random() * 6);
     }
@@ -681,9 +704,10 @@ export class Stage {
     const rec = s.limb ? this.limbs.get(s.limb) : null, L = rec && rec.L;
     if (s.limb && (!rec || rec.sig !== s.sig)) return;
     const crown = this.at.kind === 'crown' ? this.tree.crown : null, end = crown ? crown.x0 : this.tipAt(this.at, this.lastLight) - 30, P = [];
-    const stop = L ? L.x : s.role === 'coder' ? end : Math.min(end, s.from + 420), low = s.role !== 'coder' && s.side > 0 ? 6 : 0;
-    for (let x = s.from; x < stop; x += STEP) P.push([x, axisAt(x) + coreAt(x) * s.f + low]);
-    s.into = Math.max(0, stop - s.from);
+    const base = L && (L.before || L), stop = L ? base.x : s.role === 'coder' ? end : Math.min(end, s.from + 420);
+    for (let x = s.from; x < stop; x += STEP) P.push([x, axisAt(x) + coreAt(x) * s.f]);
+    if (L && L.before) for (const p of base.line.slice(3, base.iEnd)) P.push([p[0], p[1]]);
+    s.into = Math.max(0, stop - s.from) + (L && L.before ? base.iEnd * STEP : 0);
     if (L && L.form === 'loop') { for (const p of L.line) if (p[0] > L.x + 20 && (L.q.u1 == null || p[0] < L.q.u1)) P.push([p[0], p[1]]); } else if (L) for (const p of L.line.slice(3, L.iEnd - 2)) P.push([p[0], p[1]]);
     else if (s.role === 'coder' && crown && !this.at.crownGrow) for (const p of crown.limbs[s.pick].line) if (p[0] > stop) P.push([p[0], p[1]]);
     if (P.length > 2) s.wood = measured(P);

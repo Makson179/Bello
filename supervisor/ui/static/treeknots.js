@@ -9,7 +9,7 @@
 // This is also where the raw wood of treewood.js becomes what treepaint.js draws: lines cut into runs of one brightness,
 // bodies as their two edges.
 
-import { clamp, ease } from './treemath.js';
+import { allOf, clamp, ease } from './treemath.js';
 
 export const LEVELS = 5;           // steps of brightness of a line
 const FINE = 2.5;                  // px between two points of a line beside a knot
@@ -21,6 +21,10 @@ const FROM = 14, TO = 60;          // px outside the wood from where the parting
 // it is wide.
 export function knotOf(r, z = 1) { const R = (r + (r > 18 ? 2.4 : r > 14 ? 2.2 : 2)) * z; return { R, L: R * (r > 14 ? 1.36 : 1.14) }; }
 export const WOOD = 16;            // px of wood between the rims of two steps, at least
+// The knot of a plate with words on it, w wide and h high: longer than the plate, with a level middle (`blunt`).
+export function plateKnot(w, h) { return { R: h / 2 + 2.6, L: w / 2 + 17, blunt: 4 }; }
+// How wide a knot opens the wood at a from -1 to 1 along it, of its R.
+const wideAt = (k, a) => (1 - (k.blunt ? Math.abs(a) ** k.blunt : a * a)) ** POWER;
 
 // The knots of one piece of wood: [{x, y, tx, ty: the way of the wood there, R, L, open: 0 to 1}], w: half the width of
 // the wood.
@@ -53,7 +57,7 @@ export class Knots {
       if (k.x > x + this.reach) break;
       const dx = x - k.x, dy = y - k.y, a = (dx * k.tx + dy * k.ty) / k.L;
       if (a <= -1 || a >= 1 || !k.open) continue;
-      const wide = k.R * k.open * (1 - a * a) ** POWER;
+      const wide = k.R * k.open * wideAt(k, a);
       if (wide > c) { c = wide; v = dy * k.tx - dx * k.ty; best = k; this.id = i; }
     }
     this.px = x; this.py = y; this.c = c; this.rim = 0;
@@ -158,7 +162,7 @@ function holeOf(k) {
   if (R <= 0.5) return null;
   for (const side of [-1, 1]) {
     for (let i = 0; i <= 18; i++) {
-      const a = Math.cos((Math.PI * i) / 18) * side, c = R * (1 - a * a) ** POWER, s = a * (k.L - 0.4);
+      const a = Math.cos((Math.PI * i) / 18) * side, c = R * wideAt(k, a), s = a * (k.L - 0.4);
       pts.push(k.x + k.tx * s - k.ty * c * side, k.y + k.ty * s + k.tx * c * side);
     }
   }
@@ -166,13 +170,16 @@ function holeOf(k) {
 }
 
 // Raw wood ready to be drawn, parted by the knots (null: there are none in it).
-export function dress(wood, knots = null) {
-  const K = knots && knots.list.length ? knots : null;
-  const parts = wood.parts.map((p) => {
+export function dress(wood, knots = null) { return allOf(dressing(wood, knots)); }
+// The same one strand after another, for wood that is a lot of work: it can go on in the next frame after each.
+export function* dressing(wood, knots = null) {
+  const K = knots && knots.list.length ? knots : null, parts = [];
+  for (const p of wood.parts) {
     const runs = [];
     for (const line of p.lines) cut(line, K, runs);
-    return { color: p.color, bodies: p.bodies.map((b) => edges(b, K)), runs };
-  });
+    parts.push({ color: p.color, bodies: p.bodies.map((b) => edges(b, K)), runs });
+    yield;
+  }
   const aside = (list) => (K ? list.map((q) => { K.at(q.x, q.y); return K.c ? { ...q, x: K.px, y: K.py } : q; }) : list);
   return { parts, back: aside(wood.back), front: aside(wood.front), glows: wood.glows, whole: wood.whole, holes: K ? K.list.map(holeOf).filter(Boolean) : [] };
 }

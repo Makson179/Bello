@@ -90,6 +90,25 @@ function leafPaths(list, time) {
   return [...out].sort((a, b) => a[0] - b[0]);
 }
 
+// The leaves of wood that grows, in groups that open at about the same time: a frame makes new paths only for the groups that
+// are opening just then.
+const GROUP = 0.04;
+function growing(list, time) {
+  if (!list.groups) {
+    const by = new Map();
+    for (const q of list) { const i = Math.floor(q.t / GROUP); if (!by.has(i)) by.set(i, []); by.get(i).push(q); }
+    list.groups = [...by].sort((a, b) => a[0] - b[0]).map(([i, leaves]) => ({ from: i * GROUP, leaves, paths: null }));
+  }
+  const out = [];
+  for (const g of list.groups) {
+    if (g.from >= time) break;
+    if (time < g.from + GROUP + LEAF_TIME) { out.push(...leafPaths(g.leaves, time)); continue; }
+    if (!g.paths) g.paths = leafPaths(g.leaves, 2);
+    out.push(...g.paths);
+  }
+  return out.sort((a, b) => a[0] - b[0]);
+}
+
 function drawLeaves(ctx, paths) {
   ctx.lineCap = 'round';
   ctx.lineWidth = 2.7;
@@ -119,7 +138,7 @@ export function paintWood(ctx, wood, time = WHOLE, width = LINE) {
   ctx.globalAlpha = 1;
   for (const g of wood.glows) { const size = whole ? 1 : ease(clamp((time - g.t) / 0.5, 0, 1)); if (size > 0) drawGlow(ctx, g, size); }
   if (whole && !wood.paths) wood.paths = { back: leafPaths(wood.back, 2), front: leafPaths(wood.front, 2) };
-  drawLeaves(ctx, whole ? wood.paths.back : leafPaths(wood.back, time));
+  drawLeaves(ctx, whole ? wood.paths.back : growing(wood.back, time));
   for (const part of wood.parts) {
     let body = whole ? part.bodyPath : null, lines = whole ? part.linePaths : null;
     if (!body) {
@@ -145,7 +164,7 @@ export function paintWood(ctx, wood, time = WHOLE, width = LINE) {
       ctx.stroke(lines[k]);
     }
   }
-  drawLeaves(ctx, whole ? wood.paths.front : leafPaths(wood.front, time));
+  drawLeaves(ctx, whole ? wood.paths.front : growing(wood.front, time));
   // the holes: darkest in their middle
   ctx.globalAlpha = 0.97;
   for (const h of wood.holes) {
