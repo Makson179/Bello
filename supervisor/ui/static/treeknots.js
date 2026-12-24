@@ -166,7 +166,7 @@ function holeOf(k) {
       pts.push(k.x + k.tx * s - k.ty * c * side, k.y + k.ty * s + k.tx * c * side);
     }
   }
-  return { x: k.x, y: k.y, R, pts };
+  return { x: k.x, y: k.y, tx: k.tx, ty: k.ty, R, L: k.L, pts };
 }
 
 // Raw wood ready to be drawn, parted by the knots (null: there are none in it).

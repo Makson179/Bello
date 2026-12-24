@@ -138,6 +138,17 @@ function drawGlow(ctx, g, size, ink) {
 // Draw a piece of wood, whole or as far as it has grown (a time), in the colours of the day or the night. The context is
 // already in the tree's own px.
 export const WHOLE = 9;
+// When the wood has come round a hole: the time of its strands a little way past its middle, Infinity when they end before that.
+function reached(wood, h) {
+  if (h.t != null) return h.t;
+  h.t = Infinity;
+  for (const part of wood.parts) for (const b of part.bodies) for (let i = 0; i < b.t.length; i++) {
+    const dx = b.cx[i] - h.x, dy = b.cy[i] - h.y, a = dx * h.tx + dy * h.ty;
+    if (a > 0.4 * h.L && a < 1.6 * h.L && Math.abs(dy * h.tx - dx * h.ty) < 1.5 * h.R + 10) h.t = Math.min(h.t, b.t[i]);
+  }
+  return h.t;
+}
+
 export function paintWood(ctx, wood, time = WHOLE, width = LINE, INKS = DAY) {
   const whole = time >= (wood.whole || 2);
   ctx.save();
@@ -174,6 +185,8 @@ export function paintWood(ctx, wood, time = WHOLE, width = LINE, INKS = DAY) {
   // the holes: darkest in their middle
   ctx.globalAlpha = 0.97;
   for (const h of wood.holes) {
+    // (against a winter's sky one can see a hole that is there before the wood round it)
+    if (INKS === NIGHT && (!whole || wood.ends) && reached(wood, h) > time) continue;
     const fill = ctx.createRadialGradient(h.x, h.y, 0, h.x, h.y, h.R * 1.34);
     fill.addColorStop(0, '#050608'); fill.addColorStop(1, HOLE);
     ctx.fillStyle = fill;

@@ -12,7 +12,7 @@ import { ON_BOUGHS, ON_CROWN, ON_LEAVES, ON_WOOD, Columns, boxOf, drawSnow, pile
 import { NorthernLights, edgeSnow, paintNight, trunkLine } from './treenight.js';
 import { Air } from './treeair.js';
 import { Marks } from './treemarks.js';
-import { backY } from './treeloop.js';
+import { backY, branchY } from './treeloop.js';
 import { run, still, stop } from './motion.js';
 import { ROOT_IN, trunkTop } from './treewood.js';
 
@@ -406,13 +406,14 @@ export class Winter {
     for (const f of this.fronts.values()) if (f.g) on = true;
     const opens = S.opening.size > 0, tip = at ? S.tipAt(at, now) : 0, moved = tip !== this.tipWas;
     if (on || opens || moved || (at && at.grow)) this.moved = true;
+    const { left, view, k } = S.o, first = S.tileAt(left / k), last = S.tileAt((left + view) / k) + 1;
     for (const c of this.covers.values()) {
-      const f = this.fronts.get(c.key);
-      if (f && f.g && f.g.bend) { this.lay(c, ...S.tileSpan(c.i), now); continue; }
+      const f = this.fronts.get(c.key), seen = c.i >= first && c.i <= last, bends = f && f.g && f.g.bend && this.bends(c, f.g.bend);
+      if (bends && seen) { c.open = true; this.lay(c, ...S.tileSpan(c.i), now); continue; }
       // (where the wood opens for a step the snow follows it as often as there is time, and once more when it is open)
-      const open = opens && this.opens(c);
+      const open = bends || (opens && this.opens(c));
       if (open || c.open) { c.open = open; this.todo.add(c); }
-      if (this.todo.has(c)) continue;
+      if (this.todo.has(c) || (!seen && f && f.g)) continue;
       if (c.key === ' ' ? (moved && this.nearTip(c, tip)) || (c.part && at.kind === 'crown') : c.key === ' crown' ? c.part || this.crown : c.part || (f && f.g)) this.draw(c, now);
     }
     this.tipWas = tip;
@@ -424,6 +425,11 @@ export class Winter {
   work(now, until = Infinity) { for (const c of this.todo) { this.lay(c, ...this.stage.tileSpan(c.i), now); if (performance.now() > until) return; } }
   // Whether the trunk's end has gone on within a piece.
   nearTip(c, tip) { const [x0, x1] = this.stage.tileSpan(c.i), a = Math.min(tip, this.tipWas == null ? tip : this.tipWas); return x1 > a - 2 * TIP[1] && x0 < tip; }
+  // Whether a branch that bends moves within a piece.
+  bends(c, bend) {
+    if (c.bend !== bend) { const [x0, x1] = this.stage.tileSpan(c.i); c.bend = bend; c.moves = false; for (let x = x0 - PAD; x < x1 + PAD && !c.moves; x += 14) c.moves = Math.abs(branchY(bend.to, x) - branchY(bend.from, x)) > 0.3; }
+    return c.moves;
+  }
   // Whether the wood under a piece just opens for a step.
   opens(c) {
     const S = this.stage, [x0, x1] = S.tileSpan(c.i), list = c.key === ' ' ? S.tree.knots : S.limbs.has(c.key) ? S.limbs.get(c.key).L.knots : [];

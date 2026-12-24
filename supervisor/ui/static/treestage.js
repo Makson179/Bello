@@ -595,7 +595,7 @@ export class Stage {
         ctx.fillRect(0, 0, b, ctx.canvas.height);
         ctx.restore();
       }
-    } else this.paint(ctx, dress(tipWood(at.bake - 4, tip, at.kind === 'fray' || T.stopped ? { fray: 112, dim: 0.34, spread: 1.15 } : {}), this.knots(T.knots, at.bake, tip, TRUNK_W, now)));
+    } else this.paint(ctx, Object.assign(dress(tipWood(at.bake - 4, tip, at.kind === 'fray' || T.stopped ? { fray: 112, dim: 0.34, spread: 1.15 } : {}), this.knots(T.knots, at.bake, tip, TRUNK_W, now)), { ends: !!at.grow }));
     return on;
   }
 
