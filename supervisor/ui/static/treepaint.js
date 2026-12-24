@@ -183,13 +183,16 @@ export function paintWood(ctx, wood, time = WHOLE, width = LINE, INKS = DAY) {
   }
   drawLeaves(ctx, whole ? wood.paths.front : growing(wood.front, time), INKS);
   // the holes: darkest in their middle
-  ctx.globalAlpha = 0.97;
   for (const h of wood.holes) {
-    // (against a winter's sky one can see a hole that is there before the wood round it)
-    if (INKS === NIGHT && (!whole || wood.ends) && reached(wood, h) > time) continue;
+    // (against a winter's sky one can see a hole that is there before the wood round it. Until then one looks through it: the
+    // dark of a strand that parts round it would lie there as a field with a straight end)
+    const early = INKS === NIGHT && (!whole || wood.ends) && reached(wood, h) > time;
+    if (early && whole) continue;
     const fill = ctx.createRadialGradient(h.x, h.y, 0, h.x, h.y, h.R * 1.34);
     fill.addColorStop(0, '#050608'); fill.addColorStop(1, HOLE);
     ctx.fillStyle = fill;
+    ctx.globalCompositeOperation = early ? 'destination-out' : 'source-over';
+    ctx.globalAlpha = early ? 1 : 0.97;
     ctx.beginPath();
     for (let i = 0; i < h.pts.length; i += 2) if (i) ctx.lineTo(h.pts[i], h.pts[i + 1]); else ctx.moveTo(h.pts[i], h.pts[i + 1]);
     ctx.fill();

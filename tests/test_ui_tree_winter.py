@@ -241,3 +241,24 @@ def test_how_deep_snow_lies_follows_from_the_wood(browser: Browser, tmp_path: Pa
         # two strands with 8 px between them: the lower one has some, but the space is not filled
         low = next(q for q in got["pair"] if q["y"] == 100)
         assert 0 < low["most"] < 4, got["pair"]
+
+
+def test_one_looks_through_the_hole_of_the_end_until_the_crown_has_come_round_it(browser: Browser, tmp_path: Path) -> None:  # noqa: F811
+    # (the dark of a strand that parts round it filled a part of it before, with a straight end)
+    project, sample = _project("fanout", tmp_path)
+    with serving(project, sample=sample) as url, winter(browser, url) as page:
+        page.wait_for(SETTLED, message="the finished tree")
+        page.eval("""import('/static/treepaint.js').then(({ NIGHT, paintWood }) => {
+            const S = window.__belloMap.graph.stage, wood = S.crownOf(), h = wood.holes.find((q) => Math.abs(q.x - S.tree.end.x) < 4), c = document.createElement('canvas'), out = [];
+            c.width = 400; c.height = 300;
+            const ctx = c.getContext('2d');
+            for (let time = 0.1; time < 2.05; time += 0.05) {
+                ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, 400, 300); ctx.translate(200 - h.x, 150 - h.y);
+                paintWood(ctx, wood, time, 1.2, NIGHT);
+                out.push([-0.8, -0.6, -0.4, 0, 0.4].map((f) => ctx.getImageData(Math.round(200 + f * h.L), 150, 1, 1).data[3]));
+            }
+            window.__hole = out;
+        }); 0""")
+        got = page.wait_for("window.__hole", message="the crown at each time of its growth")
+        assert got[0] == [0, 0, 0, 0, 0] and min(got[-1]) > 240, got
+        assert all(max(at) == 0 or min(at) > 240 for at in got), got
