@@ -395,14 +395,16 @@ class AdvisorValidationTests(unittest.TestCase):
                 root = Path(name)
                 path = root / ".supervisor/config.json"
                 path.parent.mkdir()
-                path.write_text(json.dumps(actual))
+                path.write_text(json.dumps({**actual, "run_map_default": "off"}))
                 inspected = INSPECTOR.inspect(root, include_bello_version=False, timeout_seconds=1)
             self.assertTrue(inspected["source_config_valid"])
             self.assertEqual(inspected["current_project_config"], actual)
             self.assertEqual(validate(inspected["current_project_config"]), [])
             # A run writes the default too (its state mirror): read as Bello reads it.
-            written = {**actual, "run_map": run_map}
-            self.assertEqual(INSPECTOR._normalize(written, config_exists=True).get("run_map", "open"), run_map)
+            written = {**actual, "run_map": run_map, "run_map_default": "off"}
+            self.assertEqual(INSPECTOR._normalize(written, config_exists=True).get("run_map", "off"), run_map)
+        # The open 0.9.0 wrote into every config by itself is no choice.
+        self.assertNotIn("run_map", INSPECTOR._normalize({**config(), "run_map": "open"}, config_exists=True))
         candidate = config()
         candidate["run_map"] = "sometimes"
         self.assertIn("run_map: expected one of open, link, off", validate(candidate))

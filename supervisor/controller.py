@@ -1047,7 +1047,7 @@ class BelloController:
             server_request_handler=self._on_server_request,
             transport_error_handler=self._on_transport_error,
         )
-        self.tui = tui or TerminalTUI()
+        self.tui = tui or TerminalTUI(self.project_root)
         self.supervisor: StatelessSupervisorAgent | None = None
         self.completion_supervisor: StatelessSupervisorAgent | None = None
         self.adv_report_controller: StatelessSupervisorAgent | None = None
@@ -1325,7 +1325,7 @@ class BelloController:
             if open_wanted and not getattr(self._durable_run, "restored", False):
                 open_in_browser(url, report=lambda line: print(line, file=sys.stderr, flush=True))
             return f"run map: {url}"
-        return f"run map: open it with `bello ui {self.project_root}`, or start Bello with --ui"
+        return "run map: open it with `bello ui`"
 
 
     async def run(self) -> None:

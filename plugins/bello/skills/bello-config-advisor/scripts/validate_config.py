@@ -65,7 +65,7 @@ API_FALLBACK_ROLES = {"coder", "revision_coder", "runtime", "completion", "adver
 # The run map's describer: on by default, the runtime model unless chosen. It never blocks a run.
 DESCRIBER_DEFAULT = {"enabled": True, "model": None, "effort": "low"}
 OPTIONAL_INTEGER_KEYS = {"goal_adversary_after_returns"}
-# The run map with each run: open (default), link (only print it) or off.
+# The run map with each run: open, link (only print it) or off (default).
 RUN_MAP_CHOICES = ("open", "link", "off")
 OPTIONAL_CHOICE_KEYS = {"run_map"}
 
@@ -278,7 +278,7 @@ def validate(
     for field in sorted(OPTIONAL_BOOLEAN_KEYS):
         if type(config.get(field, OPTIONAL_BOOLEAN_DEFAULTS[field])) is not bool:
             errors.append(f"{field}: expected boolean")
-    if config.get("run_map", "open") not in RUN_MAP_CHOICES:
+    if config.get("run_map", "off") not in RUN_MAP_CHOICES:
         errors.append(f"run_map: expected one of {', '.join(RUN_MAP_CHOICES)}")
     for field in sorted(OPTIONAL_INTEGER_KEYS):
         if not _is_int(config.get(field, 0)):

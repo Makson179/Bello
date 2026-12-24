@@ -598,6 +598,20 @@ def _supervisor_summary(project: Path) -> dict[str, Any]:
     return {key: config[key] for key in allowed if key in config}
 
 
+def _run_line(project: Path, launched: Any) -> dict[str, Any]:
+    """The texts Bello keeps about its run, unless they are about a run before this launch."""
+    try:
+        run = _read_json(project / ".supervisor" / "run_line.json") or {}
+        line, summary = run.get("line"), run.get("summary")
+        if not isinstance(line, str) or not isinstance(summary, list):
+            raise ValueError("no texts")
+        if isinstance(launched, str) and run["updated"] < datetime.fromisoformat(launched).timestamp():
+            raise ValueError("an earlier run")
+    except (LauncherError, OSError, ValueError, TypeError, KeyError):
+        return {"line": "", "summary": []}
+    return {"line": line, "summary": summary}
+
+
 def _supervisor_directory(project: Path) -> Path:
     directory = project / ".supervisor"
     _ordinary_directory(directory, "Bello supervisor state directory")
@@ -679,6 +693,7 @@ def _status(project: Path, run_dir: Path, *, legacy: bool) -> dict[str, Any]:
         "runDirectory": str(run_dir),
         "legacyRunDirectory": legacy,
         "launcher": public_state,
+        **_run_line(project, public_state.get("startedAt")),
         "supervisor": _supervisor_summary(project),
         "artifacts": artifacts,
         "gitStatus": _git_status(project),

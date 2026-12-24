@@ -304,7 +304,7 @@ class Settings:
         try:
             return self.ports.store.get_bello_config().run_map
         except Exception:  # noqa: BLE001 - no saved state yet: the default
-            return "open"
+            return "off"
 
     def _describer_config(self) -> compat.DescriberConfig:
         """This run's describer: the saved settings with the one-run --describer/--no-describer applied."""
@@ -410,7 +410,7 @@ class Settings:
         describer_summary = (f"on({describer.effective_model(self.ports._runtime_model() or compat.DEFAULT_MODEL)}"
                              f"/{describer.effort})" if describer.enabled else "off")
         if describer.enabled and not compat.os.environ.get("BELLO_UI_URL"):
-            # It runs only next to the run map (on unless --no-ui, BELLO_UI=0 or run_map off).
+            # It runs only next to the run map (on with --ui, BELLO_UI=1 or run_map open or link).
             describer_summary = "off(no-map)"
         goal_checkpoint_summary = ""
         if self.ports._goal_enabled() and (checkpoint := self.ports._goal_adversary_after_returns()):

@@ -522,8 +522,8 @@ def _parameter_defs(
             config.run_map,
             tuple(_editor.EditorOption(value, "run_map", value) for value in RUN_MAP_CHOICES),
             help_text=("open: every run starts its live map (local, read-only), prints the link and opens it in the "
-                       "browser once the run has started; link: it only prints the link; off: no map (bello ui opens "
-                       "it later). --ui/--no-ui, --no-open and BELLO_UI decide for one run."),
+                       "browser once the run has started; link: it only prints the link; off (default): no map; "
+                       "bello ui opens it at any time. --ui/--no-ui, --no-open and BELLO_UI decide for one run."),
         ),
         _editor.EditorParameter(
             "clean",
@@ -770,7 +770,7 @@ def _describer_parameters(
         "describer",
         _editor._format_bool(describer.enabled),
         (_editor.EditorOption("true", "describer_enabled", True), _editor.EditorOption("false", "describer_enabled", False)),
-        help_text=("While the run map is on (by default; not with --no-ui), a model gives the map's key steps and "
+        help_text=("While the run map is on (off by default; see run map), a model gives the map's key steps and "
                    "subagents short plain names and concrete descriptions, beside the run and never in its way. "
                    "bello describe adds them to a finished run. --no-describer turns it off for one run."),
     )

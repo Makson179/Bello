@@ -154,24 +154,25 @@ def ui_command(project: Path | None, port: int, no_open: bool, replay_dir: Path 
 
 
 def saved_run_map(project: Path) -> str:
-    """The project's saved ``run_map`` setting; never raises: anything unreadable means the default, open."""
+    """The project's saved ``run_map`` setting; never raises: anything unreadable means the default, off."""
 
     from supervisor.project_config import RUN_MAP_CHOICES, project_config_path
+    from supervisor.review_limits import normalize_review_limit_payload
 
     try:
         data = json.loads(project_config_path(Path(project)).read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return "open"
-    value = data.get("run_map") if isinstance(data, dict) else None
+        return "off"
+    value = normalize_review_limit_payload(data).get("run_map") if isinstance(data, dict) else None
     value = value.strip().lower() if isinstance(value, str) else value
-    return value if value in RUN_MAP_CHOICES else "open"
+    return value if value in RUN_MAP_CHOICES else "off"
 
 
 def run_map_switches(project: Path, *, ui: bool | None, no_open: bool,
                      environ: Mapping[str, str] | None = None) -> tuple[bool, bool]:
     """Whether this run starts its map, and whether it asks to open it in the browser.
 
-    The map is on by default. ``--ui``/``--no-ui`` decide for one run; without them
+    The map is off by default. ``--ui``/``--no-ui`` decide for one run; without them
     ``BELLO_UI`` (1/true/on/yes or 0/false/off/no) does, then the saved ``run_map``
     setting. The browser is asked for unless ``--no-open`` or the saved setting is
     ``link``; whether one can be opened here is :func:`browser_unavailable`'s call.

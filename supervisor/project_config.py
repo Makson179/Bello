@@ -9,6 +9,7 @@ from typing import Any, Iterable
 from supervisor.review_limits import (
     EXPLICIT_REVIEW_LIMIT_FORMAT,
     REVIEW_LIMIT_FORMAT_FIELD,
+    RUN_MAP_DEFAULT_FIELD,
     ReviewLimit,
     normalize_review_limit,
     normalize_review_limit_payload,
@@ -48,7 +49,7 @@ DEFAULT_INTELLIGENCE = "xhigh"
 BASE_INTELLIGENCE_CHOICES = ("low", "medium", "high", "xhigh")
 INTELLIGENCE_CHOICES = (*BASE_INTELLIGENCE_CHOICES, "max", "ultra")
 SPEED_CHOICES = ("usual", "fast")
-# The run map with each run: start it and open it in the browser, start it and only print its link, or none.
+# The run map with each run: start it and open it in the browser, start it and only print its link, or none (default).
 RUN_MAP_CHOICES = ("open", "link", "off")
 DEFAULT_SUBAGENT_MODEL = MODEL_GPT_6_LUNA
 DEFAULT_SUBAGENT_INTELLIGENCE = "high"
@@ -251,7 +252,7 @@ CLAUDE_CODE_DESCRIBER = "claude-code/claude-sonnet-5-5"
 class DescriberConfig:
     """The run map's describer: a cheap model that names the map's key steps in plain words.
 
-    It runs only next to a run whose map is on (the default; see ``run_map``), or on demand
+    It runs only next to a run whose map is on (see ``run_map``), or on demand
     with ``bello describe``. ``model`` None means claude-sonnet-5-5 with Claude Code, else the run's runtime model. The describer
     picks the cheapest effort the model offers when ``effort`` is not offered.
 
@@ -356,10 +357,10 @@ class ProjectConfig:
     windows_native_root_read: bool = False
     cheap_runtime: bool = True
     log_distiller: LogDistillerConfig = field(default_factory=LogDistillerConfig)
-    # The run map's describer (on by default; it runs only while the run's map is on).
+    # The run map's describer (it runs only while the run's map is on).
     describer: DescriberConfig = field(default_factory=DescriberConfig)
     # The run map with each run (see RUN_MAP_CHOICES); --ui/--no-ui, --no-open and BELLO_UI decide for one run.
-    run_map: str = "open"
+    run_map: str = "off"
     start_over: bool = False
     completion_review: bool = False
     adversary: bool = False
@@ -438,7 +439,7 @@ class ProjectConfig:
             "adversary_multi_agent": self.adversary_multi_agent.to_json_data(),
             # Written only when set: existing configurations keep their exact shape.
             **({"api_fallback": dict(self.api_fallback)} if self.api_fallback else {}),
-            **({"run_map": self.run_map} if self.run_map != "open" else {}),
+            **({"run_map": self.run_map} if self.run_map != "off" else {}),
         }
 
 
@@ -1034,6 +1035,7 @@ def _runtime_updates_for_fields(config: ProjectConfig, fields: Iterable[str]) ->
         updates["describer"] = config.describer.to_json_data()
     if "run_map" in selected:
         updates["run_map"] = config.run_map
+        updates[RUN_MAP_DEFAULT_FIELD] = "off"
     if "start_over" in selected:
         updates["start_over"] = config.start_over
     if "clean" in selected:

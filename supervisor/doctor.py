@@ -169,8 +169,8 @@ def _run_map_result() -> DoctorResult:
     start, open_map = run_map_switches(Path.cwd(), ui=None, no_open=False)
     saved = saved_run_map(Path.cwd())
     if not start:
-        why = "this folder's saved run_map is off" if saved == "off" else "BELLO_UI turns it off"
-        return DoctorResult("info", f"Run map: off ({why}); `bello ui` opens a run's map, --ui turns it on for one run")
+        why = "" if saved == "off" else " (BELLO_UI turns it off)"
+        return DoctorResult("info", f"Run map: off{why}; `bello ui` opens a run's map, --ui turns it on for one run")
     if not open_map:
         return DoctorResult("ok", "Run map: starts with every run and prints its link (this folder's saved run_map "
                             "is link)")

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import datetime, timezone
 import importlib.util
 from importlib import metadata
 import json
@@ -93,6 +94,37 @@ def test_codex_and_claude_manifests_share_one_versioned_skill() -> None:
     for script in ("inspect_models.py", "inspect_config.py", "validate_config.py"):
         assert (advisor / "scripts" / script).is_file()
     assert not list(PLUGIN.rglob("marketplace.json"))
+
+
+def test_the_line_under_the_prompt_is_for_claude_code_alone() -> None:
+    codex = json.loads((PLUGIN / ".codex-plugin" / "plugin.json").read_text(encoding="utf-8"))
+    claude = json.loads((PLUGIN / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
+    hooks = PLUGIN / claude["hooks"]
+    described = json.loads(hooks.read_text(encoding="utf-8"))
+
+    # Codex loads hooks/hooks.json by itself; a Claude Code without mods reads "hooks" and finds nothing to run.
+    assert "hooks" not in codex and not (PLUGIN / "hooks").exists()
+    assert described["hooks"] == {}
+    assert [(hooks.parent / module).is_file() for module in described["modules"]] == [True]
+
+
+def test_the_card_server_is_for_codex_alone() -> None:
+    codex = json.loads((PLUGIN / ".codex-plugin" / "plugin.json").read_text(encoding="utf-8"))
+    claude = json.loads((PLUGIN / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
+
+    # Claude Code starts the servers of a .mcp.json at the plugin's root in every session, and those its manifest names.
+    assert "mcpServers" not in claude
+    assert [path.relative_to(PLUGIN).as_posix() for path in PLUGIN.rglob("*mcp.json")] == ["codex/mcp.json"]
+    assert codex["mcpServers"] == "./codex/mcp.json"
+    servers = json.loads((PLUGIN / codex["mcpServers"]).read_text(encoding="utf-8"))["mcpServers"]
+    assert {name: (server["command"], server["args"], server["cwd"]) for name, server in servers.items()} == {
+        "bello": ("bello", ["card-server"], ".")}
+
+
+def test_the_delegate_skill_shows_the_card_only_where_its_tool_is_there() -> None:
+    skill = (PLUGIN / "skills" / "bello-delegate" / "SKILL.md").read_text(encoding="utf-8")
+
+    assert "Where the tool `show_run` is there" in skill
 
 
 def test_skill_uses_saved_configuration_without_frontend_model_inference() -> None:
@@ -294,6 +326,34 @@ def test_stale_lock_names_its_own_path(tmp_path: Path, monkeypatch: pytest.Monke
         launcher.start(tmp_path)
     assert str(run_dir / "active.lock") in str(error.value)
     assert (run_dir / "active.lock").read_text(encoding="utf-8") == "old lock"
+
+
+def test_status_returns_the_texts_of_this_launch_only(tmp_path: Path) -> None:
+    launcher = _load_launcher()
+    file = tmp_path / ".supervisor" / "run_line.json"
+    file.parent.mkdir()
+    begun = 1_000_000_000
+
+    def texts(updated: object, **run: object) -> tuple[str, list[str]]:
+        file.write_text(json.dumps({"updated": updated, **run}), encoding="utf-8")
+        observed = launcher.status(tmp_path)
+        return observed["line"], observed["summary"]
+
+    done = {"line": "bello done in 47 min, saved 33%", "summary": ["bello  done in 47 min.", "", "saved 33%"]}
+    assert texts(begun, **done) == (done["line"], done["summary"])
+
+    run_dir = launcher._run_directory(tmp_path, create=True)
+    state = {"status": "running", "startedAt": datetime.fromtimestamp(begun, timezone.utc).isoformat()}
+    (run_dir / "state.json").write_text(json.dumps(state), encoding="utf-8")
+    assert texts(begun + 5, line="bello  code ●  1 min", summary=[]) == ("bello  code ●  1 min", [])
+    assert texts(begun - 5, **done) == ("", [])
+
+    # A file that is missing or broken never keeps the status back.
+    assert texts("yesterday", **done) == ("", []) and texts(begun + 5) == ("", [])
+    file.write_text("{", encoding="utf-8")
+    assert launcher.status(tmp_path)["line"] == ""
+    file.unlink()
+    assert launcher.status(tmp_path)["summary"] == []
 
 
 def test_status_reads_a_launch_by_an_earlier_helper_and_says_so(tmp_path: Path) -> None:

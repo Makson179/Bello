@@ -28,6 +28,7 @@ from supervisor.project_config import (
     project_config_path,
     sync_runtime_config_fields,
 )
+from supervisor.review_limits import RUN_MAP_DEFAULT_FIELD
 from supervisor.subscription_defaults import initial_project_config
 
 
@@ -120,7 +121,7 @@ def apply_project_config(project_root: Path, data: dict[str, Any], *, check: boo
 def merged_config(before: ProjectConfig, data: dict[str, Any], *, catalog=None,
                   source: str = "<input>") -> ProjectConfig:
     """`data` over the saved settings: values replace, nested sections merge field by field."""
-    payload = {**before.to_json_data(), "api_fallback": dict(before.api_fallback)}
+    payload = {**before.to_json_data(), "api_fallback": dict(before.api_fallback), RUN_MAP_DEFAULT_FIELD: "off"}
     for key, value in data.items():
         saved = payload.get(key)
         if isinstance(value, dict) and isinstance(saved, dict):

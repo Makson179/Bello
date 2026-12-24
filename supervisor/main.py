@@ -261,7 +261,7 @@ class BelloClickGroup(click.Group):
     "describer_enabled",
     default=None,
     help=("Turn the run map's describer on or off for this run only (default: the saved describer setting, "
-          "on). It runs only with the run map (on by default): a cheap model, the runtime model by default, "
+          "on). It runs only with the run map (see --ui): a cheap model, the runtime model by default, "
           "gives the map's key steps short plain titles and descriptions."),
 )
 @click.option(
@@ -304,14 +304,14 @@ class BelloClickGroup(click.Group):
     "ui_choice",
     default=None,
     help="Start the live run map (local, read-only) with this run, print its link and open it in the browser "
-         "once the run has started: on by default. --no-ui runs without it; BELLO_UI=0 and the saved "
-         "run_map setting (open, link or off) turn it off too.",
+         "once the run has started: off by default. BELLO_UI=1 and the saved run_map setting (open or link) "
+         "turn it on too; --no-ui runs without it. `bello ui` opens a run's map at any time.",
 )
 @click.option(
     "--no-open",
     "no_open",
     is_flag=True,
-    help="Start the run map and print its link, but do not open a browser (the saved run_map=link does the "
+    help="With the run map on, print its link but do not open a browser (the saved run_map=link does the "
          "same). A browser is never opened under CI or over SSH without a display.",
 )
 @click.option(
@@ -397,6 +397,8 @@ def cli(
     # controller restarts; a watchdog worker reuses the link it inherited.
     ui_process = None
     describer_process = None
+    line_process = None
+    exit_code = None
     if not is_watchdog_worker:
         from supervisor.ui.cli import UI_ENV_OPEN, browser_unavailable, run_map_switches, start_with_run
         os.environ.pop(UI_ENV_OPEN, None)
@@ -415,6 +417,9 @@ def cli(
                                                     runtime_model=(runtime_model or legacy_supervisor_model
                                                                    or picked_runtime_model),
                                                     async_tools=async_tools)
+        # The numbers for the terminal's live line, for every run, also from a process of its own.
+        from supervisor.run_line_writer import start_with_run as start_run_line
+        line_process = start_run_line(Path.cwd())
     try:
         _run_cli_body(ctx, is_watchdog_worker=is_watchdog_worker, recover=recover, auto_recover=auto_recover,
                       watch_cli=watch_cli, PERMIT_ENV=PERMIT_ENV, task_path=task_path, task_text=task_text,
@@ -434,6 +439,15 @@ def cli(
                       log_distiller_enabled=log_distiller_enabled, distiller_model_path=distiller_model_path,
                       describer_enabled=describer_enabled,
                       completion_review=completion_review, adversary=adversary, adversary_runs=adversary_runs)
+    except SystemExit as stop:
+        exit_code = stop.code
+        raise
+    except KeyboardInterrupt:
+        exit_code = 130
+        raise
+    except Exception:
+        exit_code = 1
+        raise
     finally:
         if describer_process is not None:
             from supervisor.describer import stop_with_run as stop_describer
@@ -442,6 +456,11 @@ def cli(
             from supervisor.ui.cli import UI_ENV_OPEN, stop_with_run
             os.environ.pop(UI_ENV_OPEN, None)
             stop_with_run(ui_process)
+        if line_process is not None:
+            from supervisor.run_line_writer import end_with_run
+            if end_with_run(line_process, exit_code):
+                from supervisor.tui import print_run_summary
+                print_run_summary(Path.cwd())
 
 
 def _run_cli_body(ctx: click.Context, *, is_watchdog_worker: bool, recover: bool, auto_recover: bool, watch_cli: Any,
@@ -773,6 +792,14 @@ def _register_ui_command() -> None:
 
 
 _register_ui_command()
+
+
+@cli.command("card-server", hidden=True)
+def card_server_command() -> None:
+    """The server behind a run's card in the Codex app (MCP over stdio); the Bello plugin starts it."""
+    from supervisor.run_card import serve
+
+    serve(sys.stdin.buffer, sys.stdout.buffer)
 
 
 @cli.group("plugin")

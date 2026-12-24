@@ -201,7 +201,9 @@ def _normalize(payload: dict[str, Any], *, config_exists: bool) -> dict[str, Any
     else:
         no_need_for_context = copy.deepcopy(raw_context)
 
-    run_map = _normalized_choice(payload["run_map"]) if payload.get("run_map") is not None else "open"
+    run_map = _normalized_choice(payload["run_map"]) if payload.get("run_map") is not None else "off"
+    if run_map == "open" and "run_map_default" not in payload:
+        run_map = "off"  # Bello 0.9.0 wrote its default into every config: nobody chose it.
     return {
         "review_limit_format": "explicit",
         "task": _optional_nonempty_string(_first(payload, ("task", "task_path"), None, skip_none=True)),
@@ -249,8 +251,8 @@ def _normalize(payload: dict[str, Any], *, config_exists: bool) -> dict[str, Any
         "multi_agent": multi_agent,
         "completion_multi_agent": completion_multi_agent,
         "adversary_multi_agent": adversary_multi_agent,
-        # Bello writes the run map setting only when it is not the default (open).
-        **({"run_map": run_map} if run_map != "open" else {}),
+        # Bello writes the run map setting only when it is not the default (off).
+        **({"run_map": run_map} if run_map != "off" else {}),
     }
 
 
@@ -385,7 +387,7 @@ def _source_config_errors(payload: dict[str, Any], current: dict[str, Any], *, c
             percent = context["retain_percent"]
             if type(percent) not in (int, float) or not 0 < percent <= 50 or not math.isfinite(percent):
                 errors.append("no_need_for_context.retain_percent must be a finite number greater than 0 and at most 50")
-    if current.get("run_map", "open") not in {"open", "link", "off"}:
+    if current.get("run_map", "off") not in {"open", "link", "off"}:
         errors.append("run_map must be 'open', 'link' or 'off'")
     raw_describer = payload.get("describer", {})
     if not isinstance(raw_describer, dict) or set(raw_describer) - {"enabled", "model", "effort"}:

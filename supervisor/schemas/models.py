@@ -235,7 +235,9 @@ class BelloConfig(BaseModel):
         return describer_from_data(value).to_json_data()
 
     # The saved run map setting (see ProjectConfig.run_map); never part of the run itself.
-    run_map: str = "open"
+    run_map: str = "off"
+    # Tells a chosen "open" from the one 0.9.0 wrote unasked (see normalize_review_limit_payload).
+    run_map_default: str = "off"
 
     @field_validator("run_map", mode="before")
     @classmethod
@@ -243,7 +245,7 @@ class BelloConfig(BaseModel):
         # Never raises: what cannot be used means the default, as when the map reads it.
         from supervisor.project_config import RUN_MAP_CHOICES
         text = value.strip().lower() if isinstance(value, str) else ""
-        return text if text in RUN_MAP_CHOICES else "open"
+        return text if text in RUN_MAP_CHOICES else "off"
 
     # Runtime-state mirror of the strictly validated ProjectConfig structure. Keep this
     # as JSON data because StateStore patches it with model_copy(update=...), which does

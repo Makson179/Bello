@@ -1,0 +1,5 @@
+{
+  "description": "Shows how this project's Bello run is going: a line under the prompt, and a card with /bello.",
+  "hooks": {},
+  "modules": ["./run-line.jsx"]
+}
