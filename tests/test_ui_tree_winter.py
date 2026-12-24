@@ -109,6 +109,14 @@ AHEAD = """(() => { const S = window.__belloMap.graph.stage, W = document.create
     const loop = () => { if (S.winter && i++ % 2 === 0) look(); requestAnimationFrame(loop); }; requestAnimationFrame(loop); return 0; })()"""
 
 
+# The pieces of snow that lie otherwise than they would if they were worked out now: how many px, and where.
+STALE = """(() => { const S = window.__belloMap.graph.stage, w = S.winter, out = [];
+    const tops = (piles, x0, x1) => { const at = new Map(); for (const q of piles) for (let i = 0; i < q.n; i++) { const x = q.x0 + i; if (x >= x0 && x <= x1 && q.h[i] > 0.5 && !(q.own && q.own[i] !== 1)) at.set(x, Math.min(at.has(x) ? at.get(x) : Infinity, q.y[i] - q.h[i])); } return at; };
+    for (const c of w.covers.values()) { if (c.key === ' crown') continue; const [x0, x1] = S.tileSpan(c.i), is = tops(c.piles, x0, x1), should = tops(w.piles(c.key, x0, x1, performance.now()), x0, x1);
+      let most = Math.abs(is.size - should.size) > 3 ? 99 : 0; for (const [x, y] of should) if (is.has(x)) most = Math.max(most, Math.abs(is.get(x) - y)); if (most > 0.5) out.push([c.id, most, is.size, should.size]); }
+    return out; })()"""
+
+
 @pytest.mark.parametrize("speed", [50, 100])
 def test_the_snow_comes_with_the_wood_and_never_before_it(browser: Browser, tmp_path: Path, speed: int) -> None:  # noqa: F811
     project, sample = _project("fanout", tmp_path)
@@ -121,6 +129,7 @@ def test_the_snow_comes_with_the_wood_and_never_before_it(browser: Browser, tmp_
         assert seen["bare"] < seen["columns"] / 500 and seen["forced"] == 0, seen
         # and all of it is there in the end
         assert page.eval(f"[...{WINTER}.covers.values()].every((c) => !c.part) && {WINTER}.todo.size === 0")
+        assert page.eval(STALE) == []
 
 
 def test_a_limb_that_grows_out_of_view_gets_all_of_its_snow_and_the_page_comes_to_rest(browser: Browser, tmp_path: Path) -> None:  # noqa: F811
