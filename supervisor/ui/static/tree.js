@@ -34,6 +34,8 @@ export class TreeView extends GraphView {
   // The steps are picked by the nearest one to the pointer, so a near miss counts; the rest of the input is GraphView's.
   wire() {
     this.pointer = null;
+    // (the fonts may come after the first drawing: then the words are measured anew, and what they need room for moves once)
+    if (document.fonts) document.fonts.addEventListener('loadingdone', () => { this.measureCache.clear(); this.key = this.viewKey = ''; if (this.geo) this.schedule(true); });
     const track = (event) => { this.pointer = { x: event.clientX, y: event.clientY, over: !(event.target.closest && event.target.closest('button,input,.askBubble,.gHeads')), name: this.nameAt(event.target) }; };
     this.scroll.addEventListener('pointermove', (event) => { track(event); if (!this.drag || !this.drag.moved) this.setHover(); }, { passive: true });
     this.scroll.addEventListener('pointerleave', () => { this.pointer = null; this.setHover(); });
@@ -197,7 +199,7 @@ export class TreeView extends GraphView {
         ...(words ? tree.names : []).map((n) => ({ id: n.id, name: true, limb: n.limb, agent: n.agent, lines: [n.text], time: '', tag: null, align: 'left', side: 'name',
           x0: X(n.box[0]), x1: X(n.box[2]), y0: Y(n.box[1]), y1: Y(n.box[3]), color: '#b9e2ff', weight: 400, free: n.free.map((r) => r.map(X)), span: n.span.map(X), after: n.plate == null ? null : X(n.plate) }))],
       connectors: [], lineSegs: [], ruler: [], main: rows.length, headWidth: ground,
-      now: live ? { x: this.reach(tree, k), ya: Y(-74), yb: Y(60), label: '', cuts: [], next: this.story.next && !this.fit ? { x: X(tree.tip) + 16, y: Y(axisOf(tree)), text: 'next: ' + this.story.next } : null } : null,
+      now: live ? { x: this.reach(tree, k), ya: Y(-74), yb: Y(60), label: '', cuts: [], next: this.story.next && tree.tip && !this.fit ? { x: X(tree.tip) + 16, y: Y(axisOf(tree)), text: 'next: ' + this.story.next } : null } : null,
       svgW: Math.max(W - ground, Math.ceil(X(tree.right))), totalH: low, contentRight: X(tree.right),
     };
   }

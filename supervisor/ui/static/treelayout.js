@@ -800,9 +800,9 @@ class Layout {
       if (L.form === 'loop' || L.form === 'onward') continue;
       L.lane = { key: 'lane:' + L.key, n: L.form === 'low' ? 3 : FORMS[L.form].clumps.length || 2, r: L.r, side: L.side, off: (x) => coreAt(x) * 0.45, gap: 1.5, from: Math.max(0, L.x - 70), to: L.x + 60 };
     }
-    // the trunk goes as far as the run has got
+    // the trunk goes as far as the run has got (0: nothing of it is there before the first step)
     let tip = null;
-    if (!this.end) tip = Math.max(T.x + T.r + TIP, this.x + 34, Math.max(this.base.up, this.base.down) + 60);
+    if (!this.end) tip = !this.nodes.length ? 0 : Math.max(T.x + T.r + TIP, this.x + 34, Math.max(this.base.up, this.base.down) + 60);
     const right = Math.max(tip || 0, this.fray ? this.fray.end : 0, ...this.nodes.map((n) => n.x + n.r), ...this.captions.map((c) => c.x1), ...[...this.taken.up, ...this.taken.down].map((b) => (b[2] < Infinity ? b[2] : 0)),
       ...(this.crown ? this.crown.limbs.flatMap((L) => L.clumps.map((q) => q.x + q.rx + 14)) : []));
     const acted = story.agents.filter((a) => a.acted && ROOT_ORDER.includes(a.role)).sort((a, b) => ROOT_ORDER.indexOf(a.role) - ROOT_ORDER.indexOf(b.role));

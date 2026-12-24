@@ -53,7 +53,6 @@ export class Winter {
     stop(this.tickFn);
     document.removeEventListener('visibilitychange', this.wakeFn);
     for (const el of [this.lights.canvas, this.host, ...this.sticks]) el.remove();
-    this.stage.sky.style.transform = '';
   }
 
   // ---- the sky -----------------------------------------------------------------------------------------------------------------
@@ -79,10 +78,10 @@ export class Winter {
     this.air.tick(now);
     return true;
   }
-  // The tree is panned. (In a low window also up and down, and the sky with it: the ground has its edge on both.)
+  // The tree is panned. (The lights go up and down with the sky.)
   look() {
-    const { sky, o: { left, top } } = this.stage, up = top ? `translateY(${-Math.round(top)}px)` : '';
-    for (const el of [sky, this.lights.canvas]) if (el.style.transform !== up) el.style.transform = up;
+    const { sky, o: { left, top } } = this.stage, lights = this.lights.canvas;
+    if (lights.style.transform !== sky.style.transform) lights.style.transform = sky.style.transform;
     this.showLights();
     this.air.look(left, top);
     if (this.air.panned && still()) this.air.still();
@@ -205,15 +204,6 @@ export class Winter {
     out.push(...this.leaves(wood, x0, x1, most));
     for (const run of C.tops()) out.push(pile(run, ON_WOOD, { most }));
     return out;
-  }
-  // The end of the trunk under the crown, softly: against the sky its cut would be seen.
-  soften(ctx, x0, x1) {
-    const fade = ctx.createLinearGradient(x0, 0, x1, 0);
-    fade.addColorStop(0, 'rgba(0,0,0,0)'); fade.addColorStop(1, '#000');
-    ctx.save();
-    ctx.globalCompositeOperation = 'destination-out'; ctx.fillStyle = fade;
-    ctx.fillRect(x0, -200, x1 - x0 + 80, 400);
-    ctx.restore();
   }
   // The trunk as columns: its upper edge, parted around the steps, and the roots it begins with.
   trunk(C, own, end, now) {
