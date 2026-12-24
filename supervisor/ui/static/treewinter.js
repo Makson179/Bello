@@ -53,6 +53,7 @@ export class Winter {
     stop(this.tickFn);
     document.removeEventListener('visibilitychange', this.wakeFn);
     for (const el of [this.lights.canvas, this.host, ...this.sticks]) el.remove();
+    this.stage.sky.style.transform = '';
   }
 
   // ---- the sky -----------------------------------------------------------------------------------------------------------------
@@ -78,10 +79,12 @@ export class Winter {
     this.air.tick(now);
     return true;
   }
-  // The tree is panned.
+  // The tree is panned. (In a low window also up and down, and the sky with it: the ground has its edge on both.)
   look() {
+    const { sky, o: { left, top } } = this.stage, up = top ? `translateY(${-Math.round(top)}px)` : '';
+    for (const el of [sky, this.lights.canvas]) if (el.style.transform !== up) el.style.transform = up;
     this.showLights();
-    this.air.look(this.stage.o.left, this.stage.o.top);
+    this.air.look(left, top);
     if (this.air.panned && still()) this.air.still();
   }
   // `again`: the tree is another one, or grows.
@@ -341,7 +344,7 @@ export class Winter {
       m.full = null;
     } else c.piles = this.piles(c.key, x0, x1, now);
     c.at = this.boxOn(c.piles, x0, x1);
-    if (!c.at) { if (c.canvas) c.canvas.remove(); c.canvas = null; return; }
+    if (!c.at) { if (c.canvas) c.canvas.remove(); c.canvas = c.img = null; c.part = false; return; }
     if (!c.canvas) { c.canvas = this.make('', this.host); c.canvas.className = this.lone && c.key[0] !== ' ' && c.key !== this.lone ? 'tFaint' : ''; }
     const [x, y, w, h] = c.at, W = Math.max(1, Math.round(w * dpr)), H = Math.round(h * dpr);
     if (c.canvas.width !== W || c.canvas.height !== H) { c.canvas.width = W; c.canvas.height = H; }
@@ -402,8 +405,9 @@ export class Winter {
     if (at && at.crownGrow) this.crown = { t0: at.crownGrow.t0, dur: at.crownGrow.dur, pace: S.pace };
     // (the crown's wood has just been made)
     if (S.range && (at && at.crown || null) !== this.has) { this.has = at.crown; for (let i = S.range[0]; i <= S.range[1]; i++) this.show(i, now); }
-    let on = !!this.crown;
-    for (const f of this.fronts.values()) if (f.g) on = true;
+    // (also of what is out of view, so that it comes to an end)
+    let on = this.crownFront(now) != null;
+    for (const f of this.fronts.values()) if (this.frontOf(f, now) != null) on = true;
     const opens = S.opening.size > 0, tip = at ? S.tipAt(at, now) : 0, moved = tip !== this.tipWas;
     if (on || opens || moved || (at && at.grow)) this.moved = true;
     const { left, view, k } = S.o, first = S.tileAt(left / k), last = S.tileAt((left + view) / k) + 1;
