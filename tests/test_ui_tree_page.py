@@ -196,3 +196,60 @@ def test_the_crown_is_closed_all_round_and_leaves_the_words_of_the_end_free(brow
         _scroll(page, page.eval("(() => { const s = window.__belloMap.graph.scroll; return s.scrollWidth - s.clientWidth; })()"))
         crown = page.eval(CROWN)
         assert min(crown["far"]) > 200 and crown["inside"] == 0, crown
+
+
+def test_before_the_first_step_there_is_nothing_of_the_tree(browser: Browser, tmp_path: Path) -> None:  # noqa: F811
+    project, sample = _project("fanout", tmp_path)
+    with serving(project, sample=sample) as finished, tree(browser, finished):
+        pass  # (the page's settings are the defaults now)
+    with serving(project, sample=sample, until=0) as url:
+        page, (base, _, frag) = browser, url.partition("#")
+        page.eval("window.__belloStale = true; 0")
+        page.goto(f"{base}?view=tree&holiday=off#{frag}")
+        page.wait_for(f"!window.__belloStale && window.__belloMap && !!window.__belloMap.graph && !!{GEO}", message="the page")
+        page.wait_for(SETTLED, message="the run that has only begun")
+        assert page.eval(GEO)["nodes"] == []
+        # no bit of the trunk beside the ground, no light at its end and no word of what comes next
+        drawn = """[...document.querySelectorAll('.tTrunk canvas, .tTip, .tStart, .tBack canvas')].filter((c) => !c.hidden && c.width > 1)
+            .some((c) => new Uint32Array(c.getContext('2d').getImageData(0, 0, c.width, c.height).data.buffer).some((v) => v >>> 24))"""
+        assert page.eval(f"[{drawn}, document.querySelectorAll('.tGlow, .tNext').length]") == [False, 0]
+        browser.pump()
+        assert browser.errors == [], "the page reported errors"
+
+
+def test_the_trunk_goes_out_softly_under_the_crown(browser: Browser, tmp_path: Path) -> None:  # noqa: F811
+    project, sample = _project("fanout", tmp_path)
+    with serving(project, sample=sample) as url, tree(browser, url) as page:
+        page.wait_for(SETTLED, message="the finished tree")
+        _scroll(page, page.eval("(() => { const s = window.__belloMap.graph.scroll; return s.scrollWidth - s.clientWidth; })()"))
+        # how solid the last px of the trunk's own pictures are, from its end to the left
+        ends = page.eval("""(() => { const g = window.__belloMap.graph, k = g.geo.k, end = g.stage.at.bake * k, out = [];
+            for (const c of document.querySelectorAll('.tTrunk canvas')) {
+                const left = parseFloat(c.style.left), s = c.width / c.getBoundingClientRect().width, d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+                for (const back of [1, 40]) { const x = Math.round((end - back * k - left) * s); if (x < 0 || x >= c.width) continue; let most = 0; for (let y = 0; y < c.height; y++) most = Math.max(most, d[4 * (y * c.width + x) + 3]); out.push([back, most]); }
+            }
+            return out; })()""")
+        assert dict(ends)[1] < 60 and dict(ends)[40] == 255, ends
+
+
+def test_in_a_low_window_the_ground_has_one_edge(browser: Browser, tmp_path: Path) -> None:  # noqa: F811
+    project, sample = _project("fanout", tmp_path)
+    with serving(project, sample=sample) as url, tree(browser, url, height=520) as page:
+        page.wait_for(SETTLED, message="the finished tree")
+        page.eval("window.__belloMap.graph.scroll.scrollTop = 1e6; 0")
+        page.eval(NEXT_FRAMES)
+        top, sky, ground = page.eval("[window.__belloMap.graph.scroll.scrollTop, document.querySelector('.tSky').getBoundingClientRect().top, document.querySelector('.tEarth').getBoundingClientRect().top]")
+        assert top > 20 and abs(sky - ground) < 1, (top, sky, ground)
+
+
+def test_words_are_measured_anew_when_the_fonts_have_come(browser: Browser, tmp_path: Path) -> None:  # noqa: F811
+    project, sample = _project("fanout", tmp_path)
+    wide = f"{GEO}.captions.map((c) => Math.round(c.x1 - c.x0))"
+    with serving(project, sample=sample) as url, tree(browser, url) as page:
+        page.wait_for(SETTLED, message="the finished tree")
+        right = page.eval(wide)
+        # as if the first drawing had been measured with another, narrower font
+        page.eval("(() => { const g = window.__belloMap.graph; for (const [k, w] of g.measureCache) g.measureCache.set(k, w * 0.6); g.key = g.viewKey = ''; g.schedule(true); })(); 0")
+        page.wait_for(f"JSON.stringify({wide}) !== JSON.stringify({_js(right)})", message="words of another width")
+        page.eval("document.fonts.dispatchEvent(new Event('loadingdone')); 0")
+        page.wait_equal(wide, right, message="the words as wide as they are")

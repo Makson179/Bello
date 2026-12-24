@@ -304,7 +304,16 @@ export class Stage {
     if (Math.min(x1, end) - from < STEP) return;
     this.paint(ctx, dress(trunkWood(from, x1, { first: i === 0, end: end < x1 + 60 ? end : null }), this.knots(this.tree.knots, from, x1, TRUNK_W)));
     for (const x of this.tree.joints) if (x > x0 - 20 && x < x1 + 20) this.paintJoint(ctx, x);
-    if (this.winter && this.at.kind === 'crown' && end < x1 + JOIN) this.winter.soften(ctx, end - JOIN * 0.7, end);
+    if (this.at.kind === 'crown' && end < x1 + JOIN) this.soften(ctx, end - JOIN * 0.7, end);
+  }
+  // The end of the trunk under the crown goes out softly: a strand that the crown does not lie on would have a cut end there.
+  soften(ctx, x0, x1) {
+    const fade = ctx.createLinearGradient(x0, 0, x1, 0);
+    fade.addColorStop(0, 'rgba(0,0,0,0)'); fade.addColorStop(1, '#000');
+    ctx.save();
+    ctx.globalCompositeOperation = 'destination-out'; ctx.fillStyle = fade;
+    ctx.fillRect(x0, -200, x1 - x0 + 80, 400);
+    ctx.restore();
   }
 
   // One limb or branch stands out, the others step back; '' ends it.
@@ -346,6 +355,9 @@ export class Stage {
     if (!o) return;
     o.left = left; o.view = view;
     if (top != null) o.top = top;
+    // (in a low window the tree goes up and down too, and the sky with it: the ground has its edge on both)
+    const up = o.top ? `translateY(${-Math.round(o.top)}px)` : '';
+    if (this.sky.style.transform !== up) this.sky.style.transform = up;
     this.veil.style.opacity = String(clamp(left / 40, 0, 1));
     const last = Math.max(0, Math.ceil(o.width / TILE) - 1), i0 = clamp(Math.floor(left / TILE), 0, last), i1 = clamp(Math.floor((left + view) / TILE), 0, last);
     for (let i = i0; i <= i1; i++) { this.limbTiles.show(i, this.limbSig(i), o); this.trunkTiles.show(i, this.trunkSig(i), o); if (this.winter) this.winter.show(i); }
@@ -579,6 +591,9 @@ export class Stage {
     const sig = on ? '' : [at.key, at.bake, o.k, o.dpr, o.y0, o.height, T.knots.filter((q) => q.x > at.bake - 60).map((q) => q.id + q.x.toFixed(1)).join(';')].join('|');
     if (sig && sig === at.sig) return false;
     at.sig = sig;
+    // (up to where its tiles begin the trunk comes with the roots)
+    this.tip.hidden = !crown && tip <= at.bake;
+    if (this.tip.hidden) return on;
     const x0 = (crown ? Math.min(at.bake, T.crown.x0) : at.bake) - 6, x1 = crown ? Math.max(T.right, o.width / o.k) : tip + 20;
     const top = crown ? 0 : o.y0 - 90 * o.k, h = crown ? o.height : 180 * o.k, left = Math.floor(x0 * o.k), ctx = fit(this.tip, left, Math.round(top), Math.ceil(x1 * o.k) - left, Math.ceil(h), o);
     if (crown) {
