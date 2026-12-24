@@ -253,3 +253,22 @@ def test_words_are_measured_anew_when_the_fonts_have_come(browser: Browser, tmp_
         page.wait_for(f"JSON.stringify({wide}) !== JSON.stringify({_js(right)})", message="words of another width")
         page.eval("document.fonts.dispatchEvent(new Event('loadingdone')); 0")
         page.wait_equal(wide, right, message="the words as wide as they are")
+
+
+def test_no_hole_of_a_step_shows_beyond_the_end_of_the_trunks_pictures(browser: Browser, tmp_path: Path) -> None:  # noqa: F811
+    # (the trunk's last piece grows over that place later: against the winter's sky a hole that is there before it is a dark spot)
+    project, sample = _project("fanout", tmp_path)
+    beyond = """(() => { const g = window.__belloMap.graph, k = g.geo.k, end = g.stage.at.bake * k; let most = 0;
+        for (const c of document.querySelectorAll('.tTrunk canvas')) {
+            const s = c.width / c.getBoundingClientRect().width, from = Math.max(0, Math.ceil((end + 2 - parseFloat(c.style.left)) * s)); if (from >= c.width) continue;
+            const d = c.getContext('2d').getImageData(from, 0, c.width - from, c.height).data; for (let i = 3; i < d.length; i += 4) most = Math.max(most, d[i]);
+        }
+        return [most, g.geo.tree.knots.filter((q) => q.x > g.stage.at.bake).length]; })()"""
+    seen = 0
+    for until in (300, 400, 1100):
+        with serving(project, sample=sample, until=until) as url, tree(browser, url) as page:
+            page.wait_for(SETTLED, message="the run as far as it is")
+            most, near = page.eval(beyond)
+            assert most == 0, (until, near)
+            seen += near
+    assert seen, "a step stands beyond the pictures in one of the moments"

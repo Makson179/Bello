@@ -302,9 +302,13 @@ export class Stage {
     if (end <= x0 + 1) return;
     const from = i === 0 ? FROM : x0;
     if (Math.min(x1, end) - from < STEP) return;
-    this.paint(ctx, dress(trunkWood(from, x1, { first: i === 0, end: end < x1 + 60 ? end : null }), this.knots(this.tree.knots, from, x1, TRUNK_W)));
+    ctx.save();
+    // (no hole of a step beyond its end: what comes there is not there yet)
+    if (end < x1) { ctx.beginPath(); ctx.rect(x0, -200, end - x0, 400); ctx.clip(); }
+    this.paint(ctx, dress(trunkWood(from, x1, { first: i === 0, end: end < x1 + 60 ? end : null }), this.knots(this.tree.knots, from, Math.min(x1, end), TRUNK_W)));
     for (const x of this.tree.joints) if (x > x0 - 20 && x < x1 + 20) this.paintJoint(ctx, x);
-    if (this.at.kind === 'crown' && end < x1 + JOIN) this.soften(ctx, end - JOIN * 0.7, end);
+    ctx.restore();
+    if (this.at.kind === 'crown' && end > this.tree.crown.x0 && end < x1 + JOIN) this.soften(ctx, end - JOIN * 0.7, end);
   }
   // The end of the trunk under the crown goes out softly: a strand that the crown does not lie on would have a cut end there.
   soften(ctx, x0, x1) {
@@ -597,21 +601,35 @@ export class Stage {
     const x0 = (crown ? Math.min(at.bake, T.crown.x0) : at.bake) - 6, x1 = crown ? Math.max(T.right, o.width / o.k) : tip + 20;
     const top = crown ? 0 : o.y0 - 90 * o.k, h = crown ? o.height : 180 * o.k, left = Math.floor(x0 * o.k), ctx = fit(this.tip, left, Math.round(top), Math.ceil(x1 * o.k) - left, Math.ceil(h), o);
     if (crown) {
-      if (at.bake < T.crown.x0) this.paint(ctx, dress(trunkWood(at.bake - 2, T.crown.x0 + 6, { first: true, end: T.crown.x0 + 6 }), this.knots(T.knots, at.bake, T.crown.x0, TRUNK_W, now)));
       this.paint(ctx, this.crownOf(), this.crownTime(now));
-      if (!on) {
-        // (it comes out of the trunk's last tile without an edge)
-        const a = o.dpr * (T.crown.x0 * o.k - left), b = a + o.dpr * JOIN * o.k, fade = ctx.createLinearGradient(a, 0, b, 0);
-        fade.addColorStop(0, 'rgba(0,0,0,1)'); fade.addColorStop(1, 'rgba(0,0,0,0)');
-        ctx.save();
-        ctx.setTransform(1, 0, 0, 1, 0, 0);
-        ctx.globalCompositeOperation = 'destination-out';
-        ctx.fillStyle = fade;
-        ctx.fillRect(0, 0, b, ctx.canvas.height);
-        ctx.restore();
+      // it comes out of the trunk without an edge: over the last tile of that, or over what the tiles do not have yet
+      const a = o.dpr * (T.crown.x0 * o.k - left), b = a + o.dpr * JOIN * o.k, fade = ctx.createLinearGradient(a, 0, b, 0);
+      fade.addColorStop(0, 'rgba(0,0,0,1)'); fade.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.save();
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.globalCompositeOperation = 'destination-out';
+      ctx.fillStyle = fade;
+      ctx.fillRect(0, 0, b, ctx.canvas.height);
+      if (at.bake < T.crown.x0) {
+        const piece = this.pieceOf(now);
+        ctx.globalCompositeOperation = 'destination-over';
+        ctx.drawImage(piece, Math.round((piece.at[0] - left) * o.dpr), Math.round((piece.at[1] - Math.round(top)) * o.dpr));
       }
+      ctx.restore();
     } else this.paint(ctx, Object.assign(dress(tipWood(at.bake - 4, tip, at.kind === 'fray' || T.stopped ? { fray: 112, dim: 0.34, spread: 1.15 } : {}), this.knots(T.knots, at.bake, tip, TRUNK_W, now)), { ends: !!at.grow }));
     return on;
+  }
+
+  // The trunk from its last tile to a little way under the crown, while that grows.
+  pieceOf(now) {
+    const { at, o, tree: T } = this, end = T.crown.x0 + JOIN + 2, c = this.piece || (this.piece = document.createElement('canvas')), sig = [at.key, at.bake, o.k, o.dpr, o.y0].join('|');
+    const opens = T.knots.some((q) => q.x > at.bake - 60 && q.x < end + 60 && this.opening.has(q.id));
+    if (!opens && c.sig === sig) return c;
+    c.sig = opens ? '' : sig;
+    const left = Math.floor((at.bake - 8) * o.k), ctx = fit(c, left, Math.round(o.y0 - 90 * o.k), Math.ceil(end * o.k) - left, Math.ceil(180 * o.k), o);
+    this.paint(ctx, dress(trunkWood(at.bake - 2, end, { first: true, end }), this.knots(T.knots, at.bake, T.crown.x0, TRUNK_W, now)));
+    this.soften(ctx, end - JOIN * 0.7, end);
+    return c;
   }
 
   // When the wood that grows now will have come past a step: the piece it stands on, and what flows into it there.
