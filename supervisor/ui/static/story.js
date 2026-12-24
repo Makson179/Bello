@@ -42,16 +42,16 @@ export const CHECK_KINDS = new Set(['review', 'attack', 'check', 'triage', 'aler
 
 // One sentence each: what this step is, said for someone who has never seen Bello.
 // The steps that tell the story, the only ones with words on the graph (the describer's title, else Bello's):
-// the split into helpers, each time Bello steps in, the coder saying the work is ready, the review's verdict, the
+// the split into subagents, each time Bello steps in, the coder saying the work is ready, the review's verdict, the
 // adversary's result, a findings checker that kept something, and the end. Not the task: the header shows it.
 export const CAPTIONED = new Set(['split', 'intervene', 'restart', 'ready', 'verdict', 'end', 'billing']);
 
 export const EXPLAIN = {
   task: 'The task Bello was given. Everything on this graph happened to get it done.',
   split: (n) => (n === 'one'
-    ? 'The coder gave part of the work to a helper (a subagent) that works on it with its own model and memory.'
-    : `The coder split the work into ${n} parts and gave each to a helper (a subagent) that works at the same time.`),
-  substart: 'A subagent: a helper with its own model and memory that works on one part of the task.',
+    ? 'The coder gave part of the work to a subagent that works on it with its own model and memory.'
+    : `The coder split the work into ${n} parts and gave each to a subagent that works at the same time.`),
+  substart: 'A subagent, with its own model and memory, that works on one part of the task.',
   merge: 'A subagent handed its finished part back to the coder.',
   test: 'The tests were run here; green means they all pass, red means some fail.',
   command: 'A command the agent ran. The exact command is in the details and in the terminal.',

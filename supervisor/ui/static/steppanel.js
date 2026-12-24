@@ -117,7 +117,7 @@ const plainEnough = (text) => !!text && !TECHNICAL.test(text);
 function who(model, node) {
   const agent = model.agents.get(node.a);
   if (!agent) return 'The agent';
-  if (agent.role === 'subagent') return 'The helper "' + model.agentLabel(agent) + '"';
+  if (agent.role === 'subagent') return 'The subagent "' + model.agentLabel(agent) + '"';
   if (agent.role === 'completion') return 'The reviewer';
   if (agent.role === 'adversary') return 'The adversary';
   if (agent.role === 'coder') return 'The coder';
@@ -302,17 +302,16 @@ function derive(model, node, d, step, commands) {
     if (said) out.facts.push(said);
     out.story = grouped(commands).map((x) => x.label + (x.n > 1 ? ' (' + x.n + ' times)' : '') + '.');
   } else if (node.k === 'recv' && node.ts === 'template:no-marker-reminder') {
-    // Bello's one reminder after a coder turn without the readiness marker, in Bello's recorded words: not a helper's result
+    // Bello's one reminder after a coder turn without the readiness marker, in Bello's recorded words: not a subagent's result
     out.summary = d.text || '';
   } else if (kind === 'merge' || node.k === 'recv') {
-    const helper = model.agents.get((blockOf(d, 'links') || { items: [{}] }).items[0].agent);
-    const name = helper ? model.agentLabel(helper) : 'a helper';
-    out.summary = 'The helper "' + name + '" finished its part of the work and reported back to the coder.';
+    const from = model.agents.get((blockOf(d, 'links') || { items: [{}] }).items[0].agent), name = from ? model.agentLabel(from) : 'a subagent';
+    out.summary = 'The subagent "' + name + '" finished its part of the work and reported back to the coder.';
     out.outcome = tests ? (tests.total === 1 ? 'Its test passes.' : 'Its ' + num(tests.total) + ' tests pass.') : 'Its part is done.';
-    out.why = 'The coder puts this part together with the other helpers\' parts.';
+    out.why = 'The coder puts this part together with the other subagents\' parts.';
     out.facts.push('Part done');
     if (tests) out.facts.push(counted(tests.total, 'test') + ' passed');
-    out.story = ['The helper "' + name + '" got one part of the task from the coder.', 'It wrote that part and tested it.', 'It sent its result back to the coder.'];
+    out.story = ['The subagent "' + name + '" got one part of the task from the coder.', 'It wrote that part and tested it.', 'It sent its result back to the coder.'];
   } else if (SMALL.has(node.k) && (!step || step.kind !== 'batch') && smallAction(someone, node, d, commands)) {
     Object.assign(out, smallAction(someone, node, d, commands));
   } else if (commands.length) {

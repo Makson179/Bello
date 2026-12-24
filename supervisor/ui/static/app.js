@@ -546,7 +546,7 @@ function buildLegend() {
           legendRow(sampleLine(D.reviewer), 'Grey line: a reviewer is working (completion review, adversary, findings checker)'),
           legendRow(sampleLine(D.warn), 'Amber: Bello itself, supervising'),
           legendRow(sampleLine(D.worker, true), 'Dashed: waiting (for subagents, for commands, for the reviews)'),
-          legendRow(sampleWords('Subagent 1', 'gHeadTag'), 'A helper the coder started; its row sits under the coder')),
+          legendRow(sampleWords('Subagent 1', 'gHeadTag'), 'A subagent the coder started; its row sits under the coder')),
         legendGroup('Key steps: a big ring with a sign inside',
           legendRow(sampleKey(D.worker, 'task'), 'The task: where the run starts'),
           legendRow(sampleKey(D.worker, 'spawn'), 'The coder splits the work between subagents'),
@@ -651,7 +651,7 @@ function describerLine() {
   const info = narr.info || {};
   const by = model.describedBy({ b: info.by != null && narr.by[info.by] ? info.by : narr.by.length - 1 });
   const steps = [...narr.rows.keys()].filter((id) => (model.byId.get(id) || {}).key).length, names = narr.agents.size;
-  const named = inRows ? ' subagent name' : ' helper name', counts = [steps ? steps + (steps === 1 ? ' step' : ' steps') : '', names ? names + named + (names === 1 ? '' : 's') : '']
+  const counts = [steps ? steps + (steps === 1 ? ' step' : ' steps') : '', names ? names + ' subagent name' + (names === 1 ? '' : 's') : '']
     .filter(Boolean).join(' and ');
   if (info.state === 'failed' && !steps && !names && !narr.task) {
     return 'The describer stopped without descriptions: ' + (info.reason || 'an error') + (inRows ? '. The graph' : '. The tree') + ' shows Bello\'s own titles.';

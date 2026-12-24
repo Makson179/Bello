@@ -219,7 +219,7 @@ const PAGE_OPTIONS = [
 const TREE_WORDS = {
   captions: { hint: 'Story: the steps that tell the story have words beside them. On hover: no words; hover a step to read it.' },
   mascot: { hint: 'A small Bello that runs and jumps along the tree to the step that matters now.' },
-  narration: { hint: 'Plain titles and summaries for the key steps, names for the helpers and a short task title, written by a cheap model beside the run. Off: Bello\'s own titles everywhere.' },
+  narration: { hint: 'Plain titles and summaries for the key steps, names for the subagents and a short task title, written by a cheap model beside the run. Off: Bello\'s own titles everywhere.' },
   terminal: { hint: 'Every action of every agent, under the tree.' },
 };
 const worded = (options) => (inRows ? options : options.filter((o) => o.key !== 'holiday').map((o) => ({ ...o, ...TREE_WORDS[o.key] })));
