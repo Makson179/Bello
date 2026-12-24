@@ -188,8 +188,8 @@ function actions({ state, saver }, width, look, { Box, Text, Button }, act) {
   return rows.map(row => <Box flexDirection="row" gap={2}>{row}</Box>)
 }
 
-/** The rows of the facts, from the header to the buttons: `width` wide, only the legend may need the whole `room`. */
-function column(run, width, room, look, elements, act, { isSpaced, hasBar, hasRule, hasModels, isPadded }) {
+/** The rows of the facts, from the header to the buttons, `width` wide. */
+function column(run, width, look, elements, act, { isSpaced, hasBar, hasRule, hasModels, isPadded }) {
   const { Box, Text } = elements
   const words = { running: '  working', done: '  done', failed: '  failed', stopped: '  stopped' }
   const facts = factsOf(run)
@@ -217,7 +217,7 @@ function column(run, width, room, look, elements, act, { isSpaced, hasBar, hasRu
   if (isPadded) for (let left = 5 - facts.length; left > 0; left--) rows.push(empty())
   if (hasBar && run.costs.length) {
     const gap = isSpaced ? [empty()] : []
-    rows.push(...gap, bar(run.costs, width, look, elements), ...gap, legend(run.costs, room, look, elements))
+    rows.push(...gap, bar(run.costs, width, look, elements), ...gap, legend(run.costs, width, look, elements))
   }
   return [...rows, ...(isSpaced ? [empty()] : []), ...actions(run, width, look, elements, act)]
 }
@@ -258,7 +258,7 @@ export function card(run, space, look, pose, elements, act) {
   const room = space.columns - (isWide ? MASCOT : 0)
   const width = Math.min(FACTS, room)
   const layouts = isWide ? LAYOUTS : LAYOUTS.slice(1)
-  const all = layouts.map(layout => column(run, width, room, colours, elements, act, layout))
+  const all = layouts.map(layout => column(run, width, colours, elements, act, layout))
   const rows = all.find(rows => rows.length <= space.rows) ?? all.at(-1)
   const mascot = !isWide ? 0 : space.rows >= SIZE.rows ? SIZE.rows : space.rows >= SIZE.rows - 2 ? SIZE.rows - 2 : 0
   const facts = <Box flexDirection="column" width={room} mono>{rows}</Box>

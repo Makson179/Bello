@@ -168,10 +168,15 @@ def test_bars_shrink_and_then_go_in_a_narrow_terminal() -> None:
 
 def test_the_cost_by_role_with_everything_else_as_the_rest() -> None:
     assert ended().costs == (Cost("coder", "$3.10", 310 / 590), Cost("review", "$1.44", 144 / 590), Cost("adversary", "$1.02", 102 / 590),
-                             Cost("rest", "$0.340", 34 / 590))
+                             Cost("rest", "$0.34", 34 / 590))
     free = [band("coder", "Coder", 0.0), band("subagents", "Coder's helpers", 6000.0), band("reviewer", "Completion review", 2000.0)]
     assert ended(bands=free, unit=None).costs == (Cost("review", "2.0K", 0.25), Cost("rest", "6.0K", 0.75))
     assert ended(bands=[]).costs == ()
+
+
+@pytest.mark.parametrize(("cents", "amount"), [(0.35, "<$0.01"), (0.99, "<$0.01"), (1, "$0.01"), (11.6, "$0.12"), (590, "$5.90"), (12345, "$123.45")])
+def test_the_cost_of_a_role_has_dollars_and_cents(cents: float, amount: str) -> None:
+    assert ended(bands=[band("coder", "Coder", cents * 1000)]).costs == (Cost("coder", amount, 1.0),)
 
 
 def test_the_models_that_wrote_and_checked() -> None:

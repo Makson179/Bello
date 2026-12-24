@@ -283,17 +283,22 @@ test('with less room the least important things go first', async ($, on) => {
   expect(await narrow.rows()).toEqual([DONE.summary[0], 'all on Opus 5.5  $8.80', DONE.summary[3], '[ Close ]'])
 })
 
-test('every part of the bar has a cell, and small costs keep their amounts where there is room', async ($, on) => {
+test('every part of the bar has a cell, and the row beneath it is never longer', async ($, on) => {
   const at = session(on)
-  const costs = [['coder', 0.985], ['review', 0.005], ['adversary', 0.005], ['rest', 0.005]].map(([role, share]) => ({ role, share, amount: '$0.0041' }))
+  const costs = [['coder', 0.985, '$0.42'], ['review', 0.005, '<$0.01'], ['adversary', 0.005, '<$0.01'], ['rest', 0.005, '<$0.01']]
+    .map(([role, share, amount]) => ({ role, share, amount }))
   at.write({ ...DONE, costs })
   await begin($)
   await command($)
-  const legend = '■ coder $0.0041  ■ review $0.0041  ■ adversary $0.0041  ■ rest $0.0041'
+  const legend = '■ coder $0.42 ■ review <$0.01 ■ adversary <$0.01 ■ rest <$0.01'
+  expect(legend.length).toBeLessThan(RULE.length)
   expect(await (await mountBand($)).rows()).toContain(legend)
-  const narrow = await (await mountBand($, { columns: 70, maxRows: 20, isFirst: false })).rows()
+  const narrow = await (await mountBand($, { columns: 66, maxRows: 20, isFirst: false })).rows()
   expect(narrow).toContain('■ coder  ■ review  ■ adversary  ■ rest')
-  expect(narrow).toContain(`${'▄'.repeat(57)} ▄ ▄ ▄`)
+  expect(narrow).toContain(`${'▄'.repeat(55)} ▄ ▄ ▄`)
+  at.write({ ...DONE, costs: costs.map(cost => ({ ...cost, amount: '$1234.56' })) }, 1)
+  await at.look()
+  expect(await (await mountBand($, { isFirst: false })).rows()).toContain('■ coder  ■ review  ■ adversary  ■ rest')
 })
 
 const OFF = ['next     log distiller on: about 9% less,', '         score 1.3 to 1.7 points lower in our tests']

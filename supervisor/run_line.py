@@ -251,7 +251,7 @@ def _costs(view: dict[str, Any]) -> tuple[Cost, ...]:
         role = ROLES.get(band["id"], "rest")
         spent[role] = spent.get(role, 0.0) + band["weighted"]
     total = sum(spent.values())
-    return tuple(Cost(role, _amount(spent[role], view["unit"]), spent[role] / total)
+    return tuple(Cost(role, _short_amount(spent[role], view["unit"]), spent[role] / total)
                  for role in (*ROLES.values(), "rest") if spent.get(role, 0.0) > 0)
 
 
@@ -349,6 +349,15 @@ def _amount(weighted: float, unit: float | None) -> str:
     if weighted >= 1e3:
         return _fixed(weighted / 1e3, 0 if weighted >= 1e5 else 1) + "K"
     return _fixed(weighted, 0)
+
+
+def _short_amount(weighted: float, unit: float | None) -> str:
+    """The same for a row with little room: dollars and cents."""
+
+    if not unit:
+        return _amount(weighted, unit)
+    usd = weighted * unit
+    return "$" + _fixed(usd, 2) if usd >= 0.01 else "<$0.01"
 
 
 def _model(name: str) -> str:
