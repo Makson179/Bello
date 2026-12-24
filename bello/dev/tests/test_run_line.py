@@ -394,7 +394,7 @@ def test_the_process_ends_with_the_run(tmp_path: Path) -> None:
 def test_the_process_writes_the_end_of_a_run_whose_bello_is_gone(tmp_path: Path) -> None:
     activity_story.write_run(tmp_path)
     process = subprocess.Popen([sys.executable, "-P", "-m", "supervisor.run_line_writer", str(tmp_path), "0"],
-                               stdin=subprocess.PIPE, env={**os.environ, "PYTHONPATH": str(Path(__file__).parents[1])})
+                               stdin=subprocess.PIPE, env={**os.environ, "PYTHONPATH": str(Path(__file__).parents[2])})
     process.stdin.close()
     assert process.wait(timeout=30) == 0
     assert read(tmp_path).state == "done"

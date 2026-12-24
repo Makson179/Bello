@@ -382,13 +382,13 @@ def test_bello_config_takes_the_switchs_setting(tmp_path: Path, started: list) -
 
 
 def test_the_card_in_claude_code_presses_the_same_savers() -> None:
-    script = Path(__file__).resolve().parents[1] / "plugins" / "bello" / "claude-code" / "run.js"
+    script = Path(__file__).resolve().parents[2] / "plugins" / "bello" / "claude-code" / "run.js"
     [savers] = re.findall(r"^const SAVERS = new Map\((.*)\)$", script.read_text(encoding="utf-8"), re.M)
     assert dict(re.findall(r"\['([^']+)', '([^']+)'\]", savers)) == {name: saver.setting for name, saver in run_card.SAVERS.items()}
 
 
 def test_both_cards_say_it_in_the_same_words() -> None:
-    folder = Path(__file__).resolve().parents[1] / "plugins" / "bello" / "claude-code"
+    folder = Path(__file__).resolve().parents[2] / "plugins" / "bello" / "claude-code"
     theirs = "".join((folder / name).read_text(encoding="utf-8") for name in ("run.js", "run-line.jsx", "card.jsx"))
     ours = Path(run_card.__file__).read_text(encoding="utf-8") + PAGE.read_text(encoding="utf-8")
     for words in (" on from the next run", ": about ", "% less", "ot saved: ", "bello did not answer", "bello config gave an error", "Open the map",
