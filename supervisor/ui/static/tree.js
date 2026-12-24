@@ -6,7 +6,7 @@
 import { GraphView } from './graph.js';
 import { Off, still } from './motion.js';
 import { storyOf } from './story.js';
-import { clockText, layoutTree, rootRows } from './treelayout.js';
+import { PLATE, clockText, layoutTree, rootRows } from './treelayout.js';
 import { axisAt, coreAt } from './treeform.js';
 import { drawCap, drawStep, lookOf, REACH } from './treenodes.js';
 import { clamp } from './treemath.js';
@@ -17,7 +17,7 @@ import { treeStory } from './treesteps.js';
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const TALL = 688;                 // px of height the tree is made for: with more it grows, up to K_MAX, with less it is drawn a little smaller
 const K_MAX = 1.35, K_MIN = 0.82, LOWEST = 480;
-const SHRINK = 0.66;              // a tree a little wider than the area is drawn this much smaller at most, when all of it fits then
+const SHRINK = 0.64;              // a tree a little wider than the area is drawn this much smaller at most, when all of it fits then
 const STEPS = 1.5, WORDS = 1.35;  // in a tree drawn smaller the steps and the words keep their size, up to so many times what they would have
 const TRUNK_AT = 0.474;           // how far down the trunk lies
 const PHONE_GROUND = 112;
@@ -54,7 +54,7 @@ export class TreeView extends GraphView {
   // The branch whose name an element is.
   nameAt(target) {
     const el = target.closest ? target.closest('.tName') : null, rec = el && this.capRecs.get(el.dataset.step);
-    return rec ? rec.c.id.slice(5) : '';
+    return rec ? rec.c.limb : '';
   }
 
   // The step nearest to the pointer, within REACH px of it.
@@ -110,7 +110,7 @@ export class TreeView extends GraphView {
     this.limbLit = key;
     this.stage.focus(key);
     for (const rec of this.nodeRecs.values()) { const own = of(rec.n.id); rec.g.classList.toggle('tFaint', !!key && !!own && own !== key); }
-    for (const rec of this.capRecs.values()) { const own = rec.c.name ? rec.c.id.slice(5) : of(rec.c.id); rec.g.classList.toggle('tFaint', !!key && !!own && own !== key); }
+    for (const rec of this.capRecs.values()) { const own = rec.c.limb || of(rec.c.id); rec.g.classList.toggle('tFaint', !!key && !!own && own !== key); }
   }
 
   // The step the pointer means comes forward at once: drawn once more over the others, there it grows.
@@ -160,7 +160,7 @@ export class TreeView extends GraphView {
     const phone = this.phone(), full = this.fit ? W : Math.max(W, window.innerWidth - this.scroll.getBoundingClientRect().left), tall = Math.max(H, LOWEST), keep = (k, most) => (k < 1 ? Math.min(1 / k, most) : 1);
     const make = (k, ground) => {
       const up = (tall * TRUNK_AT) / k;
-      return { k, ground, tree: layoutTree(this.story, { up, down: tall / k - up, measure: this.measure, label: this.handlers.timeLabel, step: keep(k, STEPS), say: keep(k, WORDS) }) };
+      return { k, ground, tree: layoutTree(this.story, { up, down: tall / k - up, measure: this.measure, label: this.handlers.timeLabel, plates: !this.fit || k >= 0.8, brief: phone, step: keep(k, STEPS), say: keep(k, WORDS) }) };
     };
     const groundAt = (k) => (phone ? PHONE_GROUND : Math.round(GROUND * Math.max(0.86, Math.min(k, 1.2))));
     // the whole of it in the width, if it need not be smaller than `least` for that
@@ -192,8 +192,10 @@ export class TreeView extends GraphView {
         return { id: n.id, step: n.step, x: X(n.x), y: Y(n.y), r: n.r * k, row: rows.length + i, col: i, color: look.color, rowColor: [look.sign, look.count, look.open, look.full, look.size, winter].join('|'), look, inline: null, limb: n.limb };
       }),
       cols: order.map((n) => ({ t0: n.step.t, x: X(n.x), steps: [n.id] })),
-      captions: words ? tree.captions.map((c) => ({ ...c, x0: X(c.x0), x1: X(c.x1), y0: Y(c.y0), y1: Y(c.y1), side: c.align, tag: null, color: '#fff', weight: 400 })).concat(tree.names.map((n) => ({ id: n.id, name: true, agent: n.agent, lines: [n.text], time: '', tag: null, align: 'left', side: 'name',
-        x0: X(n.box[0]), x1: X(n.box[2]), y0: Y(n.box[1]), y1: Y(n.box[3]), color: '#b9e2ff', weight: 400, free: n.free.map((r) => r.map(X)), span: n.span.map(X) }))) : [],
+      captions: [...(words ? tree.captions.map((c) => ({ ...c, x0: X(c.x0), x1: X(c.x1), y0: Y(c.y0), y1: Y(c.y1), side: c.align, tag: null, color: '#fff', weight: 400 })) : []),
+        ...tree.plates.map((n) => ({ id: n.id, plate: true, limb: n.limb, agent: n.agent, lines: n.lines, time: '', tag: null, align: 'center', side: 'plate', x0: X(n.box[0]), x1: X(n.box[2]), y0: Y(n.box[1]), y1: Y(n.box[3]), color: '#fff', weight: 600 })),
+        ...(words ? tree.names : []).map((n) => ({ id: n.id, name: true, limb: n.limb, agent: n.agent, lines: [n.text], time: '', tag: null, align: 'left', side: 'name',
+          x0: X(n.box[0]), x1: X(n.box[2]), y0: Y(n.box[1]), y1: Y(n.box[3]), color: '#b9e2ff', weight: 400, free: n.free.map((r) => r.map(X)), span: n.span.map(X), after: n.plate == null ? null : X(n.plate) }))],
       connectors: [], lineSegs: [], ruler: [], main: rows.length, headWidth: ground,
       now: live ? { x: this.reach(tree, k), ya: Y(-74), yb: Y(60), label: '', cuts: [], next: this.story.next && !this.fit ? { x: X(tree.tip) + 16, y: Y(axisOf(tree)), text: 'next: ' + this.story.next } : null } : null,
       svgW: Math.max(W - ground, Math.ceil(X(tree.right))), totalH: low, contentRight: X(tree.right),
@@ -251,14 +253,23 @@ export class TreeView extends GraphView {
     const c = rec.c, into = rec.slide = c.name ? S('g', { class: 'tSlide' }, rec.g) : null;
     const text = (content, attrs) => { const node = S('text', { 'text-anchor': c.align === 'right' ? 'end' : c.align === 'center' ? 'middle' : 'start', ...attrs }, into || rec.g); node.textContent = content; return node; };
     rec.slid = 0;
-    rec.g.classList.toggle('tName', !!c.name);
-    rec.lines = c.lines.map((line) => text(line, { class: c.name ? 'tNameText' : 'tCapText', fill: c.color }));
+    rec.g.classList.toggle('tName', !!c.limb);
+    rec.g.classList.toggle('tPlate', !!c.plate);
+    rec.box = c.plate ? S('rect', { class: 'tPlateBox' }, rec.g) : null;
+    rec.lines = c.lines.map((line, i) => text(line, { class: c.plate ? (i ? 'tPlateDoes' : 'tPlateWho') : c.name ? 'tNameText' : 'tCapText', fill: c.plate ? null : c.color }));
     rec.timeEl = c.time ? text(c.time, { class: 'tCapTime', fill: rec.nrec && rec.nrec.n.step.kind === 'task' ? '#f1e8e3' : TREE.mute }) : null;
     rec.tagEl = null;
   }
 
   capPlace(rec, x0, y0) {
     const c = rec.c, k = this.geo.k * this.geo.tree.w, x = f1(c.align === 'right' ? x0 + c.x1 - c.x0 : c.align === 'center' ? x0 + (c.x1 - c.x0) / 2 : x0);
+    if (c.plate) {
+      const w = c.x1 - c.x0, h = c.y1 - c.y0, two = rec.lines.length > 1;
+      for (const [key, v] of [['x', x0], ['y', y0], ['width', w], ['height', h], ['rx', Math.min(h / 2, 13 * k)]]) rec.box.setAttribute(key, f1(v));
+      rec.lines.forEach((line, i) => { line.setAttribute('x', x); line.setAttribute('y', f1(y0 + h / 2 + (two ? (i ? 11.6 : -2.6) : 4.4) * k)); line.setAttribute('font-size', f1(parseFloat((i ? PLATE.does : PLATE.who).slice(4)) * k)); });
+      rec.px = x0; rec.py = y0; rec.pk = k;
+      return;
+    }
     rec.lines.forEach((line, i) => { line.setAttribute('x', x); line.setAttribute('y', f1(y0 + (15 + 20 * i) * k)); line.setAttribute('font-size', f1((c.name ? 13 : 14.5) * k)); });
     if (rec.timeEl) { rec.timeEl.setAttribute('x', x); rec.timeEl.setAttribute('y', f1(y0 + (20 * c.lines.length + 13) * k)); rec.timeEl.setAttribute('font-size', f1(12 * k)); }
     rec.px = x0; rec.py = y0; rec.pk = k;
@@ -269,12 +280,14 @@ export class TreeView extends GraphView {
     this.dawn();
   }
 
-  // The words as the view has them: a helper's name stands over the middle of what is seen of its branch, also when that is
-  // longer than the view, and words that come to the edge of the ground go as a whole, before they are cut.
+  // The words as the view has them: while the plate of a helper's branch is out of view its name stands over the middle of
+  // what is seen of the branch, and words that come to the edge of the ground go as a whole, before they are cut. (A plate
+  // stands in the wood and goes with it.)
   dawn() {
     const left = this.scroll.scrollLeft, view = this.scroll.clientWidth - this.headWidth(), { y0 } = this.geo, near = 44 * clamp(left / 40, 0, 1);
     for (const rec of this.capRecs.values()) {
       const c = rec.c;
+      if (c.plate) continue;
       let dx = 0;
       if (rec.slide && c.free.length && (c.span[0] < left || c.span[1] > left + view)) {
         const w = c.x1 - c.x0, a = Math.max(c.span[0], left + near + 6), b = Math.min(c.span[1], left + view - 12);
@@ -290,13 +303,13 @@ export class TreeView extends GraphView {
         rec.slide.style.transform = `translateX(${f1(dx)}px)`;
         rec.slid = dx;
       }
-      rec.g.classList.toggle('tOut', left > 1 && c.x0 + dx - left < near - bend((c.y0 + c.y1) / 2 - y0) * 0.4);
+      rec.g.classList.toggle('tOut', (c.name && c.after != null && c.after - left > 20) || (left > 1 && c.x0 + dx - left < near - bend((c.y0 + c.y1) / 2 - y0) * 0.4));
     }
   }
 
   // The light round the end of a run that completed. (Nothing else is drawn between the steps: what goes from one to
   // another goes through the wood.)
-  syncLinks() {
+  syncLinks(moves) {
     const { tree, k, y0 } = this.geo, layer = this.layers.links, end = tree.crown && tree.end, sig = end ? [k, y0, end.x].join('|') : '';
     if (sig === this.sunSig) return;
     this.sunSig = sig;
@@ -304,7 +317,7 @@ export class TreeView extends GraphView {
     if (!end) return;
     const defs = S('radialGradient', { id: 'tSun' }, S('defs', {}, layer));
     for (let i = 0; i <= 10; i++) { const p = i / 10; S('stop', { offset: p, 'stop-color': p < 0.3 ? '#ffffff' : '#cfe6ff', 'stop-opacity': (0.19 * (1 - p) ** 2.6).toFixed(4) }, defs); }
-    S('circle', { cx: f1(end.x * k), cy: f1(y0 + end.y * k), r: f1(190 * k), fill: 'url(#tSun)' }, layer);
+    S('circle', { class: moves ? 'tRise' : null, cx: f1(end.x * k), cy: f1(y0 + end.y * k), r: f1(190 * k), fill: 'url(#tSun)' }, layer);
   }
 
   syncSegs(moves, now) {
@@ -326,6 +339,13 @@ export class TreeView extends GraphView {
       this.stage.openFor(rec.id, rec.e.t0, now);
     }
     for (const rec of this.live.caps) {
+      const c = rec.c;
+      if (c.plate && rec.pass === this.pass && rec.e && rec.e.on && rec.e.t0 >= now) {
+        const L = this.geo.tree.limbs.find((q) => q.key === c.limb), x = c.x1 / this.geo.k;
+        rec.e.t0 = Math.max(now, this.stage.reaches({ limb: L.id, x, y: ((c.y0 + c.y1) / 2 - this.geo.y0) / this.geo.k, r: 0 }, now));
+        for (const q of L.knots) if (q.id.startsWith('plate:')) this.stage.openFor(q.id, rec.e.t0, now);
+        continue;
+      }
       const e = rec.nrec && rec.nrec.e;
       if (e && e.on && e.t0 > now && rec.e && rec.e.on && rec.e.t0 >= now) rec.e.t0 = e.t0;
     }
@@ -469,8 +489,8 @@ export class TreeView extends GraphView {
     return {
       k: geo.k, fit: geo.fit, hover: geo.hover, svgW: geo.svgW, totalH: geo.totalH, headWidth: this.headWidth(), y0: geo.y0, right: t.right, tip: t.tip, live: t.live,
       nodes: geo.nodes.map((n) => ({ id: n.id, kind: n.step.kind, x: n.x, y: n.y, r: n.r, t: n.step.t, agent: n.step.agent, limb: n.limb })),
-      captions: geo.captions.filter((c) => !c.name).map((c) => ({ id: c.id, x0: c.x0, y0: c.y0, x1: c.x1, y1: c.y1, lines: c.lines, time: c.time })),
-      names: t.names.map((n) => n.text), rows: geo.rows.map((r) => ({ id: r.agent.id, role: r.agent.role, name: r.agent.name, y: r.y })),
+      captions: geo.captions.filter((c) => !c.limb).map((c) => ({ id: c.id, x0: c.x0, y0: c.y0, x1: c.x1, y1: c.y1, lines: c.lines, time: c.time })),
+      names: t.names.map((n) => n.text), plates: geo.captions.filter((c) => c.plate).map((c) => ({ limb: c.limb, agent: c.agent, lines: c.lines, x0: c.x0, x1: c.x1, y0: c.y0, y1: c.y1 })), rows: geo.rows.map((r) => ({ id: r.agent.id, role: r.agent.role, name: r.agent.name, y: r.y })),
       limbs: t.limbs.filter((L) => L.form !== 'loop').map((L) => ({ id: L.id, key: L.key, role: L.role, side: L.side, state: L.state, x: L.x, end: L.end, live: !!L.live, leaves: L.state === 'leaves' ? L.clumps.length : 0 })),
       loops: t.limbs.filter((L) => L.form === 'loop').map((L) => ({ id: L.id, lane: L.lane, side: L.side, from: L.q.u0, to: L.q.u1, bare: !!L.bare })), backs: t.limbs.filter((L) => L.back).map((L) => ({ id: L.id, to: L.back.to })), crown: !!t.crown, frayed: !!t.fray || !!t.stopped,
       now: geo.now ? { x: geo.now.x, next: geo.now.next ? geo.now.next.text : null } : null, start: this.story.start,

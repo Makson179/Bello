@@ -994,9 +994,9 @@ def test_bellos_readiness_reminder_is_a_named_message_to_the_coder(browser: Brow
         page.click(line)
         page.wait_for(f"{PANEL_OPEN} && {PANEL_REDRAWN} && {PANEL_TITLE} === {_js(REMINDER)}", message="the reminder's details")
         text = page.eval(PANEL_TEXT)
-        # In Bello's words, with the message itself; it is not a helper reporting back.
+        # In Bello's words, with the message itself; it is not a subagent reporting back.
         assert "Bello reminded the coder once after a turn that ended without the readiness marker" in text, text
-        assert NO_MARKER_TURN_END_NUDGE in text and "helper" not in text, text
+        assert NO_MARKER_TURN_END_NUDGE in text and "subagent" not in text, text
 
 
 def _assert_only_checking(page: Browser) -> None:
@@ -4854,7 +4854,7 @@ def test_ask_the_mascot_it_walks_there_reads_and_answers_with_numbered_steps_and
         page.wait_for("!!document.querySelector('.askInput') && document.activeElement === document.querySelector('.askInput .askText')",
                       message="the input line by the mascot, ready to type")
         assert page.eval("[...document.querySelectorAll('.askHint')].map((b) => b.textContent)") == [
-            "Is the run stuck?", "What is the coder doing?", "What did the helpers do?"]
+            "Is the run stuck?", "What is the coder doing?", "What did the subagents do?"]
         page.type("What did the helpers do?")
         page.key("Enter")
         page.wait_for(f"!!{ASK}.pending && {THE_MASCOT}.asking === 'reading' && !document.querySelector('.askInput')", message="the question went")

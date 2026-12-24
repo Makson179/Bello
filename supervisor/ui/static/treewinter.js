@@ -6,9 +6,9 @@
 // off, keep prints and step back with its limb while the wood stays as it is painted. It comes with the wood: what grows has
 // a front of snow that follows the wood's own, never before it.
 
-import { clamp, ease } from './treemath.js';
+import { allOf, clamp, ease } from './treemath.js';
 import { coreAt } from './treeform.js';
-import { ON_LEAVES, ON_WOOD, Columns, boxOf, drawSnow, pile } from './treesnow.js';
+import { ON_BOUGHS, ON_CROWN, ON_LEAVES, ON_WOOD, Columns, boxOf, drawSnow, pile } from './treesnow.js';
 import { NorthernLights, edgeSnow, paintNight, trunkLine } from './treenight.js';
 import { Air } from './treeair.js';
 import { Marks } from './treemarks.js';
@@ -22,8 +22,10 @@ const FRESH = 0.18;                 // of a limb's time behind the front the sno
 const TIP = [8, 70];                // px behind the trunk's end where it begins, and until it is all there
 const FREE = 34;                    // px round the last step without snow (it has a cap)
 const APART = 4, BESIDE = 14;       // px between snow and words, and beside them until it is as deep as it would be
+const SHORT = 6;                    // px of leaves that are too few for snow
 const SINKS = 2.6;                  // px the mascot's feet are down in the snow
 const SHARE = 3;                    // ms of a frame for the snow that a new layout has changed
+const CELL = 4;                     // px of the page: how finely the snow of the crown knows since when there is wood under it
 
 export class Winter {
   constructor(stage, { canvasOf, box }) {
@@ -38,6 +40,7 @@ export class Winter {
     this.make = canvasOf;
     this.covers = new Map();        // tile|piece → { i, key, sig, piles, canvas, at, img }
     this.todo = new Set();          // the ones that wait to be worked out anew
+    this.made = new Map();          // tile → the snow of the crown there (crownWork)
     this.shown = new Map();         // tile → what it was worked out from
     this.fronts = new Map();        // limb → { sig, len, from, g, at: how far its snow is }
     this.tip = null;                // the same for the trunk and for the crown
@@ -172,50 +175,126 @@ export class Winter {
   pieces(i) {
     const S = this.stage, T = S.tree, [x0, x1] = S.tileSpan(i), out = [], said = this.wordsNear(x0, x1).map((b) => b.map(Math.round).join()).join(';');
     const list = S.order.filter((rec) => rec.x1 > x0 && rec.x0 < x1), ids = list.map((rec) => rec.L.key + rec.sig + rec.ids).join('/');
-    if (S.at && T.nodes.length) out.push([' ', S.trunkSig(i, S.at.kind === 'crown' ? T.crown.x0 : Infinity) + said + ids + (i ? '' : S.firstIds)]);
-    if (S.at && S.at.kind === 'crown' && x1 > T.crown.x0) out.push([' crown', S.at.key + said + S.firstIds]);
+    if (S.at && T.nodes.length) out.push([' ', S.trunkSig(i, S.at.kind === 'crown' ? T.crown.x0 : Infinity) + said + ids + (S.at.crown && x1 + PAD > T.crown.x0 ? 'crown' : '') + (i ? '' : S.firstIds)]);
+    if (S.at && S.at.crown && x1 > T.crown.x0) out.push([' crown', this.crownSig(i)]);
     for (const rec of list) out.push([rec.L.key, ids + said]);
     return out;
   }
 
   // The snow of one piece in the tree's px from x0 to x1: its surfaces.
   piles(key, x0, x1, now) {
-    const S = this.stage, T = S.tree, C = new Columns(Math.max(0, x0 - PAD), x1 + PAD), n = C.n, most = this.roomUnder(this.wordsNear(x0, x1)), out = [];
-    const near = (rec) => rec.x1 > C.x0 && rec.x0 < C.x0 + n, trunk = (own, end) => {
-      const K = S.knots(T.knots, C.x0, C.x0 + n, 34, now);
-      for (let i = 0; i < n && C.x0 + i <= end; i++) { const x = C.x0 + i, y = trunkTop(x); K.at(x, y); C.put(i, K.py, K.py + 2 * coreAt(x) + 6, x, own); }
-      if (C.x0 < ROOT_IN) for (const rec of S.roots.values()) if (rec.wood) C.wood(rec.wood.parted, own, S.o.k);
-    };
-    const crown = S.at && S.at.kind === 'crown' ? T.crown : null, end = crown ? crown.x0 : Infinity;
-    if (key === ' ' || key === ' crown') {
-      trunk(key === ' ' ? 1 : 2, end);
-      if (crown && C.x0 + n > crown.x0) C.wood(S.crownOf(), key === ' ' ? 2 : 1);
+    // (the trunk is only worked out up to a little way into the crown)
+    const S = this.stage, T = S.tree, crown = S.at && S.at.kind === 'crown' ? T.crown : null, C = new Columns(Math.max(0, x0 - PAD), Math.min(x1, key === ' ' && crown ? crown.x0 : Infinity) + PAD), n = C.n, most = this.roomUnder(this.wordsNear(x0, x1, key)), out = [];
+    const near = (rec) => rec.x1 > C.x0 && rec.x0 < C.x0 + n;
+    if (key === ' ') {
+      this.trunk(C, 1, crown ? crown.x0 : Infinity, now);
+      if (crown && S.at.crown && C.x0 + n > crown.x0) C.wood(S.at.crown, 2);
       for (const rec of S.order) if (near(rec)) C.wood(S.woodOf(rec, now), 2);
-      const held = crown ? (x, y) => ease((Math.hypot(x - T.end.x, y - T.end.y) - FREE * T.z) / 3) : null;
-      if (key === ' crown') out.push(...this.leaves(S.crownOf(), x0, x1, most));
-      for (const run of C.tops()) { if (key === ' ') run.t = run.t.map((_, i) => run.x0 + i); out.push(pile(run, ON_WOOD, { held, most })); }
+      const held = crown ? this.beside(T) : null;
+      for (const run of C.tops()) { run.t = run.t.map((_, i) => run.x0 + i); out.push(pile(run, ON_WOOD, { held, most })); }
       return out;
     }
     const rec = S.limbs.get(key), wood = S.woodOf(rec, now);
     C.wood(wood);
-    trunk(2, S.at ? S.at.to : Infinity);
+    this.trunk(C, 2, S.at ? S.at.to : Infinity, now);
     // what lies before it
     for (const q of S.order.slice(S.order.indexOf(rec) + 1)) if (near(q)) C.wood(S.woodOf(q, now), 2);
     out.push(...this.leaves(wood, x0, x1, most));
     for (const run of C.tops()) out.push(pile(run, ON_WOOD, { most }));
     return out;
   }
+  // The end of the trunk under the crown, softly: against the sky its cut would be seen.
+  soften(ctx, x0, x1) {
+    const fade = ctx.createLinearGradient(x0, 0, x1, 0);
+    fade.addColorStop(0, 'rgba(0,0,0,0)'); fade.addColorStop(1, '#000');
+    ctx.save();
+    ctx.globalCompositeOperation = 'destination-out'; ctx.fillStyle = fade;
+    ctx.fillRect(x0, -200, x1 - x0 + 80, 400);
+    ctx.restore();
+  }
+  // The trunk as columns: its upper edge, parted around the steps, and the roots it begins with.
+  trunk(C, own, end, now) {
+    const S = this.stage, K = S.knots(S.tree.knots, C.x0, C.x0 + C.n, 34, now);
+    for (let i = 0; i < C.n && C.x0 + i <= end; i++) { const x = C.x0 + i, y = trunkTop(x); K.at(x, y); C.put(i, K.py, K.py + 2 * coreAt(x) + 6, x, own); }
+    if (C.x0 < ROOT_IN) for (const rec of S.roots.values()) if (rec.wood) C.wood(rec.wood.parted, own, S.o.k);
+  }
+  // None round the run's last step.
+  beside(T) { return (x, y) => ease((Math.hypot(x - T.end.x, y - T.end.y) - FREE * T.z) / 3); }
   leaves(wood, x0, x1, most) {
     if (!wood.front.length) return [];
     const C = new Columns(Math.max(0, x0 - PAD), x1 + PAD);
     C.leaves(wood.front);
-    return C.tops(2.5, 6).map((run) => pile(run, ON_LEAVES, { most }));
+    return C.tops(2.5, 6).filter((run) => run.y.length > SHORT).map((run) => pile(run, ON_LEAVES, { most }));
   }
 
-  // The words near a stretch of the tree, in its px: [x0, y0, x1, y1]. (A name that goes along its branch: wherever it may stand.)
-  wordsNear(x0, x1) {
+  // ---- the snow of the crown ----------------------------------------------------------------------------------------------------------
+  // It is a lot of it, so it is worked out in small pieces together with the crown's wood, before that grows (treestage.js
+  // crownWork): for each tile what lies there, a picture of all of it, and since when there is wood under each place. While
+  // the crown grows a frame only has to show as much of the picture as has wood by then.
+  *crownWork(wood) {
+    const S = this.stage, made = this.made = new Map();
+    for (let i = S.tileAt(S.tree.crown.x0), to = S.tileAt(S.tree.right); i <= to; i++) {
+      const [x0, x1] = S.tileSpan(i), m = { sig: this.size() + this.crownSig(i), piles: yield* this.crownPiles(wood, x0, x1) };
+      m.at = this.boxOn(m.piles, x0, x1);
+      if (m.at) { m.full = document.createElement('canvas'); yield* this.picture(m.full, m); m.since = this.since(m); }
+      made.set(i, m);
+      yield;
+    }
+  }
+  size() { const { k, dpr, y0 } = this.stage.o; return [k, dpr, y0].join(); }
+  crownSig(i) { const S = this.stage, [x0, x1] = S.tileSpan(i); return 'crown' + S.at.key + this.wordsNear(x0, x1).map((b) => b.map(Math.round).join()).join(';') + S.firstIds; }
+  *crownPiles(wood, x0, x1) {
+    const S = this.stage, T = S.tree, from = Math.max(0, x0 - PAD), C = new Columns(from, x1 + PAD), F = new Columns(from, x1 + PAD), most = this.roomUnder(this.wordsNear(x0, x1)), held = this.beside(T), out = [];
+    this.trunk(C, 2, T.crown.x0);
+    for (const part of wood.parts) { C.part(part); yield; }
+    C.holes(wood.holes);
+    for (const rec of S.order) if (rec.x1 > C.x0 && rec.x0 < C.x0 + C.n) { C.wood(S.woodOf(rec), 2); yield; }
+    for (let i = 0; i < wood.front.length; i += 400) { F.leaves(wood.front.slice(i, i + 400)); yield; }
+    for (const run of yield* F.topping(2.5, 6)) if (run.y.length > SHORT) { out.push(pile(run, ON_CROWN, { most })); yield; }
+    for (const run of yield* C.topping()) { out.push(pile(run, ON_BOUGHS, { held, most })); yield; }
+    return out;
+  }
+  // All of the snow of some surfaces on a canvas.
+  *picture(canvas, { piles, at }) {
+    const { k, dpr, y0 } = this.stage.o, W = canvas.width = Math.max(1, Math.round(at[2] * dpr)), H = canvas.height = Math.round(at[3] * dpr), ctx = canvas.getContext('2d'), img = ctx.createImageData(W, H);
+    for (const q of piles) { drawSnow(img.data, W, H, { s: k * dpr, ox: at[0] * dpr, oy: (at[1] - y0) * dpr }, [q]); yield; }
+    ctx.putImageData(img, 0, 0);
+  }
+  // Since when there is wood under each CELL of a picture: the latest of what lies there; -1 where there is none.
+  since({ piles, at: [x, y, w, h] }) {
+    const { k, y0 } = this.stage.o, W = Math.ceil(w / CELL) + 1, H = Math.ceil(h / CELL) + 1, t = new Float32Array(W * H).fill(-1), all = new Float32Array(W * H).fill(-1);
+    for (const q of piles) for (let i = 0; i < q.n; i++) {
+      if (q.own && q.own[i] !== 1) continue;
+      const X = Math.floor(((q.x0 + i) * k - x) / CELL), to = Math.min(H - 1, Math.floor((y0 + (q.y[i] + 7) * k - y) / CELL));
+      if (X >= 0 && X < W) for (let Y = Math.max(0, Math.floor((y0 + (q.y[i] - q.h[i] - 1) * k - y) / CELL)); Y <= to; Y++) t[Y * W + X] = Math.max(t[Y * W + X], q.t[i]);
+    }
+    // (the places beside it as well: it is drawn larger, evenly)
+    for (let Y = 0; Y < H; Y++) for (let X = 0; X < W; X++) { let v = -1; for (let b = Math.max(0, Y - 1); b <= Math.min(H - 1, Y + 1); b++) for (let a = Math.max(0, X - 1); a <= Math.min(W - 1, X + 1); a++) v = Math.max(v, t[b * W + a]); all[Y * W + X] = v; }
+    return { W, H, t: all };
+  }
+  // The part of the crown's picture that has wood by now.
+  reveal(c, come) {
+    const { canvas, full, since: { W, H, t } } = c, ctx = canvas.getContext('2d'), { dpr } = this.stage.o;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalCompositeOperation = 'copy';
+    ctx.drawImage(full, 0, 0);
+    if (come) {
+      const mask = this.mask || (this.mask = document.createElement('canvas')), m = mask.getContext('2d');
+      mask.width = W; mask.height = H;
+      const img = m.createImageData(W, H), D = img.data;
+      for (let i = 0; i < t.length; i++) if (t[i] >= 0) D[4 * i + 3] = 255 * come(t[i]);
+      m.putImageData(img, 0, 0);
+      ctx.globalCompositeOperation = 'destination-in';
+      ctx.drawImage(mask, 0, 0, W * CELL * dpr, H * CELL * dpr);
+    }
+    ctx.globalCompositeOperation = 'source-over';
+  }
+
+  // The words near a stretch of the tree, in its px: [x0, y0, x1, y1]. (A name that goes along its branch: wherever it may stand.
+  // The words on a plate stand under the wood of their own branch, `own`: they do not keep the snow off it.)
+  wordsNear(x0, x1, own = null) {
     const { k, y0, words } = this.stage.o, out = [];
-    for (const c of words) for (const [a, b] of c.free && c.free.length ? c.free : [[c.x0, c.x0]]) {
+    for (const c of words) if (!(c.plate && c.limb === own)) for (const [a, b] of c.free && c.free.length ? c.free : [[c.x0, c.x0]]) {
       const from = a / k - APART, to = (b + c.x1 - c.x0) / k + APART;
       if (to > x0 - PAD && from < x1 + PAD) out.push([from, (c.y0 - y0) / k - APART, to, (c.y1 - y0) / k + APART]);
     }
@@ -227,20 +306,21 @@ export class Winter {
   }
 
   // The tile i as it has to be now; true when something of it was worked out anew.
-  stamp(i) { return this.stage.layouts + '|' + (this.stage.at ? this.stage.at.key : ''); }
+  stamp() { const { layouts, at } = this.stage; return layouts + '|' + (at ? at.key + (at.crown ? '|crown' : '') : ''); }
   stale(i) { return this.shown.get(i) !== this.stamp(i); }
   show(i, now = performance.now()) {
     if (!this.stale(i)) return false;
     this.shown.set(i, this.stamp(i));
-    const S = this.stage, [x0, x1] = S.tileSpan(i), seen = new Set(), size = [S.o.k, S.o.dpr, S.o.y0].join();
+    const S = this.stage, [x0, x1] = S.tileSpan(i), seen = new Set(), size = this.size();
     for (const [key, sig] of this.pieces(i)) {
       const id = i + '|' + key, full = size + sig;
       let c = this.covers.get(id);
       seen.add(id);
       if (c && c.sig === full) continue;
       if (!c) this.covers.set(id, c = { i, key, id, canvas: null, piles: null, img: null });
-      // (while the tree grows what lies there may stay for a frame or two: no frame gets long)
-      const waits = this.slow && (c.sig || (this.fronts.has(key) && this.fronts.get(key).from === 0));
+      // (while the tree grows what lies there may stay for a frame or two, and there is nothing yet on what only begins to
+      // grow: no frame gets long)
+      const f = this.fronts.get(key), waits = this.slow && (c.sig || (f && f.g) || (key === ' ' && x0 > S.tipAt(S.at, now)));
       c.sig = full;
       if (waits) this.todo.add(c); else this.lay(c, x0, x1, now);
     }
@@ -252,16 +332,15 @@ export class Winter {
 
   // Work a piece out, and draw it.
   lay(c, x0, x1, now) {
-    const { k, dpr, y0 } = this.stage.o;
+    const { dpr } = this.stage.o;
     this.todo.delete(c);
-    c.piles = this.piles(c.key, x0, x1, now);
-    const b = boxOf(c.piles);
-    c.at = null;
-    if (b) {
-      // (whole px of the page: the browser would stretch a canvas between two)
-      const left = Math.floor(Math.max(x0, b[0], 0) * k), right = Math.ceil(Math.min(x1, b[2]) * k), top = Math.floor(y0 + b[1] * k), low = Math.ceil(y0 + b[3] * k);
-      if (right > left && low > top) c.at = [left, top, right - left, low - top];
-    }
+    c.full = null;
+    if (c.key === ' crown') {
+      const made = this.made.get(c.i), m = made && made.sig === c.sig ? made : { piles: allOf(this.crownPiles(this.stage.crownOf(), x0, x1)) };
+      c.piles = m.piles; c.full = m.full; c.since = m.since;
+      m.full = null;
+    } else c.piles = this.piles(c.key, x0, x1, now);
+    c.at = this.boxOn(c.piles, x0, x1);
     if (!c.at) { if (c.canvas) c.canvas.remove(); c.canvas = null; return; }
     if (!c.canvas) { c.canvas = this.make('', this.host); c.canvas.className = this.lone && c.key[0] !== ' ' && c.key !== this.lone ? 'tFaint' : ''; }
     const [x, y, w, h] = c.at, W = Math.max(1, Math.round(w * dpr)), H = Math.round(h * dpr);
@@ -271,10 +350,19 @@ export class Winter {
     this.draw(c, now);
   }
 
+  // Where the snow of some surfaces lies between x0 and x1, in whole px of the page (the browser would stretch a canvas between two): [left, top, width, height].
+  boxOn(piles, x0, x1) {
+    const b = boxOf(piles), { k, y0 } = this.stage.o;
+    if (!b) return null;
+    const left = Math.floor(Math.max(x0, b[0], 0) * k), right = Math.ceil(Math.min(x1, b[2]) * k), top = Math.floor(y0 + b[1] * k), low = Math.ceil(y0 + b[3] * k);
+    return right > left && low > top ? [left, top, right - left, low - top] : null;
+  }
+
   draw(c, now) {
     c.spots = null;
     if (!c.canvas) return;
     const { k, dpr, y0 } = this.stage.o, { width: W, height: H } = c.canvas, ctx = c.canvas.getContext('2d'), come = this.come(c.key, now);
+    if (c.full) { this.reveal(c, come); c.part = !!come; if (!come) c.full = null; this.marks.lay(c, true); return; }
     if (!c.img) c.img = ctx.createImageData(W, H); else c.img.data.fill(0);
     drawSnow(c.img.data, W, H, { s: k * dpr, ox: c.at[0] * dpr, oy: (c.at[1] - y0) * dpr }, c.piles, come);
     ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -311,20 +399,25 @@ export class Winter {
   // ---- what grows -------------------------------------------------------------------------------------------------------------------------
   frame(now) {
     const S = this.stage, { at } = S;
-    if (at && at.crownGrow && !this.crown) this.crown = { t0: at.crownGrow.t0, dur: at.crownGrow.dur, pace: S.pace };
+    if (at && at.crownGrow) this.crown = { t0: at.crownGrow.t0, dur: at.crownGrow.dur, pace: S.pace };
+    // (the crown's wood has just been made)
+    if (S.range && (at && at.crown || null) !== this.has) { this.has = at.crown; for (let i = S.range[0]; i <= S.range[1]; i++) this.show(i, now); }
     let on = !!this.crown;
     for (const f of this.fronts.values()) if (f.g) on = true;
     const opens = S.opening.size > 0, tip = at ? S.tipAt(at, now) : 0, moved = tip !== this.tipWas;
     if (on || opens || moved || (at && at.grow)) this.moved = true;
     for (const c of this.covers.values()) {
-      const f = this.fronts.get(c.key), bends = f && f.g && f.g.bend;
-      if (bends || (opens && this.opens(c, now))) { this.lay(c, ...S.tileSpan(c.i), now); continue; }
+      const f = this.fronts.get(c.key);
+      if (f && f.g && f.g.bend) { this.lay(c, ...S.tileSpan(c.i), now); continue; }
+      // (where the wood opens for a step the snow follows it as often as there is time, and once more when it is open)
+      const open = opens && this.opens(c);
+      if (open || c.open) { c.open = open; this.todo.add(c); }
       if (this.todo.has(c)) continue;
       if (c.key === ' ' ? (moved && this.nearTip(c, tip)) || (c.part && at.kind === 'crown') : c.key === ' crown' ? c.part || this.crown : c.part || (f && f.g)) this.draw(c, now);
     }
     this.tipWas = tip;
     if (this.todo.size) { this.work(now, performance.now() + SHARE); on = true; }
-    this.growing = on || opens;
+    this.growing = this.slow = on || opens || !!(at && (at.grow || at.crownGrow));
     return on;
   }
   // What waits is worked out, one piece after the other, for as long as there is time.
@@ -333,7 +426,7 @@ export class Winter {
   nearTip(c, tip) { const [x0, x1] = this.stage.tileSpan(c.i), a = Math.min(tip, this.tipWas == null ? tip : this.tipWas); return x1 > a - 2 * TIP[1] && x0 < tip; }
   // Whether the wood under a piece just opens for a step.
   opens(c) {
-    const S = this.stage, [x0, x1] = S.tileSpan(c.i), list = c.key[0] === ' ' ? S.tree.knots : S.limbs.has(c.key) ? S.limbs.get(c.key).L.knots : [];
+    const S = this.stage, [x0, x1] = S.tileSpan(c.i), list = c.key === ' ' ? S.tree.knots : S.limbs.has(c.key) ? S.limbs.get(c.key).L.knots : [];
     return list.some((q) => S.opening.has(q.id) && q.x > x0 - PAD && q.x < x1 + PAD);
   }
   finish(now) {

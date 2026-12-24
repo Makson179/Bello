@@ -219,8 +219,17 @@ body.tree {
 .dCap.tOut { opacity: 0 !important; pointer-events: none; }
 .tree .gSvg .tCapTime { font-family: var(--mono); }
 .tName { cursor: pointer; }
+/* the plate in the wood at the beginning of a subagent's branch: who it is, and what it works on */
+.tPlateBox { fill: transparent; pointer-events: all; }   /* (the wood round it is its frame) */
+.tPlateWho { fill: #fff; font-weight: 600; letter-spacing: -.1px; }
+.tPlateDoes { fill: #a5d8f8; }
+.tPlate:hover .tPlateDoes { fill: #fff; }
+.tPlate:hover text { text-decoration: none !important; }
 .tSlide.hop { transition: transform .22s cubic-bezier(.23, 1, .32, 1); }
 .tName:hover text { text-decoration: underline; text-decoration-color: rgba(134, 208, 255, .5); }
+/* the light round the end comes with the crown */
+.tRise { animation: tRise .8s ease-out .5s backwards; }
+@keyframes tRise { from { opacity: 0 } }
 .tCount text { font-family: var(--mono); font-weight: 500; }
 .tDefs { position: absolute; }
 .tNext { font-size: 12.5px; fill: var(--muted); }
@@ -247,4 +256,4 @@ body.tree {
 .tJumper, .tJumperLight { position: absolute; left: 0; top: 0; pointer-events: none; will-change: transform; }
 .tGlow { position: absolute; border-radius: 50%; pointer-events: none; background: radial-gradient(closest-side, currentColor, transparent); opacity: .16; animation: tBreath 2.6s ease-in-out infinite; }
 @keyframes tBreath { 0%, 100% { opacity: .10 } 50% { opacity: .30 } }
-@media (prefers-reduced-motion: reduce) { .tGlow { opacity: .2; } .tStep, .dCap, .tSlide.hop, .tBack, .tGrow, .tAlone, .tSnow canvas, .tSoft .dNode, .tSoft .dMark { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .tGlow { opacity: .2; } .tRise { animation: none; } .tStep, .dCap, .tSlide.hop, .tBack, .tGrow, .tAlone, .tSnow canvas, .tSoft .dNode, .tSoft .dMark { transition: none; } }

@@ -10,7 +10,7 @@
 // the part of the tree, so the same run always grows the same tree. Every point of a strand has a time: 0 where it
 // begins, 1 where a limb has reached its end step, 2 when the last leaf is out. A part that grows is drawn up to a time.
 
-import { Rng, STEP, clamp, curve, ease, resample, smooth, wiggle } from './treemath.js';
+import { Rng, STEP, allOf, clamp, curve, ease, resample, smooth, wiggle } from './treemath.js';
 import { axisAt, coreAt } from './treeform.js';
 
 const LIGHT = [-0.4488, -0.6982, 0.5586];
@@ -237,8 +237,8 @@ function leafLight(clumps) {
 }
 
 // The leaves of some strands: those behind the wood and those before it, each with its brightness and its time.
-function foliage(strands, clumps, color, rng, opts) {
-  const light = leafLight(clumps), back = [], front = [];
+function foliage(strands, clumps, color, rng, opts = {}) {
+  const light = leafLight(clumps), back = [], front = [], bright = opts.bright || 1;
   for (const st of strands) {
     const list = st.leaves(rng, opts);
     if (!list.length) continue;
@@ -246,7 +246,7 @@ function foliage(strands, clumps, color, rng, opts) {
     for (const q of list) { z0 = Math.min(z0, q.z); z1 = Math.max(z1, q.z); }
     for (const q of list) {
       const near = q.z >= -6;
-      let b = (light(q.x, q.y, q.z) + rng.n() * 0.075) * (0.70 + (0.30 * (q.z - z0)) / (z1 - z0 + 1e-6));
+      let b = (light(q.x, q.y, q.z) * bright + rng.n() * 0.075) * (0.70 + (0.30 * (q.z - z0)) / (z1 - z0 + 1e-6));
       if (!near) b *= 0.62;
       (near ? front : back).push({ x: q.x, y: q.y, a: q.a, L: q.L, level: clamp(Math.floor(b * 5.6), 0, 4), color, t: Math.min(1.92, st.t[q.tip] + 0.05) });
     }
@@ -288,7 +288,7 @@ coreStrands.sort((p, q) => p.z - q.z);  // from the back to the front
 
 function coreAngle(s, x) { return s.th + s.a * Math.sin(x / s.la + s.pa) + s.b * Math.sin(x / s.lb + s.pb); }
 // Where strand s of the trunk lies at x: [y, z, radius, the trunk's surface there (ny, nz)]. (The surface faces a little
-// further up than a round trunk's would: its lower part is not its underside, the other roles' lanes lie there.)
+// further up than a round trunk's would, so its lower part is not lost in the dark.)
 function coreLine(s, x) {
   const W = coreAt(x), th = coreAngle(s, x), sin = Math.sin(th), cos = Math.cos(th), up = sin - 0.30, L = Math.hypot(up, cos) || 1;
   return [axisAt(x) + W * s.q * sin, W * s.q * cos, (W / PACK) * s.fat, up / L, cos / L];
@@ -338,18 +338,10 @@ function straightBody(at, x0, x1, more = 1.1) {
   return out;
 }
 
-// The trunk from x0 to x1: the lanes of the other roles under it, then its own strands from the back to the front.
-// `lanes`: [{key, color, from, to, off(x)}]; `first`: nothing of the trunk is left of x0; `end`: it stops there.
-export function trunkWood(x0, x1, lanes = [], { first = false, end = null } = {}) {
+// The trunk from x0 to x1: its strands from the back to the front. `first`: nothing of the trunk is left of x0; `end`: it
+// stops there.
+export function trunkWood(x0, x1, { first = false, end = null } = {}) {
   const parts = [];
-  for (const lane of lanes) {
-    const a = Math.max(x0, lane.from), b = Math.min(x1, lane.to);
-    if (b - a < STEP) continue;
-    for (const s of laneStrands(lane)) {
-      parts.push({ color: lane.color, bodies: [straightBody(s.at, Math.max(lane.from, a - 14), Math.min(lane.to, b + 14), 0.6)],
-        lines: straightLines(s.at, s.slots, a, b, { whole: a === lane.from, end: Math.min(lane.to, end != null ? end : Infinity) }) });
-    }
-  }
   for (const s of coreStrands) {
     const at = (x) => coreLine(s, x);
     parts.push({ color: 0, bodies: [straightBody(at, first ? x0 : x0 - 14, end != null ? Math.min(end, x1 + 14) : x1 + 14)], lines: straightLines(at, s.slots, x0, x1, { whole: first, end }) });
@@ -357,9 +349,8 @@ export function trunkWood(x0, x1, lanes = [], { first = false, end = null } = {}
   return woodOf(parts, NO_LEAVES, []);
 }
 
-// The strands of a role on their way along the trunk to its limb: two thin ones under the trunk's edge (`off(x)` px from the
-// trunk's middle), as bright as the trunk's own, or thicker ones that end `under` it. Named after the lane, so the limb's
-// own strands go on as the same lines.
+// The strands of a role where they are one with the trunk, under its surface on one side: {key, n, r, side, off(x): px from
+// the trunk's middle, gap, from, to}. A limb begins as them, and so do the roots of its role.
 const laneMemo = new Map();
 export function laneStrands(lane) {
   let list = laneMemo.get(lane.key);
@@ -367,17 +358,16 @@ export function laneStrands(lane) {
     list = [];
     for (let i = 0; i < lane.n; i++) {
       const rng = new Rng(lane.key + ':' + i), slots = [];
-      for (let j = 0; j < (lane.under ? 8 : 4); j++) slots.push(new Slot(lane.key + ':' + i + ':' + j));
+      for (let j = 0; j < 8; j++) slots.push(new Slot(lane.key + ':' + i + ':' + j));
       list.push({ rng, slots, fat: rng.range(0.93, 1.07), a: rng.range(0.8, 1.6), la: rng.range(60, 110), pa: rng.range(0, 6.28), at: null });
     }
     if (laneMemo.size > 400) laneMemo.clear();
     laneMemo.set(lane.key, list);
   }
-  const gap = lane.gap != null ? lane.gap : lane.r * 1.05, wander = Math.min(1, lane.r / 4.3) * (lane.under ? 1 : 0.7);
+  const wander = Math.min(1, lane.r / 4.3);
   list.forEach((s, i) => {
-    const f = lane.n > 1 ? i / (lane.n - 1) : 0.5, to = lane.to - (lane.under ? (i * 13) % 31 : 0);
-    const [sin, cos] = lane.under ? [lane.side * (0.80 + 0.18 * f), 0.55 - 0.45 * f] : [-0.30, 0.90];
-    s.at = (x) => [axisAt(x) + lane.side * (lane.off(x) + gap * i) + s.a * wander * Math.sin(x / s.la + s.pa), 4 - 8 * f, lane.r * s.fat * clamp((to - x) / 24, 0, 1), sin, cos];
+    const f = lane.n > 1 ? i / (lane.n - 1) : 0.5, to = lane.to - ((i * 13) % 31), sin = lane.side * (0.80 + 0.18 * f), cos = 0.55 - 0.45 * f;
+    s.at = (x) => [axisAt(x) + lane.side * (lane.off(x) + lane.gap * i) + s.a * wander * Math.sin(x / s.la + s.pa), 4 - 8 * f, lane.r * s.fat * clamp((to - x) / 24, 0, 1), sin, cos];
   });
   return list.slice().reverse();  // the outermost strand lies furthest back
 }
@@ -395,11 +385,10 @@ export function limbWood(limb) {
   const L0 = limb.line[0], longest = Math.max(1, ...limb.strands.map((s) => (s.clump ? Math.hypot(s.clump.x - limb.end[0], s.clump.y - limb.end[1]) + s.clump.rx : 40)));
   limb.strands.forEach((sp, i) => {
     const rng = new Rng(limb.key + '/' + i), r0 = limb.r * (sp.fat || 1);
-    const own = lane && (i < lane.length || limb.lane.under) ? lane[i % lane.length] : null, pre = [];
+    const own = lane ? lane[i % lane.length] : null, pre = [];
     // in the trunk: along its lane, or on the limb it leaves
     const back = limb.lane ? Math.min(66, L0[0] - limb.lane.from) : 0;
     for (let x = L0[0] - back; own && x < L0[0] - 8; x += STEP) { const p = own.at(x); pre.push([x, p[0], p[1]]); }
-    const thin0 = own && !limb.lane.under ? limb.lane.r / r0 : 1;      // (a thin strand of a lane gets as thick as the limb's own where it leaves the trunk)
     if (!own && limb.from) for (const p of limb.from) pre.push([p[0] + (sp.order || 0) * 0.8, p[1], p[2] || 0]);
     // along the limb, side by side with its neighbours
     const line = limb.line, n = line.length, k = clamp(Math.round(sp.depart / STEP), 2, n - 1), along = [];
@@ -436,12 +425,12 @@ export function limbWood(limb) {
     const thin = (s) => Math.max(limb.least || 0.36, 1.08 - 0.66 * (Math.max(0, s) / (limb.taper || 215)) ** 0.8);
     for (let q = 0; q < path.length; q++) {
       const s = st.arc[q] - sl;
-      let r = r0 * (s <= 0 ? 1.08 : thin(s)) * (thin0 < 1 ? thin0 + (1 - thin0) * ease(clamp((s + 40) / 58, 0, 1)) : 1);
+      let r = r0 * (s <= 0 ? 1.08 : thin(s));
       if (q > off) r = Math.max(0.55, r0 * thin(so - sl) * (1 - 0.9 * ((st.arc[q] - so) / Math.max(1, S - so)) ** 0.8));
       st.r[q] = r;
       st.t[q] = q <= off ? clamp((s + back) / (limb.sEnd + back), 0, 1) : 1 + 0.62 * clamp((st.arc[q] - so) / longest, 0, 1);
     }
-    if (own) st.side = path.map((p, q) => [limb.lane.under ? limb.lane.side * 0.9 : -0.3, limb.lane.under ? 0.4 : 0.9, clamp(1 - (q - leave) / 9, 0, 1)]);
+    if (own) st.side = path.map((p, q) => [limb.lane.side * 0.9, 0.4, clamp(1 - (q - leave) / 9, 0, 1)]);
     st.off = off; st.leave = leave;
     if (c && limb.state === 'leaves') {
       const from = Math.min(path.length - 2, Math.round(leave + (path.length - leave) * (sp.bare || 0.45)));
@@ -512,14 +501,17 @@ export function bundleWood(b) { return { ...woodOf(bundle(b), NO_LEAVES, []), wh
 
 // ---- the crown ---------------------------------------------------------------------------------------------------------
 // The end of the trunk: from x0 on its strands leave it for the crown's limbs, the uppermost for the uppermost limb.
-// crown: {key, x0, limbs: [{leave, line, clumps: [{..., depart}]}], leafColor}.
-export function crownWood(crown) {
+// crown: {key, x0, limbs: [{leave, line, clumps: [{..., depart: where on the line a strand leaves for it, or null: the twigs of
+// the strands beside it grow into it}]}], leafColor}.
+// (It is a lot of wood: crownWork does it strand after strand, so it can go on in the next frame after each.)
+export function crownWood(crown) { return allOf(crownWork(crown)); }
+export function* crownWork(crown) {
   const x0 = crown.x0, parts = [], strands = [], clumps = [], jobs = [];
-  for (const L of crown.limbs) L.clumps.forEach((c, i) => jobs.push({ L, c, i, n: L.clumps.length }));
+  for (const L of crown.limbs) { const own = L.clumps.filter((c) => c.depart != null); own.forEach((c, i) => jobs.push({ L, c, i, n: own.length, more: [] })); }
   // the trunk's strands by where they lie when the crown begins, given to the limbs from the top to the bottom
   const order = coreStrands.map((s, i) => ({ s, i, at: Math.sin(coreAngle(s, crown.limbs[0].leave)) })).sort((p, q) => p.at - q.at);
   const total = crown.length || 420;
-  order.forEach(({ s, i }, q) => {
+  const grown = order.map(({ s, i }, q) => {
     const job = jobs[q % jobs.length], { L, c } = job, rng = new Rng(crown.key + '/' + i), path = [];
     for (let x = x0; x < L.leave; x += STEP) { const p = coreLine(s, x); path.push([x, p[0], p[1]]); }
     const line = L.line, n = line.length, k = Math.max(2, Math.floor(c.depart * (n - 1))), ord = job.i - (job.n - 1) / 2, r0 = coreLine(s, L.leave)[2], along = [];
@@ -542,15 +534,27 @@ export function crownWood(crown) {
       st.t[j] = 1.5 * clamp(far / total, 0, 1.12);
     }
     st.side = P.map((p, j) => { const w = clamp(1 - (j - li) / 9, 0, 1), v = coreLine(s, Math.min(p[0], L.leave)); return [v[3], v[4], w]; });
-    st.twigs(Math.round(li + (P.length - li) * 0.45), P.length, scatter(c, rng, 11.6), rng, { pull: [0.2, 0] });
+    return { s, st, rng, P, from: Math.round(li + (P.length - li) * 0.45), into: [c] };
+  });
+  for (const L of crown.limbs) for (const c of L.clumps) {
+    if (c.depart != null) continue;
+    let best = null, near = Infinity;
+    for (const g of grown) for (let j = g.from; j < g.P.length; j += 2) { const d = Math.hypot(g.P[j][0] - c.x, g.P[j][1] - c.y) + 26 * (g.into.length - 1); if (d < near) { near = d; best = g; } }
+    best.into.push(c);
+  }
+  for (const { s, st, rng, P, from, into } of grown) {
+    const points = into.map((c) => scatter(c, rng, crown.spacing || 11.6)), all = new Float64Array(points.reduce((n, p) => n + p.length, 0));
+    points.reduce((n, p) => { all.set(p, n); return n + p.length; }, 0);
+    st.twigs(from, P.length, all, rng, { pull: [0.2, 0], di: into.length > 1 ? 74 : 58 });
     for (let j = P.length; j < st.x.length; j++) st.t[j] = Math.min(1.88, st.t[st.par[j]] + 0.012);
     strands.push(st);
-    clumps.push(c);
+    clumps.push(...into);
     const lines = st.fibres(rng, { slots: { at: 1, phi: s.slots.map((slot) => slot.at(P[1][0])) } });
     parts.push({ color: 0, bodies: [st.body()], lines, thin: st.thin(), order: s.z });
-  });
+    yield;
+  }
   parts.sort((p, q) => p.order - q.order);
-  const leaves = foliage(strands, clumps, crown.leafColor, new Rng(crown.key + '/leaves'), { along: 2 });
+  const leaves = foliage(strands, clumps, crown.leafColor, new Rng(crown.key + '/leaves'), { along: 2, ...crown.leaf });
   return woodOf(parts, leaves, clumps.map((c) => ({ x: c.x, y: c.y, rx: c.rx * 1.35, ry: c.ry * 1.35, color: crown.leafColor, t: 1.4 })));
 }
 
@@ -578,21 +582,11 @@ export function tipWood(x0, end, { fray = 74, dim = 1, spread = 0.5 } = {}) {
 // upper or lower edge. Each strand goes from inside the trunk (x = ROOT_IN) out to its tip in the ground.
 export const ROOT_IN = 104;
 
-// The strands of a role's roots: as many as it has roots, side by side where they come out of the ground and one with the
-// strands of its lane a little further on.
-function joined(row) {
-  const own = laneStrands(row.lane), side = row.lane.side;
-  if (row.lane.under) return own.map((s, i) => ({ i, at: s.at, slots: s.slots, z: -2 - i, v: 0 }));
-  return Array.from({ length: row.n }, (_, i) => {
-    const s = own[i % own.length];
-    return { i, slots: s.slots, z: -2 - i, v: 0, at: (x) => { const p = s.at(x), f = ease(clamp(1 - (x - 6) / 62, 0, 1)); return [p[0] + side * (i * 2.6 - 1) * f, p[1], p[2] + (row.r - p[2]) * f, p[3], p[4]]; } };
-  });
-}
 export function rootWood(rows, reach, bend, k = 1) {
   const parts = [], scale = reach / 236, thick = Math.max(k, 0.66);
   for (const row of rows) {
     const list = row.core ? coreStrands.map((s, i) => ({ s, i, at: (x) => coreLine(s, x), slots: s.slots, z: s.z, v: Math.sin(coreAngle(s, 40)) }))
-      : joined(row);
+      : laneStrands(row.lane).map((s, i) => ({ i, at: s.at, slots: s.slots, z: -2 - i, v: 0 }));
     const N = list.length, side = Math.sign(row.y) || 1;
     list.slice().sort((p, q) => p.v - q.v).forEach((st, j) => { st.f = N > 1 ? (((N > 6 ? (j * 5) % N : j) - (N - 1) / 2) / ((N - 1) / 2)) : 0; });
     for (const it of list) {
@@ -625,7 +619,7 @@ export function rootWood(rows, reach, bend, k = 1) {
       st.twigs(last, n, attr.filter((_, q, all) => all[q - (q % 3)] < -8), rng, { di: 60, dk: 10, pull: [-0.05, 0] });
       for (let q = n; q < st.x.length; q++) st.t[q] = Math.min(1, st.t[st.par[q]] + 0.01);
       // darker in the ground; a role whose strands end here goes in under the trunk
-      const dim = (x) => (x < 0 ? 0.62 : 1 - 0.38 * clamp(1 - x / 26, 0, 1)) * (row.core || !row.lane.under ? 1 : 1 - 0.62 * ease(clamp((x / k - 8) / 58, 0, 1)));
+      const dim = (x) => (x < 0 ? 0.62 : 1 - 0.38 * clamp(1 - x / 26, 0, 1)) * (row.core ? 1 : 1 - 0.62 * ease(clamp((x / k - 8) / 58, 0, 1)));
       const phi = it.slots.map((slot) => slot.at(ROOT_IN - STEP / k));
       parts.push({ color: row.color, key: row.key, bodies: [st.body()], lines: st.fibres(rng, { dir: -1, dim, slots: { at: 1, phi } }), order: row.core ? 100 + it.z : it.z, line: path });
     }

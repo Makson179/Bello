@@ -22,16 +22,17 @@ const rgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
 export function blend(a, b, t) { const A = rgb(a), B = rgb(b); return 'rgb(' + A.map((v, i) => Math.round(v + (B[i] - v) * t)).join(',') + ')'; }
 export function alpha(hex, a) { return 'rgba(' + rgb(hex).join(',') + ',' + a + ')'; }
 
-const inks = (dress, glow) => WOOD_COLORS.map((c) => ({
+const inks = (dress, glow, leaf = null) => WOOD_COLORS.map((c) => ({
   bark: dress(blend(BARK, c, 0.10)),
   line: LINE_ALPHA.map((a, k) => ({ color: dress(blend(c, '#ffffff', LINE_WHITE[k])), alpha: a })),
-  leaf: LEAF_ALPHA.map((a, k) => ({ color: dress(blend(c, '#ffffff', LEAF_WHITE[k])), alpha: a })),
+  leaf: LEAF_ALPHA.map((a, k) => ({ color: leaf && c === TREE.crown ? blend(leaf, '#ffffff', LEAF_WHITE[k]) : dress(blend(c, '#ffffff', LEAF_WHITE[k])), alpha: a })),
   glow: c, strong: GLOW * glow,
 }));
-// The colours as they are, and in a winter's night (treewinter.js): a little darker and colder.
+// The colours as they are, and in a winter's night (treewinter.js): a little darker and colder. (The leaves of the crown stay
+// bright and are light blue then: the white is the snow on them.)
 const COLDER = [0.791, 0.826, 0.86];
 export function atNight(color) { const c = color[0] === '#' ? rgb(color) : color.match(/\d+/g).map(Number); return 'rgb(' + c.map((v, i) => Math.round(v * COLDER[i])).join(',') + ')'; }
-export const DAY = inks((c) => c, 1), NIGHT = inks(atNight, 0.6);
+export const DAY = inks((c) => c, 1), NIGHT = inks(atNight, 0.6, '#a6cdf0');
 
 // A run of points as a smooth line: the points steer a quadratic spline.
 function trace(path, pts, n = pts.length / 2, ex = null, ey = 0) {
@@ -94,6 +95,25 @@ function leafPaths(list, time) {
   return [...out].sort((a, b) => a[0] - b[0]);
 }
 
+// The leaves of wood that grows, in groups that open at about the same time: a frame makes new paths only for the groups that
+// are opening just then.
+const GROUP = 0.04;
+function growing(list, time) {
+  if (!list.groups) {
+    const by = new Map();
+    for (const q of list) { const i = Math.floor(q.t / GROUP); if (!by.has(i)) by.set(i, []); by.get(i).push(q); }
+    list.groups = [...by].sort((a, b) => a[0] - b[0]).map(([i, leaves]) => ({ from: i * GROUP, leaves, paths: null }));
+  }
+  const out = [];
+  for (const g of list.groups) {
+    if (g.from >= time) break;
+    if (time < g.from + GROUP + LEAF_TIME) { out.push(...leafPaths(g.leaves, time)); continue; }
+    if (!g.paths) g.paths = leafPaths(g.leaves, 2);
+    out.push(...g.paths);
+  }
+  return out.sort((a, b) => a[0] - b[0]);
+}
+
 function drawLeaves(ctx, paths, INKS) {
   ctx.lineCap = 'round';
   ctx.lineWidth = 2.7;
@@ -124,7 +144,7 @@ export function paintWood(ctx, wood, time = WHOLE, width = LINE, INKS = DAY) {
   ctx.globalAlpha = 1;
   for (const g of wood.glows) { const size = whole ? 1 : ease(clamp((time - g.t) / 0.5, 0, 1)); if (size > 0) drawGlow(ctx, g, size, INKS[g.color]); }
   if (whole && !wood.paths) wood.paths = { back: leafPaths(wood.back, 2), front: leafPaths(wood.front, 2) };
-  drawLeaves(ctx, whole ? wood.paths.back : leafPaths(wood.back, time), INKS);
+  drawLeaves(ctx, whole ? wood.paths.back : growing(wood.back, time), INKS);
   for (const part of wood.parts) {
     let body = whole ? part.bodyPath : null, lines = whole ? part.linePaths : null;
     if (!body) {
@@ -150,7 +170,7 @@ export function paintWood(ctx, wood, time = WHOLE, width = LINE, INKS = DAY) {
       ctx.stroke(lines[k]);
     }
   }
-  drawLeaves(ctx, whole ? wood.paths.front : leafPaths(wood.front, time), INKS);
+  drawLeaves(ctx, whole ? wood.paths.front : growing(wood.front, time), INKS);
   // the holes: darkest in their middle
   ctx.globalAlpha = 0.97;
   for (const h of wood.holes) {

@@ -10,7 +10,7 @@ const LANE = 98, APART = 64;       // from the trunk's middle to the first lane 
 export const LEAVE = 30;           // from the middle of the step that splits the work to where a branch begins to leave
 export const INSIDE = 90, IN = 22; // how far its strands go on inside the trunk where it leaves, and where it is back: no end of one is ever seen
                                    // (the trunk may end not far behind the step it comes back to)
-export const BACK = 150;           // from the last step of a check to the step on the trunk that its findings go to, at least
+export const BACK = 122;           // from the last step of a check to the step on the trunk that its findings go to, at least
 const WAVE = 3.2;                  // how high the wave of a branch is (it is 550 long)
 
 export const levelOf = (lane) => LANE + APART * lane;

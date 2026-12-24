@@ -1606,7 +1606,7 @@ class Holiday {
 // no questions (an older one) leaves all of it out.
 const ASK_POLL = 1500, FACTS_POLL = 15000, SILENCE_MIN = 3;   // ms, ms, minutes
 const KEEP_GAP = 16, KEEP_EDGE = 8;   // px between a docked answer and what it is about; from the names' column
-const ASK_HINTS = ['Is the run stuck?', 'What is the coder doing?', 'What did the helpers do?'];
+const ASK_HINTS = ['Is the run stuck?', 'What is the coder doing?', 'What did the subagents do?'];
 
 function h(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
 // A ring's number: by one of its ring's corners, the top right first and then the nearest others ([x, y]: right or

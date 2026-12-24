@@ -3,7 +3,7 @@
 // of each lies snow, deep where the wood is thick and lies flat, thin and broken where it is steep. It never fills the space
 // under the wood above it. Px are the tree's own; what grows has the time of the wood under it. No DOM.
 
-import { clamp, ease } from './treemath.js';
+import { allOf, clamp, ease } from './treemath.js';
 
 const CLOSE = 3.5;                 // px between two strands that the snow lies across as if there were none
 const NEAR = 3.4;                  // px a surface may rise or fall from one px across to the next
@@ -18,9 +18,12 @@ const PALE = [204, 230, 255];      // the light on the edges of bare wood
 // How the snow lies on wood and on leaves. deep: px at most; least: on thin wood; thick: how much wood is under it where it is
 // least and most deep; steep: from how flat on (the cosine of its slope) some of it holds, and all of it; rough: how much
 // steep wood breaks it; drape: px it hangs over the edge; round: px of its rim that are round; small: a patch of fewer px² falls off.
-export const ON_WOOD = { deep: 10.5, least: 1, thick: [0.16, 0.86], steep: [0.30, 0.86], rough: 0.38, drape: 1.5, round: 4.5, rim: 0.15, shadow: 0.62, small: 5 };
-export const ON_LEAVES = { deep: 5.4, least: 1.7, thick: [0.10, 0.55], steep: [0.25, 0.7], rough: 0.13, drape: 1, round: 2.5, rim: 0, shadow: 0, patches: true, even: 2.6, small: 9 };
-export const SNOW_EDGE = { deep: 4.5, least: 1.5, thick: [0, 0.3], steep: [0.2, 0.5], rough: 0, drape: 1.5, round: 3.5, rim: 0, shadow: 0, small: 0 };   // (the edge of the ground: treenight.js)
+export const ON_WOOD = { deep: 10.5, least: 1, thick: [0.16, 0.86], steep: [0.30, 0.86], rough: 0.38, drape: 1.5, round: 4.5, rim: 0.15, shadow: 0.62, small: 5, twigs: [0.56, 0.67] };
+export const ON_LEAVES = { deep: 6.2, least: 2.5, thick: [0.10, 0.55], steep: [0.25, 0.7], rough: 0.13, drape: 1.1, round: 2.8, rim: 0, shadow: 0.2, big: 0.4, patches: [19, 0.47, 0.60], even: 3, small: 12 };
+// (in the crown the leaves lie close: many small caps, a few large ones, and hardly any on the twigs)
+export const ON_CROWN = { ...ON_LEAVES, deep: 7.4, least: 3.4, drape: 1.4, round: 3.2, shadow: 0.42, even: 3.6, patches: [16, 0.53, 0.63], big: 0.8, small: 16 };
+export const ON_BOUGHS = { ...ON_WOOD, twigs: [0.63, 0.73] };
+export const SNOW_EDGE = { deep: 4.5, least: 1.5, thick: [0, 0.3], steep: [0.2, 0.5], rough: 0, drape: 1.5, round: 3.5, rim: 0, shadow: 0, small: 0, twigs: [0.50, 0.62] };   // (the edge of the ground: treenight.js)
 
 // ---- noise -------------------------------------------------------------------------------------------------------------------
 function dice(x, y, seed) {
@@ -103,19 +106,23 @@ export class Columns {
 
   // Wood that treeknots.js has dressed; `k`: the size it is given in.
   wood(wood, own = 1, k = 1) {
+    for (const part of wood.parts) this.part(part, own, k);
+    this.holes(wood.holes, k);
+  }
+  part(part, own = 1, k = 1) {
     const x0 = this.x0 * k - 1, x1 = (this.x0 + this.n) * k + 1, y0 = this.y0 * k, y1 = this.y1 * k;
-    if (own) for (const part of wood.parts) for (const [x, y, u, v, r, t] of part.thin) {
+    if (own) for (const [x, y, u, v, r, t] of part.thin) {
       if ((x < x0 && u < x0) || (x > x1 && u > x1) || (y < y0 - 3 && v < y0 - 3) || (y > y1 + 3 && v > y1 + 3)) continue;
       const w = Math.max(0.5, r) / k;
       this.quad(x / k, y / k - w, u / k, v / k - w, u / k, v / k + w, x / k, y / k + w, t, t, own);
     }
-    for (const part of wood.parts) for (const { lx, ly, rx, ry, t } of part.bodies) for (let i = 0; i + 1 < t.length; i++) {
+    for (const { lx, ly, rx, ry, t } of part.bodies) for (let i = 0; i + 1 < t.length; i++) {
       if ((lx[i] < x0 && lx[i + 1] < x0 && rx[i] < x0 && rx[i + 1] < x0) || (lx[i] > x1 && lx[i + 1] > x1 && rx[i] > x1 && rx[i + 1] > x1)) continue;
       if ((ly[i] < y0 && ly[i + 1] < y0 && ry[i] < y0 && ry[i + 1] < y0) || (ly[i] > y1 && ly[i + 1] > y1 && ry[i] > y1 && ry[i + 1] > y1)) continue;
       this.quad(lx[i] / k, ly[i] / k, lx[i + 1] / k, ly[i + 1] / k, rx[i + 1] / k, ry[i + 1] / k, rx[i] / k, ry[i] / k, t[i], t[i + 1], own);
     }
-    for (const h of wood.holes) this.shape(Array.from(h.pts, (v) => v / k), new Array(h.pts.length / 2).fill(0), 0);
   }
+  holes(list, k = 1) { for (const h of list) this.shape(Array.from(h.pts, (v) => v / k), new Array(h.pts.length / 2).fill(0), 0); }
   leaves(list) {
     const x0 = this.x0 - 12, x1 = this.x0 + this.n + 12;
     for (const q of list) {
@@ -127,10 +134,13 @@ export class Columns {
 
   // The tops one can see the sky from, joined from column to column: [{x0, y, t, w: px of wood close under it, room: px up to the
   // wood above it, own}].
-  tops(close = CLOSE, reach = NEAR) {
+  tops(close, reach) { return allOf(this.topping(close, reach)); }
+  // The same column after column: it can go on in the next frame after some of them.
+  *topping(close = CLOSE, reach = NEAR) {
     const done = [], list = [], { a: A, b: B, t: T, own: OWN, next: NEXT } = this.room;
     let open = [];
     for (let i = 0; i < this.n; i++) {
+      if (i % 40 === 39) yield;
       const next = [];
       let cur = null, above = -Infinity;
       // from the top down
@@ -175,7 +185,8 @@ export function pile(run, how, { held = null, most = null, ends = [false, false]
     const thick = 1 / (1 + Math.exp((-1.7 * (2 * under[i] - 7)) / 7)) - 0.10, fine = noise(x, Y, 7.5, 5);
     let v = (how.least + (how.deep - how.least) * step(how.thick[0], how.thick[1], thick)) * step(how.steep[0], how.steep[1], u) * (0.42 + 0.62 * noise(x, Y, 23, 4) + 0.8 * (fine - 0.5));
     v *= step(-0.05, 0.10, noise(x, Y, 35, 13) - how.rough * step(0.96, 0.62, u));
-    if (how.patches) v *= step(0.44, 0.60, noise(x, Y, 30, 77)); else if (run.w[i] < THIN) v *= step(0.50, 0.62, noise(x, Y, 26, 91));
+    if (how.patches) { const [cell, from, all] = how.patches, big = how.big ? step(0.60, 0.70, noise(x, Y, 40, 51)) : 0; v *= Math.max(step(from, all, noise(x, Y, cell, 77)), big) * (1 + how.big * big); }
+    else if (run.w[i] < THIN) v *= step(...how.twigs, noise(x, Y, 26, 91));
     if (held) v *= held(x, Y);
     if (most) v *= Math.min(1, most(x, Y) / how.deep);
     h[i] = Math.max(0, Math.min(v, 0.55 * run.room[i] - 1));

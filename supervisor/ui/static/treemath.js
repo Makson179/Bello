@@ -30,6 +30,9 @@ export class Rng {
   }
 }
 
+// All the work of a generator at once: what it comes to.
+export function allOf(work) { for (;;) { const step = work.next(); if (step.done) return step.value; } }
+
 export const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 export const ease = (t) => { t = clamp(t, 0, 1); return t * t * (3 - 2 * t); };
 export const mix = (a, b, t) => a + (b - a) * t;
