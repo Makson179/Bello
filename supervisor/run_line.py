@@ -1,12 +1,13 @@
 """What a run says about itself outside the map: one line while it goes, a few lines when it has ended.
 
 The numbers are the map's own (``supervisor.ui.stats``). ``run_line_writer`` keeps them in
-``.supervisor/run_line.json`` while the run goes on; Bello's terminal, the Claude Code mod and the
-``bello-delegate`` helper only read that file. This module turns the numbers into words and does nothing else.
+``.supervisor/run_line.json`` while the run goes on; Bello's terminal, the cards in Claude Code and in the
+Codex app and the ``bello-delegate`` helper only read that file. This module turns the numbers into words and does nothing else.
 """
 from __future__ import annotations
 
 import json
+import operator
 import re
 from dataclasses import asdict, dataclass
 from decimal import ROUND_HALF_UP, Decimal
@@ -124,8 +125,8 @@ class RunNumbers:
                             for cost in data["costs"][:len(ROLES) + 1]),
                 **{key: _plain(data[key]) for key in ("wrote", "checked", "doing", "tests", "checks")},
                 found=tuple(_plain(text) for text in data["found"][:4]),
-                saver=None if saver is None else Saver(_plain(saver["name"], 60), int(saver["percent"]), _plain(saver["note"]),
-                                                       _plain(saver["command"])),
+                saver=None if saver is None else Saver(_plain(saver["name"], 60), operator.index(saver["percent"]),  # a whole number
+                                                       _plain(saver["note"]), _plain(saver["command"])),
                 updated=float(data["updated"]))
         except (KeyError, TypeError, ValueError, OverflowError):
             return None

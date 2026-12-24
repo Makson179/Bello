@@ -1,0 +1,19 @@
+{
+  "mcpServers": {
+    "bello": {
+      "command": "bello",
+      "args": ["card-server"],
+      "cwd": ".",
+      "env_vars": [
+        "BROWSER",
+        "DISPLAY",
+        "WAYLAND_DISPLAY",
+        "CODEX_HOME",
+        "CLAUDE_CONFIG_DIR",
+        "BELLO_RUNTIME_DIR",
+        "BELLO_CODEX_BINARY",
+        "BELLO_CODEX_SELECTION_MANIFEST"
+      ]
+    }
+  }
+}

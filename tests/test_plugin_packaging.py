@@ -108,6 +108,25 @@ def test_the_line_under_the_prompt_is_for_claude_code_alone() -> None:
     assert [(hooks.parent / module).is_file() for module in described["modules"]] == [True]
 
 
+def test_the_card_server_is_for_codex_alone() -> None:
+    codex = json.loads((PLUGIN / ".codex-plugin" / "plugin.json").read_text(encoding="utf-8"))
+    claude = json.loads((PLUGIN / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
+
+    # Claude Code starts the servers of a .mcp.json at the plugin's root in every session, and those its manifest names.
+    assert "mcpServers" not in claude
+    assert [path.relative_to(PLUGIN).as_posix() for path in PLUGIN.rglob("*mcp.json")] == ["codex/mcp.json"]
+    assert codex["mcpServers"] == "./codex/mcp.json"
+    servers = json.loads((PLUGIN / codex["mcpServers"]).read_text(encoding="utf-8"))["mcpServers"]
+    assert {name: (server["command"], server["args"], server["cwd"]) for name, server in servers.items()} == {
+        "bello": ("bello", ["card-server"], ".")}
+
+
+def test_the_delegate_skill_shows_the_card_only_where_its_tool_is_there() -> None:
+    skill = (PLUGIN / "skills" / "bello-delegate" / "SKILL.md").read_text(encoding="utf-8")
+
+    assert "Where the tool `show_run` is there" in skill
+
+
 def test_skill_uses_saved_configuration_without_frontend_model_inference() -> None:
     skill = (PLUGIN / "skills" / "bello-delegate" / "SKILL.md").read_text(encoding="utf-8")
 

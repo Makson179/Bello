@@ -268,7 +268,8 @@ def test_the_file_gives_back_the_same_numbers_and_ready_texts(tmp_path: Path) ->
 def test_a_broken_or_foreign_file_reads_as_no_run(tmp_path: Path) -> None:
     assert read(tmp_path) is None
     for content in ("", "{", "[]", {"version": 2}, {**running().as_json(), "seconds": "soon"}, {**running().as_json(), "stages": 3},
-                    {**running().as_json(), "costs": None}, {**ended().as_json(), "saver": "x"}):
+                    {**running().as_json(), "costs": None}, {**ended().as_json(), "saver": "x"},
+                    {**ended().as_json(), "saver": {**ended().as_json()["saver"], "percent": 9.5}}):
         put(tmp_path, content)
         assert read(tmp_path) is None
 
