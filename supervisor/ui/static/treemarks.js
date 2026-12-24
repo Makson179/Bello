@@ -31,16 +31,16 @@ export class Marks {
     for (let i = 0; i < n; i++) {
       let j = Math.floor(Math.random() * all), l = 0;
       while (j >= spots[l].length) j -= spots[l++].length;
-      const [x, y] = spots[l][j], late = some(0, 0.24), r = some(1.6, 4.3);
-      holes.push({ x, y, r: r * 1.9 + 2.2, t: -late, tall: 0.9 * some(0.7, 1.3), a: some(0, 3) });
+      const [x, y, up] = spots[l][j], late = some(0, 0.24), r = some(1.6, 4.3);
+      holes.push({ x, y, up, r: r * 1.9 + 2.2, t: -late, tall: 0.9 * some(0.7, 1.3), a: some(0, 3) });
       drop(x, y, r, late);
     }
   }
-  // Where snow lies in one of its canvases.
+  // Where snow lies in one of its canvases: the middle of it, and how far it is from there to its surface.
   spots(c) {
     if (c.spots) return c.spots;
     c.spots = [];
-    for (const q of c.piles) for (let i = 1; i < q.n; i += 2) if (q.h[i] > 1.2 && (!q.own || q.own[i] === 1)) c.spots.push([q.x0 + i, q.y[i] - q.h[i] / 2]);
+    for (const q of c.piles) for (let i = 1; i < q.n; i += 2) if (q.h[i] > 1.2 && (!q.own || q.own[i] === 1)) c.spots.push([q.x0 + i, q.y[i] - q.h[i] / 2, q.h[i] / 2 + 1]);
     return c.spots;
   }
 
@@ -78,7 +78,8 @@ export class Marks {
     const { k, dpr, y0 } = this.winter.stage.o, s = k * dpr;
     ctx.setTransform(s, 0, 0, s, -c.at[0] * dpr, (y0 - c.at[1]) * dpr);
     ctx.globalCompositeOperation = 'destination-out'; ctx.fillStyle = '#000';
-    for (const h of m.holes) { const r = h.t < 0 ? 0 : h.r * stays(h.t, HOLE_S); if (r > 0.4) { ctx.beginPath(); ctx.ellipse(h.x, h.y, r * 1.12, r * h.tall, h.a, 0, TAU); ctx.fill(); } }
+    // (a hole fills from below: the last of it is a notch in the surface)
+    for (const h of m.holes) { const left = h.t < 0 ? 0 : stays(h.t, HOLE_S), r = h.r * left; if (r > 0.4) { ctx.beginPath(); ctx.ellipse(h.x, h.y - (1 - left) * h.up, r * 1.12, r * h.tall, h.a, 0, TAU); ctx.fill(); } }
     // a print: its shade in the snow, the dent, and the light on its rim
     const list = m.prints.map((p) => { const q = this.winter.snowAt(c, p.x, p.y); return q && q.h > 1.5 ? { x: p.x, y: q.y - q.h, left: stays(p.t, PRINT_S), r: 3.5 * p.size, d: 2.4 + 1.5 * p.size } : null; }).filter((p) => p && p.left > 0);
     const oval = (p, x, y, a = 0, b = TAU, dy = 0) => { ctx.beginPath(); ctx.ellipse(p.x, p.y + dy, x, y, 0, a, b); };
