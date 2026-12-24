@@ -25,7 +25,11 @@ const APART = 4, BESIDE = 14;       // px between snow and words, and beside the
 const SHORT = 6;                    // px of leaves that are too few for snow
 const SINKS = 2.6;                  // px the mascot's feet are down in the snow
 const SHARE = 3;                    // ms of a frame for the snow that a new layout has changed
+const REST = 40;                    // ms from one new layout to the next that is spared all work ahead (may)
 const CELL = 4;                     // px of the page: how finely the snow of the crown knows since when there is wood under it
+
+// The time of the frame the page is in: the same for all that is called in it.
+const pageTime = () => document.timeline.currentTime || 0;
 
 export class Winter {
   constructor(stage, { canvasOf, box }) {
@@ -44,6 +48,7 @@ export class Winter {
     this.shown = new Map();         // tile → what it was worked out from
     this.fronts = new Map();        // limb → { sig, len, from, g, at: how far its snow is }
     this.tip = null;                // the same for the trunk and for the crown
+    this.had = {}; this.laidOut = -REST; this.drawnIn = null;   // (may, frame)
     this.tickFn = (now) => this.tick(now);
     this.wakeFn = () => this.wake();
     document.addEventListener('visibilitychange', this.wakeFn);
@@ -122,8 +127,9 @@ export class Winter {
   // ---- how far the snow is ----------------------------------------------------------------------------------------------------------
   // A new layout: what grows gets a front.
   set(now, moves) {
-    const S = this.stage, { o } = S, pace = S.pace, seen = new Set();
-    this.slow = moves;
+    const S = this.stage, { o } = S, pace = S.pace, seen = new Set(), at = pageTime();
+    this.slow = moves; this.drawnIn = null;
+    if (moves && at - this.laidOut >= REST) this.laidOut = at;
     this.sticks[0].style.left = o.ground + 'px';
     this.air.fit({ W: o.area, H: o.tall, ground: o.ground, edge: (y) => S.edge(y), y0: o.y0, words: o.words, names: o.names, seed: o.seed });
     if (!moves) this.marks.clear();
@@ -140,6 +146,15 @@ export class Winter {
     for (const key of [...this.fronts.keys()]) if (!seen.has(key)) this.fronts.delete(key);
     this.moved = true;
     this.wake();
+  }
+
+  // Whether there is time in this frame of the page for some work ahead, the crown's or the snow's: one share in each, and
+  // none in one that is long already with a new layout. (The page may call a frame up to three times.)
+  may(work) {
+    const at = pageTime();
+    if (at === this.laidOut || at === this.had[work]) return false;
+    this.had[work] = at;
+    return true;
   }
 
   // How far a front is: what has a time up to it has snow; null when all of it is there.
@@ -322,8 +337,8 @@ export class Winter {
       if (c && c.sig === full) continue;
       if (!c) this.covers.set(id, c = { i, key, id, canvas: null, piles: null, img: null });
       // (while the tree grows what lies there may stay for a frame or two, and there is nothing yet on what only begins to
-      // grow: no frame gets long)
-      const f = this.fronts.get(key), waits = this.slow && (c.sig || (f && f.g) || (key === ' ' && x0 > S.tipAt(S.at, now)));
+      // grow: no frame gets long. But the snow of a limb that has another form now goes with it at once)
+      const f = this.fronts.get(key), moved = c.wood && c.wood !== this.woodSig(key), waits = this.slow && !moved && (c.sig || (f && f.g) || (key === ' ' && x0 > S.tipAt(S.at, now)));
       c.sig = full;
       if (waits) this.todo.add(c); else this.lay(c, x0, x1, now);
     }
@@ -331,13 +346,15 @@ export class Winter {
     return true;
   }
   drop(c) { if (c.canvas) c.canvas.remove(); this.covers.delete(c.id); this.todo.delete(c); }
+  // The form of a check's limb. (A subagent's branch only gets longer, or it bends: frame.)
+  woodSig(key) { const rec = this.stage.limbs.get(key); return rec && rec.L.form !== 'loop' ? rec.sig : ''; }
   keep(from, to) { for (const i of [...this.shown.keys()]) if (i < from || i > to) { this.shown.delete(i); for (const c of [...this.covers.values()]) if (c.i === i) this.drop(c); } }
 
   // Work a piece out, and draw it.
   lay(c, x0, x1, now) {
     const { dpr } = this.stage.o;
     this.todo.delete(c);
-    c.full = null;
+    c.full = null; c.wood = this.woodSig(c.key);
     if (c.key === ' crown') {
       const made = this.made.get(c.i), m = made && made.sig === c.sig ? made : { piles: allOf(this.crownPiles(this.stage.crownOf(), x0, x1)) };
       c.piles = m.piles; c.full = m.full; c.since = m.since;
@@ -410,20 +427,26 @@ export class Winter {
     for (const f of this.fronts.values()) if (this.frontOf(f, now) != null) on = true;
     const opens = S.opening.size > 0, tip = at ? S.tipAt(at, now) : 0, moved = tip !== this.tipWas;
     if (on || opens || moved || (at && at.grow)) this.moved = true;
-    const { left, view, k } = S.o, first = S.tileAt(left / k), last = S.tileAt((left + view) / k) + 1;
+    if (this.drawnIn !== pageTime()) { this.drawnIn = pageTime(); this.drawGrowth(now, tip, moved, opens); }
+    if (this.todo.size) { if (this.may('snow')) this.work(now, performance.now() + SHARE); on = true; }
+    this.growing = this.slow = on || opens || !!(at && (at.grow || at.crownGrow));
+    return on;
+  }
+  // The snow on all that moves, as it is now.
+  drawGrowth(now, tip, moved, opens) {
+    const S = this.stage, { at } = S, { left, view, k } = S.o, first = S.tileAt(left / k), last = S.tileAt((left + view) / k) + 1, bent = S.order.filter((rec) => rec.grow && rec.grow.bend);
     for (const c of this.covers.values()) {
       const f = this.fronts.get(c.key), seen = c.i >= first && c.i <= last, bends = f && f.g && f.g.bend && this.bends(c, f.g.bend);
-      if (bends && seen) { c.open = true; this.lay(c, ...S.tileSpan(c.i), now); continue; }
-      // (where the wood opens for a step the snow follows it as often as there is time, and once more when it is open)
-      const open = bends || (opens && this.opens(c));
+      // (with a branch that bends it goes along, and once more when the next step cuts that short: the branch lies as it will at once)
+      if ((bends || c.bent) && seen) { c.bent = c.open = !!bends; this.lay(c, ...S.tileSpan(c.i), now); continue; }
+      // (where the wood opens for a step, or a branch bends before it, the snow follows as often as there is time, and once more
+      // when it is done)
+      const open = bends || (opens && this.opens(c)) || (bent.length > 0 && this.behind(c, bent));
       if (open || c.open) { c.open = open; this.todo.add(c); }
       if (this.todo.has(c) || (!seen && f && f.g)) continue;
       if (c.key === ' ' ? (moved && this.nearTip(c, tip)) || (c.part && at.kind === 'crown') : c.key === ' crown' ? c.part || this.crown : c.part || (f && f.g)) this.draw(c, now);
     }
     this.tipWas = tip;
-    if (this.todo.size) { this.work(now, performance.now() + SHARE); on = true; }
-    this.growing = this.slow = on || opens || !!(at && (at.grow || at.crownGrow));
-    return on;
   }
   // What waits is worked out, one piece after the other, for as long as there is time.
   work(now, until = Infinity) { for (const c of this.todo) { this.lay(c, ...this.stage.tileSpan(c.i), now); if (performance.now() > until) return; } }
@@ -439,6 +462,8 @@ export class Winter {
     const S = this.stage, [x0, x1] = S.tileSpan(c.i), list = c.key === ' ' ? S.tree.knots : S.limbs.has(c.key) ? S.limbs.get(c.key).L.knots : [];
     return list.some((q) => S.opening.has(q.id) && q.x > x0 - PAD && q.x < x1 + PAD);
   }
+  // Whether one of some branches lies before a piece, or right beside it.
+  behind(c, list) { const [x0, x1] = this.stage.tileSpan(c.i); return list.some((rec) => rec.L.key !== c.key && rec.x1 > x0 - PAD && rec.x0 < x1 + PAD); }
   finish(now) {
     this.marks.clear();
     for (const f of this.fronts.values()) f.g = null;

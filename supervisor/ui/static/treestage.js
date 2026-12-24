@@ -572,7 +572,7 @@ export class Stage {
     if (!on) { const was = at.bake; this.settleTrunk(); if (at.bake !== was) this.look(o.left, o.view); }
     if (at.work && at.crownGrow) {
       // (the crown waits until all of its wood is made)
-      for (const until = performance.now() + AWHILE; at.work && performance.now() < until;) { const step = at.work.next(); if (step.done) { at.crown = step.value; at.work = null; } }
+      if (!this.winter || this.winter.may('crown')) for (const until = performance.now() + AWHILE; at.work && performance.now() < until;) { const step = at.work.next(); if (step.done) { at.crown = step.value; at.work = null; } }
       if (at.work && now >= at.crownGrow.t0) at.crownGrow.t0 = now + 1;
     }
     const crown = at.kind === 'crown' && (!at.crownGrow || now >= at.crownGrow.t0), tip = this.tipAt(at, now);
