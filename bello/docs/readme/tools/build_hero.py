@@ -25,7 +25,7 @@ NAMES = [  # file, label, width of its piece, the section it leads to
 ]
 PHONE = "(max-width: 600px)"
 PHONE_H = 206                                      # the 2x2 grid, drawn 838 px wide: 88 px high on a phone 390 px wide
-ALT = ("Bello. We claim you have no idea what your model can do. It suffers from an inefficient setup: it reads junk logs, waits on "
+ALT = ("Bello. We claim you have no idea what your model can do. It suffers from an inefficient setup: reads junk logs, waits on "
        "commands, does jobs a cheaper model should do and works without a team. Bello runs your coding task on a team of models, "
        "each in its native harness, each doing only the work worthy of it. Say it in Codex or Claude Code: Pick the best models for "
        "this task and run it with Bello.")

@@ -5,7 +5,7 @@
 // A card's height is written here once: change it here and in the card's <meta name="shot">, then draw its neighbours again.
 (() => {
   const CARDS = [["hero", 740], ["sponsors", 322], ["agents", 234], ["stargazers", 438], ["install", 690], ["roles", 524],
-                 ["features", 1018], ["saved", 648], ["runmap", 604], ["ask", 728], ["sunrise", 604], ["table", 740]];
+                 ["features", 1018], ["saved", 648], ["runmap", 604], ["ask", 728], ["sunrise", 576], ["table", 740]];
   const VIOLET = "124,58,237", ROSE = "214,84,120", AMBER = "255,122,23", SKY = "102,148,253", TEAL = "52,213,154", SILVER = "150,165,220";
   // [the card above the seam, x, how far below the seam, half width, half height, colour, strength]
   const LIGHTS = [
