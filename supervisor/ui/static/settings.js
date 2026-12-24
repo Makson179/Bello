@@ -11,6 +11,7 @@
 import { el } from './fmt.js';
 import { LOOKS } from './festive.js';
 import { hatSeason } from './mascot.js';
+import { inRows } from './view.js';
 
 const COOKIE = 'bello_map_settings';
 const STORAGE_KEY = 'bello.runMap.settings.v1';
@@ -60,6 +61,20 @@ function readHoliday() {
 }
 function writeHoliday(look) {
   try { const store = window.localStorage; if (store) store.setItem(HOLIDAY_KEY, look); } catch (err) { /* kept until the page closes */ }
+}
+
+// The same mood on the tree has one look, a winter's night, and one switch of its own (a viewer who wanted no snow in the
+// rows has none on the tree either, until they turn it on here).
+const WINTER_KEY = 'bello.runMap.winter.v1';
+function readWinter() {
+  try {
+    if (new URLSearchParams(window.location.search).get('holiday') === 'off') return false;
+    const store = window.localStorage, kept = store ? store.getItem(WINTER_KEY) : null;
+    return kept ? kept !== 'off' : readHoliday() !== 'none';
+  } catch (err) { return true; }
+}
+function writeWinter(on) {
+  try { const store = window.localStorage; if (store) store.setItem(WINTER_KEY, on ? 'on' : 'off'); } catch (err) { /* kept until the page closes */ }
 }
 
 // The mascot switch: shown unless this viewer turned it off.
@@ -145,11 +160,12 @@ export class Settings {
     this.captions = readCaptions();
     this.mascot = readMascot();
     this.holiday = readHoliday();
+    this.winter = hatSeason() && readWinter();
   }
 
   get stored() { return !!this.where; }
 
-  get(key) { return key === 'captions' ? this.captions : key === 'mascot' ? this.mascot : key === 'holiday' ? this.holiday : this.values[key]; }
+  get(key) { return key === 'captions' ? this.captions : key === 'mascot' ? this.mascot : key === 'holiday' ? this.holiday : key === 'winter' ? this.winter : this.values[key]; }
 
   set(key, value) {
     if (key === 'holiday') {
@@ -159,10 +175,10 @@ export class Settings {
       for (const fn of this.listeners) fn(key, value);
       return;
     }
-    if (key === 'mascot') {
-      if (!!value === this.mascot) return;
-      this.mascot = !!value;
-      writeMascot(this.mascot);
+    if (key === 'mascot' || key === 'winter') {
+      if (!!value === this[key]) return;
+      this[key] = !!value;
+      (key === 'mascot' ? writeMascot : writeWinter)(this[key]);
       for (const fn of this.listeners) fn(key, value);
       return;
     }
@@ -214,6 +230,16 @@ const PAGE_OPTIONS = [
     hint: 'Minutes since the run started, or the time of day.' },
 ];
 
+// The same settings in the words of the tree. (Its New Year mood has one look: a switch.)
+const WINTER = { key: 'winter', name: 'New Year mood', hint: 'From November 15 to January 15: snow on the tree, a night sky with northern lights, and a red hat.' };
+const TREE_WORDS = {
+  captions: { hint: 'Story: the steps that tell the story have words beside them. On hover: no words; hover a step to read it.' },
+  mascot: { hint: 'A small Bello that runs and jumps along the tree to the step that matters now.' },
+  narration: { hint: 'Plain titles and summaries for the key steps, names for the subagents and a short task title, written by a cheap model beside the run. Off: Bello\'s own titles everywhere.' },
+  terminal: { hint: 'Every action of every agent, under the tree.' },
+};
+const worded = (options) => (inRows ? options : options.map((o) => (o.key === 'holiday' ? WINTER : { ...o, ...TREE_WORDS[o.key] })));
+
 // The settings dialog behind the gear. ``describer`` gives the line about this run's descriptions.
 export function renderSettings(root, settings, { onClose, describer }) {
   const sections = [];
@@ -243,10 +269,10 @@ export function renderSettings(root, settings, { onClose, describer }) {
     rows.push([option, group]);
     return group;
   };
-  sections.push(el('h2', { class: 'setTitle', text: 'Show on the graph', tabindex: '-1' }));
-  for (const option of GRAPH_OPTIONS) sections.push(option.choices ? choiceRow(option) : switchRow(option));
+  sections.push(el('h2', { class: 'setTitle', text: inRows ? 'Show on the graph' : 'On the tree', tabindex: '-1' }));
+  for (const option of worded(GRAPH_OPTIONS)) sections.push(option.choices ? choiceRow(option) : switchRow(option));
   sections.push(el('h3', { class: 'setSub', text: 'Page' }));
-  for (const option of PAGE_OPTIONS) sections.push(option.choices ? choiceRow(option) : switchRow(option));
+  for (const option of worded(PAGE_OPTIONS)) sections.push(option.choices ? choiceRow(option) : switchRow(option));
   const note = el('p', { class: 'setNote' });
   const head = el('div', { class: 'setHead' }, el('span', { class: 'setHeadTitle', text: 'Settings' }),
     el('button', { type: 'button', class: 'closeBtn small', 'aria-label': 'Close settings', onclick: onClose }, '×'));
@@ -261,9 +287,10 @@ export function renderSettings(root, settings, { onClose, describer }) {
     }
     const line = root.querySelector('#setNarr');
     const text = describer ? describer() : '';
-    if (line && line.textContent !== text) line.textContent = text;
+    // (a model's name stays in one piece)
+    if (line && line.textContent !== text) line.replaceChildren(...text.split(/(\S+-\S+)/).map((part, i) => (i % 2 ? el('span', { class: 'setModel', text: part }) : part)));
     const port = location.port;
-    note.textContent = settings.where === 'cookie'
+    note.textContent = settings.where === 'cookie' && !inRows ? 'Kept in this browser, for every map you open.' : settings.where === 'cookie'
       ? 'Kept in this browser in a cookie for ' + (location.hostname || 'this address') + ', so every map you open with bello ui '
         + 'finds them again, whatever its port. The map server ignores it.'
       : settings.where === 'local'

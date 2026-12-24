@@ -20,7 +20,7 @@ NARRATION_FILE = "narration.jsonl"
 FORMAT_VERSION = 1
 
 # What the page shows, and the limits the model is held to.
-TITLE_WORDS, TITLE_CHARS = 8, 80
+TITLE_WORDS, TITLE_CHARS = 10, 80
 SUMMARY_SENTENCES, SUMMARY_CHARS = 4, 600
 NAME_WORDS, NAME_CHARS = 4, 40
 TASK_WORDS, TASK_CHARS = 6, 60

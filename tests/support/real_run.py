@@ -76,6 +76,9 @@ class RealRun:
         self.items = 0
         self.wakes = 0
         self.generation = 0
+        self.tokens = 0  # what each action adds to its agent's context; 0: the run keeps no usage
+        self.contexts: dict[str, int] = {}
+        self.used: dict[tuple[str, str], dict[str, int]] = {}
         self.coder = CODER
         self.turn = "turn-coder-1"
         self.coder_started = start_coder
@@ -162,6 +165,8 @@ class RealRun:
         turn = turn or self.turn
         self.items += 1
         item_id = item_id or f"tool-{self.items:064x}"
+        if self.tokens:
+            self.request(self.tokens, thread=thread, turn=turn)
         if start:
             self.note("item/started", {"threadId": thread, "turnId": turn, "item": {**item, "id": item_id, "status": "inProgress"}},
                       thread=thread, turn=turn, item=item_id)
@@ -171,6 +176,27 @@ class RealRun:
         done.setdefault("durationMs", int(took * 1000))
         self.note("item/completed", {"threadId": thread, "turnId": turn, "item": done}, thread=thread, turn=turn, item=item_id)
         return item_id
+
+    def request(self, added: int, *, thread: str | None = None, turn: str | None = None) -> None:
+        """A model request on Claude Code (the ``context`` event of runtime/claude.py): what the thread had before is
+        read from the provider's cache, what is new is written to it. The first one brings the instructions and the task."""
+
+        thread, turn = thread or self.coder, turn or self.turn
+        read = self.contexts.get(thread, 0)
+        new = added if read else added + 6000
+        self.contexts[thread] = read + new
+        used = self.used.setdefault((thread, turn), {"input_tokens": 0, "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0})
+        for key, count in zip(used, (2, read, new)):
+            used[key] += count
+        self.activity.client_event("context", {"engine": "claude-code", "thread": thread, "turn": turn, "prompt": 2 + read + new,
+                                               "input": 2, "cache_read": read, "cache_write": new})
+
+    def turn_ends(self, output: int, *, thread: str | None = None, turn: str | None = None) -> None:
+        """A turn is over: what its requests used together and the ``output`` they wrote."""
+
+        thread, turn = thread or self.coder, turn or self.turn
+        usage = {**self.used.pop((thread, turn), {}), "output_tokens": output}
+        self.note("turn/completed", {"threadId": thread, "turn": {"id": turn, "status": "completed", "usage": usage}}, thread=thread, turn=turn)
 
     def command(self, command: str, *, output: str = "", exit_code: int = 0, thread: str | None = None, took: float = 1.0,
                 item_id: str | None = None, start: bool = True) -> str:

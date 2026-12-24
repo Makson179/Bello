@@ -6,6 +6,7 @@
 // skipped or left unreviewed.
 
 import { COLORS, PILL } from './fmt.js';
+import { inRows } from './view.js';
 
 export const D = {
   worker: '#5EC8FF', reviewer: '#AEB6C1', ok: '#63DB98', fail: '#FF8E9C', warn: '#FFC266',
@@ -15,7 +16,11 @@ export const D = {
 const WORKERS = new Set(['coder', 'revision', 'subagent']);
 const REVIEWERS = new Set(['completion', 'adversary', 'checker']);
 
+// On the tree each role has a colour of its own, the one of its roots and its branches (treepaint.js); Bello is white.
+const OWN = inRows ? null : { coder: '#57c1ff', revision: '#57c1ff', subagent: '#8ed3ff', completion: '#59d499', adversary: '#ff6161', checker: '#ffc533', runtime: '#ff9d47', triage: '#ff9d47' };
+
 export function roleColor(role) {
+  if (OWN) return OWN[role] || '#dadbdf';
   if (WORKERS.has(role)) return D.worker;
   if (REVIEWERS.has(role)) return D.reviewer;
   if (role === 'runtime' || role === 'triage') return D.warn;
@@ -26,6 +31,7 @@ export function roleColor(role) {
 export function endedWell(model) { return !model.run.status || model.run.status === 'complete'; }
 
 export function agentColor(model, agentId) {
+  if (OWN && (agentId === 'task' || agentId === 'bello')) return '#ffffff';
   if (agentId === 'task') return COLORS.task;
   if (agentId === 'bello') {
     // Bello's own colour is the colour of the run's end (grey when it stopped, amber when escalated).

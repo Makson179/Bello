@@ -32,7 +32,7 @@ agent checker role=checker name='Findings checker' short='Checker' lane=0 state=
   25 ---- ph: Adversary
   26 22:45 L0 adversary    attack  attack  ok K    Adversary: report ready <template:adversary-report> [possible findings|adversary]
   27 22:45 L0 checker      check   funnel  ok K    Findings checked: nothing for the coder <template:checker> [nothing sent|muted]
-  28 23:01 L1 bello        finish  done    ok K    Nothing for the coder and no review left: Bello finishes <template:finalize-budget>
+  28 23:01 L1 bello        finish  done    ok K    Bello ends the run: nothing left for the coder, review budget used up <template:finalize-budget>
   29 23:01 L1 bello        patch   done    ok K    Patch applied to the workspace <template:patch-applied>
   30 23:01 L1 bello        end     done    ok K    Done: review budget used up <template:end-budget>
 edge 15 -> 17 signal completion

@@ -1175,9 +1175,9 @@ class MapBuilder:
         else:
             text = "The coder's workspace copy had no changes for the project, so Bello applied nothing."
         if self.finalize_kind == "review-off":
-            text += " No review checked them: review is off for this run."
+            text += " Review is off for this run, so they are left for you to check."
         elif self.finalize_kind == "budget":
-            text += " No review accepted them: the review budget was used up."
+            text += " The review budget was used up, so this was done without another review."
         elif completion is not None and completion.decision == "accept":
             text += " A completion review accepted the work."
         self.done_node = self._add_node("bello", "patch", label, event["ts"], lane=CODER, status="ok", icon="done",
@@ -3647,12 +3647,12 @@ class MapBuilder:
                 change = self._unreviewed_change()
                 if kind == "review-off":
                     text = ("Completion review and the adversary are both off for this run, so the coder's readiness "
-                            "marker ends the run. Nothing reviewed the coder's work.")
-                    pills = [["not reviewed", "warn"]]
+                            "marker ends the run. The work is left for you to check.")
+                    pills = [["review is off", "muted"]]
                 else:
                     text = ("Bello's review budget for this run is used up, so it finishes the run without another "
                             "completion review" + (f" ({reason})." if reason else "."))
-                    pills = [["last changes not reviewed", "warn"]] if change is not None else []
+                    pills = [["last edits left for you to check", "muted"]] if change is not None else []
                     if change is not None:
                         text += " " + _unreviewed_sentence(change, self.run.get("started"))
                 label = L.finish_title(kind, reason)
@@ -4637,7 +4637,7 @@ def _wake_check_details(builder: MapBuilder, node: dict[str, Any], info: dict[st
     if trace.get("validation_type"):
         rows.append(["Bello counted it as", str(trace["validation_type"]).replace("_", " ") + " check"])
     if trace.get("changed_lines") is not None:
-        rows.append(["Workspace diff", f"{trace.get('changed_files_count') or 0} files, {trace.get('changed_lines')} lines"])
+        rows.append(["Workspace diff", f"{L.plural(trace.get('changed_files_count') or 0, 'file')}, {L.plural(trace['changed_lines'], 'line')}"])
     rows.append(["Trigger", ", ".join(trace.get("trigger_reasons") or []) or "none fired"])
     blocks: list[dict[str, Any]] = [{"type": "kv", "label": "Bello's record (runtime_trace.jsonl)", "items": rows}]
     if info.get("of") in builder.nodes:
@@ -4659,9 +4659,9 @@ def _unreviewed_sentence(change: dict[str, Any], started: float | None) -> str:
     review = {"completion": "the completion review", "adversary": "the adversary's attack"}.get(change.get("review_kind") or "")
     when = _clock(change.get("ts"), started)
     if review is None:
-        return "No review looked at the coder's work."
-    return (f"The coder changed files after the last review ({review})" + (f", at {when}" if when else "")
-            + "; no review checked those changes.")
+        return "No review looked at the coder's work, so it is left for you to check."
+    return (f"The coder edited files after the last review ({review})" + (f", at {when}" if when else "")
+            + "; these last edits are left for you to check.")
 
 
 def _end_text(status: str | None, finalize: str | None, change: dict[str, Any] | None, started: float | None) -> str:

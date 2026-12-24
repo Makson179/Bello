@@ -42,16 +42,16 @@ export const CHECK_KINDS = new Set(['review', 'attack', 'check', 'triage', 'aler
 
 // One sentence each: what this step is, said for someone who has never seen Bello.
 // The steps that tell the story, the only ones with words on the graph (the describer's title, else Bello's):
-// the split into helpers, each time Bello steps in, the coder saying the work is ready, the review's verdict, the
+// the split into subagents, each time Bello steps in, the coder saying the work is ready, the review's verdict, the
 // adversary's result, a findings checker that kept something, and the end. Not the task: the header shows it.
 export const CAPTIONED = new Set(['split', 'intervene', 'restart', 'ready', 'verdict', 'end', 'billing']);
 
 export const EXPLAIN = {
   task: 'The task Bello was given. Everything on this graph happened to get it done.',
   split: (n) => (n === 'one'
-    ? 'The coder gave part of the work to a helper (a subagent) that works on it with its own model and memory.'
-    : `The coder split the work into ${n} parts and gave each to a helper (a subagent) that works at the same time.`),
-  substart: 'A subagent: a helper with its own model and memory that works on one part of the task.',
+    ? 'The coder gave part of the work to a subagent that works on it with its own model and memory.'
+    : `The coder split the work into ${n} parts and gave each to a subagent that works at the same time.`),
+  substart: 'A subagent, with its own model and memory, that works on one part of the task.',
   merge: 'A subagent handed its finished part back to the coder.',
   test: 'The tests were run here; green means they all pass, red means some fail.',
   command: 'A command the agent ran. The exact command is in the details and in the terminal.',
@@ -67,7 +67,7 @@ export const EXPLAIN = {
   escalate: 'Cheap triage: a quick, cheap check decided that the full runtime supervisor had to wake up.',
   intervene: 'Bello\'s runtime supervisor stepped in to steer the coder.',
   decision: 'The runtime supervisor woke up, looked at the coder\'s work and decided that nothing needed to change.',
-  skip: 'No review was left in the budget, so Bello finished without reviewing the last changes.',
+  skip: 'The review budget of this run is used up, so Bello ends the run here. The last edits are left for you to check.',
   finish: 'Bello finished the run.',
   patch: 'Bello copied the finished changes from the workspace into the project.',
   end: 'The end of the run.',
@@ -162,7 +162,7 @@ export function storyOf(model, nowAbs) {
       let caption = null;
       if (tp && (a === 'coder' || a === 'revision')) {
         const state = tp.ok ? 'pass' : 'fail';
-        if (state !== coderTestState) caption = plain(tp.ok ? `All ${tp.total} tests pass` : `${tp.total - tp.pass} of ${tp.total} tests fail`);
+        if (state !== coderTestState) caption = plain(tp.total === 1 ? (tp.ok ? 'The test passes' : 'The test fails') : tp.ok ? `All ${tp.total} tests pass` : `${tp.total - tp.pass} of ${tp.total} tests fail`);
         coderTestState = state;
       }
       if (tp && agents.get(a) && agents.get(a).role === 'subagent') subResultTests.set(a, tp);
@@ -258,7 +258,7 @@ export function storyOf(model, nowAbs) {
     } else if (r.k === 'finish') {
       const skipped = !!r.sk;
       add({ ...base, agent: 'bello', lane: r.ga || null, kind: skipped ? 'skip' : 'finish', milestone: skipped, icon: skipped ? 'skip' : 'done',
-        color: skipped ? 'warn' : 'ok', caption: plain(skipped ? 'Review budget used up: no more reviews' : belloPlain(r.t)),
+        color: skipped ? 'warn' : 'ok', caption: plain(skipped ? 'Review budget used up' : belloPlain(r.t)),
         explain: skipped ? EXPLAIN.skip : EXPLAIN.finish });
     } else if (r.k === 'patch') {
       add({ ...base, agent: 'bello', kind: 'patch', icon: 'done', color: 'ok', caption: null, explain: EXPLAIN.patch });
@@ -270,7 +270,7 @@ export function storyOf(model, nowAbs) {
       const good = status === 'complete';
       const tone = { completion: 'ok', warn: 'warn', fail: 'fail', muted: 'muted' }[r.c] || (good ? 'ok' : 'muted');
       // A completed run whose end title says more than "Done" keeps those words ("Review budget used up; the last
-      // changes were not reviewed"): "The run is complete" alone would hide them.
+      // edits are left for you to check"): "The run is complete" alone would hide them.
       const more = good ? String(r.t || '').replace(/^Done:\s*/, '') : '';
       add({ ...base, agent: 'bello', kind: 'end', milestone: true, icon: !r.i || r.i === 'done' ? 'ok' : r.i, color: tone,
         caption: plain(good ? (more && more !== r.t ? more.charAt(0).toUpperCase() + more.slice(1) : 'The run is complete')

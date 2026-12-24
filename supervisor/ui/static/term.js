@@ -8,9 +8,10 @@ import { COLORS, PILL, el, timeText } from './fmt.js';
 import { icon } from './icons.js';
 import { Off, run, still } from './motion.js';
 import { agentColor, agentName } from './palette.js';
+import { inRows } from './view.js';
 import { CHECK_KINDS, secs } from './story.js';
 
-export const LINE_H = 22;
+export const LINE_H = inRows ? 22 : 28;
 const OVERSCAN = 12;
 const GLIDE = 260;           // ms for the view to reach a new last line (a fast replay shortens it)
 const REACH = 6;             // the view glides over this many lines, or over its own height if that is more

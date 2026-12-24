@@ -215,9 +215,18 @@ def _leave(browser: Browser) -> None:
     browser.errors.clear()
 
 
+def _in_rows(url: str) -> str:
+    """The link to the view these tests are about: the run in rows, one for each agent. (The page opens as a tree without
+    it: tests/test_ui_tree_page.py.)"""
+
+    base, _, frag = url.partition("#")
+    return url if "view=" in url else base + ("&" if "?" in base else "?") + "view=rows" + ("#" + frag if frag else "")
+
+
 @contextlib.contextmanager
 def opened(browser: Browser, url: str, *, width: int = 1440, height: int = 900, keep_cookies: bool = False,
            keep_storage: bool = False, holiday: bool | str | None = False) -> Iterator[Browser]:
+    url = _in_rows(url)
     # The New Year mood is on in its season: the tests start without it unless they ask for it (True: its full look, or
     # the look named; None: what this viewer keeps, as without a link).
     if "holiday=" not in url and holiday is not None:
@@ -244,9 +253,9 @@ def opened(browser: Browser, url: str, *, width: int = 1440, height: int = 900, 
 
 def _reload(page: Browser) -> None:
     # (the page drops the link's ?holiday= from its address once it has opened: it comes back with the New Year mood's look
-    # it has, or without the mood, as before)
+    # it has, or without the mood, as before; the view in rows stays in its address)
     page.eval("(() => { const look = window.__belloMap.settings.get('holiday'); window.__belloStale = true; "
-              "location.replace(location.pathname + '?holiday=' + encodeURIComponent(look)); })(); 0")
+              "location.replace(location.pathname + '?view=rows&holiday=' + encodeURIComponent(look)); })(); 0")
     page.wait_for(READY, timeout=20, message="the reloaded page")
 
 
@@ -378,7 +387,8 @@ def test_the_pages_clock_goes_by_the_frames_drawn_however_slowly_the_machine_dra
         times = [time for time, _ in got["frames"]]
         assert all(abs(b - a - 1000 / 60) < 1e-6 for a, b in zip(times, times[1:])), times
         assert all(now == time for time, now in got["frames"]), "a frame's time is the page's time in it"
-        assert len(got["fired"]) == 1 and 100 <= got["fired"][0] < 100 + 1000 / 60, got["fired"]
+        # (100 ms are six frames to the dot: which side of it the difference of two such times falls on is a matter of rounding)
+        assert len(got["fired"]) == 1 and 100 - 1e-6 <= got["fired"][0] < 100 + 1000 / 60 + 1e-6, got["fired"]
         # the transition: the same way in every frame, from nothing to all of it
         fade = got["fade"]
         steps = [round(b - a, 4) for a, b in zip(fade, fade[1:]) if 0 < b < 1]
@@ -984,9 +994,9 @@ def test_bellos_readiness_reminder_is_a_named_message_to_the_coder(browser: Brow
         page.click(line)
         page.wait_for(f"{PANEL_OPEN} && {PANEL_REDRAWN} && {PANEL_TITLE} === {_js(REMINDER)}", message="the reminder's details")
         text = page.eval(PANEL_TEXT)
-        # In Bello's words, with the message itself; it is not a helper reporting back.
+        # In Bello's words, with the message itself; it is not a subagent reporting back.
         assert "Bello reminded the coder once after a turn that ended without the readiness marker" in text, text
-        assert NO_MARKER_TURN_END_NUDGE in text and "helper" not in text, text
+        assert NO_MARKER_TURN_END_NUDGE in text and "subagent" not in text, text
 
 
 def _assert_only_checking(page: Browser) -> None:
@@ -4562,7 +4572,7 @@ def test_each_viewer_picks_the_new_year_look_in_the_settings_and_it_applies_at_o
         # what this viewer keeps: no snow where they had turned the mood off, the dots where they never chose
         for kept, look in (("off", "none"), (None, "dots"), ("quiet", "quiet")):
             store = "localStorage.removeItem(K)" if kept is None else f"localStorage.setItem(K, {_js(kept)})"
-            page.eval(f"(() => {{ const K = 'bello.runMap.holiday.v2'; {store}; window.__belloStale = true; location.replace(location.pathname); }})(); 0")
+            page.eval(f"(() => {{ const K = 'bello.runMap.holiday.v2'; {store}; window.__belloStale = true; location.replace(location.pathname + '?view=rows'); }})(); 0")
             page.wait_for(READY, timeout=20, message=f"the page with {kept} kept")
             assert page.eval("window.__belloMap.settings.get('holiday')") == look, kept
         _paused(page)
@@ -4844,7 +4854,7 @@ def test_ask_the_mascot_it_walks_there_reads_and_answers_with_numbered_steps_and
         page.wait_for("!!document.querySelector('.askInput') && document.activeElement === document.querySelector('.askInput .askText')",
                       message="the input line by the mascot, ready to type")
         assert page.eval("[...document.querySelectorAll('.askHint')].map((b) => b.textContent)") == [
-            "Is the run stuck?", "What is the coder doing?", "What did the helpers do?"]
+            "Is the run stuck?", "What is the coder doing?", "What did the subagents do?"]
         page.type("What did the helpers do?")
         page.key("Enter")
         page.wait_for(f"!!{ASK}.pending && {THE_MASCOT}.asking === 'reading' && !document.querySelector('.askInput')", message="the question went")

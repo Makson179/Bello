@@ -8,6 +8,7 @@
 import { clock, el, hexA, humanDur, isBusy, isPausedReplay, isStopped, timeText } from './fmt.js';
 import { GraphView } from './graph.js';
 import { attachMascot, spriteSvg } from './mascot.js';
+import { Jumper } from './treejumper.js';
 import { icon } from './icons.js';
 import { MapModel } from './model.js';
 import { Off, motion, run as everyFrame, still } from './motion.js';
@@ -16,10 +17,14 @@ import { Panel } from './panel.js';
 import { Settings, renderSettings } from './settings.js';
 import { Stats } from './stats.js';
 import { TerminalView } from './term.js';
+import { TreeView } from './tree.js';
+import { treeHelp } from './treehelp.js';
+import { inRows } from './view.js';
 
 const $ = (id) => document.getElementById(id);
 const model = new MapModel();
 const settings = new Settings();
+document.body.classList.toggle('tree', !inRows);
 const TERMINAL = new Set(['complete', 'escalated', 'stuck', 'provider_failure', 'exited']);
 const STAGES = ['Coding', 'Review', 'Adversary', 'Follow-up', 'Done'];
 const STAGES_MS = 300;        // for the stages to glide to a new place in the header (a fast replay shortens it)
@@ -50,7 +55,7 @@ async function openSession() {
     headers: { 'Content-Type': 'application/json', 'X-Bello-CSRF': '1' },
     body: JSON.stringify({ token: match[1] }),
   });
-  history.replaceState(null, '', location.pathname);
+  history.replaceState(null, '', location.pathname + (inRows ? '?view=rows' : ''));
 }
 
 function connectStream() {
@@ -373,6 +378,28 @@ function renderStepper() {
   if (!kept) { box.replaceChildren(...items); state.stages = names; }
 }
 
+// The sentence about now is never cut: a short one stands on one line, any other on two, as wide as that takes.
+function fitNow(text) {
+  const node = $('nowText');
+  if (node.dataset.fit === text || !node.offsetParent) return;
+  node.dataset.fit = text;
+  node.style.maxWidth = node.style.width = '';
+  if (!text) return;
+  for (let w = 160; node.scrollHeight > 36 && w < 460; w += 20) node.style.maxWidth = w + 'px';
+  const words = document.createRange();
+  words.selectNodeContents(node);
+  node.style.width = Math.ceil(words.getBoundingClientRect().width) + 1 + 'px';
+}
+
+// The line under the title says what there is room for, part by part, and never half a word.
+function fitLine() {
+  const node = $('projectLine'), parts = projectLine().split(' · '), key = parts.join() + '|' + $('titleBox').offsetWidth;
+  if (node.dataset.fit === key) return;
+  node.dataset.fit = key;
+  for (let n = parts.length; n > 0; n--) { node.textContent = parts.slice(0, n).join(' · '); if (node.scrollWidth <= node.clientWidth) break; }
+  hint(node, parts.join(' · '));
+}
+
 function renderHeader() {
   const run = model.run;
   const short = model.taskTitle();
@@ -381,13 +408,14 @@ function renderHeader() {
   put(task, short || (run.started ? 'Task' : (state.connected ? 'Waiting for the run to start…' : task.textContent)));
   if (task.disabled !== !model.rootId()) task.disabled = !model.rootId();
   hint(task, 'The task and this run\'s settings' + (run.task && short !== run.task ? ': ' + run.task : ''));
-  put($('projectLine'), projectLine());
-  const pageTitle = (short ? short + ' · ' : '') + 'Bello run graph';
+  if (inRows) put($('projectLine'), projectLine());
+  const pageTitle = (short ? short + ' · ' : '') + (inRows ? 'Bello run graph' : 'Bello run map');
   if (state.pageTitle !== pageTitle) { state.pageTitle = pageTitle; document.title = pageTitle; }
   renderStepper();
   const sentence = nowSentence();
   put($('nowText'), sentence);
   hint($('nowText'), sentence);
+  if (!inRows) fitNow(sentence);
   const view = statusView();
   put($('statusText'), view.text);
   const status = $('status');
@@ -403,6 +431,7 @@ function renderHeader() {
   put($('statusLive'), view.text);
   const started = run.started;
   put($('runClock'), started != null ? clock((TERMINAL.has(run.status) && run.ended ? run.ended : nowSeconds()) - started) : '');
+  if (!inRows) fitLine();
   if (wrote || !stagesPlaced) placeStages();
 }
 
@@ -416,14 +445,14 @@ function watchClock() {
 
 // ---- popovers: settings, the legend ---------------------------------------------------------
 function placeRail(pop, anchor) {
-  const rect = anchor.getBoundingClientRect();
+  if (!inRows && pop.id === 'legend') return;      // (it stands in the middle of the map: tree.css)
+  const rect = anchor.getBoundingClientRect(), edge = inRows ? 8 : 24;
   pop.style.left = ''; pop.style.top = ''; pop.style.right = ''; pop.style.bottom = '';
-  if (window.innerWidth <= 640) {
-    pop.style.left = '8px'; pop.style.right = '8px'; pop.style.bottom = (window.innerHeight - rect.top + 8) + 'px';
-    return;
-  }
-  pop.style.left = (rect.right + 8) + 'px';
-  pop.style.bottom = Math.max(8, window.innerHeight - rect.bottom) + 'px';
+  const phone = window.innerWidth <= 640, bottom = phone ? window.innerHeight - rect.top + 8 : Math.max(edge, window.innerHeight - rect.bottom);
+  pop.style.setProperty('--bottom', bottom + 'px');
+  pop.style.bottom = bottom + 'px';
+  if (phone) pop.style.left = pop.style.right = edge + 'px';
+  else pop.style.left = (rect.right + 8) + 'px';
 }
 
 function closePop(restore = true) {
@@ -501,6 +530,10 @@ const legendGroup = (title, ...rows) => el('section', { class: 'legendGroup' }, 
 
 // The legend: every mark the graph draws, grouped by kind, each drawn with the graph's own shapes and icons.
 function buildLegend() {
+  if (!inRows) {
+    const close = el('button', { type: 'button', class: 'closeBtn small', 'aria-label': 'Close', onclick: () => toggleLegend(false) }, icon('close', 14));
+    return treeHelp({ story: graph.story, close });
+  }
   return el('div', { class: 'legendCard' },
     el('div', { class: 'legendHead' }, el('h2', { class: 'legendTitle', text: 'How to read the graph' }),
       el('button', { type: 'button', class: 'closeBtn small', 'aria-label': 'Close', onclick: () => toggleLegend(false) }, icon('close', 14))),
@@ -513,7 +546,7 @@ function buildLegend() {
           legendRow(sampleLine(D.reviewer), 'Grey line: a reviewer is working (completion review, adversary, findings checker)'),
           legendRow(sampleLine(D.warn), 'Amber: Bello itself, supervising'),
           legendRow(sampleLine(D.worker, true), 'Dashed: waiting (for subagents, for commands, for the reviews)'),
-          legendRow(sampleWords('Subagent 1', 'gHeadTag'), 'A helper the coder started; its row sits under the coder')),
+          legendRow(sampleWords('Subagent 1', 'gHeadTag'), 'A subagent the coder started; its row sits under the coder')),
         legendGroup('Key steps: a big ring with a sign inside',
           legendRow(sampleKey(D.worker, 'task'), 'The task: where the run starts'),
           legendRow(sampleKey(D.worker, 'spawn'), 'The coder splits the work between subagents'),
@@ -579,6 +612,7 @@ function toggleLegend(open = !state.legend, { focus = false } = {}) {
     state.legendFrom = document.activeElement;
     legend.replaceChildren(buildLegend());
     legend.hidden = false;
+    legend.scrollTop = 0;
     placeRail(legend, $('railHelp'));
     if (focus) legend.querySelector('.closeBtn').focus({ preventScroll: true });
   } else {
@@ -617,10 +651,10 @@ function describerLine() {
   const info = narr.info || {};
   const by = model.describedBy({ b: info.by != null && narr.by[info.by] ? info.by : narr.by.length - 1 });
   const steps = [...narr.rows.keys()].filter((id) => (model.byId.get(id) || {}).key).length, names = narr.agents.size;
-  const counts = [steps ? steps + (steps === 1 ? ' step' : ' steps') : '', names ? names + (names === 1 ? ' subagent name' : ' subagent names') : '']
+  const counts = [steps ? steps + (steps === 1 ? ' step' : ' steps') : '', names ? names + ' subagent name' + (names === 1 ? '' : 's') : '']
     .filter(Boolean).join(' and ');
   if (info.state === 'failed' && !steps && !names && !narr.task) {
-    return 'The describer stopped without descriptions: ' + (info.reason || 'an error') + '. The graph shows Bello\'s own titles.';
+    return 'The describer stopped without descriptions: ' + (info.reason || 'an error') + (inRows ? '. The graph' : '. The tree') + ' shows Bello\'s own titles.';
   }
   if (steps || names || narr.task) {
     let text = 'This run has descriptions from ' + (by || 'a model') + (counts ? ' (' + counts + ')' : '') + '.';
@@ -633,8 +667,11 @@ function describerLine() {
     + 'A run started with --ui describes itself as it goes.';
 }
 
+// The New Year mood is made for the view in rows: the tree has none for now.
+function holiday() { return inRows ? settings.get('holiday') : 'off'; }
+
 function graphSettings() {
-  return { captions: settings.get('captions') };
+  return { captions: settings.get('captions'), winter: !inRows && settings.get('winter') };
 }
 
 function applySettings() {
@@ -651,7 +688,7 @@ function applySettings() {
   if (term.query) term.setQuery(term.query);
   if (narrated) renderHeader();
   if (mascot) mascot.setShow(settings.get('mascot'));
-  if (mascot && mascot.holiday) mascot.holiday.set(settings.get('holiday'));
+  if (mascot && mascot.holiday) mascot.holiday.set(holiday());
   if (refreshSettings) refreshSettings();
 }
 
@@ -908,10 +945,22 @@ function initialView() {
   graph.setFollow(true, { scroll: true });
 }
 
+// The page's fixed words, where the run is drawn as a tree.
+function asTree() {
+  for (const [id, name, text] of [['railMap', 'aria-label', 'Run map'], ['railMap', 'title', 'Run map'], ['railHelp', 'aria-label', 'How to read the tree'], ['railHelp', 'title', 'How to read the tree (?)'],
+    ['legend', 'aria-label', 'How to read the tree'], ['graphArea', 'aria-label', 'Run map: the run as a tree, its steps left to right'], ['gCaps', 'aria-label', 'Words on the tree'],
+    ['gControls', 'aria-label', 'Map view'], ['termSearch', 'aria-label', 'Filter the terminal and highlight matching steps on the tree']]) $(id).setAttribute(name, text);
+  const [story, hover] = $('gCaps').querySelectorAll('[data-captions]');
+  story.title = 'The steps that tell the story have words beside them';
+  hover.title = 'No words on the tree: hover a step to read it, click it to open it';
+}
+
 async function boot() {
-  $('railMap').appendChild(icon('graph', 20));
-  $('railHelp').appendChild(icon('help', 20));
-  $('railSettings').appendChild(icon('gear', 20));
+  const size = inRows ? 20 : 18;
+  $('railMap').appendChild(icon(inRows ? 'graph' : 'share', size));
+  $('railHelp').appendChild(icon('help', size));
+  $('railSettings').appendChild(icon(inRows ? 'gear' : 'sliders', size));
+  if (!inRows) { asTree(); if (typeof ResizeObserver !== 'undefined') new ResizeObserver(() => { if (state.connected) fitLine(); }).observe($('titleBox')); }
   $('gFollowIcon').appendChild(icon('follow', 14));
   $('termIcon').appendChild(icon('terminal', 14));
   $('latestBtn').prepend(icon('arrowDown', 13));
@@ -927,7 +976,7 @@ async function boot() {
     const query = window.matchMedia('(prefers-reduced-motion: reduce)');
     if (query.addEventListener) query.addEventListener('change', standStages);
   }
-  graph = new GraphView(model, {
+  graph = new (inRows ? GraphView : TreeView)(model, {
     scroll: $('gScroll'), row: $('gRow'), heads: $('gHeads'), canvas: $('gCanvas'), svg: $('gSvg'), tip: $('gTip'),
     ctl: { follow: $('gFollow'), fit: $('gFit') }, caps: $('gCaps'),
   }, {
@@ -938,8 +987,8 @@ async function boot() {
     setCaptions: (mode) => settings.set('captions', mode),
     timeLabel: (sec) => timeText(model, (model.run.started != null ? model.run.started : 0) + sec),
   });
-  mascot = attachMascot(graph, settings.get('mascot'));
-  mascot.holiday.set(settings.get('holiday'));
+  mascot = attachMascot(graph, settings.get('mascot'), inRows ? undefined : Jumper);
+  mascot.holiday.set(holiday());
   term = new TerminalView(model, {
     root: $('term'), body: $('termBody'), inner: $('termInner'), search: $('termSearch'),
     count: $('termCount'), latest: $('latestBtn'), size: $('termSize'), empty: $('termEmpty'),

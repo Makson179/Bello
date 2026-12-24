@@ -116,7 +116,7 @@ export class Panel {
     this.renderedKey = key;
     if (!step || step.kind !== 'activity') {
       this.mount(el('div', { class: 'stack' }, el('div', { class: 'panelHead' }, el('span'), this.closeButton()),
-        el('p', { class: 'hint', text: 'These actions are not part of the current graph.' })));
+        el('p', { class: 'hint', text: 'These actions are not on the map as it is now.' })));
       return;
     }
     const model = this.model;

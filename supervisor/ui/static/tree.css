@@ -1,0 +1,259 @@
+/* The tree view (tree.js) and the page around it: near black ground, white and grey type, thin lines, pill buttons. All of it
+   is under body.tree; the view in rows (?view=rows) keeps the look of style.css. Geist and Geist Mono: LICENSE-geist.txt. */
+@font-face { font-family: Geist; src: url("/static/geist-latin-wght-normal.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
+@font-face { font-family: "Geist Mono"; src: url("/static/geist-mono-latin-wght-normal.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
+.wordmark { display: none; }
+
+body.tree {
+  --bg: #0a0a0a; --rail: #0a0a0a; --panel: #0f1012; --card: #141518; --card2: #191a1e;
+  --b1: #212327; --b2: #282b30; --b3: #363a3f; --line: rgba(255, 255, 255, .25);
+  --strong: #ffffff; --text: #f2f3f5; --body: #dadbdf; --sec: #b0b3ba; --muted: #7d8187; --lanehead: #7d8187; --accent: #57c1ff;
+  --sans: Geist, Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --mono: "Geist Mono", ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+}
+
+/* ---- the page: a header over all of it, the rail, the map, the terminal ---- */
+.tree { font-feature-settings: "tnum"; }
+.tree .shell { grid-template-columns: 56px minmax(0, 1fr); grid-template-rows: 64px minmax(0, 1fr); }
+.tree .screen { display: contents; }
+.tree .top { grid-column: 1 / -1; grid-row: 1; height: auto; padding: 0 24px 0 20px; }
+.tree .rail { grid-column: 1; grid-row: 2; padding: 12px 0 14px; }
+.tree .work { grid-column: 2; grid-row: 2; }
+.tree .railMark { display: none; }
+.tree .railBtn { width: 36px; height: 36px; border-radius: 8px; color: var(--muted); }
+.tree .railBtn:hover { background: rgba(255, 255, 255, .06); color: var(--strong); }
+.tree .railBtn[aria-current="page"], .tree .railBtn.on { border-color: var(--b1); background: #1a1c20; color: var(--strong); }
+.tree .wordmark { flex: none; display: flex; align-items: center; height: 28px; padding-right: 18px; border-right: 1px solid var(--b1); }
+.tree .wordmark img { display: block; height: 25px; }
+
+.tree .titleBox { gap: 1px; }
+.tree .taskBtn { font-size: 16px; line-height: 22px; font-weight: 400; letter-spacing: -.2px; }
+.tree .projectLine { font-size: 12px; line-height: 16px; }
+.tree .stepLine { width: 18px; height: 1px; margin: 0 8px; background: var(--b1); }
+.tree .stepLine.on { background: #2b4a3c; }
+.tree .stepDot { border: 1px solid #3f444b; color: #59d499; }
+.tree .step.done .stepDot { border: 1px solid rgba(89, 212, 153, .7); background: transparent; }
+.tree .step.done .stepDot svg { stroke-width: 3; }
+.tree .step.cur .stepDot { border: 1.5px solid #57c1ff; }
+.tree .stepCore { background: #57c1ff; }
+.tree .stepPulse { border-color: #57c1ff; }
+.tree .stepLabel { margin-left: 7px; font-size: 13px; line-height: 18px; color: #6a6e75; }
+.tree .step.done .stepLabel { color: var(--body); }
+.tree .step.cur .stepLabel { color: var(--strong); font-weight: 400; }
+.tree .stepNote { font-size: 11px; color: #ffc533; background: rgba(255, 197, 51, .12); }
+.tree .nowText { flex: none; max-width: 160px; font-size: 13px; line-height: 17px; color: var(--body); white-space: normal; overflow: visible; text-overflow: clip; text-wrap: balance; }
+.tree .status { height: 30px; padding: 0 13px; border: 1px solid var(--line); background: transparent !important; color: var(--strong) !important; font-size: 13px; font-weight: 400; }
+.tree .runClock { line-height: 20px; color: var(--strong); }
+.tree .savedWrap { margin-right: -24px; }
+.tree .savedBadge { padding: 0 24px 0 12px; }
+.tree .nb-spark { display: none; }
+.tree .nb-col { justify-items: end; width: 150px; }
+.tree .nb-v { line-height: 24px; }
+.tree .nb-word { font-size: 12px; font-weight: 400; color: var(--muted); }
+.tree .nb-num { font-size: 19px; font-weight: 400; letter-spacing: -.3px; }
+.tree .nb-v em { font-family: var(--mono); font-size: 12px; font-weight: 400; color: #59d499; }
+.tree .nb-s { font-size: 12px; line-height: 15px; }
+
+/* pills over the map: the words, the replay, Follow and Fit */
+.tree .gCaps, .tree .gControls { bottom: 16px; padding: 4px; border-radius: 999px; border-color: var(--b1); background: rgba(10, 10, 10, .86); }
+.tree .gCaps { left: 16px; }
+.tree .gCapsLabel { display: none; }
+.tree .gControls { right: 22px; gap: 2px; }
+.tree .gBtn { height: 28px; min-width: 28px; border-radius: 999px; font-size: 13px; color: var(--muted); }
+.tree .gBtn:hover { background: rgba(255, 255, 255, .07); color: var(--strong); }
+.tree .gBtn.icon { width: 28px; }
+.tree .gBtn.seg, .tree .gBtn.follow, .tree .gBtn.zoom { padding: 0 12px; }
+.tree .gBtn.seg.on, .tree .gBtn.follow.on, .tree .gBtn.zoom[aria-pressed="true"], .tree .gBtn.speed[aria-pressed="true"] { border-color: var(--line); background: #1a1c20; color: var(--strong); }
+.tree .gBtn.play { background: transparent; color: var(--strong); }
+.tree .gBtn.speed { font-size: 12px; padding: 0 7px; }
+.tree .rpos { font-size: 12px; }
+.tree .rsep { height: 18px; background: var(--b1); margin: 0 4px; }
+.tree .gScroll { scrollbar-color: #2a2d32 transparent; }
+.tree .gScroll::-webkit-scrollbar-thumb { background: #2a2d32; }
+
+/* the terminal: three lines of 28 px (term.js LINE_H) */
+.tree .term { background: var(--bg); padding: 10px 16px 0 24px; }
+.tree .termHead { height: 34px; padding: 0 8px 0 0; gap: 12px; }
+.tree .termName { font-size: 14px; line-height: 20px; font-weight: 400; color: var(--strong); }
+.tree .termTotal { font-size: 13px; color: var(--muted); }
+.tree .termSearch { width: 240px; height: 30px; padding: 0 14px; border-color: var(--b1); border-radius: 999px; background: transparent; font-size: 13px; }
+.tree .termSearch:focus { border-color: var(--line); }
+.tree .termCount { font-size: 12px; }
+.tree .termSize, .tree .latestBtn { height: 30px; padding: 0 14px; border: 1px solid var(--line); border-radius: 999px; color: var(--strong); font-size: 13px; }
+.tree .termSize:hover, .tree .latestBtn:hover { background: rgba(255, 255, 255, .07); border-color: var(--line); }
+.tree .termBody { height: 84px; margin: 2px 0 18px -8px; padding: 0; scrollbar-color: #2a2d32 transparent; }
+.tree .tl { height: 28px; gap: 14px; padding: 0 8px; border-radius: 8px; font-size: 13.5px; }
+.tree .tl:hover, .tree .tl.selected { background: #17181b; }
+.tree .tl.owned { background: rgba(255, 255, 255, .03); box-shadow: inset 2px 0 0 rgba(255, 255, 255, .35); }
+.tree .tl.info { font-size: 12.5px; }
+.tree .tl.note { line-height: 28px; }
+.tree .tlTime { width: 52px; font-size: 12px; color: var(--muted); }
+.tree .tlAgent { width: 150px; font-size: 13px; font-weight: 400; }
+.tree .tlTitle { font-size: 13.5px; }
+.tree .tlPill, .tree .tlDur { font-size: 12px; }
+.tree .tlDur { width: 48px; color: var(--muted); }
+
+/* the details, and what opens over the page */
+.tree .panel { padding: 16px 20px 28px; }
+.tree .panelHead { top: -16px; margin: -16px -20px 0; padding: 6px 20px; }
+.tree .ptitle { line-height: 25px; font-weight: 400; letter-spacing: -.2px; }
+.tree .agentLabel { font-size: 13.5px; font-weight: 400; letter-spacing: 0; text-transform: none; color: var(--strong) !important; }
+.tree .kindLabel { font-size: 13px; font-weight: 400; letter-spacing: 0; text-transform: none; }
+.tree .h3, .tree .nowCardLabel { font-size: 12.5px; font-weight: 400; letter-spacing: 0; text-transform: none; }
+.tree .closeBtn { width: 28px; height: 28px; border-radius: 999px; border-color: var(--line); }
+.tree .closeBtn:hover { background: rgba(255, 255, 255, .08); }
+.tree .btn, .tree .moreBtn { border-radius: 999px; }
+.tree .spTab { font-size: 13.5px; }
+.tree .spTab[aria-selected="true"] { border-bottom-color: var(--strong); }
+.tree .spChip { border-radius: 8px; border-color: var(--b1); background: transparent; color: var(--body); }
+.tree .spChip.bad { border-color: rgba(255, 97, 97, .45); color: #ff8f8f; }
+.tree .spNavBtn, .tree .cardBtn, .tree .linkBtn { border-radius: 8px; }
+.tree .spNavBtn:hover { background: #17181b; }
+/* (24 px from every edge of the window at least; the head of a dialog stays while the rest scrolls) */
+.tree .pop { max-width: calc(100vw - 48px); max-height: calc(100vh - var(--bottom, 24px) - 24px); border-color: var(--b2); border-radius: 12px; background: var(--panel); }
+
+.tree .settingsPop { width: 372px; }
+.tree .settings { padding: 0 18px 16px; gap: 4px; }
+.tree .setHead { position: sticky; top: 0; z-index: 1; margin: 0 -18px; padding: 16px 14px 6px 18px; background: var(--panel); }
+.tree .setHeadTitle { font-size: 16px; line-height: 22px; font-weight: 400; letter-spacing: -.2px; text-transform: none; color: var(--strong); }
+.tree .setTitle, .tree .setSub { margin: 6px 0 2px; font-size: 12.5px; line-height: 18px; font-weight: 400; color: var(--muted); }
+.tree .setSub { margin-top: 12px; }
+.tree .setRow { gap: 18px; min-height: 44px; margin: 0 -10px; padding: 8px 10px; }
+.tree .setRow:hover { background: rgba(255, 255, 255, .03); }
+.tree fieldset.setRow { grid-template-columns: minmax(0, 1fr); row-gap: 4px; }
+.tree fieldset.setRow .setSeg { grid-column: 1; grid-row: auto; justify-self: start; margin-top: 6px; }
+.tree .setName { font-size: 14px; line-height: 20px; color: var(--strong); }
+.tree .setHint { font-size: 12.5px; line-height: 18px; color: var(--muted); }
+.tree .setNarr { color: var(--body); }
+.tree .setModel { white-space: nowrap; }
+.tree .setNote { margin: 12px 0 0; padding-top: 12px; border-top: 1px solid var(--b1); font-size: 12px; line-height: 17px; }
+.tree .setSeg { gap: 2px; padding: 4px; border-color: var(--b1); border-radius: 999px; }
+.tree .setChoice span { padding: 4px 12px; border: 1px solid transparent; border-radius: 999px; font-size: 13px; line-height: 18px; color: var(--muted); }
+.tree .setChoice + .setChoice span { border-left: 1px solid transparent; }
+.tree .setChoice input:checked + span { border-color: var(--line); background: #1a1c20; color: var(--strong); font-weight: 400; }
+.tree .switch { background: #2a2d32; box-shadow: none; }
+.tree .switch::after { background: #9a9ea6; }
+.tree .switch:checked { background: #ffffff; }
+.tree .switch:checked::after { background: #0a0a0a; }
+
+/* how to read the tree (treehelp.js): each row beside a picture drawn as the map draws it */
+.tree .legend { --w: min(1180px, calc(100vw - 48px)); left: clamp(24px, calc(50vw + 28px - var(--w) / 2), calc(100vw - 24px - var(--w))); top: 0; bottom: 0; width: var(--w); height: fit-content; max-height: calc(100vh - 48px); margin: auto 0; }
+.tree .legendCard { padding: 0 26px 16px; gap: 1px; }
+.tree .legendHead { position: sticky; top: 0; z-index: 1; margin: 0 -26px; padding: 12px 18px 2px 26px; background: var(--panel); }
+.tree .legendTitle { font-size: 18px; line-height: 25px; font-weight: 400; letter-spacing: -.2px; }
+.tree .legendText { font-size: 13.5px; line-height: 20px; color: var(--sec); }
+.tree .legendCols { grid-template-columns: minmax(0, 432fr) minmax(0, 660fr); gap: 18px 36px; margin-top: 5px; }
+.tree .legendCol { gap: 13px; }
+.tree .legendGroup { gap: 12px; }
+.tree .legendGroup.two { display: grid; grid-template: auto repeat(var(--rows), auto) / repeat(2, minmax(0, 1fr)); grid-auto-flow: column; column-gap: 28px; align-content: start; }
+.tree .legendGroup.two .legendGroupTitle { grid-column: 1 / -1; }
+.tree .legendGroup.two .legendRow { grid-template-columns: 56px minmax(0, 1fr); gap: 14px; min-height: 40px; }
+.tree .legendGroup.two .legendIcon { width: 56px; height: 40px; }
+.tree .legendGroupTitle { margin: 0 0 -6px; font-size: 12.5px; line-height: 18px; font-weight: 400; letter-spacing: 0; text-transform: none; }
+.tree .legendRow { grid-template-columns: 96px minmax(0, 1fr); gap: 16px; min-height: 44px; font-size: 13.5px; line-height: 18px; }
+.tree .legendIcon { width: 96px; height: 44px; }
+.tree .legendIcon canvas, .tree .legendIcon svg { display: block; }
+.tHelpPic { position: relative; border-radius: 6px; overflow: hidden; }
+.tHelpPic > * { position: absolute; left: 0; top: 0; }
+
+@media (max-width: 1000px) {
+  .tree .legendCols { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .tree .legendGroup.two { display: flex; }
+}
+@media (max-width: 700px) { .tree .legendCols { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 1400px) { .tree .stepLine { width: 10px; margin: 0 6px; } }
+@media (max-width: 1240px) { .tree .projectLine, .tree .nowText { display: none; } }
+@media (max-width: 1100px) { .tree .stepLabel { display: none; } }
+@media (max-width: 720px) { .tree .stepper { display: none; } }
+@media (max-width: 640px) {
+  .tree .shell { grid-template-columns: minmax(0, 1fr); grid-template-rows: 52px minmax(0, 1fr) 50px; }
+  .tree .legend { left: 24px; }
+  .tree .top { grid-column: 1; height: auto; padding: 0 12px; gap: 10px; }
+  .tree .wordmark { padding-right: 10px; }
+  .tree .wordmark img { height: 19px; }
+  .tree .work { grid-column: 1; grid-row: 2; }
+  .tree .rail { grid-column: 1; grid-row: 3; padding: 0 8px; }
+  .tree .status { height: 26px; padding: 0 10px; font-size: 12px; }
+  .tree .runClock { font-size: 13px; }
+  .tree .gCaps { left: 8px; bottom: 54px; }
+  .tree .gControls { right: 8px; bottom: 8px; }
+  .tree .term { padding: 6px 6px 0 14px; }
+  .tree .termSearch { width: 110px; }
+  .tree .tlAgent { width: 76px; }
+  .tree .panel { padding: 12px 14px 28px; }
+  .tree .panelHead { top: -12px; margin: -12px -14px 0; padding: 4px 14px; }
+}
+
+/* ---- the map ---- */
+.tree .graphArea { background: var(--bg); overflow: hidden; }
+.tSky { position: absolute; left: 0; top: 0; pointer-events: none; }
+.tree .gScroll { background: transparent; cursor: grab; }
+.tree .gScroll.onStep { cursor: pointer; }
+.tree .gScroll.dragging { cursor: grabbing; }
+.tree .gHeads { background: transparent; border: 0; pointer-events: none; }
+.tree .gHeads.gliding, .tree .gRow.gliding { overflow: visible; }
+.tree .gHead { left: 28px; right: auto; padding: 0 !important; gap: 0; width: 222px !important; pointer-events: auto; }
+.tree .gHeadName { gap: 8px; }
+.tree .gHeadText { font-size: var(--name-size, 15px); font-weight: 400; line-height: 21px; color: var(--strong); letter-spacing: -.1px; text-shadow: 0 0 6px #0a0a0a, 0 0 2px #0a0a0a; }
+.tree .gHeadState, .tree .gHeadGhost { padding-left: 16px; font-size: 13px; line-height: 18px; color: var(--muted); text-shadow: 0 0 6px #0a0a0a, 0 0 2px #0a0a0a; }
+.tEarth, .tVeil, .tRootLight { position: absolute; left: 0; top: 0; pointer-events: none; }
+.tBack, .tTrunk { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }   /* (the last tile goes on past the tree's end) */
+.tTile, .tGrow, .tTip, .tStart, .tAlone, .tSnow canvas { position: absolute; display: block; pointer-events: none; }
+/* winter (treewinter.js): the northern lights behind the tree, the snow on it */
+.tLights { position: absolute; left: 0; top: 0; pointer-events: none; }
+.tSnow { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+/* the pointer is on a limb: it stands out, the other ones step back */
+.tBack, .tGrow, .tAlone, .tSnow canvas, .tSoft .dNode, .tSoft .dMark { transition: opacity .18s ease-out; }
+.tAlone { opacity: 0; }
+.tAlone.on { opacity: 1; }
+.tFaint { opacity: .34; }
+.tFaint.dim { opacity: .2; }
+/* what stays at the edge of the ground while the tree is panned: the light on its way (treestage.js) */
+.tStick { position: sticky; top: 0; width: 0; height: 0; pointer-events: none; }
+.tStick canvas { position: absolute; }
+.tree .gSvg { position: relative; }
+.tree .gSvg text { font-family: var(--sans); }
+.tCapText { letter-spacing: -.1px; }
+.dCap { transition: opacity .18s ease-out; }
+.dCap[style*="opacity"] { transition: none; }   /* (the page itself fades them in: graph.js) */
+.dCap.tOut { opacity: 0 !important; pointer-events: none; }
+.tree .gSvg .tCapTime { font-family: var(--mono); }
+.tName { cursor: pointer; }
+/* the plate in the wood at the beginning of a subagent's branch: who it is, and what it works on */
+.tPlateBox { fill: transparent; pointer-events: all; }   /* (the wood round it is its frame) */
+.tPlateWho { fill: #fff; font-weight: 600; letter-spacing: -.1px; }
+.tPlateDoes { fill: #a5d8f8; }
+.tPlate:hover .tPlateDoes { fill: #fff; }
+.tPlate:hover text { text-decoration: none !important; }
+.tSlide.hop { transition: transform .22s cubic-bezier(.23, 1, .32, 1); }
+.tName:hover text { text-decoration: underline; text-decoration-color: rgba(134, 208, 255, .5); }
+/* the light round the end comes with the crown */
+.tRise { animation: tRise .8s ease-out .5s backwards; }
+@keyframes tRise { from { opacity: 0 } }
+.tCount text { font-family: var(--mono); font-weight: 500; }
+.tDefs { position: absolute; }
+.tNext { font-size: 12.5px; fill: var(--muted); }
+/* a step answers to the pointer: it comes forward, larger and brighter */
+.tStep { transition: transform .16s cubic-bezier(.2, .9, .3, 1.25), filter .16s; }
+.tLift { pointer-events: none; }
+.tLift.on .tStep, .dSel.on .tStep { transform: scale(1.42); }
+.tLift.on .tStep { filter: brightness(1.18); }
+.tree .dNode:focus-visible > :first-child, .tree .dMark:focus-visible > :first-child { stroke: none; }
+.tree .dNode:focus-visible .tDisc { stroke: #fff; stroke-width: 3; }
+.tree .gTip { --gap: 24px; padding: 8px 12px 9px; border-radius: 8px; background: #121418; border-color: #363a3f; box-shadow: 0 10px 30px rgba(0, 0, 0, .45); transform: translate(-50%, calc(-100% - var(--gap))); }
+.tree .gTip.below { transform: translate(-50%, var(--gap)); }
+.tree .gTip.left { transform: translate(calc(-100% + 24px), calc(-100% - var(--gap))); }
+.tree .gTip.left.below { transform: translate(calc(-100% + 24px), var(--gap)); }
+.tree .gTipTitle { position: relative; padding-left: 16px; font-size: 14px; line-height: 20px; font-weight: 400; }
+.tree .gTipTitle::before { content: ""; position: absolute; left: 0; top: 6px; width: 8px; height: 8px; border-radius: 50%; background: var(--ink); }
+.tree .gTipText { padding-left: 16px; font-size: 12.5px; line-height: 17px; color: var(--sec); }
+.tree .gTipMeta { padding-left: 16px; font-size: 12px; line-height: 17px; color: #a3a8ae; }
+.tTipList { margin: 5px 0 0; padding: 0 0 0 16px; list-style: none; font-size: 12.5px; line-height: 18px; color: var(--body); }
+.tTipList li { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tTipList .more { color: var(--muted); }
+.tThread.in { animation: btPop .5s ease-out backwards; }
+/* the mascot (treejumper.js), and under the steps the light it throws on the wood */
+.tJumper, .tJumperLight { position: absolute; left: 0; top: 0; pointer-events: none; will-change: transform; }
+.tGlow { position: absolute; border-radius: 50%; pointer-events: none; background: radial-gradient(closest-side, currentColor, transparent); opacity: .16; animation: tBreath 2.6s ease-in-out infinite; }
+@keyframes tBreath { 0%, 100% { opacity: .10 } 50% { opacity: .30 } }
+@media (prefers-reduced-motion: reduce) { .tGlow { opacity: .2; } .tRise { animation: none; } .tStep, .dCap, .tSlide.hop, .tBack, .tGrow, .tAlone, .tSnow canvas, .tSoft .dNode, .tSoft .dMark { transition: none; } }

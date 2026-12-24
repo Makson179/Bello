@@ -112,6 +112,9 @@ export function num(n) {
   return Math.round(n).toLocaleString('en-US');
 }
 
+// A number with its word: "1 finding", "2 findings".
+export function counted(n, one, many = one + 's') { return num(n) + ' ' + (n === 1 ? one : many); }
+
 export function wallTime(epoch) {
   if (!epoch) return '';
   const d = new Date(epoch * 1000);

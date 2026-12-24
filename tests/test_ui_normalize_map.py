@@ -1642,7 +1642,7 @@ def test_the_end_of_a_budget_finished_run_follows_from_the_finishing_review(tmp_
     snapshot = builder.snapshot()
     rows = snapshot["rows"]
     # The adversary's checked report had nothing for the coder and no review is left.
-    finalize = one_row(rows, "Nothing for the coder and no review left: Bello finishes")
+    finalize = one_row(rows, "Bello ends the run: nothing left for the coder, review budget used up")
     done = one_row(rows, "Patch applied to the workspace")
     ready = one_row(rows, "Declare ready")
     adversary = [row for row in rows if row.get("a") == "adversary"][0]

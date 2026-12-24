@@ -879,8 +879,8 @@ def finish_title(kind: str, reason: str | None = None) -> Label:
     if kind == "review-off":
         return Label("Review is off: Bello finishes without a review", "template:finalize-review-off")
     if "nothing for the coder" in str(reason or ""):
-        return Label("Nothing for the coder and no review left: Bello finishes", "template:finalize-budget")
-    return Label("Review budget used up: Bello finishes without another review", "template:finalize-budget")
+        return Label("Bello ends the run: nothing left for the coder, review budget used up", "template:finalize-budget")
+    return Label("Bello ends the run: review budget used up", "template:finalize-budget")
 
 
 _PRESERVED_SUFFIX = re.compile(r";\s*(?:unaccepted coder )?workspace preserved at .*$", re.I | re.S)
@@ -916,7 +916,7 @@ def end_title(status: str | None, detail: str | None, *, finalize: str | None = 
 
     words = status_words(status)
     text = _PRESERVED_SUFFIX.sub("", str(detail or "")).strip()
-    tail = "; the last changes were not reviewed" if unreviewed else ""
+    tail = "; the last edits are left for you to check" if unreviewed else ""
     if status == "complete":
         if text.startswith("accepted by completion_review after adversary report normalization"):
             return Label("Done: accepted; the adversary's checked report had nothing for the coder" + tail, "template:end")
