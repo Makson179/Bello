@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.support.browser import Browser
+from tests.support.browser import LESS_MOTION, MOTION, Browser
 from tests.test_ui_page import CHROME, NEXT_FRAMES, SETTLED, _dated, _project, browser, serving  # noqa: F401 (a fixture)
 from tests.test_ui_tree_page import _scroll, tree
 
@@ -162,7 +162,7 @@ def test_with_less_motion_or_in_a_hidden_tab_the_winter_stands_still(browser: Br
             assert page.wait_for(frames) == before, "nobody sees it: nothing is drawn"
             page.eval("delete document.hidden; document.dispatchEvent(new Event('visibilitychange')); 0")
             assert all(b > a for a, b in zip(before, page.wait_for(frames), strict=True)), "it goes on"
-        page.call("Emulation.setEmulatedMedia", features=[{"name": "prefers-reduced-motion", "value": "reduce"}])
+        page.call("Emulation.setEmulatedMedia", features=LESS_MOTION)
         try:
             with winter(browser, url) as page:
                 page.wait_for(SETTLED, message="the finished tree")
@@ -172,7 +172,7 @@ def test_with_less_motion_or_in_a_hidden_tab_the_winter_stands_still(browser: Br
                 lit = page.eval("['.tLights', '.tAir', '.tSnow canvas'].map((s) => { const c = document.querySelector(s), d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 3; i < d.length; i += 4) if (d[i] > 20) n++; return n; })")
                 assert min(lit) > 100, lit
         finally:
-            page.call("Emulation.setEmulatedMedia", features=[])
+            page.call("Emulation.setEmulatedMedia", features=MOTION)
 
 
 def test_in_a_low_window_the_sky_goes_up_and_down_with_the_tree(browser: Browser, tmp_path: Path) -> None:  # noqa: F811

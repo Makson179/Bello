@@ -6,6 +6,8 @@ import io
 import json
 import os
 import re
+import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -73,6 +75,8 @@ def terminal(monkeypatch: pytest.MonkeyPatch):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("TERM", "xterm-256color")
     monkeypatch.setattr(tui_module, "LINE_SECONDS", 0.01)
+    # On Windows Bello asks the real console whether it can draw, and a test run may have none.
+    monkeypatch.setattr(tui_module, "_console_draws", lambda: True)
 
     def use(**options) -> Terminal:
         screen = Terminal(**options)
@@ -209,6 +213,23 @@ def test_a_log_without_a_project_has_no_line(terminal) -> None:
     screen = terminal()
     TerminalTUI().render("[TOOL]", "command completed: one")
     assert screen.getvalue() == "[TOOL] command completed: one\n"
+
+
+@pytest.mark.skipif(os.name != "nt", reason="the console of Windows")
+def test_a_console_of_windows_takes_the_line(tmp_path: Path) -> None:
+    """Asked in a process with a console of its own: the one of the test run may be a pipe."""
+
+    told = tmp_path / "told.json"
+    code = ("import json, sys; from pathlib import Path; from supervisor.tui import Screen; out = sys.stdout; "
+            "console = out is not None and out.isatty(); "
+            "Path(sys.argv[1]).write_text(json.dumps([console, console and Screen.of(out).live]), encoding='utf-8')")
+    subprocess.run([sys.executable, "-c", code, str(told)], check=True, timeout=60, cwd=Path(tui_module.__file__).parents[1],
+                   env={name: value for name, value in os.environ.items() if name not in {"CI", "TERM"}},
+                   creationflags=subprocess.CREATE_NEW_CONSOLE)
+    console, live = json.loads(told.read_text("utf-8"))
+    if not console:
+        pytest.skip("no console here")
+    assert live
 
 
 # ---- the end
