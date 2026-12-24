@@ -10,6 +10,8 @@ import { clamp, ease } from './treemath.js';
 import { coreAt } from './treeform.js';
 import { ON_LEAVES, ON_WOOD, Columns, boxOf, drawSnow, pile } from './treesnow.js';
 import { NorthernLights, edgeSnow, paintNight, trunkLine } from './treenight.js';
+import { Air } from './treeair.js';
+import { Marks } from './treemarks.js';
 import { backY } from './treeloop.js';
 import { run, still, stop } from './motion.js';
 import { ROOT_IN, trunkTop } from './treewood.js';
@@ -20,12 +22,18 @@ const FRESH = 0.18;                 // of a limb's time behind the front the sno
 const TIP = [8, 70];                // px behind the trunk's end where it begins, and until it is all there
 const FREE = 34;                    // px round the last step without snow (it has a cap)
 const APART = 4, BESIDE = 14;       // px between snow and words, and beside them until it is as deep as it would be
+const SINKS = 2.6;                  // px the mascot's feet are down in the snow
 
 export class Winter {
   constructor(stage, { canvasOf, box }) {
     this.stage = stage;
     this.lights = new NorthernLights(canvasOf('tLights', stage.area, stage.sky.nextSibling));
     this.host = box('tSnow', stage.host, stage.svg);
+    // the air lies over the snow, and over the ground; both stay where the view is
+    this.sticks = [box('tStick', stage.host, stage.svg), box('tStick', stage.heads, stage.rootLight.nextSibling)];
+    this.sticks[1]._gone = true;
+    this.air = new Air(...this.sticks.map((el) => canvasOf('tAir', el)));
+    this.marks = new Marks(this); this.last = 0;
     this.make = canvasOf;
     this.covers = new Map();        // tile|piece → { i, key, sig, piles, canvas, at, img }
     this.shown = new Map();         // tile → what it was worked out from
@@ -39,7 +47,7 @@ export class Winter {
   remove() {
     stop(this.tickFn);
     document.removeEventListener('visibilitychange', this.wakeFn);
-    for (const el of [this.lights.canvas, this.host]) el.remove();
+    for (const el of [this.lights.canvas, this.host, ...this.sticks]) el.remove();
   }
 
   // ---- the sky -----------------------------------------------------------------------------------------------------------------
@@ -54,13 +62,22 @@ export class Winter {
   // Every frame: the northern lights when their next picture is due.
   wake() {
     if (!this.stage.o) return;
-    if (still()) { this.lights.turn(performance.now()); this.showLights(performance.now(), true); return; }
+    if (still()) { this.lights.turn(performance.now()); this.showLights(performance.now(), true); this.air.still(); return; }
     run(this.tickFn);
   }
   tick(now) {
     if (still()) return false;
     if (this.lights.turn(now)) this.showLights(now, this.moved);
+    this.marks.step(this.last ? Math.min(0.5, (now - this.last) / 1000) : 0);
+    this.last = now;
+    this.air.tick(now);
     return true;
+  }
+  // The tree is panned.
+  look() {
+    this.showLights();
+    this.air.look(this.stage.o.left, this.stage.o.top);
+    if (this.air.panned && still()) this.air.still();
   }
   // `again`: the tree is another one, or grows.
   showLights(now = performance.now(), again = false) {
@@ -96,15 +113,19 @@ export class Winter {
 
   // ---- how far the snow is ----------------------------------------------------------------------------------------------------------
   // A new layout: what grows gets a front.
-  set(now) {
-    const S = this.stage, pace = S.pace, seen = new Set();
+  set(now, moves) {
+    const S = this.stage, { o } = S, pace = S.pace, seen = new Set();
+    this.sticks[0].style.left = o.ground + 'px';
+    this.air.fit({ W: o.area, H: o.tall, ground: o.ground, edge: (y) => S.edge(y), y0: o.y0, words: o.words, names: o.names, seed: o.seed });
+    if (!moves) this.marks.clear();
     for (const rec of S.limbs.values()) {
       const key = rec.L.key, was = this.fronts.get(key);
       seen.add(key);
       if (was && was.sig === rec.sig) { if (!rec.grow) was.wait = 0; continue; }
       const old = was ? this.frontOf(was, now) : null;
       if (!rec.grow) { this.fronts.set(key, { sig: rec.sig, len: rec.len, full: rec.full, g: null }); continue; }
-      const from = !was ? 0 : old == null ? (was.full <= 1 ? Math.min(1, was.len / rec.len) * was.full : Math.min(was.full, rec.full)) : old <= 1 ? old * Math.min(1, was.len / rec.len) : old;
+      // (it goes on from where it is, on a limb that is longer now)
+      const got = !was ? 0 : Math.min(was.full, old == null ? was.full : old), from = Math.min(rec.grow.from, got <= 1 ? got * Math.min(1, was ? was.len / rec.len : 1) : got);
       this.fronts.set(key, { sig: rec.sig, len: rec.len, full: rec.full, from, g: { ...rec.grow, pace } });
     }
     for (const key of [...this.fronts.keys()]) if (!seen.has(key)) this.fronts.delete(key);
@@ -148,7 +169,7 @@ export class Winter {
   pieces(i) {
     const S = this.stage, T = S.tree, [x0, x1] = S.tileSpan(i), out = [], said = this.wordsNear(x0, x1).map((b) => b.map(Math.round).join()).join(';');
     const list = S.order.filter((rec) => rec.x1 > x0 && rec.x0 < x1), ids = list.map((rec) => rec.L.key + rec.sig + rec.ids).join('/');
-    if (S.at) out.push([' ', S.trunkSig(i, S.at.kind === 'crown' ? T.crown.x0 : Infinity) + said + ids + (i ? '' : S.firstIds)]);
+    if (S.at && T.nodes.length) out.push([' ', S.trunkSig(i, S.at.kind === 'crown' ? T.crown.x0 : Infinity) + said + ids + (i ? '' : S.firstIds)]);
     if (S.at && S.at.kind === 'crown' && x1 > T.crown.x0) out.push([' crown', S.at.key + said + S.firstIds]);
     for (const rec of list) out.push([rec.L.key, ids + said]);
     return out;
@@ -245,6 +266,7 @@ export class Winter {
   }
 
   draw(c, now) {
+    c.spots = null;
     if (!c.canvas) return;
     const { k, dpr, y0 } = this.stage.o, { width: W, height: H } = c.canvas, ctx = c.canvas.getContext('2d'), come = this.come(c.key, now);
     if (!c.img) c.img = ctx.createImageData(W, H); else c.img.data.fill(0);
@@ -253,6 +275,31 @@ export class Winter {
     ctx.putImageData(c.img, 0, 0);
     c.part = !!come;
     if (!come) c.img = null;
+    this.marks.lay(c, true);
+  }
+
+  // ---- the mascot in it --------------------------------------------------------------------------------------------------------------------
+  // The canvases of a piece, all along the tree.
+  seen(key) { return [...this.covers.values()].filter((c) => c.key === key); }
+  // The snow on a piece at x, on the wood whose upper edge lies at y there: { y, h: how deep it is by now }.
+  snowAt(c, x, y, now = performance.now()) {
+    let best = null, near = 6, at = 0;
+    for (const q of c.piles || []) { const i = Math.round(x - q.x0); if (i < 0 || i >= q.n) continue; const d = Math.abs(q.y[i] - y); if (d < near) { near = d; best = q; at = i; } }
+    if (!best) return null;
+    const come = this.come(c.key, now);
+    return { y: best.y[at], h: best.h[at] * (come ? come(best.t[at]) : 1) };
+  }
+  // How high over the wood it goes there: on the snow, a little way in. (`way`: treeways.js; y: the edge of the wood.)
+  under(way, x, y) {
+    const now = performance.now();
+    let sum = 0;
+    for (const d of [-8, -4, 0, 4, 8]) { const c = this.covers.get(this.stage.tileAt(x + d) + '|' + (way || ' ')), s = c && this.snowAt(c, x + d, y, now); if (s) sum += s.h; }
+    return Math.max(0, sum / 5 - SINKS);
+  }
+  // It lands on a limb (its key, or 'end'): snow falls off it.
+  shed(part, hard) {
+    const { k, y0 } = this.stage.o;
+    this.marks.shed(part === 'end' ? ' crown' : part, hard, (x, y, r, late) => this.air.drop(x * k, y0 + y * k, r * k, late));
   }
 
   // ---- what grows -------------------------------------------------------------------------------------------------------------------------
@@ -280,6 +327,7 @@ export class Winter {
     return list.some((q) => S.opening.has(q.id) && q.x > x0 - PAD && q.x < x1 + PAD);
   }
   finish(now) {
+    this.marks.clear();
     for (const f of this.fronts.values()) f.g = null;
     this.crown = null;
     for (const c of this.covers.values()) if (c.part) this.draw(c, now);

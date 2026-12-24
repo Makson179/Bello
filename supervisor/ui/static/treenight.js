@@ -204,7 +204,7 @@ export class NorthernLights {
   turn(now) {
     if (this.drawn && now < this.due) return false;
     const dt = this.drawn ? Math.min(0.1, (now - this.last) / 1000) : 0;
-    this.last = now; this.due = Math.max(now - 8, this.due) + 1000 / HZ;
+    this.last = now; this.due = Math.max(now - 500 / HZ, this.due) + 1000 / HZ;
     this.t += 0.7 * dt;
     this.curtains();
     return true;

@@ -76,13 +76,19 @@ export class Jumper extends Mascot {
     const p = this.ways.stand(id);
     if (!p || p.on !== 'wood') return p;
     const u = this.unit(), k = this.geo.k, w = this.ways.wood(p.way), words = this.geo.captions, look = this.ways.nodes.get(id).look;
-    for (const off of [look.count ? -4.5 : 0, -9, 9, -13, 13, -18, 18, -24, 24, -30, 30]) {
+    const free = (box, list) => !list.some((c) => c.x0 < box[2] && c.x1 > box[0] && c.y0 < box[3] && c.y1 > box[1]), rows = this.geo.winter ? words.flatMap((c) => this.rowsOf(c)) : [];
+    for (const off of [look.count ? -4.5 : 0, -9, 9, -13, 13, -18, 18, ...(rows.length ? [-21, 21] : []), -24, 24, -30, 30]) {
       const q = { ...p, x: p.x + (off * u) / k };
       if (q.x < w.from || q.x > w.to + 30) continue;
-      const [x, y] = this.ways.spot(q), box = [x - 11 * u, y - 14.5 * u, x + 11 * u, y - u];
-      if (!words.some((c) => c.x0 < box[2] && c.x1 > box[0] && c.y0 < box[3] && c.y1 > box[1])) return q;
+      const [x, y] = this.ways.spot(q);
+      if (free([x - 11 * u, y - 14.5 * u, x + 11 * u, y - u], words) && free([x - 7 * u, y - 20 * u, x + 8.5 * u, y - 13 * u], rows)) return q;   // (its hat too)
     }
     return p;
+  }
+  // The words of a caption and the time under them, as boxes of their own: the time takes less room.
+  rowsOf(c) {
+    const { k } = this.geo, y = c.y0 + 20 * c.lines.length * k, w = 7.4 * c.time.length * k, x = c.align === 'right' ? c.x1 - w : c.align === 'left' ? c.x0 : (c.x0 + c.x1 - w) / 2;
+    return c.time ? [{ x0: c.x0, x1: c.x1, y0: c.y0, y1: y }, { x0: x, x1: x + w, y0: y, y1: c.y1 }] : [c];
   }
 
   nodeAt(id, now) {
@@ -107,6 +113,7 @@ export class Jumper extends Mascot {
       this.geo = geo;
       this.ways = new Ways(geo);
       this.ways.height = (L, x) => this.graph.stage.heightOf(L, x, performance.now());
+      this.ways.snow = geo.winter ? (way, x, y) => { const w = this.winter(); return w ? w.under(way, x, y) : 0; } : null;
       this.net = { byId: this.ways.nodes };
       const dpr = Math.min(2, Math.max(1, window.devicePixelRatio || 1));
       if (this.R) this.R.size(this.unit(), dpr); else this.R = new Rig(this.unit(), dpr);
@@ -402,13 +409,13 @@ export class Jumper extends Mascot {
     R.arm = 'down'; R.swing = this.gait * TAU || 1e-6; R.eye.tx = w; R.eye.ty = 0;
     R.f.forEach((f, i) => {
       const p = frac(this.gait + i * 0.5), D = 0.56;
-      if (p < D) { if (!f.on) { f.on = true; f.y = top(f.x); } return; }
+      if (p < D) { if (!f.on) { f.on = true; f.y = top(f.x); this.print(m.way, f.x, 1, w); } return; }
       if (f.on) { f.on = false; f.x0 = f.x; f.y0 = f.y; }
       const q = (p - D) / (1 - D), tx = R.x + w * stride * (D * 0.5 + (1 - D) * (1 - q));
       f.x = mix(f.x0, tx, ease(q)); f.y = mix(f.y0, top(tx), q) - Math.sin(q * Math.PI) * (2.4 * u + this.speed * 0.012);
     });
     R.q += (-0.05 * Math.abs(Math.sin(this.gait * TAU)) + 0.03 - R.q) * Math.min(1, dt * 10);
-    if (Math.random() < dt * v * 0.012) this.spark(R.x - w * 6 * s, R.y, 1, DUST, 40);
+    if (!this.winter() && Math.random() < dt * v * 0.012) this.spark(R.x - w * 6 * s, R.y, 1, DUST, 40);
     // out of sight: it is where it was going
     const v2 = this.view();
     if (v2 && (w > 0 ? R.x > v2.x1 + 90 : R.x < v2.x0 - 90) && this.goal) { const id = this.goal; this.halt(); this.settle(id, true); }
@@ -453,7 +460,8 @@ export class Jumper extends Mascot {
     R.q = 0; R.qv = clamp(v * 0.0125, 2, 8);
     this.spot = m.jump; this.speed = 0;
     if (m.jump.id) this.touch(m.jump.id);
-    if (limb) this.leaf(R.x, R.y + 10 * s, roleColor(limb.role), 2, m.vx * 0.2, -20);
+    if (this.winter()) this.thud(m.jump, v);
+    else if (limb) this.leaf(R.x, R.y + 10 * s, roleColor(limb.role), 2, m.vx * 0.2, -20);
     this.spark(R.x, R.y, 6);
     if (this.then) { const id = this.then; this.cur = null; this.head(id); return; }
     if (this.moves[0] && this.moves[0].jump) this.moves[0].quick = true;
@@ -467,6 +475,41 @@ export class Jumper extends Mascot {
     if (el && el.animate && !still()) el.animate([{ transform: 'scale(1)' }, { transform: `scale(${big})`, offset: 0.35 }, { transform: 'scale(1)' }], { duration: 420, easing: 'cubic-bezier(.3,.7,.3,1)' });
   }
 
+  // ---- in the snow (treewinter.js) -----------------------------------------------------------------------------------------------------
+  winter() { return this.graph.stage ? this.graph.stage.winter : null; }
+  // A foot comes down in it at X on the page.
+  print(way, X, size, w = 0) {
+    const winter = this.winter(), { k, y0 } = this.geo, x = X / k;
+    if (!winter) return;
+    const y = this.ways.edge(way, x);
+    winter.marks.press(way || ' ', x, y, size);
+    if (w && Math.random() < 0.55 && winter.under(way, x, y) > 0) this.crumb(X, y0 + (y - winter.under(way, x, y)) * k, 1, -w * 34, -46, 1.5, 2);
+  }
+  // It lands: crumbs fly up, a limb sheds snow and a key step its cap.
+  thud(p, v) {
+    const R = this.R, u = R.u / UNIT, hard = clamp(v / 420, 0.35, 1);
+    if (p.on === 'wood') {
+      for (const d of [-6, 6]) this.print(p.way, R.x + d * u, 1.5);
+      this.crumb(R.x, R.y - 1, Math.floor(12 * hard), 0, -120 * hard, 2.3, 9);
+      return;
+    }
+    this.crumb(R.x, R.y, 7, 0, -90 * hard, 1.9, 8);
+    if (p.id && this.uncap(p.id)) this.crumb(R.x, R.y + 2, 12, 0, -30, 2.4, 15);
+    this.winter().shed(this.ways.partOf(p), hard);
+  }
+  // The cap of snow on a step falls off, and after a while there is a new one.
+  uncap(id) {
+    const rec = this.graph.nodeRecs.get(id), cap = rec && rec.g.querySelector('.tCap');
+    if (!cap || !cap.animate || still()) return false;
+    for (const a of cap.getAnimations()) a.cancel();
+    cap.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateY(9px)', offset: 0.016 }, { opacity: 0, transform: 'none', offset: 0.58 }, { opacity: 1, transform: 'none' }], { duration: 12000 });
+    return true;
+  }
+  crumb(x, y, n, vx, vy, r, w) {
+    const s = this.R.u / UNIT;
+    for (let i = 0; i < n; i++) this.bits.push({ crumb: true, x: x + some(-w, w) * s, y: y + some(-2, 1) * s, vx: (vx + some(-70, 70)) * s, vy: vy * some(0.3, 1.5) * s, t: 0, T: some(0.4, 0.85), r: some(0.5, 1) * r * s, color: '240,247,255' });
+  }
+
   // ---- what flies off ------------------------------------------------------------------------------------------------------------------
   leaf(x, y, color, n, vx, vy) {
     for (let i = 0; i < n; i++) this.bits.push({ leaf: true, x: x + some(-9, 9), y: y + some(-6, 6), vx: vx + some(-46, 46), vy: vy + some(-70, -10), a: some(0, TAU), w: some(-5, 5), t: 0, T: some(0.9, 1.7), r: some(3.4, 5.4), color });
@@ -478,7 +521,7 @@ export class Jumper extends Mascot {
     if (!this.bits.length) return;
     for (const b of this.bits) {
       b.t += dt; b.x += b.vx * dt; b.y += b.vy * dt;
-      if (b.leaf) { b.vx += (-b.vx * 1.6 + 34 * Math.sin(b.t * 5 + b.a)) * dt; b.vy += (58 - b.vy * 1.5) * dt; b.a += b.w * dt; } else { b.vx *= 1 - 3 * dt; b.vy += 260 * dt; }
+      if (b.leaf) { b.vx += (-b.vx * 1.6 + 34 * Math.sin(b.t * 5 + b.a)) * dt; b.vy += (58 - b.vy * 1.5) * dt; b.a += b.w * dt; } else if (b.crumb) { b.vx *= 1 - 1.3 * dt; b.vy += (380 - b.vy * 1.1) * dt; } else { b.vx *= 1 - 3 * dt; b.vy += 260 * dt; }
     }
     this.bits = this.bits.filter((b) => b.t < b.T);
   }

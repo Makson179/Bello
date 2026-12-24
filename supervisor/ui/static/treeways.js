@@ -26,6 +26,7 @@ export class Ways {
     this.limbs = new Map(this.tree.limbs.map((L) => [L.key, L]));
     this.woods = new Map(); this.at = new Map();
     this.height = null;                // (a branch, x) → its middle there, while it bends to another place (treestage.js)
+    this.snow = null;                  // (a way, x, its edge there) → how high over it the snow is that it runs on (treewinter.js)
   }
 
   limbOf(n) { return n.limb ? this.tree.limbOf.get(n.limb) || null : null; }
@@ -46,8 +47,9 @@ export class Ways {
     this.woods.set(way, w);
     return w;
   }
-  // Its upper edge at x, around the steps.
-  top(way, x) {
+  // Its upper edge at x, around the steps; and that with the snow on it.
+  top(way, x) { const y = this.edge(way, x); return this.snow ? y - this.snow(way, x, y) : y; }
+  edge(way, x) {
     const w = this.wood(way) || this.wood(''), y = w.y(x) - w.half(x);
     w.knots.at(x, y);
     return w.knots.py;

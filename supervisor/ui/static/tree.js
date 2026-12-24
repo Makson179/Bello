@@ -37,7 +37,7 @@ export class TreeView extends GraphView {
     const track = (event) => { this.pointer = { x: event.clientX, y: event.clientY, over: !(event.target.closest && event.target.closest('button,input,.askBubble,.gHeads')), name: this.nameAt(event.target) }; };
     this.scroll.addEventListener('pointermove', (event) => { track(event); if (!this.drag || !this.drag.moved) this.setHover(); }, { passive: true });
     this.scroll.addEventListener('pointerleave', () => { this.pointer = null; this.setHover(); });
-    this.scroll.addEventListener('scroll', () => { if (this.stage && this.geo) { this.stage.look(this.scroll.scrollLeft, this.scroll.clientWidth - this.headWidth()); this.dawn(); } if (this.hover) this.setHover(); }, { passive: true });
+    this.scroll.addEventListener('scroll', () => { if (this.stage && this.geo) { this.stage.look(this.scroll.scrollLeft, this.scroll.clientWidth - this.headWidth(), this.scroll.scrollTop); this.dawn(); } if (this.hover) this.setHover(); }, { passive: true });
     // (before GraphView's own click, which takes the step under the pointer)
     this.canvas.addEventListener('click', (event) => {
       if (this.dragged) return;
@@ -310,8 +310,8 @@ export class TreeView extends GraphView {
   syncSegs(moves, now) {
     const geo = this.geo, box = this.scroll;
     if (!this.stage) this.stage = new Stage({ area: box.parentNode, canvas: this.canvas, heads: this.heads, svg: this.svg });
-    this.stage.set(geo.tree, { k: geo.k, dpr: Math.min(3, window.devicePixelRatio || 1), y0: geo.y0, ground: this.headWidth(), rows: geo.roots, width: geo.svgW, height: geo.totalH, area: box.clientWidth, left: box.scrollLeft, view: box.clientWidth - this.headWidth(),
-      words: geo.captions, winter: geo.winter, seed: String(this.story.start || '') }, moves, now, this.pace());
+    this.stage.set(geo.tree, { k: geo.k, dpr: Math.min(3, window.devicePixelRatio || 1), y0: geo.y0, ground: this.headWidth(), rows: geo.roots, width: geo.svgW, height: geo.totalH, area: box.clientWidth, left: box.scrollLeft, view: box.clientWidth - this.headWidth(), top: box.scrollTop, tall: box.clientHeight,
+      words: geo.captions, names: geo.rows.map((r) => [20, r.y - 24, geo.headWidth - 24, r.y + 26]), winter: geo.winter, seed: String(this.story.start || '') }, moves, now, this.pace());
     if (moves) this.comeWithWood(now);
     this.lightLimb();
   }

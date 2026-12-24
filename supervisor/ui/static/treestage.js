@@ -121,8 +121,8 @@ export class Stage {
 
   // ---- a new layout -----------------------------------------------------------------------------------------------------------
   // o: { k: the size, dpr, y0: where the trunk's middle lies, ground: the width of the ground, width, height: of the tree in
-  // CSS px, left, view: what is seen of it, words: the boxes of the words, winter, seed: the run's own }. `moves`: what is new
-  // grows; else it is there at once.
+  // CSS px, left, view, top, tall: what is seen of it, words: the boxes of the words, names: the ones over the ground, winter,
+  // seed: the run's own }. `moves`: what is new grows; else it is there at once.
   set(tree, o, moves, now, pace = 1) {
     const was = this.o, first = !this.tree, sized = (q) => [q.k, q.dpr, q.y0, q.height, q.winter ? 'winter' : ''].join('|'), size = sized(o);
     this.tree = tree; this.o = o; this.pace = pace;
@@ -138,8 +138,8 @@ export class Stage {
     this.setTrunk(moves && !first, now);
     this.layouts += 1;
     this.setRoots(moves && !first, now, other);
-    if (this.winter) this.winter.set(now);
-    this.look(o.left, o.view);
+    if (this.winter) this.winter.set(now, moves);
+    this.look(o.left, o.view, o.top);
     this.frame(now);
   }
 
@@ -166,6 +166,7 @@ export class Stage {
   // Wood in the colours of the season.
   paint(ctx, wood, time, width) { paintWood(ctx, wood, time, width, this.winter ? NIGHT : DAY); }
   tileSpan(i) { const { k } = this.o; return [(i * TILE) / k, ((i + 1) * TILE) / k]; }
+  tileAt(x) { return Math.floor((x * this.o.k) / TILE); }
 
   inView(x0, x1) { const { k, left, view } = this.o; return x1 * k > left - 200 && x0 * k < left + view + 200; }
 
@@ -328,17 +329,17 @@ export class Stage {
   }
 
   // Another part of the tree is seen: its tiles are there at once, the ones beside it a moment later.
-  look(left, view) {
+  look(left, view, top = 0) {
     const o = this.o;
     if (!o) return;
-    o.left = left; o.view = view;
+    o.left = left; o.view = view; o.top = top;
     this.veil.style.opacity = String(clamp(left / 40, 0, 1));
     const last = Math.max(0, Math.ceil(o.width / TILE) - 1), i0 = clamp(Math.floor(left / TILE), 0, last), i1 = clamp(Math.floor((left + view) / TILE), 0, last);
     for (let i = i0; i <= i1; i++) { this.limbTiles.show(i, this.limbSig(i), o); this.trunkTiles.show(i, this.trunkSig(i), o); if (this.winter) this.winter.show(i); }
     this.range = [Math.max(0, i0 - AHEAD), Math.min(last, i1 + AHEAD)];
     this.limbTiles.keep(i0 - 2 * AHEAD, i1 + 2 * AHEAD);
     this.trunkTiles.keep(i0 - 2 * AHEAD, i1 + 2 * AHEAD);
-    if (this.winter) { this.winter.keep(i0 - 2 * AHEAD, i1 + 2 * AHEAD); this.winter.showLights(); }
+    if (this.winter) { this.winter.keep(i0 - 2 * AHEAD, i1 + 2 * AHEAD); this.winter.look(); }
     this.ahead();
   }
 
@@ -634,7 +635,7 @@ export class Stage {
     this.opening.clear();
     if (this.at) { this.at.grow = this.at.crownGrow = null; this.settleTrunk(); }
     if (this.winter) this.winter.finish(performance.now());
-    if (this.o) { this.look(this.o.left, this.o.view); this.frame(performance.now()); }
+    if (this.o) { this.look(this.o.left, this.o.view, this.o.top); this.frame(performance.now()); }
   }
 
   // ---- the light ----------------------------------------------------------------------------------------------------------------------------
