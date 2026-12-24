@@ -23,6 +23,7 @@ const TIP = [8, 70];                // px behind the trunk's end where it begins
 const FREE = 34;                    // px round the last step without snow (it has a cap)
 const APART = 4, BESIDE = 14;       // px between snow and words, and beside them until it is as deep as it would be
 const SINKS = 2.6;                  // px the mascot's feet are down in the snow
+const SHARE = 3;                    // ms of a frame for the snow that a new layout has changed
 
 export class Winter {
   constructor(stage, { canvasOf, box }) {
@@ -36,6 +37,7 @@ export class Winter {
     this.marks = new Marks(this); this.last = 0;
     this.make = canvasOf;
     this.covers = new Map();        // tile|piece → { i, key, sig, piles, canvas, at, img }
+    this.todo = new Set();          // the ones that wait to be worked out anew
     this.shown = new Map();         // tile → what it was worked out from
     this.fronts = new Map();        // limb → { sig, len, from, g, at: how far its snow is }
     this.tip = null;                // the same for the trunk and for the crown
@@ -115,6 +117,7 @@ export class Winter {
   // A new layout: what grows gets a front.
   set(now, moves) {
     const S = this.stage, { o } = S, pace = S.pace, seen = new Set();
+    this.slow = moves;
     this.sticks[0].style.left = o.ground + 'px';
     this.air.fit({ W: o.area, H: o.tall, ground: o.ground, edge: (y) => S.edge(y), y0: o.y0, words: o.words, names: o.names, seed: o.seed });
     if (!moves) this.marks.clear();
@@ -236,18 +239,21 @@ export class Winter {
       seen.add(id);
       if (c && c.sig === full) continue;
       if (!c) this.covers.set(id, c = { i, key, id, canvas: null, piles: null, img: null });
+      // (while the tree grows what lies there may stay for a frame or two: no frame gets long)
+      const waits = this.slow && (c.sig || (this.fronts.has(key) && this.fronts.get(key).from === 0));
       c.sig = full;
-      this.lay(c, x0, x1, now);
+      if (waits) this.todo.add(c); else this.lay(c, x0, x1, now);
     }
     for (const [id, c] of this.covers) if (c.i === i && !seen.has(id)) this.drop(c);
     return true;
   }
-  drop(c) { if (c.canvas) c.canvas.remove(); this.covers.delete(c.id); }
+  drop(c) { if (c.canvas) c.canvas.remove(); this.covers.delete(c.id); this.todo.delete(c); }
   keep(from, to) { for (const i of [...this.shown.keys()]) if (i < from || i > to) { this.shown.delete(i); for (const c of [...this.covers.values()]) if (c.i === i) this.drop(c); } }
 
   // Work a piece out, and draw it.
   lay(c, x0, x1, now) {
     const { k, dpr, y0 } = this.stage.o;
+    this.todo.delete(c);
     c.piles = this.piles(c.key, x0, x1, now);
     const b = boxOf(c.piles);
     c.at = null;
@@ -312,13 +318,17 @@ export class Winter {
     if (on || opens || moved || (at && at.grow)) this.moved = true;
     for (const c of this.covers.values()) {
       const f = this.fronts.get(c.key), bends = f && f.g && f.g.bend;
-      if (bends || (opens && this.opens(c, now))) { const [x0, x1] = S.tileSpan(c.i); this.lay(c, x0, x1, now); continue; }
+      if (bends || (opens && this.opens(c, now))) { this.lay(c, ...S.tileSpan(c.i), now); continue; }
+      if (this.todo.has(c)) continue;
       if (c.key === ' ' ? (moved && this.nearTip(c, tip)) || (c.part && at.kind === 'crown') : c.key === ' crown' ? c.part || this.crown : c.part || (f && f.g)) this.draw(c, now);
     }
     this.tipWas = tip;
+    if (this.todo.size) { this.work(now, performance.now() + SHARE); on = true; }
     this.growing = on || opens;
     return on;
   }
+  // What waits is worked out, one piece after the other, for as long as there is time.
+  work(now, until = Infinity) { for (const c of this.todo) { this.lay(c, ...this.stage.tileSpan(c.i), now); if (performance.now() > until) return; } }
   // Whether the trunk's end has gone on within a piece.
   nearTip(c, tip) { const [x0, x1] = this.stage.tileSpan(c.i), a = Math.min(tip, this.tipWas == null ? tip : this.tipWas); return x1 > a - 2 * TIP[1] && x0 < tip; }
   // Whether the wood under a piece just opens for a step.
@@ -329,7 +339,8 @@ export class Winter {
   finish(now) {
     this.marks.clear();
     for (const f of this.fronts.values()) f.g = null;
-    this.crown = null;
+    this.crown = null; this.slow = false;
+    this.work(now);
     for (const c of this.covers.values()) if (c.part) this.draw(c, now);
     this.moved = true;
   }

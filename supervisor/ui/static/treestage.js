@@ -329,10 +329,11 @@ export class Stage {
   }
 
   // Another part of the tree is seen: its tiles are there at once, the ones beside it a moment later.
-  look(left, view, top = 0) {
+  look(left, view, top = null) {
     const o = this.o;
     if (!o) return;
-    o.left = left; o.view = view; o.top = top;
+    o.left = left; o.view = view;
+    if (top != null) o.top = top;
     this.veil.style.opacity = String(clamp(left / 40, 0, 1));
     const last = Math.max(0, Math.ceil(o.width / TILE) - 1), i0 = clamp(Math.floor(left / TILE), 0, last), i1 = clamp(Math.floor((left + view) / TILE), 0, last);
     for (let i = i0; i <= i1; i++) { this.limbTiles.show(i, this.limbSig(i), o); this.trunkTiles.show(i, this.trunkSig(i), o); if (this.winter) this.winter.show(i); }

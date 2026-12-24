@@ -36,80 +36,119 @@ function lattice(x, y, seed) {
 export function noise(x, y, cell, seed) { return (lattice(x / cell, y / cell, seed) + 0.5 * lattice((2 * x) / cell, (2 * y) / cell, seed + 1) + 0.25 * lattice((4 * x) / cell, (4 * y) / cell, seed + 2)) / 1.75; }
 
 const step = (a, b, x) => ease((x - a) / (b - a));
+const bells = new Map();
+function bell(sigma) {
+  if (!bells.has(sigma)) { const h = Math.ceil(2.5 * sigma), w = Float64Array.from({ length: 2 * h + 1 }, (_, i) => Math.exp(-0.5 * ((i - h) / sigma) ** 2)), sum = w.reduce((a, b) => a + b); bells.set(sigma, w.map((v) => v / sum)); }
+  return bells.get(sigma);
+}
 function soften(list, sigma) {
-  const n = list.length, h = Math.ceil(2.5 * sigma), w = [], out = new Float32Array(n);
-  let sum = 0;
-  for (let i = -h; i <= h; i++) { w.push(Math.exp(-0.5 * (i / sigma) ** 2)); sum += w[i + h]; }
-  for (let i = 0; i < n; i++) { let v = 0; for (let j = -h; j <= h; j++) v += w[j + h] * list[clamp(i + j, 0, n - 1)]; out[i] = v / sum; }
+  const n = list.length, w = bell(sigma), h = (w.length - 1) / 2, out = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    let v = 0;
+    for (let j = 0, q = i - h; j <= 2 * h; j++, q++) v += w[j] * list[q < 0 ? 0 : q >= n ? n - 1 : q];
+    out[i] = v;
+  }
   return out;
 }
 const slopes = (list) => { const n = list.length, out = new Float32Array(n); for (let i = 0; i < n; i++) out[i] = (list[Math.min(n - 1, i + 1)] - list[Math.max(0, i - 1)]) / (i && i < n - 1 ? 2 : 1); return out; };
 
 // ---- the surfaces ----------------------------------------------------------------------------------------------------------------
-// The wood between x0 and x1 as columns 1 px apart: what lies in each, from where to where, since when, and whose it is (`own`:
-// 1: the snow on it is drawn; 2: it goes on there, but is another piece's; 0: no snow, it only stands in the way).
-export class Columns {
-  constructor(x0, x1) { this.x0 = Math.floor(x0); this.n = Math.max(1, Math.ceil(x1) - this.x0 + 1); this.list = Array.from({ length: this.n }, () => null); }
+// Room for what lies in the columns, used over and over: this is worked out anew at every frame while wood opens or bends.
+class Room {
+  constructor() { this.size = 0; this.grow(8192); }
+  grow(n) { for (const [k, List] of [['a', Float32Array], ['b', Float32Array], ['t', Float32Array], ['own', Uint8Array], ['next', Int32Array]]) { const list = new List(n); if (this.size) list.set(this[k]); this[k] = list; } this.size = n; }
+}
+const rooms = [];
 
-  put(i, a, b, t, own) { if (i >= 0 && i < this.n) (this.list[i] || (this.list[i] = [])).push({ a, b, t, own }); }
+// The wood between x0 and x1 as columns 1 px apart: what lies in each, from where to where, since when, and whose it is (`own`:
+// 1: the snow on it is drawn; 2: it goes on there, but is another piece's; 0: no snow, it only stands in the way). What is
+// not between y0 and y1 is left out. To be used once: `tops` gives its room back.
+export class Columns {
+  constructor(x0, x1, y0 = -Infinity, y1 = Infinity) {
+    this.x0 = Math.floor(x0); this.n = Math.max(1, Math.ceil(x1) - this.x0 + 1); this.y0 = y0; this.y1 = y1;
+    this.room = rooms.pop() || new Room(); this.used = 0; this.last = new Int32Array(this.n).fill(-1);
+  }
+
+  put(i, a, b, t, own) {
+    if (i < 0 || i >= this.n || b < this.y0 || a > this.y1) return;
+    const { room } = this, j = this.used++;
+    if (j >= room.size) room.grow(2 * room.size);
+    room.a[j] = a; room.b[j] = b; room.t[j] = t; room.own[j] = own; room.next[j] = this.last[i]; this.last[i] = j;
+  }
 
   // A shape with corners [x, y, x, y...], each with its time.
-  shape(P, T, own = 1) {
-    const m = P.length / 2;
+  shape(P, T, own = 1, m = P.length / 2) {
     let lo = Infinity, hi = -Infinity;
-    for (let i = 0; i < m; i++) { lo = Math.min(lo, P[2 * i]); hi = Math.max(hi, P[2 * i]); }
-    for (let i = Math.max(0, Math.ceil(lo - this.x0)); i <= Math.min(this.n - 1, Math.floor(hi - this.x0)); i++) {
+    for (let i = 0; i < m; i++) { const x = P[2 * i]; if (x < lo) lo = x; if (x > hi) hi = x; }
+    const to = Math.min(this.n - 1, Math.floor(hi - this.x0));
+    for (let i = Math.max(0, Math.ceil(lo - this.x0)); i <= to; i++) {
       const x = this.x0 + i;
       let a = Infinity, b = -Infinity, t = 0;
       for (let e = 0; e < m; e++) {
-        const f = (e + 1) % m, px = P[2 * e], qx = P[2 * f];
+        const f = e + 1 < m ? e + 1 : 0, px = P[2 * e], qx = P[2 * f];
         if ((x < px && x < qx) || (x > px && x > qx)) continue;
         const k = qx === px ? 0 : (x - px) / (qx - px), y = P[2 * e + 1] + (P[2 * f + 1] - P[2 * e + 1]) * k;
         if (y < a) { a = y; t = T[e] + (T[f] - T[e]) * k; }
         if (y > b) b = y;
-        if (qx === px) b = Math.max(b, P[2 * f + 1]);
+        if (qx === px && P[2 * f + 1] > b) b = P[2 * f + 1];
       }
       if (b >= a) this.put(i, a, b, t, own);
     }
   }
+  quad(ax, ay, bx, by, cx, cy, dx, dy, t, u, own) {
+    P4[0] = ax; P4[1] = ay; P4[2] = bx; P4[3] = by; P4[4] = cx; P4[5] = cy; P4[6] = dx; P4[7] = dy;
+    T4[0] = T4[3] = t; T4[1] = T4[2] = u;
+    this.shape(P4, T4, own, 4);
+  }
 
   // Wood that treeknots.js has dressed; `k`: the size it is given in.
   wood(wood, own = 1, k = 1) {
-    if (own) for (const part of wood.parts) for (const [x, y, u, v, r, t] of part.thin) { const w = Math.max(0.5, r) / k; this.shape([x / k, y / k - w, u / k, v / k - w, u / k, v / k + w, x / k, y / k + w], [t, t, t, t], own); }
-    for (const part of wood.parts) for (const b of part.bodies) for (let i = 0; i + 1 < b.t.length; i++) this.shape([b.lx[i] / k, b.ly[i] / k, b.lx[i + 1] / k, b.ly[i + 1] / k, b.rx[i + 1] / k, b.ry[i + 1] / k, b.rx[i] / k, b.ry[i] / k], [b.t[i], b.t[i + 1], b.t[i + 1], b.t[i]], own);
+    const x0 = this.x0 * k - 1, x1 = (this.x0 + this.n) * k + 1, y0 = this.y0 * k, y1 = this.y1 * k;
+    if (own) for (const part of wood.parts) for (const [x, y, u, v, r, t] of part.thin) {
+      if ((x < x0 && u < x0) || (x > x1 && u > x1) || (y < y0 - 3 && v < y0 - 3) || (y > y1 + 3 && v > y1 + 3)) continue;
+      const w = Math.max(0.5, r) / k;
+      this.quad(x / k, y / k - w, u / k, v / k - w, u / k, v / k + w, x / k, y / k + w, t, t, own);
+    }
+    for (const part of wood.parts) for (const { lx, ly, rx, ry, t } of part.bodies) for (let i = 0; i + 1 < t.length; i++) {
+      if ((lx[i] < x0 && lx[i + 1] < x0 && rx[i] < x0 && rx[i + 1] < x0) || (lx[i] > x1 && lx[i + 1] > x1 && rx[i] > x1 && rx[i + 1] > x1)) continue;
+      if ((ly[i] < y0 && ly[i + 1] < y0 && ry[i] < y0 && ry[i + 1] < y0) || (ly[i] > y1 && ly[i + 1] > y1 && ry[i] > y1 && ry[i + 1] > y1)) continue;
+      this.quad(lx[i] / k, ly[i] / k, lx[i + 1] / k, ly[i + 1] / k, rx[i + 1] / k, ry[i + 1] / k, rx[i] / k, ry[i] / k, t[i], t[i + 1], own);
+    }
     for (const h of wood.holes) this.shape(Array.from(h.pts, (v) => v / k), new Array(h.pts.length / 2).fill(0), 0);
   }
   leaves(list) {
+    const x0 = this.x0 - 12, x1 = this.x0 + this.n + 12;
     for (const q of list) {
-      const c = Math.cos(q.a) * q.L, s = Math.sin(q.a) * q.L, w = 0.24;
-      this.shape([q.x, q.y, q.x + c * 0.45 - s * w, q.y + s * 0.45 + c * w, q.x + c, q.y + s, q.x + c * 0.45 + s * w, q.y + s * 0.45 - c * w], [q.t, q.t, q.t, q.t].map((t) => t + 0.06));
+      if (q.x < x0 || q.x > x1) continue;
+      const c = Math.cos(q.a) * q.L, s = Math.sin(q.a) * q.L, w = 0.24, t = q.t + 0.06;
+      this.quad(q.x, q.y, q.x + c * 0.45 - s * w, q.y + s * 0.45 + c * w, q.x + c, q.y + s, q.x + c * 0.45 + s * w, q.y + s * 0.45 - c * w, t, t, 1);
     }
   }
 
   // The tops one can see the sky from, joined from column to column: [{x0, y, t, w: px of wood close under it, room: px up to the
   // wood above it, own}].
   tops(close = CLOSE, reach = NEAR) {
-    const done = [];
+    const done = [], list = [], { a: A, b: B, t: T, own: OWN, next: NEXT } = this.room;
     let open = [];
     for (let i = 0; i < this.n; i++) {
-      const list = this.list[i], next = [];
+      const next = [];
       let cur = null, above = -Infinity;
-      if (list) {
-        list.sort((p, q) => p.a - q.a);
-        const add = () => { if (cur.own) next.push(cur); above = cur.b; };
-        for (const q of list) {
-          for (const p of next) if (q.b > p.to && q.a < p.y + DEPTH) { p.w += Math.min(q.b, p.y + DEPTH) - Math.max(q.a, p.to); p.to = q.b; }
-          if (cur && q.a <= cur.b + close) { if (q.b > cur.b) { if (cur.b < cur.y + DEPTH) cur.w += Math.max(0, Math.min(q.b, cur.y + DEPTH) - Math.max(q.a, cur.b)); cur.b = cur.to = q.b; } continue; }
-          if (cur) add();
-          cur = { y: q.a, b: q.b, to: q.b, w: Math.min(DEPTH, q.b - q.a), t: q.t, own: q.own, room: q.a - above };
-        }
-        if (cur) add();
+      // from the top down
+      list.length = 0;
+      for (let j = this.last[i]; j >= 0; j = NEXT[j]) { let q = list.length; while (q > 0 && A[list[q - 1]] >= A[j]) { list[q] = list[q - 1]; q--; } list[q] = j; }
+      for (const j of list) {
+        const a = A[j], b = B[j];
+        for (const p of next) if (b > p.to && a < p.y + DEPTH) { p.w += Math.min(b, p.y + DEPTH) - Math.max(a, p.to); p.to = b; }
+        if (cur && a <= cur.b + close) { if (b > cur.b) { if (cur.b < cur.y + DEPTH) cur.w += Math.max(0, Math.min(b, cur.y + DEPTH) - Math.max(a, cur.b)); cur.b = cur.to = b; } continue; }
+        if (cur) { if (cur.own) next.push(cur); above = cur.b; }
+        cur = { y: a, b, to: b, w: Math.min(DEPTH, b - a), t: T[j], own: OWN[j], room: a - above };
       }
+      if (cur && cur.own) next.push(cur);
       const on = [];
       for (const run of open) {
         const last = run.y[run.y.length - 1];
         let best = -1, near = reach;
-        next.forEach((q, j) => { const d = q && Math.abs(q.y - last); if (q && d <= near) { near = d; best = j; } });
+        for (let j = 0; j < next.length; j++) { const q = next[j], d = q ? Math.abs(q.y - last) : Infinity; if (d <= near) { near = d; best = j; } }
         if (best < 0) { done.push(run); continue; }
         const q = next[best];
         next[best] = null;
@@ -119,9 +158,12 @@ export class Columns {
       for (const q of next) if (q) on.push({ x0: this.x0 + i, y: [q.y], t: [q.t], w: [q.w], room: [q.room], own: [q.own] });
       open = on;
     }
+    rooms.push(this.room);
+    this.room = null;
     return done.concat(open).filter((run) => run.y.length > 3 && run.own.includes(1));
   }
 }
+const P4 = new Float64Array(8), T4 = new Float64Array(4);
 
 // ---- how deep it is ------------------------------------------------------------------------------------------------------------------
 // One surface with its snow: {x0, n, y, h: how deep, d: how far it hangs over, t, and the slopes}. `held(x, y)`: how much of it may
@@ -171,39 +213,49 @@ const FINE = 128, BUMPS = new Float32Array(FINE * FINE * 2);
   for (let j = 0; j < FINE; j++) for (let i = 0; i < FINE; i++) { BUMPS[2 * (j * FINE + i)] = (at((i + 1) * k, j * k) - at((i - 1) * k, j * k)) * 1.15; BUMPS[2 * (j * FINE + i) + 1] = (at(i * k, (j + 1) * k) - at(i * k, (j - 1) * k)) * 1.15; }
 }
 
+// A colour over what is there.
+function over(D, p, r, g, b, a) {
+  if (!D[p + 3] || a >= 1) { D[p] = r; D[p + 1] = g; D[p + 2] = b; D[p + 3] = 255 * a; return; }
+  const all = a + (D[p + 3] / 255) * (1 - a), j = a / all, k = 1 - j;
+  D[p] = r * j + D[p] * k; D[p + 1] = g * j + D[p + 1] * k; D[p + 2] = b * j + D[p + 2] * k; D[p + 3] = 255 * all;
+}
+const mix = (list, i, f) => list[i] + (list[i + 1] - list[i]) * f;
+// Light on a round rim, q of its width in: how much of the slope across is left there.
+const RIM = new Float64Array(1025);
+for (let i = 0; i <= 1024; i++) { const q = i / 1024; RIM[i] = Math.min(2.4, (1 - q) / Math.sqrt(Math.max(0.03, q * (2 - q)))); }
+
 // Draw surfaces with their snow into the px of a picture (RGBA) of W by H px that shows the tree s times as large, from (ox, oy) of
 // it on. `come(t)`: how much of the snow is there, 0 to 1, over wood of the time t (null: all of it).
 export function drawSnow(D, W, H, { s, ox, oy }, piles, come = null) {
-  const put = (p, r, g, b, a) => {
-    const under = D[p + 3] / 255, all = a + under * (1 - a), k = (under * (1 - a)) / all, j = a / all;
-    D[p] = r * j + D[p] * k; D[p + 1] = g * j + D[p + 1] * k; D[p + 2] = b * j + D[p + 2] * k; D[p + 3] = 255 * all;
-  };
   for (const q of piles) {
-    const { how, n } = q, R = how.round * s, from = Math.max(0, Math.ceil(q.x0 * s - ox - 0.5)), to = Math.min(W - 1, Math.floor((q.x0 + n - 1) * s - ox - 0.5));
+    const { how, n } = q, R = 1024 / (how.round * s), from = Math.max(0, Math.ceil(q.x0 * s - ox - 0.5)), to = Math.min(W - 1, Math.floor((q.x0 + n - 1) * s - ox - 0.5)), edge = 2.6 * s, soft = 1.8 * s;
     for (let X = from; X <= to; X++) {
       const u = (X + 0.5 + ox) / s - q.x0, i = Math.min(n - 2, Math.floor(u)), f = u - i;
       if (q.own && q.own[i] !== 1) continue;
-      const at = (list) => list[i] + (list[i + 1] - list[i]) * f, g = come ? come(at(q.t)) : 1;
+      const g = come ? come(mix(q.t, i, f)) : 1;
       if (g <= 0) continue;
-      const h = at(q.h) * g * s, y = at(q.y) * s - oy, sy = at(q.sy), wood = at(q.w) * s;
+      const h = mix(q.h, i, f) * g * s, y = mix(q.y, i, f) * s - oy, wood = mix(q.w, i, f) * s;
       if (y < -40 || y - h > H + 2) continue;
       if (how.rim && h < 2 * s && wood > THIN * s) {
         // bare wood: a pale light on the edge that looks up
-        const a = how.rim * g * at(q.up) ** 2 * (1 - h / (2 * s));
-        for (let Y = Math.max(0, Math.floor(y - 0.5)); Y < Math.min(H, y + Math.min(2.6 * s, wood)); Y++) { const v = Y + 0.5 - y, k = a * clamp(v + 1, 0, 1) * (1 - clamp(v / (2.6 * s), 0, 1)) ** 1.5; if (k > 0.004) put(4 * (Y * W + X), PALE[0], PALE[1], PALE[2], k); }
+        const a = how.rim * g * mix(q.up, i, f) ** 2 * (1 - h / (2 * s)), low = Math.min(H, y + Math.min(edge, wood));
+        for (let Y = Math.max(0, Math.floor(y - 0.5)); Y < low; Y++) {
+          const v = Y + 0.5 - y, e = v <= 0 ? 1 : v >= edge ? 0 : 1 - v / edge, k = a * (v >= 0 ? 1 : v <= -1 ? 0 : v + 1) * e * Math.sqrt(e);
+          if (k > 0.004) over(D, 4 * (Y * W + X), PALE[0], PALE[1], PALE[2], k);
+        }
       }
       if (h < 0.5) continue;
-      const top = y - h, base = y + at(q.d) * g * s, st = sy - at(q.sh) * g, sb = sy + at(q.sd), ct = 1 / Math.hypot(1, st), cb = 1 / Math.hypot(1, sb), dark = how.shadow * Math.min(1, h / (3 * s));
-      const end = Math.min(H - 1, Math.ceil(base + (dark ? Math.min(6.5 * s, wood) : 1))), soft = 1.8 * s, tx = (X + ox) / s;
-      for (let Y = Math.max(0, Math.floor(top - 0.5)); Y <= end; Y++) {
-        const p = 4 * (Y * W + X), dt = (Y + 0.5 - top) * ct, db = (base - Y - 0.5) * cb, a = clamp(Math.min(dt, db) + 0.5, 0, 1);
-        if (dark && db < 0.5) { const v = -db / s, k = dark * (1 - a) * (1 / (1 + Math.exp((v - 2.5) * 0.85))) * (1 - clamp(v / 6.5, 0, 1) ** 3); if (k > 0.004) put(p, 0, 0, 4, k); }
+      const sy = mix(q.sy, i, f), top = y - h, base = y + mix(q.d, i, f) * g * s, st = sy - mix(q.sh, i, f) * g, sb = sy + mix(q.sd, i, f), ct = 1 / Math.sqrt(1 + st * st), cb = 1 / Math.sqrt(1 + sb * sb), dark = how.shadow * Math.min(1, h / (3 * s));
+      const end = Math.min(H - 1, Math.ceil(base + (dark ? Math.min(6.5 * s, wood) : 1))), bx = ((X + ox) / s * 2) & (FINE - 1);
+      for (let Y = Math.max(0, Math.floor(top - 0.5)), p = 4 * (Y * W + X); Y <= end; Y++, p += 4 * W) {
+        const dt = (Y + 0.5 - top) * ct, db = (base - Y - 0.5) * cb, near = (dt < db ? dt : db) + 0.5, a = near <= 0 ? 0 : near >= 1 ? 1 : near;
+        if (dark && db < 0.5) { const v = -db / s, w = v <= 0 ? 0 : v >= 6.5 ? 1 : v / 6.5, k = dark * (1 - a) * (1 - w * w * w) / (1 + Math.exp((v - 2.5) * 0.85)); if (k > 0.004) over(D, p, 0, 0, 4, k); }
         if (a <= 0) continue;
-        const k = clamp(0.5 + (db - dt) / soft, 0, 1), qt = Math.min(1, Math.max(dt, 0) / R), qb = Math.min(1, Math.max(db, 0) / R);
-        const gt = k * Math.min(2.4, (1 - qt) / Math.sqrt(Math.max(0.03, qt * (2 - qt)))), gb = (1 - k) * Math.min(2.4, (1 - qb) / Math.sqrt(Math.max(0.03, qb * (2 - qb))));
-        const b = 2 * (((((Y + oy) / s) * 2) & (FINE - 1)) * FINE + ((tx * 2) & (FINE - 1))), gx = -gt * st * ct + gb * sb * cb + BUMPS[b], gy = gt * ct - gb * cb + BUMPS[b + 1];
-        const l = 3 * Math.floor(255 * clamp(0.10 + (1.04 * (LAMP[0] * gx + LAMP[1] * gy + LAMP[2])) / Math.sqrt(1 + gx * gx + gy * gy), 0, 1));
-        put(p, INK[l], INK[l + 1], INK[l + 2], a);
+        const e = 0.5 + (db - dt) / soft, k = e <= 0 ? 0 : e >= 1 ? 1 : e, qt = dt * R, qb = db * R;
+        const gt = k && k * RIM[qt >= 1024 ? 1024 : qt <= 0 ? 0 : qt | 0], gb = (1 - k) * RIM[qb >= 1024 ? 1024 : qb <= 0 ? 0 : qb | 0];
+        const b = 2 * (((((Y + oy) / s * 2) & (FINE - 1)) * FINE) + bx), gx = gb * sb * cb - gt * st * ct + BUMPS[b], gy = gt * ct - gb * cb + BUMPS[b + 1];
+        const lit = 0.10 + (1.04 * (LAMP[0] * gx + LAMP[1] * gy + LAMP[2])) / Math.sqrt(1 + gx * gx + gy * gy), l = 3 * ((255 * (lit <= 0 ? 0 : lit >= 1 ? 1 : lit)) | 0);
+        over(D, p, INK[l], INK[l + 1], INK[l + 2], a);
       }
     }
   }
