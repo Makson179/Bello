@@ -85,15 +85,14 @@ PARTS = [
     card("feed-02-agents-light.webp", "Each model gets an efficient environment and only the tasks worthy of it. Works with Codex, Claude "
                                       "Code, Antigravity, OpenCode and Pi."),
     card("feed-03-stargazers.webp", "Starred by people from PayPal, Coinbase, Intuit, Revolut, Arcus Labs, D. E. Shaw, NAVER / LINE, "
-                                   "Accenture, Sinovation Ventures, APC (now Schneider Electric) and Lowe's. Not an endorsement by the "
-                                   "companies."),
+                                   "Accenture, Sinovation Ventures, APC (now Schneider Electric) and Lowe's."),
     INSTALL,
     card("feed-05-roles.webp", "53.5% to 67.7%. Same model. Only by organizing an efficient team around it: the coder writes the code in a "
                               "copy of your project, the supervisor stops risky commands while it codes, the reviewer checks the result "
                               "against the task, the adversary tries to break whatever passed.", "how-it-works"),
     card("feed-05-features.webp", "Reads less. Waits less. Log distiller: 40 KB of log in, 4 KB out, nothing rewritten, 22% cheaper. Smart "
-                                 "Execution: your tests and your build run at the same time, and your model never waits for anything: "
-                                 "it works. 30% cheaper, up to 2× faster. In the example an ordinary agent runs tests, types and "
+                                 "Execution: your tests and your build run at the same time. "
+                                 "30% cheaper, up to 2× faster. In the example an ordinary agent runs tests, types and "
                                  "build one by one in 2:00 and calls the model 13 times, 9 of them only to ask whether a command is "
                                  "ready; Smart Execution runs them side by side in 1:00 and calls the model 4 times, only when there "
                                  "is news."),
@@ -103,9 +102,9 @@ PARTS = [
     card("feed-06-runmap.webp", "The run map of a real run. Saved $0.172: 33% of what this run would have cost without Bello.", "watch-a-run"),
     card("feed-07-ask.webp", "Ask your agents what they did, what they are doing and what they will do next: click Bello on the map, ask a "
                             "question, and the answer points at the steps it used."),
-    card("feed-08-sunrise.webp", "17 hours ahead of Codex Goal. Same NetHack task, same model, 24 hours each: Bello reaches Codex "
+    card("feed-08-sunrise.webp", "17 hours ahead of Codex Goal. Bello reaches Codex "
                                 "Goal's best score at 5:05, Codex Goal reaches it at 22:19.", "results"),
-    card("feed-09-table.webp", "3× more from the same subscription. Same score. Each test without Bello first, then with it. Efficient Budget: "
+    card("feed-09-table.webp", "3× more from the same subscription. Same quality. Each test without Bello first, then with it. Efficient Budget: "
                               "15.63% of the weekly limit against 5.27%, score 48.10% against 48.80%. Goal mode on NetHack: $6.78 "
                               "against $6.13, score 2.96% against 4.21%. Review and attack: 2:49 h against 7:08 h, score 53.53% "
                               "against 67.67%. Smart Execution on Sonnet 5: $5.45 against $3.81, "
