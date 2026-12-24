@@ -63,6 +63,10 @@ function box(cls, parent, before = null) {
   return d;
 }
 
+// Where the page is zoomed (110 %, say) a tile does not end on a whole px of the screen, and between two of them what is behind
+// would show as a thin line. There each goes on for a px that the next one has too.
+const lap = () => (Number.isInteger(window.devicePixelRatio || 1) ? 0 : 1);
+
 // A canvas over a box of the tree (CSS px), its context set up for the tree's own px.
 function fit(canvas, x, y, w, h, o) {
   const W = Math.max(1, Math.round(w * o.dpr)), H = Math.max(1, Math.round(h * o.dpr)), ctx = canvas.getContext('2d');
@@ -83,7 +87,7 @@ class Tiles {
     let t = this.list.get(i);
     if (t && t.sig === sig) return false;
     if (!t) { t = { canvas: canvasOf('tTile', this.host), sig: null }; this.list.set(i, t); }
-    const ctx = fit(t.canvas, i * TILE, this.top, TILE, this.height, o);
+    const ctx = fit(t.canvas, i * TILE, this.top, TILE + lap(), this.height, o);
     t.sig = sig;
     this.paint(ctx, i);
     return true;
@@ -167,7 +171,7 @@ export class Stage {
   get lid() { return this.winter ? this.winter.host : null; }
   // Wood in the colours of the season.
   paint(ctx, wood, time, width) { paintWood(ctx, wood, time, width, this.winter ? NIGHT : DAY); }
-  tileSpan(i) { const { k } = this.o; return [(i * TILE) / k, ((i + 1) * TILE) / k]; }
+  tileSpan(i) { const { k } = this.o; return [(i * TILE) / k, ((i + 1) * TILE + lap()) / k]; }
   tileAt(x) { return Math.floor((x * this.o.k) / TILE); }
 
   inView(x0, x1) { const { k, left, view } = this.o; return x1 * k > left - 200 && x0 * k < left + view + 200; }
@@ -278,26 +282,26 @@ export class Stage {
 
   // ---- the tiles ----------------------------------------------------------------------------------------------------------------
   limbSig(i) {
-    const { k } = this.o, x0 = (i * TILE) / k, x1 = x0 + TILE / k;
+    const [x0, x1] = this.tileSpan(i);
     let sig = '';
     for (const rec of this.order) if (rec.x1 > x0 && rec.x0 < x1 && !rec.grow) sig += rec.L.key + rec.sig + rec.ids + '/';
     return sig;
   }
   trunkSig(i, end = this.at.bake) {
-    const { k } = this.o, x0 = (i * TILE) / k, x1 = x0 + TILE / k;
+    const [x0, x1] = this.tileSpan(i);
     if (end <= x0) return 'none';
     return (end < x1 + 60 ? end.toFixed(1) : '') + '|' + this.tree.joints.filter((x) => x > x0 - 20 && x < x1 + 20).join(';') + '|' + this.tree.knots.filter((q) => q.x > x0 - 60 && q.x < Math.min(x1, end) + 60).map((q) => q.id + q.x.toFixed(1)).join(';');
   }
 
   paintLimbs(ctx, i) {
-    const { k } = this.o, x0 = (i * TILE) / k, x1 = x0 + TILE / k;
+    const [x0, x1] = this.tileSpan(i);
     this.painted += 1;
     for (const rec of this.order) if (rec.x1 > x0 && rec.x0 < x1 && !rec.grow) this.paintLimb(ctx, rec, WHOLE);
   }
   paintLimb(ctx, rec, time, now = null) { this.paint(ctx, this.woodOf(rec, now), time); }
 
   paintTrunk(ctx, i) {
-    const { k } = this.o, x0 = (i * TILE) / k, x1 = x0 + TILE / k, end = this.at.bake;
+    const [x0, x1] = this.tileSpan(i), end = this.at.bake;
     this.painted += 1;
     if (end <= x0 + 1) return;
     const from = i === 0 ? FROM : x0;

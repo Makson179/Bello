@@ -272,3 +272,23 @@ def test_no_hole_of_a_step_shows_beyond_the_end_of_the_trunks_pictures(browser: 
             assert most == 0, (until, near)
             seen += near
     assert seen, "a step stands beyond the pictures in one of the moments"
+
+
+def test_where_the_page_is_zoomed_the_pieces_of_the_trunk_overlap(browser: Browser, tmp_path: Path) -> None:  # noqa: F811
+    # (at 110 % a piece does not end on a whole px of the screen: what is behind would show between two as a thin line)
+    project, sample = _project("fanout", tmp_path)
+    joints = """(() => { const all = [...document.querySelectorAll('.tTrunk canvas')].sort((a, b) => parseFloat(a.style.left) - parseFloat(b.style.left)), S = window.__belloMap.graph.stage, out = [];
+        for (let i = 1; i < all.length; i++) {
+            const a = all[i - 1], left = parseFloat(all[i].style.left), end = parseFloat(a.style.left) + parseFloat(a.style.width); if (left > S.at.bake * S.o.k) break;
+            const row = Math.round((S.o.y0 - S.trunkTiles.top) * a.height / parseFloat(a.style.height));
+            out.push([Math.round((end - left) * 100) / 100, a.getContext('2d').getImageData(a.width - 1, row, 1, 1).data[3]]);
+        }
+        return out; })()"""
+    with serving(project, sample=sample) as url, tree(browser, url) as page:
+        page.wait_for(SETTLED, message="the finished tree")
+        whole = page.eval(joints)
+        assert whole and all(more == 0 for more, _ in whole), whole
+        page.call("Emulation.setDeviceMetricsOverride", width=1309, height=818, deviceScaleFactor=1.1, mobile=False)
+        page.wait_for("window.__belloMap.graph.stage.o.dpr > 1.05 && " + SETTLED, message="the tree at another zoom")
+        zoomed = page.eval(joints)
+        assert zoomed and all(more == 1 and wood > 250 for more, wood in zoomed), zoomed
