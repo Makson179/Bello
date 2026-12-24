@@ -1,9 +1,9 @@
 """The card of a run in the conversation of the Codex app: a small MCP server over stdio, started by the Bello plugin.
 
 The app draws ``run_card.html`` in the chat (MCP Apps) and the page asks this server for the numbers a run keeps in
-``.supervisor/run_line.json`` (``supervisor.run_line``). It asks no model and starts nothing by itself. Only a person's
-press on the card runs one of the two ``COMMANDS``. The coder can write into the file: its texts are only ever shown,
-and never decide what runs.
+``.supervisor/run_line.json`` (``supervisor.run_line``), and whether the saver that a finished run names is on in the
+project's saved settings. It asks no model and starts nothing by itself. Only a person's press on the card runs one of
+the two ``COMMANDS``. The coder can write into both files: their texts are only ever shown, and never decide what runs.
 """
 from __future__ import annotations
 
@@ -30,6 +30,7 @@ PROTOCOLS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 LOST_SECONDS = 60.0   # a run writes its numbers every ten seconds: older ones belong to a run that is gone
 SAVE_SECONDS = 180.0  # saving a setting looks at the live model catalog
 MAP_SECONDS = 15.0
+SETTINGS_LIMIT = 2 * 1024 * 1024
 
 # All that a press can start: -P, so that nothing in a project is imported in its place.
 COMMANDS = {
@@ -91,12 +92,24 @@ def named_saver(run: RunNumbers | None) -> Saver | None:
     return SAVERS.get(run.saver.name)
 
 
+def is_on(project: Path, saver: Saver) -> bool:
+    """Whether the project's saved settings have the saver on, whoever saved them. Anything unexpected counts as off."""
+
+    from supervisor.ui.safe_files import read_regular_file
+
+    try:
+        raw, _ = read_regular_file(project / ".supervisor" / "config.json", limit=SETTINGS_LIMIT)
+        return json.loads(raw)[saver.setting]["enabled"] is True
+    except (OSError, ValueError, LookupError, TypeError, RecursionError):  # UnsafePath, for a link, is a ValueError
+        return False
+
+
 def card(project: Path) -> dict[str, Any]:
     """The run's present numbers in the card's words. ``text`` is the same for clients that draw no cards."""
 
     run = numbers_of(project)
     if run is None:
-        return _card(project, "none", "No Bello run to show in this project yet.", "No Bello run yet")
+        return _card(project, "none", "No Bello run to show in this project.", "No Bello run to show in this project")
     silence = time.time() - run.updated
     if run.state == RUNNING and silence > LOST_SECONDS:
         said = "The run may have ended without a last word."
@@ -110,8 +123,11 @@ def card(project: Path) -> dict[str, Any]:
     text, took = "\n".join(run_line.summary(run)), run_line._took(run.seconds)
     if run.state != DONE:
         return _card(project, run.state, text, HEADS[run.state], f"after {took}", _sentence(run.reason))
-    named = named_saver(run)
-    saver = {"text": f"{named.label}: about {run.saver.percent}% less next time", "price": named.price} if named else None
+    named, saver = named_saver(run), None
+    if named:
+        on = is_on(project, named)
+        saver = {"text": f"{named.label}: about {run.saver.percent}% less next time", "price": named.price,
+                 "on": on, "note": f"{named.label} on from the next run." if on else ""}
     return _card(project, DONE, text, HEADS[DONE], f"in {took}", " ".join(run.found), saving=run.saving, saver=saver)
 
 
@@ -121,7 +137,7 @@ def _sentence(words: str) -> str:
 
 def _card(project: Path, state: str, text: str, head: str, time: str = "", sentence: str = "", *,
           saving: run_line.Saving | None = None, stages: list[dict[str, Any]] | None = None,
-          saver: dict[str, str] | None = None) -> dict[str, Any]:
+          saver: dict[str, Any] | None = None) -> dict[str, Any]:
     bars: list[dict[str, Any]] = []
     if saving:
         unit = " tokens" if saving.unit == "tokens" else ""
@@ -136,7 +152,10 @@ def _card(project: Path, state: str, text: str, head: str, time: str = "", sente
 
 
 def turn_saver(project: Path, on: Any) -> dict[str, Any]:
-    """Save the named saver's switch, as ``bello config --apply`` does: it holds for all runs of the project from now on."""
+    """Save the named saver's switch, as ``bello config --apply`` does: it holds for all runs of the project from now on.
+
+    The answer is the card again, with the switch as it is saved now.
+    """
 
     named = named_saver(numbers_of(project))
     if named is None or not isinstance(on, bool):
@@ -145,11 +164,14 @@ def turn_saver(project: Path, on: Any) -> dict[str, Any]:
         done = subprocess.run(COMMANDS["settings"], input=json.dumps({named.setting: {"enabled": on}}), cwd=project,
                               capture_output=True, encoding="utf-8", errors="replace", timeout=SAVE_SECONDS)
     except (OSError, subprocess.TimeoutExpired):
-        raise Refused("The setting was not saved. Try it with: bello config") from None
+        raise Refused("Not saved: bello did not answer. Try it in a terminal: bello config") from None
     if done.returncode:
         why = [line.partition("] ")[2] for line in done.stdout.splitlines() if line.startswith("- error [")]
-        raise Refused(f"Not saved. {why[0]}"[:300] if why else "The setting was not saved. Try it with: bello config")
-    return {"on": on, "text": f"{named.label} is {'used' if on else 'not used'} from the next run on."}
+        if not why:
+            raise Refused("Not saved: bello config gave an error. Try it in a terminal: bello config")
+        title, _, message = why[0].partition(": ")
+        raise Refused(f"Not saved: {title}. {message[:1].upper()}{message[1:]}"[:300].rstrip())
+    return card(project)
 
 
 class Maps:
@@ -221,7 +243,7 @@ class Server:
                    "never from inside another tool or a script, or no card appears.", by="model", page=self.page),
              lambda project, given: card(project)),
             (_tool("run_numbers", "The run's present numbers", "For the card.", by="app"), lambda project, given: card(project)),
-            (_tool("turn_saver", "Turn the named saver on or off from the next run on", "For the card's switch, after a press.",
+            (_tool("turn_saver", "Turn the named saver on or off from the next run", "For the card's switch, after a press.",
                    by="app", reads=False, more={"on": {"type": "boolean"}}), lambda project, given: turn_saver(project, given.get("on"))),
             (_tool("open_map", "Open the run map in the browser", "For the card's button, after a press.", by="app", reads=False),
              lambda project, given: maps.show(project)),

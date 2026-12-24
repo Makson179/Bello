@@ -32,9 +32,14 @@ const RULE = '─'.repeat(63)
 /** A session of Claude Code in a folder whose run file the test writes. */
 function session(on: any, { theme = 'dark', code = 0 as number | null } = {}) {
   const clock = mock.clock(on, { now: START })
-  const at = { clock, saves: [] as any[], save: async () => ({ exitCode: 0, stdout: 'Saved Bello config: …' }) as { exitCode: number; stdout: string }, status: [] as (string | undefined)[], blits: [] as any[], started: [] as any[], toasts: [] as string[], file: undefined as string | undefined }
-  on('fs.exists', () => ({ value: at.file !== undefined }))
-  on('fs.read', () => ({ value: at.file }))
+  const at = { clock, settings: '{"log_distiller": {"enabled": false, "model_path": null}}' as string | undefined, odd: {} as Record<string, object>, read: [] as string[], keeps: true, saves: [] as any[], save: async () => ({ exitCode: 0, stdout: 'Saved Bello config: …' }) as { exitCode: number; stdout: string }, status: [] as (string | undefined)[], blits: [] as any[], started: [] as any[], toasts: [] as string[], file: undefined as string | undefined }
+  const kept = (path: string) => (path === '/project/.supervisor/run_line.json' ? at.file : path === '/project/.supervisor/config.json' ? at.settings : undefined)
+  on('fs.exists', (_$: unknown, e: { path: string }) => ({ value: kept(e.path) !== undefined }))
+  on('fs.stat', (_$: unknown, e: { path: string }) => {
+    const isFolder = e.path === '/project/.supervisor'
+    return { value: { kind: isFolder ? 'dir' : 'file', size: isFolder ? 0 : kept(e.path)!.length, mtimeMs: 0, isLink: false, ...at.odd[e.path.split('/').at(-1)!] } }
+  })
+  on('fs.read', (_$: unknown, e: { path: string }) => (at.read.push(e.path.split('/').at(-1)!), { value: kept(e.path) }))
   on('config.list', () => ({ value: [{ key: 'theme', value: theme }] }))
   on('ui.status', (_$: unknown, e: { text?: string }) => (at.status.push(e.text), { value: undefined }))
   on('ui.blit', (_$: unknown, e: any) => (at.blits.push(e), { value: undefined }))
@@ -47,7 +52,9 @@ function session(on: any, { theme = 'dark', code = 0 as number | null } = {}) {
   })
   on('process.run', async (_$: unknown, e: any) => {
     at.saves.push(e)
-    return { value: { stderr: '', isStdoutTruncated: false, isStderrTruncated: false, ...(await at.save()) } }
+    const done = await at.save()
+    if (!done.exitCode && at.keeps) at.settings = e.init.stdin
+    return { value: { stderr: '', isStdoutTruncated: false, isStderrTruncated: false, ...done } }
   })
   on('command.register', () => ({ value: undefined }))
   on('ui.render', () => ({ type: 'Text', props: {}, children: ['another mod'] }))
@@ -197,7 +204,7 @@ test('the card of a finished run', async ($, on) => {
     'saved    33%  $5.90 instead of $8.80',
     'review   2 problems found, both fixed',
     'models   Sonnet 5.5 wrote it, Opus 5.5 checked it',
-    'next     log distiller on: about 9% less,',
+    'next     log distiller: about 9% less,',
     '         score 1.3 to 1.7 points lower in our tests',
     ' ', BAR, ' ', '■ coder $3.10  ■ review $1.44  ■ adversary $1.02  ■ rest $0.34',
     ' ', '[ Turn it on ]  [ Open the map ]  [ Close ]',
@@ -301,7 +308,7 @@ test('every part of the bar has a cell, and the row beneath it is never longer',
   expect(await (await mountBand($, { isFirst: false })).rows()).toContain('■ coder  ■ review  ■ adversary  ■ rest')
 })
 
-const OFF = ['next     log distiller on: about 9% less,', '         score 1.3 to 1.7 points lower in our tests']
+const OFF = ['next     log distiller: about 9% less,', '         score 1.3 to 1.7 points lower in our tests']
 const ON = ['next     log distiller on from the next run: about 9% less,', OFF[1]]
 
 test('the saver is turned on and off again with the one fixed command', async ($, on) => {
@@ -353,6 +360,9 @@ test('a refused saver says why in a few words and stays as it was', async ($, on
   expect(await refused(2, '')).toEqual([...OFF, '         not saved: bello config gave an error'])
   expect(await refused(0, '')).toEqual([...ON, ' '])
   expect(await refused(1, '- error [availability] Saved model unavailable: …')).toEqual([...ON, '         not saved: Saved model unavailable'])
+  at.write(DONE, 1)
+  await at.look()
+  expect((await band.rows())[7]).toBe('         not saved: Saved model unavailable')
   at.save = () => Promise.reject(new Error('no such command'))
   await band.press({ key: 'saver' })
   await at.clock.advance(100)
@@ -360,9 +370,79 @@ test('a refused saver says why in a few words and stays as it was', async ($, on
   expect((await band.rows()).at(-1)).toStartWith('[ Turn it off ]')
   at.write(RUNNING)
   await at.look()
-  at.write(DONE, 1) // a new run, which had it off
+  at.write(DONE, 1) // a new run
   await at.look()
-  expect((await band.rows()).slice(5, 8)).toEqual([...OFF, ' '])
+  expect((await band.rows()).slice(5, 8)).toEqual([...ON, ' '])
+})
+
+test('the saver is shown as it is saved, whoever saved it', async ($, on) => {
+  const at = session(on)
+  const save = (enabled: boolean) => (at.settings = JSON.stringify({ coder_mod: 'x', log_distiller: { enabled, model_path: null } }))
+  save(true)
+  at.write(DONE)
+  await begin($)
+  const band = await mountBand($, { isFullscreen: false })
+  await command($)
+  const shown = async () => {
+    const rows = await band.rows()
+    return [...rows.slice(5, 8), rows.at(-1)!.split(']')[0]]
+  }
+  expect(await shown()).toEqual([...ON, ' ', '[ Turn it off '])
+  save(false)
+  await at.look()
+  expect(await shown()).toEqual([...OFF, ' ', '[ Turn it on '])
+  // Bello says that it saved, and the file says something else.
+  at.keeps = false
+  await band.press({ key: 'saver' })
+  await at.clock.advance(100)
+  expect([await shown(), at.saves.length]).toEqual([[...OFF, ' ', '[ Turn it on '], 1])
+  // Refused, and then saved by someone else.
+  at.save = async () => ({ exitCode: 1, stdout: '- error [run] Bello run active: …' })
+  await band.press({ key: 'saver' })
+  await at.clock.advance(100)
+  expect(await shown()).toEqual([...OFF, '         not saved: Bello run active', '[ Turn it on '])
+  save(true)
+  await at.look()
+  expect(await shown()).toEqual([...ON, ' ', '[ Turn it off '])
+})
+
+test('settings that are missing, strange, too big or a link count as off', async ($, on) => {
+  const at = session(on)
+  const saved = '{"log_distiller": {"enabled": true}}'
+  at.write(DONE)
+  await begin($)
+  const band = await mountBand($, { isFullscreen: false })
+  await command($)
+  const isOn = async (settings: string | undefined, odd = {}) => {
+    Object.assign(at, { settings, odd })
+    await at.look()
+    return (await band.rows()).at(-1)!.startsWith('[ Turn it off ]')
+  }
+  for (const wrong of [undefined, '', '{', 'null', '5', '[]', '"log_distiller"', '{}', '{"log_distiller": true}', '{"log_distiller": [true]}',
+    '{"log_distiller": {}}', '{"log_distiller": {"enabled": 1}}', '{"log_distiller": {"enabled": "true"}}', '{"enabled": true}', '['.repeat(100000)]) {
+    expect([wrong?.slice(0, 50), await isOn(saved), await isOn(wrong)]).toEqual([wrong?.slice(0, 50), true, false])
+  }
+  for (const odd of [{ 'config.json': { isLink: true } }, { 'config.json': { kind: 'other' } }, { 'config.json': { size: 2 * 1024 * 1024 + 1 } }]) {
+    expect([await isOn(saved), await isOn(saved, odd)]).toEqual([true, false])
+  }
+  for (const odd of [{ '.supervisor': { isLink: true } }, { 'run_line.json': { isLink: true } }, { 'run_line.json': { size: 64 * 1024 + 1 } }]) {
+    await isOn(saved, odd)
+    expect((await band.rows())[0]).toBe('No Bello run to show in this project.')
+  }
+})
+
+test('the settings are read only when a finished run names a saver of ours', async ($, on) => {
+  const at = session(on)
+  at.write(RUNNING)
+  await begin($)
+  for (const run of [{ ...RUNNING, saver: DONE.saver }, { ...FAILED, saver: DONE.saver }, { ...DONE, saver: null }, { ...DONE, saver: { ...DONE.saver, name: 'kitchen sink' } }]) {
+    at.write(run)
+    await at.look()
+  }
+  expect(new Set(at.read)).toEqual(new Set(['run_line.json']))
+  at.write(DONE)
+  await at.look()
+  expect(at.read.at(-1)).toBe('config.json')
 })
 
 test('the mascot jumps when a run ends, then stands and blinks, and moves only while the card is open', async ($, on) => {
@@ -454,8 +534,8 @@ test('only a saver of ours with a whole number of per cent gets a button', async
 
 for (const [name, code, told] of [
   ['is opened for this project without a shell', 0, []],
-  ['that ends with an error is told of', 1, ['The map did not start. In a terminal: bello ui']],
-  ['that cannot start is told of', null, ['The map did not start. In a terminal: bello ui']],
+  ['that ends with an error is told of', 1, ["The map did not start. In the project's folder: bello ui"]],
+  ['that cannot start is told of', null, ["The map did not start. In the project's folder: bello ui"]],
 ] as [string, number | null, string[]][]) {
   test(`a map ${name}`, async ($, on) => {
     const at = session(on, { code })

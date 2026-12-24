@@ -189,7 +189,7 @@ function dress() {
 
 // ---- what the card shows ----
 const EMPTY = { project: '', state: 'none', head: 'Bello', time: '', sentence: '', percent: null, unit: '', bars: [], stages: [], saver: null };
-let shown = EMPTY, armed = false, busy = false;
+let shown = EMPTY, busy = false, presses = 0, trouble = '';
 const words = (value, most = 400) => (typeof value === 'string' ? value.slice(0, most) : '');
 const list = (value, most) => (Array.isArray(value) ? value.slice(0, most).filter((item) => item && typeof item === 'object') : []);
 
@@ -201,7 +201,7 @@ function clean(given) {
     project: words(given.project, 4096), state: words(given.state), head: words(given.head) || 'Bello', time: words(given.time), sentence: words(given.sentence), percent, unit: words(given.unit),
     bars: percent ? list(given.bars, 2).map((bar) => ({ name: words(bar.name, 80), share: Math.min(1, Math.max(0, Number(bar.share) || 0)), amount: words(bar.amount, 80) })) : [],
     stages: given.state === 'running' ? list(given.stages, 8).map((stage) => ({ name: words(stage.name, 40), now: stage.now === true })) : [],
-    saver: given.state === 'done' && given.saver && words(given.saver.text) ? { text: words(given.saver.text), price: words(given.saver.price) } : null,
+    saver: given.state === 'done' && given.saver && words(given.saver.text) ? { text: words(given.saver.text), price: words(given.saver.price), on: given.saver.on === true, note: words(given.saver.note) } : null,
   };
 }
 function element(name, text, more = {}) {
@@ -210,10 +210,16 @@ function element(name, text, more = {}) {
   for (const [key, value] of Object.entries(more)) made.setAttribute(key, value);
   return made;
 }
-function say(id, text) { $(id).textContent = text; $(id).hidden = !text; }
+function say(id, text) { if ($(id).textContent !== text) $(id).textContent = text; $(id).hidden = !text; }
+/** The switch as it is saved, and beneath it what went wrong with a press, or what the setting does. */
+function settle(on = shown.saver?.on === true) {
+  $('switch').setAttribute('aria-checked', String(on));
+  say('note', busy ? 'Saving…' : trouble || shown.saver?.note || '');
+}
 
 function show(run) {
   if (run.state !== shown.state) since = time;
+  if (run.state !== shown.state || run.saver?.on !== shown.saver?.on) trouble = '';
   shown = run;
   $('card').className = `card ${run.state === 'running' ? 'running' : ''} ${run.percent ? '' : 'calm'}`;
   $('head').replaceChildren(run.head, ' ', element('span', run.time));
@@ -230,6 +236,7 @@ function show(run) {
   $('saver').hidden = !run.saver;
   say('gain', run.saver ? run.saver.text : '');
   say('price', run.saver ? run.saver.price : '');
+  if (!busy) settle();
   $('map').hidden = run.state === 'error';
   $('pixels').setAttribute('aria-label', run.percent ? `Saved ${run.percent}%` : 'The Bello mascot');
   const wide = run.percent === 100 ? 53 : 42;
@@ -244,7 +251,6 @@ function show(run) {
   move();
   follow();
 }
-function press(is) { armed = is; $('switch').setAttribute('aria-checked', String(is)); }
 
 // ---- the app around the card: JSON-RPC over postMessage (MCP Apps) ----
 const waiting = new Map();
@@ -262,53 +268,49 @@ async function call(name, given, patience) {
   return result.structuredContent;
 }
 
-// ---- following a run: a look every three seconds while it goes on and someone can see the card ----
-const PACE = { running: 3000, lost: 30000, none: 30000 };
+// ---- following a run while it goes on, and then its saver's switch, as long as someone can see the card ----
+const PACE = { running: 3000, lost: 30000, none: 30000 }, SWITCH = 5000; // the setting can be saved elsewhere too
+const pace = () => (shown.saver ? SWITCH : PACE[shown.state]);
 let project = '', timer = 0, looking = false;
-function follow(at = PACE[shown.state]) {
+function follow(at = pace()) {
   clearTimeout(timer);
   if (at !== undefined && project && visible()) timer = setTimeout(look, at);
 }
 async function look() {
   if (looking) return;
   looking = true;
+  const before = presses;
   let run = null;
   try { run = clean(await call('run_numbers')); } catch { /* the next look may see it */ }
   looking = false;
-  if (run) show(run); else follow();
+  if (run && before === presses) show(run); else follow(); // what was read before a press is old
 }
 
 $('switch').addEventListener('click', async (event) => {
-  if (!event.isTrusted || busy) return;
-  const before = armed;
-  busy = true; press(!before); $('switch').setAttribute('aria-busy', 'true'); say('note', 'Saving the setting…');
-  try {
-    const result = await call('turn_saver', { on: !before }, 200000);
-    say('note', words(result?.text));
-    remember({ on: armed });
-  } catch (error) { press(before); say('note', error.message); }
-  busy = false; $('switch').removeAttribute('aria-busy');
+  if (!event.isTrusted || busy || !shown.saver) return;
+  const on = !shown.saver.on;
+  let run = null, refusal = '';
+  busy = true; settle(on); $('switch').setAttribute('aria-busy', 'true');
+  try { run = clean(await call('turn_saver', { on }, 200000)); } catch (error) { refusal = error.message; }
+  busy = false; presses += 1; $('switch').removeAttribute('aria-busy');
+  if (run) show(run); // the switch as it is saved now
+  trouble = refusal; settle();
+  if (!run) look();
 });
 $('map').addEventListener('click', async (event) => {
   if (!event.isTrusted) return;
   $('map').disabled = true;
-  try { await call('open_map', {}, 40000); say('note', ''); } catch (error) { say('note', error.message); }
+  try { await call('open_map', {}, 40000); trouble = ''; } catch (error) { trouble = error.message; }
+  if (!busy) settle();
   $('map').disabled = false;
 });
-
-// The app keeps where the switch is for the next time it draws this card.
-let keeps = false;
-function remember(state) {
-  if (keeps) ask('ui/set-view-state', { state }).catch(() => {});
-  else window.openai?.setWidgetState?.(state);
-}
 
 function context(given) {
   if (given && (given.theme === 'light' || given.theme === 'dark')) { hostTheme = given.theme; dress(); }
 }
 function result(given) {
   const run = given && !given.isError && clean(given.structuredContent);
-  if (run) { project = run.project || project; show(run); } else if (given?.isError) show({ ...EMPTY, state: 'error', head: 'No run to show', sentence: words(given.content?.[0]?.text) });
+  if (run) { project = run.project || project; show(run); if (run.saver) look(); } else if (given?.isError) show({ ...EMPTY, state: 'error', head: 'No run to show', sentence: words(given.content?.[0]?.text) });
   else look();
 }
 const HEARD = {
@@ -326,7 +328,7 @@ window.addEventListener('message', (event) => {
   else post({ id: message.id, error: { code: -32601, message: 'no such method' } });
 });
 
-function wake() { move(); if (visible() && PACE[shown.state] && project) look(); else clearTimeout(timer); }
+function wake() { move(); if (visible() && pace() && project) look(); else clearTimeout(timer); }
 document.addEventListener('visibilitychange', wake);
 new IntersectionObserver((seen) => { const is = seen[seen.length - 1].isIntersecting; if (is !== onScreen) { onScreen = is; wake(); } }).observe($('card'));
 calm.addEventListener('change', move);
@@ -337,9 +339,6 @@ show(EMPTY);
 (async () => {
   const app = await ask('ui/initialize', { protocolVersion: '2026-01-26', appInfo: { name: 'bello-run-card', version: '1' }, appCapabilities: { availableDisplayModes: ['inline'] } });
   context(app.hostContext);
-  keeps = Boolean(app.hostCapabilities?.viewState && !app.hostCapabilities.viewState.readOnly);
-  const kept = app.hostContext?.viewState || window.openai?.widgetState;
-  if (kept && typeof kept.on === 'boolean') press(kept.on);
   post({ method: 'ui/notifications/initialized', params: {} });
   let sent = '';
   const measure = () => {

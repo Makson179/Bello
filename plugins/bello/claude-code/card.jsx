@@ -116,7 +116,7 @@ function factsOf(run) {
     add('review', { text: run.checks })
     add('models', { text: run.wrote && `${run.wrote} wrote it` }, { text: run.checked && `${run.wrote && ', '}${run.checked} checked it` })
     if (saver) {
-      add('next', { text: `${saver.name} on${saver.isOn ? ' from the next run' : ''}: about ${saver.percent}% less${saver.note ? ',' : ''}` })
+      add('next', { text: `${saver.name}${saver.isOn ? ' on from the next run' : ''}: about ${saver.percent}% less${saver.note ? ',' : ''}` })
       const price = /score was (.+ points lower)/.exec(saver.note)
       add('', { text: price ? `score ${price[1]} in our tests` : saver.note, dim: true })
       add('', { text: saver.refusal && `not saved: ${saver.refusal}` })
@@ -247,8 +247,8 @@ function plainCard(run, { columns, rows: most }, { Box, Text, Button }, act) {
 
 /**
  * The open card. `space` is the room for it: `columns` and `rows`, and `width` of the whole terminal. The run's saver also
- * has what a press did: `isOn`, `isSaving`, or the `refusal`. `act` has what the buttons do. Gives back the tree, how many
- * rows it takes and how many of them the mascot has (0: there is none).
+ * has whether it is saved as on, `isOn`, and what a press does: `isSaving`, or the `refusal`. `act` has what the buttons do.
+ * Gives back the tree, how many rows it takes and how many of them the mascot has (0: there is none).
  */
 export function card(run, space, look, pose, elements, act) {
   if (!run || space.width < PLAIN_BELOW) return { tree: plainCard(run, space, elements, act), height: space.rows, mascot: 0 }

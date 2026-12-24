@@ -7,12 +7,14 @@ import re
 import subprocess
 import sys
 import time
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 from supervisor import run_card, run_line
+from supervisor.project_config import project_config_path
 from supervisor.run_card import COMMANDS, PAGE, PAGE_ADDRESS, PAGE_TYPE, Refused, Server, card, project_folder, serve
 from supervisor.run_line import RunNumbers
 from supervisor.tui import print_run_summary
@@ -28,6 +30,15 @@ def keep(project: Path, run: RunNumbers | dict | str, age: float = 0.0) -> Path:
         run = {**run.as_json(), "updated": time.time() - age}
     text = run if isinstance(run, str) else json.dumps(run)
     (project / ".supervisor" / "run_line.json").write_text(text, encoding="utf-8")
+    return project
+
+
+def settings(project: Path, saved: object) -> Path:
+    """Write *saved* where ``bello config`` saves the project's settings."""
+
+    (project / ".supervisor").mkdir(parents=True, exist_ok=True)
+    text = saved if isinstance(saved, str) else json.dumps({"log_distiller": {"enabled": saved, "model_path": None}} if isinstance(saved, bool) else saved)
+    project_config_path(project).write_text(text, encoding="utf-8")
     return project
 
 
@@ -51,12 +62,13 @@ def call(tool: str, project: object, **more) -> dict:
 
 @pytest.fixture
 def started(monkeypatch: pytest.MonkeyPatch) -> list[tuple[tuple, dict]]:
-    """What a press would start, instead of starting it."""
+    """What a press would start, instead of starting it; the setting is saved as ``bello config`` does."""
 
     commands: list[tuple[tuple, dict]] = []
 
     def run(command, **how):
         commands.append((tuple(command), how))
+        settings(how["cwd"], json.loads(how["input"]))
         return SimpleNamespace(returncode=0, stdout="", stderr="")
 
     monkeypatch.setattr(run_card.subprocess, "run", run)
@@ -232,9 +244,62 @@ def test_a_run_that_went_silent_is_not_shown_as_going_on(tmp_path: Path) -> None
 
 def test_the_saver_and_its_price_are_the_ones_the_run_names(tmp_path: Path) -> None:
     shown = card(keep(tmp_path, ended(potential=[{**DISTILLER, "quality": QUALITY["distiller"]}])))
-    assert shown["saver"] == {"text": "Log distiller: about 9% less next time", "price": "score 1.3 to 1.7 points lower in our tests"}
+    assert shown["saver"] == OFF
     assert "1.3 to 1.7 points lower" in shown["text"]  # what the run itself says
     assert card(keep(tmp_path, ended(potential=[])))["saver"] is None
+
+
+# ---- the switch is the saved setting
+
+
+OFF = {"text": "Log distiller: about 9% less next time", "price": "score 1.3 to 1.7 points lower in our tests", "on": False, "note": ""}
+ON = {**OFF, "on": True, "note": "Log distiller on from the next run."}
+
+
+def test_the_switch_shows_what_is_saved_whoever_saved_it(tmp_path: Path) -> None:
+    project = keep(tmp_path, ended())
+    assert card(project)["saver"] == OFF  # nothing is saved yet
+    for saved in (True, False, True):
+        settings(project, saved)
+        assert call("run_numbers", project)["structuredContent"]["saver"] == call("show_run", project)["structuredContent"]["saver"] == (ON if saved else OFF)
+
+
+def test_the_setting_is_read_where_bello_config_saves_it(tmp_path: Path) -> None:
+    from supervisor.project_config import default_project_config, save_project_config, sync_runtime_config_fields
+
+    project, default = keep(tmp_path, ended()), default_project_config()
+    save_project_config(project, default)
+    assert card(project)["saver"] == OFF
+    sync_runtime_config_fields(project, replace(default, log_distiller=replace(default.log_distiller, enabled=True)), ("log_distiller",))
+    assert card(project)["saver"] == ON
+
+
+@pytest.mark.parametrize("saved", [
+    "", "{", "null", "5", "[]", '"log_distiller"', "{}", "[" * 100_000, '"\\ud83d"', {"log_distiller": True}, {"log_distiller": [True]}, {"log_distiller": {}},
+    {"log_distiller": {"enabled": 1}}, {"log_distiller": {"enabled": "true"}}, {"log_distiller": {"enabled": None}}, {"enabled": True},
+    json.dumps({"log_distiller": {"enabled": True}, "task": "x" * run_card.SETTINGS_LIMIT}),
+], ids=lambda saved: str(saved)[:40])
+def test_anything_unexpected_in_the_settings_counts_as_off(saved: object, tmp_path: Path) -> None:
+    result = call("show_run", settings(keep(tmp_path, ended()), saved))
+    assert "isError" not in result and result["structuredContent"]["saver"] == OFF
+
+
+def test_settings_that_are_no_plain_file_count_as_off(tmp_path: Path) -> None:
+    project = keep(tmp_path / "project", ended())
+    project_config_path(project).mkdir()
+    assert card(project)["saver"] == OFF
+    if sys.platform != "win32":  # links need a privilege there
+        project_config_path(project).rmdir()
+        project_config_path(project).symlink_to(project_config_path(settings(tmp_path / "elsewhere", True)))
+        assert card(project)["saver"] == OFF
+
+
+def test_the_settings_are_read_only_when_a_finished_run_names_a_saver(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(run_card, "is_on", lambda *_: pytest.fail("no need to look"))
+    data = {**ended().as_json(), "updated": time.time()}
+    named = {"saver": data["saver"], "updated": time.time()}
+    for run in ({**running().as_json(), **named}, {**ended("failed").as_json(), **named}, {**data, "saver": None}, {**data, "saver": {**data["saver"], "name": "x"}}):
+        assert card(keep(tmp_path, run))["saver"] is None
 
 
 # ---- the coder can write the file
@@ -262,7 +327,7 @@ def test_only_a_saver_of_ours_with_a_whole_number_of_per_cent_has_a_switch(wrong
 def test_the_command_in_the_file_is_never_the_one_that_runs(tmp_path: Path, started: list) -> None:
     data = {**ended().as_json(), "updated": time.time()}
     project = keep(tmp_path, {**data, "saver": {**data["saver"], "command": "rm -rf /", "note": "<img src=x onerror=alert(1)>", "setting": "coder_mod"}})
-    assert card(project)["saver"] == {"text": "Log distiller: about 9% less next time", "price": "score 1.3 to 1.7 points lower in our tests"}
+    assert card(project)["saver"] == OFF
     run_card.turn_saver(project, True)
     [(command, how)] = started
     assert command == COMMANDS["settings"] and json.loads(how["input"]) == {"log_distiller": {"enabled": True}}
@@ -291,11 +356,19 @@ def test_an_answer_is_always_strict_json(run, key: str, wrong: float, tmp_path: 
 
 @pytest.mark.parametrize("on", [True, False])
 def test_the_switch_saves_the_setting_from_the_next_run_on(on: bool, tmp_path: Path, started: list) -> None:
-    assert run_card.turn_saver(keep(tmp_path, ended()), on) == {"on": on, "text": f"Log distiller is {'used' if on else 'not used'} from the next run on."}
+    project = settings(keep(tmp_path, ended()), not on)
+    assert run_card.turn_saver(project, on) == card(project)
+    assert card(project)["saver"] == (ON if on else OFF)
     [(command, how)] = started
     assert command == COMMANDS["settings"] and command[-3:] == ("config", "--apply", "-")
     assert how["cwd"] == tmp_path and "shell" not in how
     assert json.loads(how["input"]) == {"log_distiller": {"enabled": on}}
+
+
+@pytest.mark.parametrize("saved", [True, False])
+def test_after_a_press_the_saved_file_decides(saved: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(run_card.subprocess, "run", lambda *a, **k: SimpleNamespace(returncode=0, stdout="Saved", stderr=""))
+    assert run_card.turn_saver(settings(keep(tmp_path, ended()), saved), not saved)["saver"] == (ON if saved else OFF)
 
 
 def test_bello_config_takes_the_switchs_setting(tmp_path: Path, started: list) -> None:
@@ -314,6 +387,15 @@ def test_the_card_in_claude_code_presses_the_same_savers() -> None:
     assert dict(re.findall(r"\['([^']+)', '([^']+)'\]", savers)) == {name: saver.setting for name, saver in run_card.SAVERS.items()}
 
 
+def test_both_cards_say_it_in_the_same_words() -> None:
+    folder = Path(__file__).resolve().parents[1] / "plugins" / "bello" / "claude-code"
+    theirs = "".join((folder / name).read_text(encoding="utf-8") for name in ("run.js", "run-line.jsx", "card.jsx"))
+    ours = Path(run_card.__file__).read_text(encoding="utf-8") + PAGE.read_text(encoding="utf-8")
+    for words in (" on from the next run", ": about ", "% less", "ot saved: ", "bello did not answer", "bello config gave an error", "Open the map",
+                  "No Bello run to show in this project", "The map did not start. In the project's folder: bello ui"):
+        assert words in theirs and words in ours, words
+
+
 @pytest.mark.parametrize("on", [None, 1, "true", {"command": "id"}])
 def test_the_switch_takes_only_on_or_off(on: object, tmp_path: Path, started: list) -> None:
     with pytest.raises(Refused):
@@ -324,7 +406,16 @@ def test_the_switch_takes_only_on_or_off(on: object, tmp_path: Path, started: li
 def test_a_refused_setting_says_why(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     said = "Not applied.\n- error [models] Saved model unavailable: pick another one\n"
     monkeypatch.setattr(run_card.subprocess, "run", lambda *a, **k: SimpleNamespace(returncode=1, stdout=said, stderr=""))
-    with pytest.raises(Refused, match="^Not saved. Saved model unavailable: pick another one$"):
+    with pytest.raises(Refused, match="^Not saved: Saved model unavailable. Pick another one$"):
+        run_card.turn_saver(keep(tmp_path, ended()), True)
+
+
+@pytest.mark.parametrize(("ends", "why"), [
+    (lambda: SimpleNamespace(returncode=2, stdout="", stderr="x"), "bello config gave an error"), (lambda: (_ for _ in ()).throw(OSError()), "bello did not answer"),
+])
+def test_a_command_that_says_nothing_is_told_of(ends, why: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(run_card.subprocess, "run", lambda *a, **k: ends())
+    with pytest.raises(Refused, match=f"^Not saved: {why}. Try it in a terminal: bello config$"):
         run_card.turn_saver(keep(tmp_path, ended()), True)
 
 
