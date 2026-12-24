@@ -7,13 +7,23 @@ The cards stand edge to edge, with no gap, and share one light (feed/flow.js): a
 on in the next. Their heights are listed in flow.js; after a change there draw the neighbours again too.
 
     still:  python3 make_webp.py ../feed/feed-NN-name.html ../img/feed-NN-name.webp --quality 94
-            (01-sponsors, 06-runmap, 08-sunrise, 09-table)
+            (01-sponsors, 08-sunrise, 09-table)
     moving: python3 make_webp.py ../feed/feed-NN-name.html ../img/feed-NN-name.webp --dur SECONDS [--start 5] --avif
-            (03-stargazers 10, 05-roles 6, 05-features 12, 07-ask 12)
-feed-02-agents-light is feed/agents/block-3-light.html (6). A moving card is offered as AVIF first and WebP second (see make_webp.py). The first picture and its links: build_hero.py.
-The install window: feed/install-window (gen_live2.py ../feed, capture.mjs --fps 20 --dur 18 --start 16.6, mux.py).
+            (03-stargazers 10; 05-saved 18 --start 8.9 --crf 30; 05-roles 6 and 05-features 12 without --avif, because they have an SVG:)
+            python3 card_svg.py ../feed/feed-NN-name.html ../img/feed-NN-name.svg
+feed-02-agents-light is feed/agents/block-3-light.html (6, --keys 60). The first picture and its links: build_hero.py.
+The install window: feed/install-window (gen_live2.py ../feed, capture.mjs --fps 60 --dur 18 --start 16.6, mux.py).
+Every moving card must run smoothly in every browser: an SVG where there is one, otherwise a film at 60 pictures a second and a small
+one for Safari and phones; the WebP at 20 a second is the last resort. picture() below puts them in order, make_webp.py says why.
 feed-05-roles, feed-05-features, feed-08-sunrise and feed-09-table came from the design canvases through from_board.py; the Smart
 Execution panel of feed-05-features is the canvas board Smart7, on its 12 s loop.
+feed-05-saved shows the line and the two cards of the plugin, with their words and their mascot. 33% and the two problems are those of
+bello-big-demo; $0.35 and $0.52 follow from its 33% and $0.172. The cost of each role, the saving in the middle of the run and the log
+distiller's "about 9%" are examples, not measured in that run.
+feed-06-runmap and feed-07-ask are films of the run map drawn as a tree. The run in them was put together from the pictures of
+bello-big-demo: its main steps, times and words are that run's own, the small steps between them are filled in. They are filmed at 60
+pictures a second (make_webp.films, keys=24; crf 40 and 42 for 06, 34 and 46 for 07); their WebP files are stills of the first frame.
+feed-06-runmap.html and feed-07-ask.html draw the former cards (06 is 668 px high in them).
 """
 import pathlib
 from build_hero import markup as hero
@@ -24,11 +34,21 @@ IMG = "../bello/docs/readme/img"
 
 
 def picture(name, img):
-    """The WebP in `img`, and the AVIF of the same animation offered first when there is one: browsers without AVIF take the WebP."""
-    avif = pathlib.Path(name).with_suffix(".avif")
-    if not (ROOT / "img" / avif).exists():
+    """The WebP in `img`, and before it the smoother forms of the same animation that there are. A browser takes the first it can show.
+    The small film is for phones and for Safari. Safari is told apart by type="video/mp4", which no other browser accepts in a <picture>
+    (the file is an AVIF all the same: the type only decides who asks for it), and by a media query in the form that it knows since 16.4,
+    the first version that plays an AVIF."""
+    base = pathlib.Path(name).with_suffix("")
+    there = lambda path: (ROOT / "img" / path).exists()
+    if there(f"{base}.svg"):
+        sources = f'<source type="image/svg+xml" srcset="{IMG}/{base}.svg">'
+    elif there(f"{base}.avif"):
+        small = f'srcset="{IMG}/{base.parent / "small" / base.name}.avif">'
+        sources = (f'<source media="(max-width: 600px)" type="image/avif" {small}<source media="(width > 0px)" type="video/mp4" {small}'
+                   f'<source type="image/avif" srcset="{IMG}/{base}.avif">')
+    else:
         return img
-    return f'<picture><source type="image/avif" srcset="{IMG}/{avif}">{img}</picture>'
+    return f"<picture>{sources}{img}</picture>"
 
 
 def card(name, alt, anchor=None):
@@ -77,6 +97,9 @@ PARTS = [
                                  "build one by one in 2:00 and calls the model 13 times, 9 of them only to ask whether a command is "
                                  "ready; Smart Execution runs them side by side in 1:00 and calls the model 4 times, only when there "
                                  "is news."),
+    card("feed-05-saved.webp", "See what you saved. And what you could. One line while Bello works. One card when it is done, in Codex and in "
+                              "Claude Code: this run cost $0.35, without Bello $0.52, 33% saved. A switch in the card turns the log "
+                              "distiller on: about 9% less next time."),
     card("feed-06-runmap.webp", "The run map of a real run. Saved $0.172: 33% of what this run would have cost without Bello.", "watch-a-run"),
     card("feed-07-ask.webp", "Ask your agents what they did, what they are doing and what they will do next: click Bello on the map, ask a "
                             "question, and the answer points at the steps it used."),

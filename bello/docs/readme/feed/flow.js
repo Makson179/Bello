@@ -4,8 +4,8 @@
 //   ... data-after="#ground"                                     or the layer right above that element
 // A card's height is written here once: change it here and in the card's <meta name="shot">, then draw its neighbours again.
 (() => {
-  const CARDS = [["hero", 632], ["sponsors", 322], ["agents", 234], ["stargazers", 438], ["install", 690], ["roles", 524],
-                 ["features", 1018], ["runmap", 668], ["ask", 728], ["sunrise", 604], ["table", 740]];
+  const CARDS = [["hero", 740], ["sponsors", 322], ["agents", 234], ["stargazers", 438], ["install", 690], ["roles", 524],
+                 ["features", 1018], ["saved", 648], ["runmap", 604], ["ask", 728], ["sunrise", 604], ["table", 740]];
   const VIOLET = "124,58,237", ROSE = "214,84,120", AMBER = "255,122,23", SKY = "102,148,253", TEAL = "52,213,154", SILVER = "150,165,220";
   // [the card above the seam, x, how far below the seam, half width, half height, colour, strength]
   const LIGHTS = [
@@ -16,6 +16,7 @@
     ["install", 560, -20, 400, 170, AMBER, .17], ["install", 300, 0, 420, 190, ROSE, .15], ["install", 150, -10, 300, 180, VIOLET, .22],
     ["roles", 200, 0, 360, 170, SILVER, .16], ["roles", 600, 10, 380, 150, VIOLET, .12],
     ["features", 640, 0, 340, 150, SILVER, .13], ["features", 190, 20, 340, 170, AMBER, .13], ["features", 330, 0, 400, 180, ROSE, .12],
+    ["saved", 640, 0, 340, 150, SILVER, .13], ["saved", 190, 20, 340, 170, AMBER, .13], ["saved", 330, 0, 400, 180, ROSE, .12],
     ["runmap", 190, -10, 340, 190, VIOLET, .30], ["runmap", 600, 0, 360, 170, AMBER, .15], ["runmap", 430, 0, 420, 160, ROSE, .13],
     ["ask", 220, 0, 360, 190, VIOLET, .30], ["ask", 640, 0, 340, 170, AMBER, .16], ["ask", 430, 0, 420, 160, ROSE, .12],
     ["sunrise", 620, 34, 380, 170, VIOLET, .24], ["sunrise", 220, 40, 340, 160, ROSE, .13],

@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Bello README feed 05: what a run saved, and what the next one could</title>
+<meta name="shot" content="838x648">
+<!-- The line and the card of a run as Bello shows them (supervisor/run_card.html for Codex, plugins/bello/claude-code/card.jsx for Claude
+     Code), with their own words. renderAt(t) is the loop of 18 seconds: a run goes on in the line and in the card, ends, the pointer turns
+     the saver on, and Claude Code shows the same run. It is filmed from 8.9 on: the run is done and the saver still off.
+     The run is the one of the run map below (bello-big-demo). The cost of each role, the saving while it went on and what the saver would
+     have saved are examples: the pictures of that run do not say them. -->
+<link rel="stylesheet" href="feed.css">
+<style>
+.s { height: 648px; }
+.glow { position: absolute; left: 0; top: 0; width: 838px; height: 648px; background: radial-gradient(ellipse 330px 220px at 170px 430px, rgba(52,213,154,.13), rgba(52,213,154,.05) 55%, rgba(52,213,154,0) 100%), radial-gradient(ellipse 380px 220px at 660px 400px, rgba(102,148,253,.10), rgba(102,148,253,.04) 55%, rgba(102,148,253,0) 100%); }
+h2 { position: absolute; left: 0; top: 46px; width: 838px; text-align: center; }
+.sub { position: absolute; left: 0; top: 160px; width: 838px; text-align: center; font-size: 16.5px; line-height: 25px; color: #b4b8bf; }
+.box { position: absolute; left: 48px; width: 742px; background: #12161d; border: 1px solid rgba(255,255,255,.16); border-radius: 10px; }
+.dim { color: #8a9399; } .hush { color: #636b72; } .ok { color: #86ddae; }
+
+/* the line */
+.line { top: 212px; height: 46px; padding: 0 20px; display: flex; align-items: center; font: 400 13px/18px "Geist Mono", monospace; white-space: pre; color: #ececec; }
+.line b, .face b { font-weight: 500; color: #fff; } .face b.ok { color: #86ddae; }
+.where { margin-left: auto; font: 400 13px/18px Geist, sans-serif; color: #8a9399; }
+
+/* the card */
+.card5 { top: 274px; height: 320px; overflow: hidden; }
+.names { position: absolute; right: 24px; top: 20px; display: flex; gap: 18px; font-size: 13px; line-height: 18px; color: #fff; z-index: 2; }
+.names span { display: flex; align-items: center; gap: 7px; }
+.names svg { width: 14px; height: 14px; }
+.face { position: absolute; inset: 0; }
+canvas { position: absolute; display: block; }
+
+.words { position: absolute; left: 290px; top: 46px; width: 424px; font-size: 16.5px; line-height: 24px; }
+.words .head { color: #fff; font-weight: 500; } .words .head span { font-weight: 400; color: #8a9399; }
+.bars { display: grid; grid-template-columns: 96px 1fr 48px; gap: 10px 14px; align-items: center; margin-top: 18px; font-size: 15px; line-height: 22px; color: #9aa2a8; }
+.bars i { display: block; height: 9px; border-radius: 4.5px; background: #4a5157; }
+.bars em { font-style: normal; text-align: right; color: #ececec; }
+.words p { margin: 18px 0 0; font-size: 16px; line-height: 23px; color: #ececec; }
+.rule { position: absolute; left: 28px; right: 28px; top: 228px; height: 1px; background: #2a3035; }
+.low { position: absolute; left: 28px; right: 28px; top: 229px; height: 90px; display: flex; align-items: center; gap: 15px; }
+.stages { display: flex; gap: 24px; font-size: 15px; line-height: 22px; }
+.switch { position: relative; flex: none; width: 44px; height: 26px; border-radius: 13px; background: #3a4045; }
+.switch i { position: absolute; left: 3px; top: 3px; width: 20px; height: 20px; border-radius: 50%; background: #fff; }
+.gain { font-size: 16px; line-height: 23px; color: #ececec; } .gain small { display: block; font-size: 14px; line-height: 20px; color: #8a9399; }
+.map { flex: none; margin-left: auto; height: 37px; padding: 0 18px; border-radius: 18.5px; background: #ececec; color: #111; font-size: 15px; line-height: 37px; font-weight: 500; }
+
+.term { font: 400 13px/19px "Geist Mono", monospace; color: #ececec; white-space: pre; }
+.term > div { position: absolute; }
+.term u { text-decoration: none; }
+.parts { display: flex; gap: 8px; height: 8px; } .parts i { display: block; height: 8px; }
+.names4 { display: flex; gap: 12px; } .names4 i { display: inline-block; width: 8px; height: 8px; margin-right: 8px; }
+.pointer { position: absolute; left: 0; top: 0; width: 20px; height: 24px; }
+</style></head><body>
+<main class="s">
+  <div class="glow" aria-hidden="true"></div>
+  <h2 class="h2">See what you saved.<br>And what you could.</h2>
+  <div class="sub">One line while Bello works. One card when it is done.</div>
+  <div class="box line"><span id="line"></span><span class="where">Claude Code and any terminal</span></div>
+  <div class="box card5">
+    <div class="names"><span id="codex"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M22.2819 9.8211a5.9847 5.9847 0 0 0-.5157-4.9108 6.0462 6.0462 0 0 0-6.5098-2.9A6.0651 6.0651 0 0 0 4.9807 4.1818a5.9847 5.9847 0 0 0-3.9977 2.9 6.0462 6.0462 0 0 0 .7427 7.0966 5.98 5.98 0 0 0 .511 4.9107 6.051 6.051 0 0 0 6.5146 2.9001A5.9847 5.9847 0 0 0 13.2599 24a6.0557 6.0557 0 0 0 5.7718-4.2058 5.9894 5.9894 0 0 0 3.9977-2.9001 6.0557 6.0557 0 0 0-.7475-7.0729zm-9.022 12.6081a4.4755 4.4755 0 0 1-2.8764-1.0408l.1419-.0804 4.7783-2.7582a.7948.7948 0 0 0 .3927-.6813v-6.7369l2.02 1.1686a.071.071 0 0 1 .038.052v5.5826a4.504 4.504 0 0 1-4.4945 4.4944zm-9.6607-4.1254a4.4708 4.4708 0 0 1-.5346-3.0137l.142.0852 4.783 2.7582a.7712.7712 0 0 0 .7806 0l5.8428-3.3685v2.3324a.0804.0804 0 0 1-.0332.0615L9.74 19.9502a4.4992 4.4992 0 0 1-6.1408-1.6464zM2.3408 7.8956a4.485 4.485 0 0 1 2.3655-1.9728V11.6a.7664.7664 0 0 0 .3879.6765l5.8144 3.3543-2.0201 1.1685a.0757.0757 0 0 1-.071 0l-4.8303-2.7865A4.504 4.504 0 0 1 2.3408 7.872zm16.5963 3.8558L13.1038 8.364 15.1192 7.2a.0757.0757 0 0 1 .071 0l4.8303 2.7913a4.4944 4.4944 0 0 1-.6765 8.1042v-5.6772a.79.79 0 0 0-.407-.667zm2.0107-3.0231l-.142-.0852-4.7735-2.7818a.7759.7759 0 0 0-.7854 0L9.409 9.2297V6.8974a.0662.0662 0 0 1 .0284-.0615l4.8303-2.7866a4.4992 4.4992 0 0 1 6.6802 4.66zM8.3065 12.863l-2.02-1.1638a.0804.0804 0 0 1-.038-.0567V6.0742a4.4992 4.4992 0 0 1 7.3757-3.4537l-.142.0805L8.704 5.459a.7948.7948 0 0 0-.3927.6813zm1.0976-2.3654l2.602-1.4998 2.6069 1.4998v2.9994l-2.5974 1.4997-2.6067-1.4997Z"/></svg>in Codex</span><span id="claude"><svg viewBox="0 0 24 24" fill="#d97757"><path d="m4.7144 15.9555 4.7174-2.6471.079-.2307-.079-.1275h-.2307l-.7893-.0486-2.6956-.0729-2.3375-.0971-2.2646-.1214-.5707-.1215-.5343-.7042.0546-.3522.4797-.3218.686.0608 1.5179.1032 2.2767.1578 1.6514.0972 2.4468.255h.3886l.0546-.1579-.1336-.0971-.1032-.0972L6.973 9.8356l-2.55-1.6879-1.3356-.9714-.7225-.4918-.3643-.4614-.1578-1.0078.6557-.7225.8803.0607.2246.0607.8925.686 1.9064 1.4754 2.4893 1.8336.3643.3035.1457-.1032.0182-.0728-.164-.2733-1.3539-2.4467-1.445-2.4893-.6435-1.032-.17-.6194c-.0607-.255-.1032-.4674-.1032-.7285L6.287.1335 6.6997 0l.9957.1336.419.3642.6192 1.4147 1.0018 2.2282 1.5543 3.0296.4553.8985.2429.8318.091.255h.1579v-.1457l.1275-1.706.2368-2.0947.2307-2.6957.0789-.7589.3764-.9107.7468-.4918.5828.2793.4797.686-.0668.4433-.2853 1.8517-.5586 2.9021-.3643 1.9429h.2125l.2429-.2429.9835-1.3053 1.6514-2.0643.7286-.8196.85-.9046.5464-.4311h1.0321l.759 1.1293-.34 1.1657-1.0625 1.3478-.8804 1.1414-1.2628 1.7-.7893 1.36.0729.1093.1882-.0183 2.8535-.607 1.5421-.2794 1.8396-.3157.8318.3886.091.3946-.3278.8075-1.967.4857-2.3072.4614-3.4364.8136-.0425.0304.0486.0607 1.5482.1457.6618.0364h1.621l3.0175.2247.7892.522.4736.6376-.079.4857-1.2142.6193-1.6393-.3886-3.825-.9107-1.3113-.3279h-.1822v.1093l1.0929 1.0686 2.0035 1.8092 2.5075 2.3314.1275.5768-.3218.4554-.34-.0486-2.2039-1.6575-.85-.7468-1.9246-1.621h-.1275v.17l.4432.6496 2.3436 3.5214.1214 1.0807-.17.3521-.6071.2125-.6679-.1214-1.3721-1.9246L14.38 17.959l-1.1414-1.9428-.1397.079-.674 7.2552-.3156.3703-.7286.2793-.6071-.4614-.3218-.7468.3218-1.4753.3886-1.9246.3157-1.53.2853-1.9004.17-.6314-.0121-.0425-.1397.0182-1.4328 1.9672-2.1796 2.9446-1.7243 1.8456-.4128.164-.7164-.3704.0667-.6618.4008-.5889 2.386-3.0357 1.4389-1.882.929-1.0868-.0062-.1579h-.0546l-6.3385 4.1164-1.1293.1457-.4857-.4554.0608-.7467.2307-.2429 1.9064-1.3114Z"/></svg>in Claude Code</span></div>
+    <div class="face" id="chat">
+      <canvas id="man" style="left:28px;top:30px;width:231px;height:198px" width="462" height="396"></canvas>
+      <div class="words"><div class="head" id="head"></div><div id="told"></div></div>
+      <div class="rule"></div>
+      <div class="low"><div class="stages" id="stages"></div><div class="switch" id="switch"><i></i></div><div class="gain" id="gain">Log distiller: about 9% less next time<small>score 1.3 to 1.7 points lower in our tests</small></div><div class="map">Open the map</div></div>
+    </div>
+    <div class="face term" id="term">
+      <div style="left:24px;top:22px"><span class="hush">&gt; </span><span id="typed"></span></div>
+      <canvas id="man2" style="left:36px;top:92px;width:161px;height:140px" width="322" height="280"></canvas>
+      <div id="facts" style="left:240px;top:62px;width:474px"></div>
+    </div>
+  </div>
+  <svg class="pointer" id="pointer" viewBox="0 0 20 24"><path d="M2 1.5v17.2l4.5-4 2.9 6.7 3.3-1.5-2.9-6.5h6z" fill="#fff" stroke="#0d1117" stroke-width="1.6" stroke-linejoin="round"/></svg>
+</main>
+<script src="flow.js" data-card="saved"></script>
+<script>
+const $ = id => document.getElementById(id), LOOP = 18;
+
+// ---- the mascot and the number, pixel by pixel, as in supervisor/run_card.html
+const HUES = { a: "#D2FAFD", b: "#86E6EF", c: "#3EC2D2", e: "#0A2328", w: "#A9EEF4", l: "#CFF6FA", t: "#93A0A8", s: "#5E6A72", v: "#3C454B" };
+const MASK = ["...xxx.xxx...", ".xxxxx.xxxxx.", ".xxxxxxxxxxx.", ...Array(6).fill("xxxxxxxxxxxxx"), ".xxxxxxxxxxx."];
+const on = (y, x) => MASK[y]?.[x] === "x";
+const rect = (x0, y0, w, h) => Array.from({ length: w * h }, (_, i) => [x0 + i % w, y0 + Math.floor(i / w)]);
+const hand = (x, y) => rect(x, y, 3, 3).filter(([i, j]) => i !== x + 1 || j !== y + 1), flip = list => list.map(([x, y]) => [12 - x, y]);
+const EYES = { open: [...rect(2, 4, 3, 3), ...rect(8, 4, 3, 3)], down: [...rect(2, 5, 3, 3), ...rect(8, 5, 3, 3)], shut: [...rect(2, 6, 3, 1), ...rect(8, 6, 3, 1)], joy: [[2, 6], [3, 5], [4, 6], [8, 6], [9, 5], [10, 6]] };
+const ARM = { down: [[-1, 5], [-2, 6], ...hand(-4, 7)], up: [[-1, 3], [-2, 2], ...hand(-4, -1)], rest: [[-1, 6], ...hand(-3, 7)] };
+const SPARKS = [[2, -4], [3, -3], [6, -5], [6, -4], [10, -4], [9, -3]];
+function body(eyes, dy = 0) {
+  const px = [];
+  for (const [x, y] of rect(0, 0, 13, 10)) if (on(y, x)) px.push([x, y + dy, x === 6 && y <= 3 ? "c" : !on(y - 1, x) || !on(y, x - 1) ? "a" : !on(y + 1, x) || !on(y, x + 1) ? "c" : "b"]);
+  return [...px, ...of(EYES[eyes], "e", dy)];
+}
+const of = (list, hue, dy = 0) => list.map(([x, y]) => [x, y + dy, hue]);
+const arms = how => of([...ARM[how], ...flip(ARM[how])], "w"), legs = (a = 3, b = 3) => of([...rect(3, 10, 2, a), ...rect(8, 10, 2, b)], "c");
+const typing = (eyes, left) => [...body(eyes, 1), ...of(rect(1, 8, 11, 1), "t"), ...of(rect(1, 9, 11, 4), "s"), ...of(rect(6, 10, 1, 2), "a"), ...of(rect(0, 13, 13, 1), "v"), ...of([...rect(-2, left ? 11 : 12, 2, 2), ...rect(13, left ? 12 : 11, 2, 2)], "w")];
+const POSE = {
+  type0: typing("down", false), type1: typing("down", true), typeShut: typing("shut", false),
+  perch0: [...body("open"), ...legs(3, 2), ...arms("rest")], perch1: [...body("open"), ...legs(2, 3), ...arms("rest")], perchShut: [...body("shut"), ...legs(3, 2), ...arms("rest")],
+  stand: [...body("open"), ...legs(), ...arms("down")], blink: [...body("shut"), ...legs(), ...arms("down")], glad: [...body("joy"), ...legs(), ...arms("up"), ...of(SPARKS, "l")],
+};
+const BIG = {
+  3: ["..#######..", ".#########.", "####...####", "###.....###", "........###", ".......####", "....######.", "....######.", ".......####", "........###", "###.....###", "####...####", ".#########.", "..#######.."],
+  "%": [".####....###.", "######...###.", "##..##..###..", "##..##..###..", "######.###...", ".####..###...", "......###....", "....###......", "...###..####.", "...###.######", "..###..##..##", "..###..##..##", ".###...######", ".###....####."],
+};
+const TONES = { done: ["#C4F2D6", "#86DDAE", "#4DBB86"], running: ["#9DB9AA", "#648C78", "#43685A"] };
+const pen = id => { const c = $(id).getContext("2d"); return (x, y, size, hue) => { c.fillStyle = hue; c.fillRect(x * size, y * size, size, size); }; }, big = pen("man"), small = pen("man2");
+const wipe = id => $(id).getContext("2d").clearRect(0, 0, 999, 999);
+function number(text, x, y, tone) {
+  for (const char of text) {
+    const map = BIG[char], at = (j, i) => map[j]?.[i] === "#";
+    map.forEach((row, j) => [...row].forEach((_, i) => { if (at(j, i)) big(x + i, y + j, 11, !at(j - 1, i) || !at(j, i - 1) ? tone[0] : !at(j + 1, i) || !at(j, i + 1) ? tone[2] : tone[1]); }));
+    x += map[0].length + 2;
+  }
+}
+const put = (dot, pose, x, y, size) => { for (const [px, py, hue] of POSE[pose]) dot(x + px, y + py, size, HUES[hue]); };
+
+// ---- the run: from when each stage goes on, and what the line and the card say then
+const RUN = [[0, "code", "under 1 min", "Writing the code."], [1.6, "review", "under 1 min", "Reviewing the work."], [3.1, "adversary", "1 min", "Trying to break the code."], [4.7, "fixes", "2 min", "Fixing the 2 problems the adversary found."]];
+const DONE = 6.8, PRESS = 10.6, OTHER = 12.2, TYPED = 12.45, OPEN = 12.95, FADE = .35;
+const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v)), ease = v => (v = clamp(v)) * v * (3 - 2 * v), mix = (a, b, p) => a + (b - a) * p;
+const bars = (name, spent, without, grow, hue) => `<div class="bars"><span>${name}</span><i style="width:${(67.3 * grow).toFixed(2)}%;background:${hue}"></i><em>${spent}</em><span>without Bello</span><i style="width:${(100 * grow).toFixed(2)}%"></i><em>${without}</em></div>`;
+const set = (id, html) => { if ($(id).dataset.is !== html) $(id).innerHTML = $(id).dataset.is = html; };
+
+function draw(now) {
+  const at = now % LOOP, t = at > LOOP - FADE ? 0 : at;      // Codex comes back with the next run
+  const isDone = t >= DONE, stage = RUN.filter(([from]) => from <= t).at(-1), stages = RUN.slice(0, RUN.indexOf(stage) + 1), hasSaving = stage[1] === "fixes", since = t - DONE;
+  const list = (tag, off) => stages.map(([, name], i) => (i === stages.length - 1 ? `<${tag}>${name}&nbsp;●</${tag}>` : `<${tag} class="${off}">${name}&nbsp;✓</${tag}>`));
+  // the line
+  set("line", isDone ? `<b>bello</b>  <span class="dim">done in 2 min</span>  <span class="ok">saved 33%</span>   <span class="hush">/bello</span>`
+    : `<b>bello</b>  ${list("span", "dim").join("  ")}  <span class="dim">${stage[2]}</span>${hasSaving ? `  <span class="ok">saved 33%</span>` : ""}`);
+  // the card in Codex
+  set("head", isDone ? `Bello is done <span>in 2 min</span>` : `Bello is working <span>for ${stage[2]}</span>`);
+  set("told", isDone ? bars("this run", "$0.35", "$0.52", ease(since / .7), "#86ddae") + "<p>The adversary found 2 problems, both fixed.</p>" : (hasSaving ? bars("so far", "$0.30", "$0.45", ease((t - stage[0]) / .7), "#648c78") : "") + `<p>${stage[3]}</p>`);
+  set("stages", isDone ? "" : list("span", "dim").join(""));
+  $("switch").style.display = $("gain").style.display = isDone ? "" : "none"; $("stages").style.display = isDone ? "none" : "";
+  const slid = ease((t - PRESS) / .18), isOn = slid > .5;
+  $("switch").style.background = isOn ? "#3fb37b" : ""; $("switch").firstChild.style.transform = `translateX(${(18 * slid).toFixed(2)}px)`;
+  wipe("man");
+  const type = t % 5.1 < .15 ? "typeShut" : "type" + Math.floor(t * 6) % 2;
+  if (isDone || hasSaving) number("33%", 1, 21, isDone ? TONES.done : TONES.running);
+  if (!isDone) put(big, type, hasSaving ? 6 : 14, hasSaving ? 7 : 22, 11);
+  else if (since < 1.7) put(big, "glad", 6, 8 - (since % .55 < .2 ? 2 : 0), 11);
+  else put(big, since % 3.7 < .14 ? "perchShut" : since % 7 < 3 ? "perch" + Math.floor(since * 1.6) % 2 : "perch0", 6, 11, 11);
+  // the card in Claude Code
+  const there = ease((at - OTHER) / FADE) * (1 - ease((at - LOOP + FADE) / FADE)), opened = at - OPEN, word = "/bello".slice(0, Math.max(0, Math.floor((at - TYPED) / .06)));
+  $("chat").style.opacity = 1 - there; $("term").style.opacity = there;
+  $("codex").style.opacity = mix(1, .38, there); $("claude").style.opacity = mix(.38, 1, there);
+  set("typed", word + (opened < 0 ? `<span style="background:#ececec"> </span>` : ""));
+  $("facts").style.visibility = $("man2").style.visibility = opened >= 0 && there ? "visible" : "hidden";
+  wipe("man2");
+  put(small, opened < 1.6 ? "glad" : opened % 3.7 < .16 ? "blink" : "stand", 5, 7 - (opened < 1.6 && opened % .5 < .17 ? 1 : 0), 14);
+  // the pointer
+  const go = ease((t - PRESS + 1.5) / 1.3), away = ease((t - PRESS - .5) / .9), down = t > PRESS - .1 && t < PRESS + .12;
+  $("pointer").style.opacity = ease((t - PRESS + 1.6) / .3) * (1 - ease((t - PRESS - .9) / .4));
+  $("pointer").style.transform = `translate(${(mix(mix(470, 96, go), 250, away)).toFixed(2)}px, ${(mix(mix(630, 546, go), 612, away)).toFixed(2)}px) scale(${down ? .88 : 1})`;
+}
+
+// ---- the words of the card in Claude Code; its bar has the cost of each role
+const ROLES = [["coder", "$0.18", .52, "#e8fcff"], ["review", "$0.09", .25, "#67d9e8"], ["adversary", "$0.06", .17, "#2c93cb"], ["rest", "$0.02", .06, "#34506b"]];
+const row = (label, words) => `<div><span class="dim">${label.padEnd(9)}</span>${words}</div>`;
+$("facts").innerHTML = `<div style="display:flex;justify-content:space-between"><span><b>bello</b>  <span class="dim">done</span></span><span class="dim">2 min</span></div>
+<div style="height:1px;margin:8px 0 9px;background:#33393d"></div>${row("saved", `<b class="ok">33%</b>  $0.35 instead of $0.52`)}${row("review", "the adversary found 2 problems, both fixed")}${row("next", "log distiller on from the next run: about 9% less,")}${row("", `<span class="dim">score 1.3 to 1.7 points lower in our tests</span>`)}
+<div class="parts" style="margin:14px 0 15px">${ROLES.map(([, , share, hue]) => `<i style="flex:${share};background:${hue}"></i>`).join("")}</div>
+<div class="names4 dim">${ROLES.map(([name, cost, , hue]) => `<span><i style="background:${hue}"></i>${name} ${cost}</span>`).join("")}</div>
+<div style="margin-top:17px"><b>[ Turn it off ]  [ Open the map ]</b>  <span class="dim">[ Close ]</span></div>`.replaceAll("\n", "");
+
+const q = new URLSearchParams(location.search);
+let clock = 0;
+window.renderAt = t => { cancelAnimationFrame(clock); draw(t); return new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))); };
+if (q.has("t")) draw(+q.get("t"));
+else { const start = performance.now() - 8900; (function step() { draw((performance.now() - start) / 1000); clock = requestAnimationFrame(step); })(); }
+</script>
+</body></html>

@@ -2,10 +2,14 @@
 // Capture an animated page frame by frame through the DevTools protocol.
 //
 //   node capture.mjs ../intro/intro-xai.html OUTDIR [--fps 20] [--dur 12] [--start 3.8] [--scale 2] [--at 1.0,6,11]
+//   node capture.mjs PAGE.html OUTDIR --parts [SCRIPT.js]
 //
 // The page must define window.renderAt(t, frame) that draws moment t (seconds) and resolves once painted.
 // Frames are written as OUTDIR/f0000.png ... ; with --at only those moments are captured (t_<t>.png).
 // --start rotates the loop so the first frame (the one shown when autoplay is off) is moment --start.
+// --parts takes the page apart for an animated SVG (sun_svg.py, card_svg.py): window.parts() names the parts, window.showPart(name) leaves
+// one of them, and each is written as OUTDIR/<name>.png on a clear ground, what window.parts() said as OUTDIR/parts.json. SCRIPT.js is run
+// in the page first, for pages that do not have these two functions.
 // Uses the snap Chromium, whose profile must live where the snap can see it.
 import { spawn } from "node:child_process";
 import fs from "node:fs";
@@ -75,12 +79,28 @@ if (!fonts.value) {
 
 async function shot(t, frame, file) {
   await cdp.send("Runtime.evaluate", { expression: `window.renderAt(${t}, ${frame})`, awaitPromise: true });
-  const { data } = await cdp.send("Page.captureScreenshot", { format: "png" });
+  await save(file);
+}
+async function save(file) {
+  const { data } = await cdp.send("Page.captureScreenshot", { format: "png", optimizeForSpeed: true });
   fs.writeFileSync(path.join(outdir, file), Buffer.from(data, "base64"));
 }
 
 try {
-  if (at) {
+  if (args.includes("--parts")) {
+    const run = async expression => {
+      const { result, exceptionDetails: e } = await cdp.send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
+      if (e) throw new Error(e.exception?.description || e.text);
+      return result.value;
+    };
+    const script = opt("--parts", null);
+    if (script) await run(fs.readFileSync(script, "utf8"));
+    await cdp.send("Emulation.setDefaultBackgroundColorOverride", { color: { r: 0, g: 0, b: 0, a: 0 } });
+    await cdp.send("Emulation.setDeviceMetricsOverride", { width: W, height: H + 400, deviceScaleFactor: scale, mobile: false });   // room for a column that runs behind a small window
+    const said = await run("window.parts()");
+    for (const name of said.parts) { await run(`(async () => { await window.showPart(${JSON.stringify(name)}); await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))); })()`); await save(name + ".png"); }
+    fs.writeFileSync(path.join(outdir, "parts.json"), JSON.stringify(said));
+  } else if (at) {
     for (const t of at.split(",").map(Number)) await shot(t, Math.round(t * fps), `t_${t}.png`);
   } else {
     const n = Math.round(fps * dur);
