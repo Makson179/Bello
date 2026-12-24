@@ -43,33 +43,33 @@ jobs:
         with:
           targets: x86_64-pc-windows-msvc
       - name: Install Bello with the pinned Claude extra
-        run: python -m pip install ".[test,claude]"
+        run: python -m pip install "./bello[test,claude]"
       - name: Verify the pinned SDK and its declared bundled-CLI version
-        run: python scripts/verify_claude_cli_windows.py sdk
+        run: python bello/dev/scripts/verify_claude_cli_windows.py sdk
       - name: Offline Windows Claude and configuration regressions
         run: >-
           python -m pytest -v -o faulthandler_timeout=120
-          tests/test_claude_cli_windows.py tests/test_claude_dependency_platforms.py
-          tests/test_config_validation_ux.py tests/test_claude_sonnet55_config.py
-          tests/test_claude_haiku55_runtime.py tests/test_claude_haiku55_config.py
-          tests/test_runtime_claude.py tests/test_doctor_runtime_dependencies.py
-          tests/test_runtime_login_routing.py tests/test_update_runtime.py
-          tests/test_update_fresh_process.py tests/test_native_codex_install.py
+          bello/dev/tests/test_claude_cli_windows.py bello/dev/tests/test_claude_dependency_platforms.py
+          bello/dev/tests/test_config_validation_ux.py bello/dev/tests/test_claude_sonnet55_config.py
+          bello/dev/tests/test_claude_haiku55_runtime.py bello/dev/tests/test_claude_haiku55_config.py
+          bello/dev/tests/test_runtime_claude.py bello/dev/tests/test_doctor_runtime_dependencies.py
+          bello/dev/tests/test_runtime_login_routing.py bello/dev/tests/test_update_runtime.py
+          bello/dev/tests/test_update_fresh_process.py bello/dev/tests/test_native_codex_install.py
       - name: Unprepared readiness fails closed without downloading
-        run: python scripts/verify_claude_cli_windows.py before
+        run: python bello/dev/scripts/verify_claude_cli_windows.py before
       - name: Record whether RUNNER_TEMP could contain the private cache (informational, read-only)
-        run: python scripts/verify_claude_cli_windows.py runner-temp
+        run: python bello/dev/scripts/verify_claude_cli_windows.py runner-temp
         continue-on-error: true
       - name: Prepare the official CLI through Bello (one verified download)
         run: bello runtime install claude-code
       - name: Reuse the verified cache without another download
         run: bello runtime install claude-code
       - name: Verify cache, checksum, ACLs, Authenticode signer and version
-        run: python scripts/verify_claude_cli_windows.py after
+        run: python bello/dev/scripts/verify_claude_cli_windows.py after
       - name: Signed-out metadata lists Sonnet 5.5 and Haiku 5.5 (no login, no prompt)
         env:
           CLAUDE_CONFIG_DIR: ${{ runner.temp }}\claude-config-signed-out
-        run: python scripts/verify_claude_cli_windows.py metadata
+        run: python bello/dev/scripts/verify_claude_cli_windows.py metadata
       - name: Doctor output (informational)
         if: always()
         run: bello doctor

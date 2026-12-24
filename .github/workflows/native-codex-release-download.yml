@@ -61,9 +61,9 @@ jobs:
           else
             python -m pip install 'torch>=2.15.0,<3' --index-url https://download.pytorch.org/whl/cpu
           fi
-          python -m pip install -e '.[log-distiller,test]'
+          python -m pip install -e './bello[log-distiller,test]'
       - name: Test published release verifier contracts
-        run: python -m pytest -q tests/test_release_native_codex_candidate.py tests/test_native_codex_release_workflow.py tests/test_native_codex_install.py tests/test_native_codex_download_transport.py tests/test_installed_wheel_default_smoke.py
+        run: python -m pytest -q bello/dev/tests/test_release_native_codex_candidate.py bello/dev/tests/test_native_codex_release_workflow.py bello/dev/tests/test_native_codex_install.py bello/dev/tests/test_native_codex_download_transport.py bello/dev/tests/test_installed_wheel_default_smoke.py
       - name: Cold production HTTPS install and full actual installed native qualification
         run: |
           if [[ "$RUNNER_OS" == 'Windows' ]]; then
@@ -71,7 +71,7 @@ jobs:
           else
             runtime_parent="$RUNNER_TEMP"
           fi
-          python scripts/release_native_codex_candidate.py install-published \
+          python bello/dev/scripts/release_native_codex_candidate.py install-published \
             --target ${{ matrix.target }} \
             --runtime-root "$runtime_parent/bello-0161-published-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" \
             --output "$RUNNER_TEMP/published-release-proof" --modernbert
@@ -109,7 +109,7 @@ jobs:
           subprocess.run(["git", "ls-files", "--error-unmatch", "--", str(relative)], check=True, stdout=subprocess.DEVNULL)
           build = Path(os.environ["RUNNER_TEMP"]) / "installed-wheel-build"
           build.mkdir(exist_ok=False)
-          subprocess.run([sys.executable, "-m", "build", "--wheel", "--outdir", str(build)], check=True)
+          subprocess.run([sys.executable, "-m", "build", "--wheel", "--outdir", str(build), "bello"], check=True)
           wheels = list(build.glob("*.whl"))
           expected_tag = "-py3-none-win_amd64.whl" if os.name == "nt" else "-py3-none-any.whl"
           if len(wheels) != 1 or not wheels[0].name.endswith(expected_tag):
@@ -126,7 +126,7 @@ jobs:
                       "helper_release_ledger_sha256": hashlib.sha256(ledger.read_bytes()).hexdigest()}
           (bounded / "wheel.json").write_text(json.dumps(identity, indent=2) + "\n", encoding="utf-8")
           try:
-              subprocess.run([sys.executable, "-I", "-B", str(root / "scripts/installed_wheel_default_smoke/prepare.py"),
+              subprocess.run([sys.executable, "-I", "-B", str(root / "bello/dev/scripts/installed_wheel_default_smoke/prepare.py"),
                   "--wheel", str(wheel), "--helper-ledger", str(ledger), "--target", os.environ["NATIVE_TARGET"],
                   "--source-sha", source_sha, "--published-proof", str(Path(os.environ["RUNNER_TEMP"]) / "published-release-proof"),
                   "--published-runtime-root", str(runtime_parent / ("bello-0161-published-" + suffix)),

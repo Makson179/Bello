@@ -1,0 +1,5 @@
+include setup.py
+recursive-include dev/native/windows-sandbox Cargo.toml Cargo.lock README.md THIRD_PARTY_NOTICES.txt
+recursive-include dev/native/windows-sandbox/src *.rs
+recursive-include dev/native/windows-sandbox/ci *.py *.ps1
+prune dev/native/windows-sandbox/target

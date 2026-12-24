@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8">
+<meta name="shot" content="838x88">
+<title>Strip 3: six names stand still, a light passes over them</title>
+<link rel="stylesheet" href="../feed.css">
+<style>
+  .s { height: 88px; }
+  .row { position: absolute; left: 26px; right: 26px; top: 0; height: 88px; display: flex; justify-content: space-between; align-items: center; }
+  .u { display: flex; align-items: center; gap: 10px; font-size: 18px; letter-spacing: -.4px; white-space: nowrap; }
+  #dim { color: #7c828b; }
+  #dim .mk { opacity: .9; }
+</style></head>
+<body>
+<div class="s">
+  <div class="row" id="dim"></div>
+  <div class="row" id="lit"></div>
+</div>
+<script src="agents.js"></script>
+<script>
+// A grey row and the same row in its own colours on top, seen only where the light is. Nothing moves but the light.
+const LOOP = 6, SIX = [0, 1, 2, 3, 5, 7].map(i => ITEMS[i]), GREY = "#7c828b";
+const grey = k => k === "pi" || k === "antigravity" ? mark(k, 22).replace('class="mk" style="', 'class="mk" style="filter:grayscale(1) brightness(.85);') : mark(k, 22, GREY);
+$("dim").innerHTML = SIX.map(([k, n]) => `<div class="u">${grey(k)}<span>${n}</span></div>`).join("");
+$("lit").innerHTML = SIX.map(([k, n]) => `<div class="u">${mark(k, 22)}<span>${n}</span></div>`).join("");
+start(t => {
+  const x = -230 + mod(t / LOOP, 1) * (838 + 460) - 26, m = `linear-gradient(90deg, transparent ${(x - 190).toFixed(1)}px, #000 ${(x - 60).toFixed(1)}px, #000 ${(x + 60).toFixed(1)}px, transparent ${(x + 190).toFixed(1)}px)`;
+  $("lit").style.webkitMaskImage = m; $("lit").style.maskImage = m;
+});
+</script>
+</body></html>

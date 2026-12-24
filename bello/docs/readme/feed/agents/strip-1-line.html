@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8">
+<meta name="shot" content="838x88">
+<title>Strip 1: one line, running left</title>
+<link rel="stylesheet" href="../feed.css">
+<style>
+  .s { height: 88px; }
+  .lab { position: absolute; left: 24px; top: 0; font-size: 11.5px; color: #7d8187; white-space: nowrap; z-index: 2; }
+  .lab { line-height: 88px; }
+  .track { position: absolute; left: 132px; right: 0; top: 0; height: 88px; overflow: hidden;
+    -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 70px, #000 calc(100% - 110px), transparent 100%); mask-image: linear-gradient(90deg, transparent 0, #000 70px, #000 calc(100% - 110px), transparent 100%); }
+  .row { position: absolute; left: 0; top: 0; height: 88px; display: flex; will-change: transform; }
+  .pat { width: 1440px; display: flex; justify-content: space-between; align-items: center; flex: none; }
+  .u { display: flex; align-items: center; gap: 12px; font-size: 24px; letter-spacing: -.7px; white-space: nowrap; }
+  .pat::after { content: ''; width: 0; }
+</style></head>
+<body>
+<div class="s">
+  <div class="lab mono">Works with</div>
+  <div class="track"><div class="row" id="row"></div></div>
+</div>
+<script src="agents.js"></script>
+<script>
+// 1440 px in 18 s at 20 frames a second is 8 device pixels a frame, so the type stays sharp.
+const LOOP = 18, P = 1440;
+const pat = `<div class="pat">${ITEMS.map(([k, n]) => `<div class="u">${mark(k, 27)}<span>${n}</span></div>`).join("")}</div>`;
+$("row").innerHTML = pat + pat;
+start(t => { $("row").style.transform = `translateX(${-Math.round(mod(t / LOOP, 1) * P * 2) / 2}px)`; });
+</script>
+</body></html>

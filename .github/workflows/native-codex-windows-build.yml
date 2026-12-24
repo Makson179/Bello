@@ -36,7 +36,7 @@ jobs:
       - name: Identify native inputs independently of Python checks
         id: identity
         run: |
-          $key = python scripts/prepare_native_codex_windows.py build-key
+          $key = python bello/dev/scripts/prepare_native_codex_windows.py build-key
           if ($LASTEXITCODE -ne 0 -or $key -notmatch '^[0-9a-f]{64}$') { throw 'Invalid native build identity' }
           "key=$key" >> $env:GITHUB_OUTPUT
           "artifact-name=bello-native-windows-candidate-${{ github.run_id }}-${{ github.run_attempt }}" >> $env:GITHUB_OUTPUT
@@ -48,7 +48,7 @@ jobs:
           key: native-codex-windows-ready-v1-${{ steps.identity.outputs.key }}
       - name: Verify cached candidate before reuse
         if: steps.candidate.outputs.cache-hit == 'true'
-        run: python scripts/build_native_codex_windows.py verify-build --candidate native-candidate
+        run: python bello/dev/scripts/build_native_codex_windows.py verify-build --candidate native-candidate
       - name: Configure native build paths
         if: steps.candidate.outputs.cache-hit != 'true'
         run: |
@@ -82,7 +82,7 @@ jobs:
           restore-keys: native-codex-windows-1.95.0-v1-
       - name: Prepare exact upstream source and patch
         if: steps.candidate.outputs.cache-hit != 'true'
-        run: python scripts/prepare_native_codex_windows.py prepare --source native-source --patch scripts/native-codex-selection.patch
+        run: python bello/dev/scripts/prepare_native_codex_windows.py prepare --source native-source --patch bello/dev/scripts/native-codex-selection.patch
       - name: Download checksum-pinned upstream V8 library and bindings
         if: steps.candidate.outputs.cache-hit != 'true'
         run: |
@@ -94,7 +94,7 @@ jobs:
           foreach ($name in @($archive, $binding)) {
             Invoke-WebRequest "$base/$name" -OutFile (Join-Path $v8 $name)
           }
-          python scripts/prepare_native_codex_windows.py verify-v8 --directory $v8
+          python bello/dev/scripts/prepare_native_codex_windows.py verify-v8 --directory $v8
           if ($LASTEXITCODE -ne 0) { throw 'Pinned V8 verification failed' }
           "RUSTY_V8_ARCHIVE=$(Join-Path $v8 $archive)" >> $env:GITHUB_ENV
           "RUSTY_V8_SRC_BINDING_PATH=$(Join-Path $v8 $binding)" >> $env:GITHUB_ENV
@@ -114,9 +114,9 @@ jobs:
           key: ${{ steps.cargo_cache.outputs.cache-primary-key }}
       - name: Save compiled executables independently of proof success
         if: steps.candidate.outputs.cache-hit != 'true'
-        run: python scripts/build_native_codex_windows.py snapshot-build --source native-source --patch scripts/native-codex-selection.patch --release "$env:CARGO_TARGET_DIR/x86_64-pc-windows-msvc/release" --cargo-home "$env:CARGO_HOME" --output native-candidate
+        run: python bello/dev/scripts/build_native_codex_windows.py snapshot-build --source native-source --patch bello/dev/scripts/native-codex-selection.patch --release "$env:CARGO_TARGET_DIR/x86_64-pc-windows-msvc/release" --cargo-home "$env:CARGO_HOME" --output native-candidate
       - name: Validate exact native inputs and every candidate file
-        run: python scripts/build_native_codex_windows.py verify-build --candidate native-candidate
+        run: python bello/dev/scripts/build_native_codex_windows.py verify-build --candidate native-candidate
       - name: Cache ready executables for Python-only changes
         if: steps.candidate.outputs.cache-hit != 'true'
         continue-on-error: true

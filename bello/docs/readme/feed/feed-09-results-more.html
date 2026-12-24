@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8">
+<meta name="shot" content="838x820">
+<title>Feed 09: every other result, on one page</title>
+<link rel="stylesheet" href="feed.css">
+<style>
+  /* The rest of README "Results" on one sketchbook page: small charts scattered over graph paper, no boxes.
+     Every number is from the README (notes/FACTS.md); bars and slopes are to scale within each chart. */
+  .s { height: 820px; }
+  .eb { position: absolute; left: 48px; top: 42px; }
+  .hd { position: absolute; left: 48px; top: 66px; }
+  svg.page { position: absolute; left: 0; top: 0; }
+  .mascot { position: absolute; left: 706px; top: 716px; width: 84px; image-rendering: pixelated; transform: rotate(-4deg); }
+</style></head>
+<body>
+<div class="s">
+  <div class="paper" style="-webkit-mask-image:radial-gradient(ellipse 75% 70% at 50% 58%, #000 55%, transparent 100%);mask-image:radial-gradient(ellipse 75% 70% at 50% 58%, #000 55%, transparent 100%)"></div>
+  <div class="eb eyebrow mono">More results</div>
+  <div class="hd"><h2 class="h2">Every test on one page</h2></div>
+  <svg class="page" id="page" width="838" height="820" viewBox="0 0 838 820">
+    <defs>
+      <filter id="rough" x="-5%" y="-5%" width="110%" height="110%">
+        <feTurbulence type="fractalNoise" baseFrequency=".045" numOctaves="2" seed="9"/>
+        <feDisplacementMap in="SourceGraphic" scale="2.2" xChannelSelector="R" yChannelSelector="G"/>
+      </filter>
+      <radialGradient id="warm"><stop offset="0" stop-color="#fff3e2" stop-opacity=".9"/><stop offset=".4" stop-color="#ffc285" stop-opacity=".4"/><stop offset="1" stop-color="#ff7a17" stop-opacity="0"/></radialGradient>
+    </defs>
+  </svg>
+  <img class="mascot" src="logos/mascot-read.svg" alt="">
+</div>
+<script>
+const NS = "http://www.w3.org/2000/svg", page = document.getElementById("page");
+const el = (tag, a, p) => { const e = document.createElementNS(NS, tag); for (const k in a) e.setAttribute(k, a[k]); p.appendChild(e); return e; };
+const W = "rgba(255,246,232,.8)", G = "#7d8590", GL = "#5d646d", B = "#ffc285", O = "#ff9a4a", T = "#c9cdd2";
+// a block: its own origin and a slight tilt, a layer of drawn marks (rough) and a layer of text
+function block(x, y, tilt) {
+  const g = el("g", { transform: `translate(${x} ${y}) rotate(${tilt})` }, page);
+  const ink = el("g", { filter: "url(#rough)", fill: "none", "stroke-linecap": "round", "stroke-linejoin": "round" }, g);
+  const txt = el("g", {}, g);
+  const t = (x, y, s, a = {}) => { const e = el("text", { x, y, class: "hand", "font-size": 19, fill: T, ...a }, txt); e.textContent = s; return e; };
+  const m = (x, y, s, a = {}) => { const e = el("text", { x, y, "font-family": "Geist Mono, monospace", "font-size": 9.5, "letter-spacing": ".1em", fill: G, ...a }, txt); e.textContent = s.toUpperCase(); return e; };
+  const line = (d, c, w = 1.6, a = {}) => el("path", { d, stroke: c, "stroke-width": w, ...a }, ink);
+  const title = (s, w) => { t(0, 0, s, { "font-size": 29, fill: "#fff", "font-weight": 600 }); line(`M0 9 C ${w * .3} 13, ${w * .7} 6, ${w} 10`, O, 1.6); };
+  return { g, ink, txt, t, m, line, title };
+}
+
+// A. ProgramBench, four models, raw and with Bello (points)
+{
+  const b = block(48, 168, -0.5);
+  b.title("Higher with every model", 250);
+  b.m(0, 30, "ProgramBench · 3 tasks · 24 runs · gain in points");
+  const X = v => 78 + (v - 30) * 6.4;
+  const rows = [["Luna", 32.75, 46.32, "+13.6"], ["Terra", 31.75, 41.24, "+9.5"], ["Sol", 48.98, 55.44, "+6.5"], ["Astra", 59.70, 65.68, "+6.0"]];
+  rows.forEach(([n, r, w, d], i) => {
+    const y = 62 + i * 31;
+    b.t(0, y + 6, n, { "font-size": 21 });
+    b.line(`M${X(30)} ${y} L${X(70)} ${y}`, "rgba(255,255,255,.07)", 1);
+    b.line(`M${X(r) + 5} ${y} L${X(w) - 6} ${y}`, W, 2);
+    el("circle", { cx: X(w), cy: y, r: 13, fill: "url(#warm)" }, b.txt);
+    el("circle", { cx: X(r), cy: y, r: 4.6, stroke: G, "stroke-width": 1.8, fill: "#0d1117" }, b.ink);
+    el("circle", { cx: X(w), cy: y, r: 5, stroke: "#fff", "stroke-width": 1.6, fill: "#ffe2c0" }, b.ink);
+    b.t(X(70) + 14, y + 7, d, { "font-size": 24, fill: O, "font-weight": 600 });
+  });
+  for (const v of [30, 50, 70]) b.t(X(v), 196, v + "%", { "font-size": 16, fill: G, "text-anchor": "middle" });
+  el("circle", { cx: 266, cy: -7, r: 4.2, stroke: G, "stroke-width": 1.6, fill: "#0d1117" }, b.ink); b.t(275, -1, "raw", { "font-size": 18, fill: G });
+  el("circle", { cx: 316, cy: -7, r: 4.4, stroke: "#fff", "stroke-width": 1.4, fill: "#ffe2c0" }, b.ink); b.t(325, -1, "Bello", { "font-size": 18, fill: "#e9dccb" });
+}
+
+// B. NetHack: state of the art, and Bello against Codex Goal
+{
+  const b = block(482, 168, 0.6);
+  b.title("NetHack: state of the art", 262);
+  b.m(0, 30, "Lawful human female Valkyrie · Claude Opus 5.5");
+  const big = el("text", { x: 0, y: 84, "font-family": "Geist, sans-serif", "font-size": 44, "letter-spacing": "-1.6", fill: "#fff" }, b.txt); big.textContent = "56.628%";
+  b.t(174, 70, "previous best", { "font-size": 18, fill: G });
+  b.t(174, 90, "56.600%", { "font-size": 20, fill: G });
+  b.m(0, 124, "Against Codex Goal · GPT-6 Luna high · 24 h");
+  const rows = [["best progression", 4.21, 2.96, "+42%"], ["reached Codex's best", 305, 1339, "4.4× sooner"], ["cost", 6.13, 6.78, "−9.6%"]];
+  rows.forEach(([n, bv, cv, d], i) => {
+    const y = 150 + i * 30, max = Math.max(bv, cv), L = 96;
+    b.t(0, y + 5, n, { "font-size": 18 });
+    b.line(`M150 ${y - 3} L${150 + L * bv / max} ${y - 3}`, B, 4);
+    b.line(`M150 ${y + 5} L${150 + L * cv / max} ${y + 5}`, GL, 4);
+    b.t(258, y + 6, d, { "font-size": 21, fill: O, "font-weight": 600 });
+  });
+  b.line(`M150 238 L164 238`, B, 4); b.t(170, 242, "Bello", { "font-size": 16, fill: "#e9dccb" });
+  b.line(`M214 238 L228 238`, GL, 4); b.t(234, 242, "Codex Goal", { "font-size": 16, fill: G });
+}
+
+// C. Sol Ultra C+A: one completion review and one adversary pass
+{
+  const b = block(52, 486, 0.5);
+  b.title("+26.41% mean score", 214);
+  b.m(0, 30, "GPT-5.6 Sol ultra + 1 review + 1 attack");
+  const Y = v => 214 - (v - 50) * 4.2, x0 = 24, x1 = 126;
+  const rows = [["Rumdl", 55.60, 81.00, "+45.7%"], ["Samtools", 51.86, 63.00, "+21.5%"], ["Solar", 53.13, 59.00, "+11.1%"]];
+  b.line(`M${x0} 70 L${x0} 220`, "rgba(255,255,255,.12)", 1); b.line(`M${x1} 70 L${x1} 220`, "rgba(255,255,255,.12)", 1);
+  for (const [n, r, w, d] of rows) {
+    b.line(`M${x0} ${Y(r)} L${x1} ${Y(w)}`, W, 1.6);
+    el("circle", { cx: x0, cy: Y(r), r: 3.6, stroke: G, "stroke-width": 1.5, fill: "#0d1117" }, b.ink);
+    el("circle", { cx: x1, cy: Y(w), r: 3.8, stroke: "#fff", "stroke-width": 1.4, fill: "#ffe2c0" }, b.ink);
+    b.t(x1 + 10, Y(w) + 5, n + " " + d, { "font-size": 18 });
+  }
+  b.line(`M${x0} ${Y(53.53)} L${x1} ${Y(67.67)}`, O, 2.6);
+  b.t(x1 + 10, Y(67.67) + 6, "mean", { "font-size": 18, fill: O });
+  b.t(x0, 242, "raw", { "font-size": 17, fill: G, "text-anchor": "middle" }); b.t(x1, 242, "Bello", { "font-size": 17, fill: "#e9dccb", "text-anchor": "middle" });
+  b.t(0, 268, "it took 7:08 instead of 2:49", { "font-size": 17, fill: G });
+}
+
+// D. Smart Execution on Sonnet 5
+{
+  const b = block(330, 486, -0.6);
+  b.title("Smart Execution", 176);
+  b.m(0, 30, "Sonnet 5 · 3 runs");
+  const rows = [["cost", 5.45, 3.81, "$5.45", "$3.81", "−30%"], ["time", 42 + 26 / 60, 21 + 13 / 60, "42:26", "21:13", "−50%"]];
+  rows.forEach(([n, r, w, rs, ws, d], i) => {
+    const y = 74 + i * 62, L = 128;
+    b.t(0, y - 8, n, { "font-size": 19 });
+    b.t(n.length * 9 + 12, y - 8, d, { "font-size": 23, fill: O, "font-weight": 600 });
+    b.line(`M0 ${y + 4} L${L} ${y + 4}`, GL, 5); b.t(L + 8, y + 9, rs, { "font-size": 17, fill: G });
+    b.line(`M0 ${y + 16} L${L * w / r} ${y + 16}`, B, 5); b.t(L * w / r + 8, y + 21, ws, { "font-size": 17, fill: "#e9dccb" });
+  });
+  b.t(0, 200, "score 43.98% → 42.37%", { "font-size": 17, fill: G });
+}
+
+// E. The log distiller on Astra XHigh
+{
+  const b = block(590, 486, 0.7);
+  b.title("Log distiller", 146);
+  b.m(0, 30, "Astra XHigh · JSON Schema task");
+  const y = 74, L = 128;
+  b.t(0, y - 8, "API-equivalent cost", { "font-size": 19 });
+  b.t(150, y - 8, "−22%", { "font-size": 23, fill: O, "font-weight": 600 });
+  b.line(`M0 ${y + 4} L${L} ${y + 4}`, GL, 5); b.t(L + 8, y + 9, "off 100", { "font-size": 17, fill: G });
+  b.line(`M0 ${y + 16} L${L * 0.7798} ${y + 16}`, B, 5); b.t(L * 0.7798 + 8, y + 21, "on 77.98", { "font-size": 17, fill: "#e9dccb" });
+  b.t(0, y + 50, "score 62.22% → 60.57%", { "font-size": 17, fill: G });
+  b.t(0, y + 72, "runs on your CPU, no paid calls", { "font-size": 17, fill: G });
+}
+
+// F. The supervisor alone, on long-spec tasks
+{
+  const b = block(330, 740, -0.3);
+  b.title("Supervisor alone", 166);
+  b.m(0, 30, "Long-spec tasks · about the time of Raw Codex");
+  [["Marl", "+15.19%"], ["Slab", "+5.69%"], ["Pinch", "+9.80%"]].forEach(([n, d], i) => {
+    b.t(i * 134, 60, n, { "font-size": 19 });
+    b.t(i * 134 + (n.length * 9 + 10), 60, d, { "font-size": 21, fill: O, "font-weight": 600 });
+  });
+}
+</script>
+</body></html>

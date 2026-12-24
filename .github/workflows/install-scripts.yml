@@ -7,20 +7,20 @@ on:
   workflow_dispatch:
   push:
     paths:
-      - install.sh
-      - install.ps1
+      - bello/dev/scripts/install.sh
+      - bello/dev/scripts/install.ps1
       - .github/workflows/install-scripts.yml
-      - pyproject.toml
-      - setup.py
-      - supervisor/**
+      - bello/pyproject.toml
+      - bello/setup.py
+      - bello/supervisor/**
   pull_request:
     paths:
-      - install.sh
-      - install.ps1
+      - bello/dev/scripts/install.sh
+      - bello/dev/scripts/install.ps1
       - .github/workflows/install-scripts.yml
-      - pyproject.toml
-      - setup.py
-      - supervisor/**
+      - bello/pyproject.toml
+      - bello/setup.py
+      - bello/supervisor/**
 
 permissions:
   contents: read
@@ -41,14 +41,14 @@ jobs:
           python-version: "3.13"
       - name: Build the wheel
         shell: bash
-        run: python -m pip wheel --no-deps --wheel-dir "$RUNNER_TEMP/wheel" . && ls -la "$RUNNER_TEMP/wheel"
+        run: python -m pip wheel --no-deps --wheel-dir "$RUNNER_TEMP/wheel" ./bello && ls -la "$RUNNER_TEMP/wheel"
 
       - name: install.sh is clean and its dry run changes nothing
         if: runner.os != 'Windows'
         shell: bash
         run: |
-          if command -v shellcheck; then shellcheck install.sh; fi
-          BELLO_INSTALL_DRY_RUN=1 sh install.sh
+          if command -v shellcheck; then shellcheck bello/dev/scripts/install.sh; fi
+          BELLO_INSTALL_DRY_RUN=1 sh bello/dev/scripts/install.sh
       - name: install.sh from stdin, like curl | sh
         if: runner.os != 'Windows'
         shell: bash
@@ -63,7 +63,7 @@ jobs:
           env PATH="$path" UV_INSTALL_DIR="$root/uv-bin" UV_TOOL_DIR="$root/tools" UV_TOOL_BIN_DIR="$root/bin" \
             UV_PYTHON_INSTALL_DIR="$root/python" UV_CACHE_DIR="$root/cache" UV_PYTHON_PREFERENCE=only-managed \
             UV_NO_MODIFY_PATH=1 UV_DISABLE_UPDATE=1 BELLO_INSTALL_SPEC="$(ls "$RUNNER_TEMP"/wheel/*.whl)" \
-            sh -s < install.sh | tee "$RUNNER_TEMP/install.log"
+            sh -s < bello/dev/scripts/install.sh | tee "$RUNNER_TEMP/install.log"
           test -x "$root/uv-bin/uv"                      # the uv-missing branch installed uv
           "$root/tools/bello/bin/python" -c 'import sys; assert (3, 11) <= sys.version_info[:2] < (3, 15), sys.version'
           if [ "$RUNNER_OS" = Linux ] && ! command -v bwrap >/dev/null; then
@@ -78,7 +78,7 @@ jobs:
         if: runner.os != 'Windows'
         shell: bash
         run: |
-          if pwsh -NoProfile -NonInteractive -File install.ps1 > ps1.log 2>&1; then cat ps1.log; exit 1; fi
+          if pwsh -NoProfile -NonInteractive -File bello/dev/scripts/install.ps1 > ps1.log 2>&1; then cat ps1.log; exit 1; fi
           grep -F "run install.sh" ps1.log
 
       - name: install.ps1 through Invoke-Expression, like irm | iex (Windows PowerShell)
@@ -97,9 +97,9 @@ jobs:
           $env:UV_DISABLE_UPDATE = '1'
           $env:BELLO_INSTALL_SPEC = (Get-ChildItem (Join-Path $env:RUNNER_TEMP 'wheel') -Filter *.whl).FullName
           $env:BELLO_INSTALL_DRY_RUN = '1'
-          Get-Content -Raw ./install.ps1 | Invoke-Expression
+          Get-Content -Raw ./bello/dev/scripts/install.ps1 | Invoke-Expression
           Remove-Item Env:BELLO_INSTALL_DRY_RUN
-          Get-Content -Raw ./install.ps1 | Invoke-Expression
+          Get-Content -Raw ./bello/dev/scripts/install.ps1 | Invoke-Expression
           if (-not (Test-Path -LiteralPath (Join-Path $root 'uv-bin\uv.exe'))) { throw 'the uv-missing branch did not install uv' }
           & (Join-Path $root 'tools\bello\Scripts\python.exe') -c 'import sys; assert (3, 11) <= sys.version_info[:2] < (3, 15), sys.version'
           if ($LASTEXITCODE -ne 0) { throw 'the tool Python is outside the tested range' }
@@ -117,5 +117,5 @@ jobs:
         if: runner.os == 'Windows'
         shell: bash
         run: |
-          if sh install.sh --dry-run > sh.log 2>&1; then cat sh.log; exit 1; fi
+          if sh bello/dev/scripts/install.sh --dry-run > sh.log 2>&1; then cat sh.log; exit 1; fi
           grep -F "run install.ps1" sh.log

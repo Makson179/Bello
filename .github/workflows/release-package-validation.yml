@@ -31,11 +31,11 @@ jobs:
         run: |
           set -euo pipefail
           python -m pip install --upgrade build twine 2>&1 | tee portable-tooling.log
-          python -m build --sdist --wheel --outdir dist 2>&1 | tee portable-build.log
+          python -m build --sdist --wheel --outdir dist bello 2>&1 | tee portable-build.log
           python -m twine check dist/* 2>&1 | tee portable-metadata.log
           python -m pip wheel --no-deps --wheel-dir rebuilt dist/*.tar.gz 2>&1 | tee portable-sdist-rebuild.log
-          python scripts/verify_release_install.py build-check \
-            --source-root "$GITHUB_WORKSPACE" --source-sha "${{ github.sha }}" \
+          python bello/dev/scripts/verify_release_install.py build-check \
+            --source-root "$GITHUB_WORKSPACE/bello" --source-sha "${{ github.sha }}" \
             --dist-dir dist --rebuilt-dir rebuilt --report build-report.json
       - uses: actions/upload-artifact@v7
         if: always()
@@ -67,12 +67,12 @@ jobs:
         run: |
           python -m pip install --upgrade build twine *> windows-tooling.log
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -m build --wheel --outdir dist *> windows-build.log
+          python -m build --wheel --outdir dist bello *> windows-build.log
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m twine check dist/* *> windows-metadata.log
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python scripts/verify_release_install.py build-check `
-            --source-root "$env:GITHUB_WORKSPACE" --source-sha "${{ github.sha }}" `
+          python bello/dev/scripts/verify_release_install.py build-check `
+            --source-root "$env:GITHUB_WORKSPACE/bello" --source-sha "${{ github.sha }}" `
             --dist-dir dist --windows --report build-report.json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v7
@@ -127,8 +127,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          python scripts/verify_release_install.py clean-install \
-            --source-root "$GITHUB_WORKSPACE" --source-sha "${{ github.sha }}" \
+          python bello/dev/scripts/verify_release_install.py clean-install \
+            --source-root "$GITHUB_WORKSPACE/bello" --source-sha "${{ github.sha }}" \
             --wheel-dir incoming/dist --build-report incoming/build-report.json \
             --work-dir "$RUNNER_TEMP/bello-release-install" \
             --report "$RUNNER_TEMP/bello-release-install/RESULT.json"

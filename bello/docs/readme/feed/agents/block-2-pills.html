@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8">
+<meta name="shot" content="838x300">
+<title>The whole agents block with strip 2: outline pills, running left</title>
+<link rel="stylesheet" href="../feed.css">
+<style>
+  .s { height: 300px; }
+  .eb { position: absolute; left: 0; right: 0; top: 40px; text-align: center; }
+  .h2 { position: absolute; left: 0; right: 0; top: 66px; text-align: center; }
+  .lead { position: absolute; left: 60px; right: 60px; top: 128px; text-align: center; }
+  .strip { position: absolute; left: 0; right: 0; top: 178px; height: 88px; }
+  .track { position: absolute; left: 0; right: 0; top: 0; height: 88px; overflow: hidden;
+    -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 110px, #000 728px, transparent 100%); mask-image: linear-gradient(90deg, transparent 0, #000 110px, #000 728px, transparent 100%); }
+  .row { position: absolute; left: 0; top: 0; height: 88px; display: flex; will-change: transform; }
+  .pat { width: 1480px; display: flex; justify-content: space-between; align-items: center; flex: none; }
+  .pat::after { content: ''; width: 0; }   /* the same gap after the last pill as between the others */
+  .u { height: 52px; padding: 0 22px 0 17px; border-radius: 26px; border: 1px solid rgba(255,255,255,.2); display: flex; align-items: center; gap: 11px; font-size: 19px; letter-spacing: -.4px; white-space: nowrap; }
+</style></head>
+<body>
+<div class="s">
+  <div class="eb eyebrow mono">Works with</div>
+  <h2 class="h2">Any model, in its own harness</h2>
+  <div class="lead">GPT runs in Codex, Claude in Claude Code.</div>
+  <div class="strip">
+    <div class="track"><div class="row" id="row"></div></div>
+  </div>
+</div>
+<script src="agents.js"></script>
+<script>
+// 1480 px in 18.5 s at 20 frames a second is 8 device pixels a frame.
+const LOOP = 18.5, P = 1480;
+const pat = `<div class="pat">${ITEMS.map(([k, n]) => `<div class="u">${mark(k, 24)}<span>${n}</span></div>`).join("")}</div>`;
+$("row").innerHTML = pat + pat;
+start(t => { $("row").style.transform = `translateX(${-Math.round(mod(t / LOOP, 1) * P * 2) / 2}px)`; });
+</script>
+</body></html>

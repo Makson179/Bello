@@ -35,7 +35,7 @@ jobs:
       - name: Identify exact native inputs
         id: identity
         run: |
-          key=$(python scripts/prepare_native_codex_linux.py build-key)
+          key=$(python bello/dev/scripts/prepare_native_codex_linux.py build-key)
           [[ "$key" =~ ^[0-9a-f]{64}$ ]]
           echo "key=$key" >> "$GITHUB_OUTPUT"
           echo "artifact-name=bello-native-linux-candidate-${{ github.run_id }}-${{ github.run_attempt }}" >> "$GITHUB_OUTPUT"
@@ -46,7 +46,7 @@ jobs:
           key: native-codex-linux-ready-v1-${{ steps.identity.outputs.key }}
       - name: Verify exact ready candidate before reuse
         if: steps.candidate.outputs.cache-hit == 'true'
-        run: python scripts/build_native_codex_linux.py verify-build --candidate native-candidate
+        run: python bello/dev/scripts/build_native_codex_linux.py verify-build --candidate native-candidate
       - name: Configure native build paths
         if: steps.candidate.outputs.cache-hit != 'true'
         run: |
@@ -80,7 +80,7 @@ jobs:
           restore-keys: native-codex-linux-1.95.0-v1-
       - name: Prepare pinned source and exact selection patch
         if: steps.candidate.outputs.cache-hit != 'true'
-        run: python scripts/prepare_native_codex_linux.py prepare --source native-source --patch scripts/native-codex-selection.patch
+        run: python bello/dev/scripts/prepare_native_codex_linux.py prepare --source native-source --patch bello/dev/scripts/native-codex-selection.patch
       - name: Download and verify pinned upstream V8 artifacts
         if: steps.candidate.outputs.cache-hit != 'true'
         run: |
@@ -91,7 +91,7 @@ jobs:
           for name in "$archive" "$binding"; do
             curl --fail --location --retry 3 "$base/$name" -o "$RUNNER_TEMP/bello-v8/$name"
           done
-          python scripts/prepare_native_codex_linux.py verify-v8 --directory "$RUNNER_TEMP/bello-v8"
+          python bello/dev/scripts/prepare_native_codex_linux.py verify-v8 --directory "$RUNNER_TEMP/bello-v8"
           echo "RUSTY_V8_ARCHIVE=$RUNNER_TEMP/bello-v8/$archive" >> "$GITHUB_ENV"
           echo "RUSTY_V8_SRC_BINDING_PATH=$RUNNER_TEMP/bello-v8/$binding" >> "$GITHUB_ENV"
       - name: Build and finalize bwrap before compiling its digest into Codex
@@ -120,9 +120,9 @@ jobs:
           key: ${{ steps.cargo_cache.outputs.cache-primary-key }}
       - name: Save compiled candidate independently of proof success
         if: steps.candidate.outputs.cache-hit != 'true'
-        run: python scripts/build_native_codex_linux.py snapshot-build --source native-source --patch scripts/native-codex-selection.patch --release "$CARGO_TARGET_DIR/x86_64-unknown-linux-gnu/release" --cargo-home "$CARGO_HOME" --output native-candidate
+        run: python bello/dev/scripts/build_native_codex_linux.py snapshot-build --source native-source --patch bello/dev/scripts/native-codex-selection.patch --release "$CARGO_TARGET_DIR/x86_64-unknown-linux-gnu/release" --cargo-home "$CARGO_HOME" --output native-candidate
       - name: Verify all candidate hashes and native identity
-        run: python scripts/build_native_codex_linux.py verify-build --candidate native-candidate
+        run: python bello/dev/scripts/build_native_codex_linux.py verify-build --candidate native-candidate
       - name: Cache exact ready candidate
         if: steps.candidate.outputs.cache-hit != 'true'
         continue-on-error: true

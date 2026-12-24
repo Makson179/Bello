@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8">
+<meta name="shot" content="838x430">
+<title>Feed 04: install (GIF)</title>
+<link rel="stylesheet" href="feed.css">
+<style>
+  /* A GIF. A terminal window floats over a lit dusk panel that the card's right and bottom edges crop
+     (the idea of the Cohere reference, in the colours of the intro). Everything the terminal prints is the real
+     output of `pipx install bello` and `bello doctor` in a clean python:3.13-slim container (2026-12-18),
+     shown at its real pace except the 15 s install, which is shortened.
+     The heading is its own picture above (feed-04-install-head.html) and the two commands sit between them as a code
+     block, so a reader can copy them. */
+  .s { height: 430px; }
+
+  /* the lit panel: dusk light rising from a planet rim below the card, grain over it */
+  .panel { position: absolute; left: 48px; top: 20px; width: 820px; height: 440px; border-radius: 14px 0 0 0; overflow: hidden;
+    background: #0b0e14; border: 1px solid rgba(255,255,255,.08); }
+  .panel .sky { position: absolute; inset: 0;
+    background:
+      radial-gradient(ellipse 300px 360px at 100% 62%, rgba(255,214,170,.55), rgba(255,122,23,.34) 32%, rgba(214,84,120,.18) 62%, rgba(124,58,237,0) 100%),
+      radial-gradient(ellipse 560px 300px at 70% 112%, rgba(255,194,133,.40), rgba(255,122,23,.24) 34%, rgba(214,84,120,.14) 60%, rgba(124,58,237,0) 100%),
+      radial-gradient(ellipse 520px 380px at 0% 100%, rgba(124,58,237,.42), rgba(124,58,237,.12) 55%, rgba(124,58,237,0) 100%),
+      radial-gradient(ellipse 460px 200px at 80% 0%, rgba(160,195,236,.22), rgba(160,195,236,0) 100%),
+      linear-gradient(180deg, #10131c 0%, #171128 60%, #24122a 100%); }
+  .panel .rim { position: absolute; inset: 0;
+    background: radial-gradient(circle 1500px at 62% 1950px,
+      rgba(0,0,0,0) 0, rgba(0,0,0,0) 1480px, rgba(255,170,90,.35) 1497px, rgba(255,240,222,1) 1500px, rgba(255,194,133,.6) 1503px, rgba(255,122,23,.2) 1520px, rgba(0,0,0,0) 1560px); }
+  .panel .grain { position: absolute; inset: 0; opacity: .5; mix-blend-mode: overlay; }
+  .panel .streaks { position: absolute; inset: 0; opacity: 1; }
+
+  .term { left: 96px; top: 64px; width: 604px; height: 420px; background: rgba(9,11,16,.86); backdrop-filter: blur(8px); }
+  .term .title { color: #7d8187; }
+  .screen { position: absolute; left: 0; right: 0; top: 30px; bottom: 0; overflow: hidden; }
+  .lines { position: absolute; left: 16px; right: 12px; top: 10px; font-family: "Geist Mono", monospace; font-size: 11.5px; line-height: 17px;
+    color: #d4d6db; white-space: pre-wrap; word-break: break-all; }
+  .lines .p { color: #ffc285; }
+  .lines .u { color: #fff; }
+  .lines b { font-weight: 500; color: #fff; }
+  .caret { display: inline-block; width: 7px; height: 14px; vertical-align: -2px; background: #fff; }
+</style></head>
+<body>
+<div class="s" id="s">
+  <div class="panel">
+    <div class="sky"></div>
+    <svg class="streaks" id="streaks" width="820" height="440"></svg>
+    <div class="rim"></div>
+    <svg class="grain" width="820" height="440"><filter id="n"><feTurbulence type="fractalNoise" baseFrequency=".9" numOctaves="2" seed="3"/><feColorMatrix values="0 0 0 0 .5  0 0 0 0 .5  0 0 0 0 .5  0 0 0 .55 0"/></filter><rect width="820" height="440" filter="url(#n)"/></svg>
+  </div>
+
+  <div class="win term">
+    <div class="bar"><div class="dot"></div><div class="dot"></div><div class="dot"></div><div class="title">dev@bello: ~</div></div>
+    <div class="screen"><div class="lines" id="lines"></div></div>
+  </div>
+</div>
+<script>
+// long-exposure light streaks over the panel, seeded
+(() => {
+  const svg = document.getElementById("streaks"), NS = "http://www.w3.org/2000/svg";
+  let seed = 11; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const cols = ["255,194,133", "255,122,23", "214,84,120", "196,181,253", "160,195,236"];
+  for (let i = 0; i < 70; i++) {
+    const y = 30 + rnd() * 410, x0 = -60 + rnd() * 760, len = 160 + rnd() * 520, bend = -30 + rnd() * 60;
+    const p = document.createElementNS(NS, "path");
+    p.setAttribute("d", `M${x0} ${y} q ${len / 2} ${bend - 40 * (1 - y / 440)} ${len} ${-8 - rnd() * 30}`);
+    p.setAttribute("fill", "none");
+    p.setAttribute("stroke", `rgba(${cols[Math.floor(rnd() * cols.length)]},${(0.08 + rnd() * 0.26).toFixed(2)})`);
+    p.setAttribute("stroke-width", (0.6 + rnd() * 2.2).toFixed(1));
+    p.setAttribute("stroke-linecap", "round");
+    svg.appendChild(p);
+  }
+})();
+
+// ---- the recording ----
+// Output copied verbatim from the container's terminal (bold where pipx printed bold).
+const INSTALL_OUT = [
+  "creating virtual environment...",
+  "creating shared libraries...",
+  "upgrading shared libraries...",
+  "installing bello...",
+  "  installed package <b>bello</b> <b>0.9.0</b>, installed using Python 3.13.18",
+  "  These apps are now available",
+  "    - bello",
+  "done! ✨ 🌟 ✨",
+];
+const DOCTOR_OUT = [
+  "Bello doctor",
+  "",
+  "[OK] Python 3.13.18",
+  "[OK] Platform: Linux 6.8.0-155-generic",
+  "[OK] Git found: /usr/bin/git",
+  "[OK] Codex executable: Bello's pinned helper will be fetched automatically on first use (about 107 MB, .tar.xz)",
+  "[WARN] Pi runtime dependency check failed",
+  "  trusted executable 'node' was not found on an absolute, non-workspace PATH entry. Required only for Pi providers; native Codex does not need Pi.",
+  "[OK] OS sandbox executable found: /usr/bin/bwrap",
+  "  The run preflight also checks whether the sandbox can actually start with the requested workspace permissions.",
+  "[OK] Claude Code support (claude-agent-sdk 0.2.193 (source package 0.4 MB plus about 6 MB of dependencies)) will be fetched automatically on first use",
+  "  A run that uses Claude Code, `bello runtime login claude-code` or `bello runtime install claude-code` installs it into Bello's environment. Optional subscription backend.",
+  "[--] Log distiller (optional, off unless turned on): its Python packages (torch, transformers, safetensors and huggingface-hub (about 276 MB, of which torch's CPU build is about 220 MB)) will be fetched automatically on first use",
+  "  The first run with the distiller on installs them into Bello's environment, then fetches its model (599 MB).",
+  "[OK] Run map: starts with every run and prints its link; no browser is opened here (no display)",
+  "[WARN] Codex: not installed, Bello fetches its pinned Codex helper automatically on first use; sign in with: bello runtime login openai-codex",
+  "[WARN] Claude Code: not installed, Bello fetches its official CLI automatically on first use; sign in with: bello runtime login claude-code",
+  "  Bello needs Codex or Claude Code signed in to start a task; either one is enough.",
+  "[--] Claude Agent (ACP): not installed, install it with: npm install -g @agentclientprotocol/claude-agent-acp",
+  "[--] OpenCode (ACP): not installed, install it with: npm install -g opencode-ai  (or: curl -fsSL https://opencode.ai/install | bash)",
+  "[--] Antigravity (ACP): not installed, install it with: curl -fsSL https://antigravity.google/cli/install.sh | bash",
+  "[OK] Bello package: bello 0.9.0",
+  "[OK] Bello executable: /home/dev/.local/bin/bello",
+  "[OK] Bello install mode: pipx",
+  "[OK] Bello is up to date",
+];
+const PROMPT = '<span class="p">$</span> ';
+const CMD1 = "pipx install bello", CMD2 = "bello doctor";
+const esc = s => s.replace(/&(?!amp;|lt;|gt;)/g, "&amp;").replace(/<(?!\/?b>)/g, "&lt;");
+
+// timeline (s): type 1, run (the 15 s install shortened to 2.6 s), type 2, doctor prints at ~20 lines/s, hold
+const T = { type1: 0.5, run1: 1.6, out1: [2.0, 2.5, 3.0, 3.6], done1: 4.2, type2: 5.0, run2: 5.8, hold: 7.4, LOOP: 13 };
+const TYPE = 0.065;
+function screenAt(t) {
+  const out = [];
+  const typed = (cmd, at) => cmd.slice(0, Math.max(0, Math.min(cmd.length, Math.floor((t - at) / TYPE))));
+  out.push(PROMPT + '<span class="u">' + typed(CMD1, T.type1) + "</span>");
+  if (t < T.run1) return [out, true];
+  T.out1.forEach((at, i) => { if (t >= at) out.push(INSTALL_OUT[i]); });
+  if (t >= T.done1) for (const l of INSTALL_OUT.slice(4)) out.push(l);
+  if (t < T.done1) return [out, false];
+  out.push(PROMPT + '<span class="u">' + typed(CMD2, T.type2) + "</span>");
+  if (t < T.run2) return [out, true];
+  const n = Math.min(DOCTOR_OUT.length, Math.floor((t - T.run2) * 16) + 1);
+  for (const l of DOCTOR_OUT.slice(0, n)) out.push(esc(l));
+  if (n < DOCTOR_OUT.length) return [out, false];
+  out.push(PROMPT);
+  return [out, true];
+}
+const lines = document.getElementById("lines");
+window.renderAt = function (t) {
+  const [out, prompt] = screenAt(t);
+  // the caret blinks at the prompt and stays solid while a command is typed
+  const blink = (t % 1) < 0.55;
+  lines.innerHTML = out.map(l => l === "" ? " " : l).join("\n") + (prompt && blink ? '<span class="caret"></span>' : '<span class="caret" style="opacity:0"></span>');
+  // the window's lower part is cropped by the card, so the screen scrolls once its visible part is full
+  const visible = 430 - 64 - 30 - 10 - 14;
+  lines.style.transform = `translateY(${-Math.max(0, lines.offsetHeight - visible)}px)`;
+  return new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+};
+const q = new URLSearchParams(location.search);
+document.fonts.ready.then(() => window.renderAt(q.has("t") ? +q.get("t") : 12));
+</script>
+</body></html>

@@ -1,0 +1,122 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="shot" content="838x690"><link rel="stylesheet" href="feed.css"><style>
+/* Install card, variant 1 developed: the dusk runs behind the whole card and melts into the page; light trails move in it.
+   Cut into top (0-232), side strips (232-320) and bottom (320-690); no moving light crosses a cut, so the pieces need no sync. */
+.s { height:690px; }
+#bg { position:absolute; inset:0; -webkit-mask-image:linear-gradient(180deg,transparent 0,rgba(0,0,0,.35) 26px,rgba(0,0,0,.85) 64px,#000 96px,#000 606px,rgba(0,0,0,.78) 630px,rgba(0,0,0,.36) 656px,rgba(0,0,0,.1) 675px,transparent 689px),linear-gradient(90deg,transparent 0,rgba(0,0,0,.5) 18px,#000 54px,#000 784px,rgba(0,0,0,.5) 820px,transparent 838px); -webkit-mask-composite:source-in; mask-composite:intersect; }
+#bg .sky { position:absolute; inset:0; background:
+  radial-gradient(ellipse 230px 330px at 91% 66%, rgba(255,214,170,.6), rgba(255,122,23,.38) 34%, rgba(214,84,120,.2) 64%, rgba(124,58,237,0) 100%),
+  radial-gradient(ellipse 560px 190px at 62% 97%, rgba(255,194,133,.4), rgba(255,122,23,.26) 34%, rgba(214,84,120,.16) 62%, rgba(124,58,237,0) 100%),
+  radial-gradient(ellipse 330px 420px at 6% 84%, rgba(124,58,237,.55), rgba(124,58,237,.2) 55%, rgba(124,58,237,0) 100%),
+  radial-gradient(ellipse 470px 190px at 80% 19%, rgba(160,195,236,.34), rgba(150,130,220,.14) 58%, rgba(160,195,236,0) 100%),
+  radial-gradient(ellipse 430px 170px at 20% 24%, rgba(124,58,237,.30), rgba(214,84,120,.12) 60%, rgba(124,58,237,0) 100%),
+  linear-gradient(180deg, #10131c 0%, #15142a 26%, #1b132b 62%, #26132b 100%); }
+#bg svg, #bg canvas { position:absolute; left:0; top:0; width:838px; height:690px; }
+#bg .grain { opacity:.42; mix-blend-mode:overlay; }
+.hd { position:absolute; }
+.h2lit { position:absolute; left:0; top:0; white-space:nowrap; }
+.log { position:absolute; font-family:'Geist Mono',monospace; font-size:13.6px; line-height:19.72px; color:#9198a1; white-space:pre-wrap; word-break:break-all; }
+.log b { font-weight:400; color:#f0f6fc; } .log .p { color:#ffc285; } .cmd { border-radius:2px; }
+#body { position:absolute; left:80px; top:192px; width:678px; height:436px; background:#0d1117; border-radius:12px; box-shadow:0 0 0 1px rgba(255,255,255,.15),0 10px 46px rgba(0,0,0,.5); }
+</style></head><body><div class="s">
+<div id="bg"><div class="sky"></div><svg id="streaks" width="838" height="690"></svg><canvas id="cv" width="1676" height="1380"></canvas>
+<svg class="grain" width="838" height="690"><filter id="n"><feTurbulence type="fractalNoise" baseFrequency=".9" numOctaves="2" seed="3"/><feColorMatrix values="0 0 0 0 .5  0 0 0 0 .5  0 0 0 0 .5  0 0 0 .55 0"/></filter><rect width="838" height="690" filter="url(#n)"/></svg></div>
+<div class="hd" style="left:80px;top:76px"><h2 class="h2" style="white-space:nowrap">Two commands</h2><h2 class="h2 h2lit" id="lit">Two commands</h2></div>
+<div id="body"></div>
+<div class="win" style="left:80px;top:192px;width:678px;height:40px;border:0;background:none;box-shadow:none;border-radius:0"><div class="bar" style="height:40px;padding:0 20px;background:none;border:0"><div class="dot"></div><div class="dot"></div><div class="dot"></div><div class="title">dev@bello: ~</div></div></div>
+<div style="position:absolute;left:100px;top:232px;width:638px;height:71.4px;background:#151b23"></div>
+<div class="log" style="left:116px;top:248px;color:#f0f6fc">pipx install bello
+bello doctor</div>
+<svg width="16" height="16" viewBox="0 0 16 16" fill="#9198a1" style="position:absolute;left:708px;top:246px"><path d="M0 6.75C0 5.784.784 5 1.75 5h1.5a.75.75 0 0 1 0 1.5h-1.5a.25.25 0 0 0-.25.25v7.5c0 .138.112.25.25.25h7.5a.25.25 0 0 0 .25-.25v-1.5a.75.75 0 0 1 1.5 0v1.5A1.75 1.75 0 0 1 9.25 16h-7.5A1.75 1.75 0 0 1 0 14.25Z"/><path d="M5 1.75C5 .784 5.784 0 6.75 0h7.5C15.216 0 16 .784 16 1.75v7.5A1.75 1.75 0 0 1 14.25 11h-7.5A1.75 1.75 0 0 1 5 9.25Zm1.75-.25a.25.25 0 0 0-.25.25v7.5c0 .138.112.25.25.25h7.5a.25.25 0 0 0 .25-.25v-7.5a.25.25 0 0 0-.25-.25Z"/></svg>
+<div style="position:absolute;left:100px;top:320px;width:638px;height:288px;background:#151b23"><div id="clip" style="position:absolute;inset:0;overflow:hidden">
+<div class="log" id="log" style="left:16px;top:16px;width:606px"></div></div></div>
+</div>
+<script src="flow.js" data-card="install"></script>
+<script>
+/*RECORDING*/
+const H = 690, LOOP = 18, ROW = 19.72, VIEW = 13 * ROW, NS = "http://www.w3.org/2000/svg";
+const ZONES = [[0, 232], [232, 320], [320, H]], COLS = ["255,194,133", "255,122,23", "214,84,120", "196,181,253", "160,195,236"];
+let seed = 29; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647, pick = a => a[Math.floor(rnd() * a.length)];
+const clamp = x => Math.max(0, Math.min(1, x)), smooth = x => (x = clamp(x), x * x * (3 - 2 * x)), ease = x => 1 - (1 - clamp(x)) ** 2;
+// still long-exposure streaks; thinner behind the heading
+for (let i = 0; i < 118; i++) {
+  const y = 24 + rnd() * (H - 30), x0 = -60 + rnd() * 760, len = 160 + rnd() * 520, bend = -30 + rnd() * 60, quiet = y < 150 ? .6 : 1;
+  const p = document.createElementNS(NS, "path");
+  p.setAttribute("d", `M${x0} ${y} q ${len / 2} ${bend - 40 * (1 - y / H)} ${len} ${-8 - rnd() * 30}`);
+  p.setAttribute("fill", "none"); p.setAttribute("stroke", `rgba(${pick(COLS)},${((0.07 + rnd() * 0.24) * quiet).toFixed(2)})`);
+  p.setAttribute("stroke-width", (0.6 + rnd() * 2.2).toFixed(1)); p.setAttribute("stroke-linecap", "round"); document.getElementById("streaks").appendChild(p);
+}
+// --- the recorded output, line by line
+const esc = s => s.replace(/&(?!amp;|lt;|gt;)/g, "&amp;").replace(/<(?!\/?b>)/g, "&lt;");
+const log = document.getElementById("log"), clip = document.getElementById("clip"), lit = document.getElementById("lit");
+const prompt = cmd => `<span class="p">$</span> <b class="cmd">${cmd}</b>`;
+const all = [prompt("pipx install bello"), ...INSTALL_OUT, prompt("bello doctor"), ...DOCTOR_OUT.map(esc), prompt("")];
+log.innerHTML = all.map(l => `<div style="min-height:${ROW}px">${l}</div>`).join("") + '<i id="caret" style="position:absolute;width:8px;height:16px;background:#f0f6fc"></i>';
+const rows = [...log.querySelectorAll("div")], caret = document.getElementById("caret"), DONE = 8;
+let at, bottom, paste, END, trails;
+function scrollAt(t) { let y = 0, prev = 0; rows.forEach((r, i) => { const need = Math.max(0, bottom[i] - VIEW); y += (need - prev) * ease((t - at[i]) / .14); prev = need; }); return y; }
+// a trail of light: the head runs along a curve, every point it passed glows on and dies away (tau)
+const trail = (zone, t0, x0, y0, x1, dy, bend, dur, tau, w, a, col, period) => ({ zone, t0, x0, y0, x1, dy, bend, dur, tau, w, a, col, period });
+function plan() {
+  bottom = rows.map(r => r.offsetTop + r.offsetHeight);
+  at = [0.3, 1.5, 2.1, 2.6, 3.1, 4.6, 4.74, 4.88, 5.02, 5.3]; paste = { 0: 1.0, 9: 5.9 };
+  let t = 6.4; for (let i = at.length; i < rows.length; i++) { at[i] = t; t += .185 * Math.max(1, Math.round(rows[i].offsetHeight / ROW)); } END = at[rows.length - 1]; window.END = END;
+  trails = []; seed = 4242;
+  // ambient light, one set per piece; periods divide the piece's own loop (9 s above, 18 s below)
+  const amb = (z, n, ya, yb, aMul) => { for (let i = 0; i < n; i++) { const right = rnd() < .8, P = pick([4.5, 9]);
+    const y = ya + (yb - ya) * (i + .2 + .6 * rnd()) / n, len = 420 + rnd() * 560, x0 = right ? -80 + rnd() * 420 : 900 - rnd() * 260;
+    trails.push(trail(z, rnd() * P, x0, y, right ? x0 + len : x0 - len, -4 - rnd() * 16, -14 + rnd() * 18, 1.3 + rnd() * 1.3, .42 + rnd() * .3, .9 + rnd() * 1.1, (.45 + rnd() * .4) * aMul, pick(COLS), P)); } };
+  amb(0, 9, 34, 214, .8); amb(1, 5, 258, 308, .9); amb(2, 9, 372, 668, .75);
+  // the light under the heading; the letters catch it as it passes (lit)
+  trails.push(trail(0, 1.2, -60, 138, 900, -10, -6, 2.1, .5, 1.7, .95, COLS[0], 9));
+  // every printed line throws light out of the window, to both sides, at its own height
+  rows.forEach((r, i) => { if (i === 0 || i === 9) return; const s = scrollAt(at[i] + .14), y = 336 + bottom[i] - s - ROW / 2, txt = r.textContent;
+    const col = i === rows.length - 1 ? COLS[0] : /^\[WARN/.test(txt) ? COLS[1] : /^\[OK/.test(txt) ? COLS[4] : pick([COLS[0], COLS[2], COLS[3]]);
+    trails.push(trail(2, at[i], 728, y, 910, -6 - rnd() * 18, -4, .42, .5, 1.5 + rnd() * .8, .95, col));
+    trails.push(trail(2, at[i] + .03, 110, y, -50, -4 - rnd() * 12, -3, .36, .45, 1.2 + rnd() * .6, .7, col)); });
+  // pasting a command, "done!" and the end of the check: a whole sheaf at once
+  for (const [t0, n, a] of [[paste[0], 5, .7], [paste[9], 5, .7], [at[DONE], 11, .95], [END, 15, 1]]) for (let k = 0; k < n; k++) { const y = 356 + (k + rnd()) / n * 280, c = pick(COLS);
+    trails.push(trail(2, t0 + rnd() * .22, 716, y, 930, -8 - rnd() * 30, -6, .5 + rnd() * .4, .75, 1.3 + rnd() * 1.5, a, c));
+    trails.push(trail(2, t0 + rnd() * .22, 120, y, -70, -6 - rnd() * 18, -4, .45 + rnd() * .3, .7, 1.1 + rnd(), a * .8, c)); }
+}
+const cx = document.getElementById("cv").getContext("2d");
+// light dies before it reaches a cut between two pieces
+const cutMask = (z, y) => (z === 0 ? 1 : smooth((y - ZONES[z][0] - 3) / 14)) * (z === 2 ? 1 : smooth((ZONES[z][1] - 3 - y) / 14));
+function drawTrail(q, t) {
+  let lt = t - q.t0; if (q.period) lt = ((lt % q.period) + q.period) % q.period;
+  if (lt < 0 || lt > q.dur + 5 * q.tau) return;
+  const N = 56, X = s => q.x0 + (q.x1 - q.x0) * s, Y = s => q.y0 + q.dy * s + 4 * q.bend * s * (1 - s);
+  for (let k = 0; k < N; k++) {
+    const s0 = k / N, s1 = Math.min((k + 1) / N, lt / q.dur); if (s0 >= lt / q.dur) break;
+    const age = lt - s1 * q.dur, tail = q.period ? clamp((q.period - lt) / .3) : 1;
+    const a = q.a * Math.exp(-age / q.tau) * cutMask(q.zone, Y((s0 + s1) / 2)) * smooth(s0 * 5 + .1) * tail; if (a < .008) continue;
+    for (const [w, m] of [[8, .06], [3.2, .17], [1, 1]]) { cx.strokeStyle = `rgba(${q.col},${a * m})`; cx.lineWidth = q.w * w * (m === 1 ? .55 + .45 * Math.exp(-age / .25) : 1); cx.beginPath(); cx.moveTo(X(s0), Y(s0)); cx.lineTo(X(s1), Y(s1)); cx.stroke(); }
+  }
+  if (lt < q.dur) { const s = lt / q.dur, x = X(s), y = Y(s), a = q.a * cutMask(q.zone, y) * smooth(s * 5 + .1), r = 3 + q.w * 2.2, g = cx.createRadialGradient(x, y, 0, x, y, r);
+    g.addColorStop(0, `rgba(255,244,228,${a * .6})`); g.addColorStop(.3, `rgba(${q.col},${a * .22})`); g.addColorStop(1, `rgba(${q.col},0)`); cx.fillStyle = g; cx.fillRect(x - r, y - r, 2 * r, 2 * r); }
+}
+function flare(t, t0, a, x, y, r, col) { const k = t - t0; if (k < 0 || k > 2.6) return; const v = a * (k < .18 ? k / .18 : Math.exp(-(k - .18) / .6)), g = cx.createRadialGradient(x, y, 0, x, y, r);
+  g.addColorStop(0, `rgba(${col},${v})`); g.addColorStop(.5, `rgba(${col},${v * .35})`); g.addColorStop(1, `rgba(${col},0)`); cx.fillStyle = g; cx.fillRect(x - r, y - r, 2 * r, 2 * r); }
+const mix = (a, b, k) => a.map((v, i) => Math.round(v + (b[i] - v) * k)).join(",");
+window.renderAt = function (t) {
+  plan();
+  cx.setTransform(2, 0, 0, 2, 0, 0); cx.clearRect(0, 0, 838, H); cx.globalCompositeOperation = "lighter"; cx.lineCap = "butt";
+  flare(t, at[DONE], .26, 768, 500, 172, COLS[0]); flare(t, END, .36, 768, 500, 172, COLS[0]); flare(t, END, .26, 70, 510, 180, COLS[3]);
+  for (const q of trails) drawTrail(q, t);
+  // the heading catches the passing light
+  const lh = ((t - 1.2) % 9 + 9) % 9 / 2.1, hx = -60 + 960 * lh - 80, la = lh < 1.25 ? 1 : 0;
+  lit.style.opacity = la; lit.style.backgroundImage = `radial-gradient(ellipse 110px 70px at ${hx}px 62px, rgba(255,170,96,1), rgba(255,194,133,.75) 45%, rgba(255,255,255,0) 100%)`;
+  const y = scrollAt(t), out = clamp((t - (LOOP - .5)) / .45); let last = -1;
+  rows.forEach((r, i) => { const k = t - at[i]; if (k >= 0) last = i;
+    r.style.opacity = k < 0 ? 0 : clamp(.35 + k / .16); r.style.transform = k < .16 ? `translateY(${(6 * (1 - ease(k / .16))).toFixed(1)}px)` : "none";
+    r.style.color = `rgb(${mix([240, 246, 252], [145, 152, 161], ease((k - .1) / .7))})`;                  // a new line arrives bright and cools down
+    if (i in paste) { const c = r.querySelector(".cmd"), pk = t - paste[i]; c.style.opacity = pk >= 0 ? 1 : 0; c.style.background = pk >= 0 && pk < .7 ? `rgba(255,194,133,${(.42 * (1 - ease(pk / .7))).toFixed(3)})` : "none"; } });
+  log.style.transform = `translateY(${-Math.round((y + 16 * out * out) * 2) / 2}px)`; log.style.opacity = 1 - out;
+  const m = Math.min(1, y / ROW) * 30; clip.style.maskImage = m ? `linear-gradient(180deg, transparent ${m * .3}px, #000 ${m + 4}px)` : "none";
+  const done = last === rows.length - 1, atPrompt = done || last in paste, cmd = atPrompt ? rows[last].querySelector(".cmd") : null, put = last in paste && t >= paste[last];
+  caret.style.left = atPrompt ? (cmd.offsetLeft + (put ? cmd.offsetWidth + 1 : 0)) + "px" : "0";
+  caret.style.top = (last < 0 ? 2 : atPrompt ? bottom[last] - ROW + 2 : bottom[last] + 2) + "px";
+  caret.style.opacity = done ? ((t - END) % 1 < .55 ? 1 : 0) : (last >= 0 && !atPrompt && bottom[last] >= VIEW ? 0 : 1);
+  return new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+};
+document.fonts.load('13.6px "Geist Mono"').then(() => document.fonts.ready).then(() => { window.renderAt(16.6); document.title = "END " + window.END; });
+</script></body></html>
