@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8">
+<meta name="shot" content="838x668">
+<title>Feed 06: the run map</title>
+<link rel="stylesheet" href="feed.css">
+<style>
+  /* The screenshot is a real run (bello-big-demo, Claude Code, recorded by Bello 0.8.1) served by `bello ui`
+     and taken at 1120x660, 2x, on 2026-12-19, in the map's New Year dress (lights, snow, the mascot's hat; it is
+     worn from November 15 to January 15; img/runmap/map.png is the same map without it). Nothing in it is edited.
+     At this width the header shows "Saved" before the amount; the note above it says what the amount is, in the
+     words of the badge's own tooltip (stats.js). */
+  .s { height: 668px; }
+  .eb { position: absolute; left: 48px; top: 46px; }
+  .hd { position: absolute; left: 48px; top: 70px; }
+  .panel { left: 48px; top: 126px; width: 820px; height: 560px; --hx: 0%; --hy: 30%; -webkit-mask-image: linear-gradient(180deg, #000 430px, transparent 541px), linear-gradient(90deg, #000 700px, transparent 789px); -webkit-mask-composite: source-in; mask-composite: intersect; }
+  .map { left: 78px; top: 160px; width: 760px; border-radius: 10px 0 0 0; border-right: 0; box-shadow: 0 10px 50px rgba(0,0,0,.45); -webkit-mask-image: linear-gradient(90deg, #000 734px, transparent 760px); mask-image: linear-gradient(90deg, #000 734px, transparent 760px); }
+  .note { position: absolute; right: 18px; top: 72px; width: 300px; text-align: right; font-size: 13px; line-height: 19px; color: #9a9ea6; }
+  .note b { font-weight: 400; color: #fff; }
+  .lead { position: absolute; left: 772px; top: 114px; width: 1px; height: 46px; background: linear-gradient(180deg, rgba(255,255,255,.0), rgba(255,255,255,.55)); }
+  .lead::after { content: ""; position: absolute; left: -2.5px; bottom: -3px; width: 6px; height: 6px; border-radius: 50%; background: #fff; }
+</style></head>
+<body>
+<div class="s">
+  <div class="eb eyebrow mono">Run map</div>
+  <div class="hd"><h2 class="h2">Watch the run live</h2></div>
+  <div class="panel" data-seed="23"><div class="sky"></div></div>
+  <div class="shot map"><img src="../img/runmap/winter-map.png" alt=""></div>
+  <div class="note"><b>Saved $0.172:</b> 33% of what this run<br>would have cost without Bello</div>
+  <div class="lead"></div>
+</div>
+<script src="flow.js" data-card="runmap"></script>
+<script src="lit.js"></script>
+</body></html>

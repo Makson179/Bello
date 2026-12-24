@@ -1,0 +1,74 @@
+/* Shared look of the README feed cards: the xAI style of the intro GIF.
+   Ground #0d1117 (GitHub's dark page), Geist 400 with negative tracking for display,
+   Geist Mono uppercase for labels, white outline pills, a dusk horizon for light. */
+@import url('https://fonts.googleapis.com/css2?family=Geist:wght@300;400;500&family=Geist+Mono:wght@400;500&family=Caveat:wght@400;500;600&display=block');
+
+html, body { margin: 0; background: #0d1117; }
+* { box-sizing: border-box; }
+.s { position: relative; width: 838px; overflow: hidden; background: #0d1117;
+     font-family: Geist, Inter, sans-serif; color: #fff; font-weight: 400; }
+.mono { font-family: "Geist Mono", monospace; text-transform: uppercase; letter-spacing: .14em; }
+.code { font-family: "Geist Mono", monospace; }
+.eyebrow { font-size: 12px; line-height: 16px; color: #9a9ea6; }
+.h2 { font-size: 46px; line-height: 50px; letter-spacing: -1.9px; font-weight: 400; margin: 0;
+      background: linear-gradient(180deg, #fff 55%, rgba(255,255,255,.74)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.lead { font-size: 16.5px; line-height: 25px; color: #dadbdf; }
+.lead b { font-weight: 400; color: #fff; }
+.mute { color: #7d8187; }
+.center { text-align: center; }
+
+.pill { display: inline-flex; align-items: center; height: 34px; padding: 0 16px; border-radius: 999px;
+        border: 1px solid rgba(255,255,255,.24); color: #fff; font-size: 14px; white-space: nowrap; }
+.pill.fill { background: #fff; color: #0a0a0a; border-color: #fff; }
+.pill .code { font-size: 13.5px; }
+
+.card { position: relative; background: rgba(255,255,255,.022); border: 1px solid rgba(255,255,255,.085); border-radius: 8px; }
+
+/* a dusk horizon: a planet rim far below an anchor, warm light above it; --cx/--cy is the planet centre */
+.horizon { position: absolute; inset: 0; pointer-events: none;
+  background:
+    radial-gradient(circle var(--R, 1400px) at var(--cx, 419px) var(--cy, 1545px),
+      rgba(255,122,23,0) 0, rgba(255,122,23,0) calc(var(--r, 1100px) - 50px), rgba(255,140,40,.12) calc(var(--r, 1100px) - 15px), rgba(255,170,90,.34) calc(var(--r, 1100px) - 2px),
+      rgba(255,240,222,1) var(--r, 1100px), rgba(255,194,133,.8) calc(var(--r, 1100px) + 2.5px), rgba(255,122,23,.46) calc(var(--r, 1100px) + 13px),
+      rgba(214,84,120,.24) calc(var(--r, 1100px) + 42px), rgba(124,58,237,.17) calc(var(--r, 1100px) + 90px), rgba(124,58,237,.06) calc(var(--r, 1100px) + 168px), rgba(124,58,237,0) calc(var(--r, 1100px) + 245px));
+  -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 30%, #000 70%, transparent 100%);
+          mask-image: linear-gradient(90deg, transparent 0, #000 30%, #000 70%, transparent 100%); }
+.planet { position: absolute; inset: 0; pointer-events: none;
+  background: radial-gradient(circle calc(var(--r, 1100px) - 1px) at var(--cx, 419px) var(--cy, 1545px), #0d1117 0, #0d1117 calc(var(--r, 1100px) - 1.5px), rgba(13,17,23,0) calc(var(--r, 1100px) - .5px)); }
+
+/* the window that floats over a lit panel (the idea of the Cohere reference, in xAI colours) */
+.win { position: absolute; border-radius: 10px; overflow: hidden; background: #0a0d12;
+       border: 1px solid rgba(255,255,255,.14);
+       box-shadow: 0 30px 80px rgba(0,0,0,.55), 0 0 0 1px rgba(0,0,0,.4); }
+.win .bar { height: 30px; display: flex; align-items: center; gap: 7px; padding: 0 12px;
+            background: rgba(255,255,255,.035); border-bottom: 1px solid rgba(255,255,255,.07); }
+.win .dot { width: 10px; height: 10px; border-radius: 50%; background: rgba(255,255,255,.16); }
+.win .title { flex: 1; text-align: center; margin-right: 51px; font-family: "Geist Mono", monospace; font-size: 11.5px; color: #7d8187; letter-spacing: .02em; }
+.win img { display: block; }
+
+/* the lit panel behind a floating window: dusk light with long-exposure streaks (lit.js) and grain.
+   The card's right and bottom edges crop it. --hx/--hy move the warm light. */
+.panel { position: absolute; border-radius: 14px 0 0 0; overflow: hidden; background: #0b0e14; border: 1px solid rgba(255,255,255,.08); }
+.panel .sky { position: absolute; inset: 0;
+  background:
+    radial-gradient(ellipse 300px 360px at var(--hx, 100%) var(--hy, 62%), rgba(255,214,170,.55), rgba(255,122,23,.34) 32%, rgba(214,84,120,.18) 62%, rgba(124,58,237,0) 100%),
+    radial-gradient(ellipse 560px 300px at 70% 112%, rgba(255,194,133,.40), rgba(255,122,23,.24) 34%, rgba(214,84,120,.14) 60%, rgba(124,58,237,0) 100%),
+    radial-gradient(ellipse 520px 380px at 0% 100%, rgba(124,58,237,.42), rgba(124,58,237,.12) 55%, rgba(124,58,237,0) 100%),
+    radial-gradient(ellipse 460px 200px at 80% 0%, rgba(160,195,236,.22), rgba(160,195,236,0) 100%),
+    linear-gradient(180deg, #10131c 0%, #171128 60%, #24122a 100%); }
+.panel .streaks, .panel .grain { position: absolute; left: 0; top: 0; }
+.panel .grain { opacity: .5; mix-blend-mode: overlay; }
+.shot { position: absolute; border-radius: 10px; overflow: hidden; border: 1px solid rgba(255,255,255,.16);
+        box-shadow: 0 30px 80px rgba(0,0,0,.6), 0 0 0 1px rgba(0,0,0,.4); background: #0d1117; }
+.shot img { display: block; width: 100%; }
+.tagl { position: absolute; font-size: 11px; color: #dadbdf; display: flex; align-items: center; gap: 8px; }
+.tagl i { font-style: normal; display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: #fff; color: #0a0a0a; font-size: 10.5px; letter-spacing: 0; }
+
+/* the results pages: a sketchbook on graph paper (the Arcus reference), lines drawn with a slight tremor (the
+   "rough" SVG filter), notes in a hand (Caveat), the numbers and the headings still in the feed's type */
+.paper { position: absolute; inset: 0; pointer-events: none;
+  background-image: linear-gradient(rgba(255,255,255,.042) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,.042) 1px, transparent 1px);
+  background-size: 22px 22px; background-position: -1px -1px;
+  -webkit-mask-image: radial-gradient(ellipse 62% 66% at 50% 56%, #000 45%, transparent 100%);
+          mask-image: radial-gradient(ellipse 62% 66% at 50% 56%, #000 45%, transparent 100%); }
+.hand { font-family: Caveat, cursive; }

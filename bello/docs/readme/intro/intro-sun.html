@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8">
+<meta name="shot" content="838x740">
+<title>Bello intro: the word in streaks of light, one sun over the four section names</title>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@300;400&display=block" rel="stylesheet">
+<style>
+  /* The README's first picture. The word is written in the light streaks of the install block (word-streaks.webp), and one sun goes along
+     the planet's rim from the first section name to the last, as in the results block; the word turns warm over it.
+     The top 660 px move: tools/sun_svg.py draws them as one animated SVG, with the still parts and the numbers taken from here. The names
+     under them stand on the flat ground and are cut into one picture per link by tools/build_hero.py. The rim is flatter than that of the
+     other cards (r 1500), so that all of the sun stays above the cut.
+     The names do not light up: a browser starts the animation of a picture when it comes into view, each picture on its own clock, so on
+     GitHub they were seconds away from the sun.
+     renderAt(t) draws the moment t (seconds) of a 14 s loop: every period divides 14. */
+  html, body { margin: 0; background: #0d1117; }
+  * { box-sizing: border-box; }
+  .s { position: relative; width: 838px; height: 740px; overflow: hidden; background: #0d1117; font-family: Geist, Inter, sans-serif; font-weight: 400; color: #fff; text-align: center; }
+  .s > * { position: absolute; left: 0; top: 0; width: 838px; }
+  .full { height: 740px; }
+  .turn { transform-origin: 419px 2102px; }                 /* the planet's centre: the rim's highest point is at y 602 */
+
+  /* the sun's light and rays, over the planet */
+  .sky { overflow: hidden; --m: linear-gradient(90deg, transparent 0, #000 90px, #000 748px, transparent 838px); -webkit-mask-image: var(--m); mask-image: var(--m); }
+  .sky .turn { position: absolute; inset: 0; }
+  .light { position: absolute; left: 119px; top: 302px; width: 600px; height: 600px; border-radius: 50%;
+           background: radial-gradient(closest-side, rgba(255,214,170,.46), rgba(255,122,23,.27) 26%, rgba(214,84,120,.14) 54%, rgba(124,58,237,.05) 78%, rgba(124,58,237,0)); }
+  .sky svg { position: absolute; inset: 0; overflow: visible; }
+
+  /* the rim, bright under the sun, and the planet's body, which stays page-dark */
+  .rim { --m: linear-gradient(90deg, transparent 0, rgba(0,0,0,.35) 60px, #000 150px, #000 688px, rgba(0,0,0,.35) 778px, transparent 838px); -webkit-mask-image: var(--m); mask-image: var(--m); }
+  .ground { background: radial-gradient(circle 1500px at 419px 2102px, #0d1117 0, #0d1117 1498.4px, rgba(13,17,23,0) 1499.4px); }
+
+  .word img, .word svg { position: absolute; left: 0; top: 0; width: 838px; height: 240px; }
+  .word mask { mask-type: alpha; }
+  .fly { height: 240px; overflow: hidden; --m: linear-gradient(90deg, transparent 0, #000 110px, #000 728px, transparent 838px); -webkit-mask-image: var(--m); mask-image: var(--m); }
+  .fly i { position: absolute; left: 0; height: 1.8px; border-radius: 1px; }
+
+  h1 { top: 222px !important; margin: 0; font-size: 46px; line-height: 50px; letter-spacing: -1.9px; font-weight: 400; }
+  h1 span { display: block; background: linear-gradient(180deg, #fff 55%, rgba(255,255,255,.74)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  h1 span + span { background: linear-gradient(180deg, #fff 30%, #ffd9b0 100%); -webkit-background-clip: text; background-clip: text; }
+  p { margin: 0; font-size: 16.5px; line-height: 25px; }
+  .why { top: 340px !important; color: #a4a9b1; }
+  .how { top: 398px !important; color: #dadbdf; }
+  .over { top: 475px !important; font-size: 13.5px; line-height: 18px; color: #b3b7be; }
+  .input { left: 99px !important; top: 502px !important; width: 640px !important; height: 52px; border-radius: 26px; border: 1px solid rgba(255,255,255,.26); background: rgba(13,17,23,.66);
+           display: flex; align-items: center; gap: 13px; padding: 0 6px 0 20px; text-align: left; }
+  .who { width: 22px; height: 22px; flex: none; }
+  .who svg { display: block; width: 100%; height: 100%; }
+  .say { flex: 1; font-size: 16px; line-height: 24px; white-space: pre; }
+  .caret { display: inline-block; width: 2px; height: 19px; margin-left: 2px; vertical-align: -4px; background: #ffc285; }
+  .go { width: 38px; height: 38px; border-radius: 50%; background: #fff; display: grid; place-items: center; }
+
+  nav span { position: absolute; top: 670px; transform: translateX(-50%); font-size: 20px; line-height: 28px; letter-spacing: -.35px; white-space: nowrap; }
+</style></head>
+<body>
+<div class="s" id="s">
+  <div class="full" id="glow"></div>
+  <div class="full sky"><div class="turn" data-sun><div class="light"></div><svg viewBox="0 0 838 740" fill="none" stroke-linecap="round" id="rays"></svg></div></div>
+  <svg class="full rim" viewBox="0 0 838 740" fill="none">
+    <defs>
+      <linearGradient id="lit" gradientUnits="userSpaceOnUse" x1="0" x2="838" y1="0" y2="0"><stop offset="0" stop-color="#c4b5fd" stop-opacity="0"/><stop offset=".30" stop-color="#c4b5fd" stop-opacity=".45"/><stop offset=".43" stop-color="#ffc285"/><stop offset=".5" stop-color="#fff"/><stop offset=".57" stop-color="#ffc285"/><stop offset=".70" stop-color="#c4b5fd" stop-opacity=".45"/><stop offset="1" stop-color="#c4b5fd" stop-opacity="0"/></linearGradient>
+      <filter id="soft" filterUnits="userSpaceOnUse" x="-500" y="542" width="1840" height="400"><feGaussianBlur stdDeviation="6"/></filter>
+    </defs>
+    <g class="turn" data-sun><circle cx="419" cy="2102" r="1500" stroke="url(#lit)" stroke-width="10" stroke-opacity=".8" filter="url(#soft)"/></g>
+  </svg>
+  <div class="full ground" id="ground"></div>
+  <svg class="full rim" viewBox="0 0 838 740" fill="none">
+    <defs><radialGradient id="disc"><stop offset="0" stop-color="#fff"/><stop offset=".25" stop-color="#ffe2c0" stop-opacity=".8"/><stop offset="1" stop-color="#ff9a4a" stop-opacity="0"/></radialGradient></defs>
+    <circle cx="419" cy="2102" r="1500" stroke="rgba(196,181,253,.30)" stroke-width="1.4"/>
+    <g class="turn" data-sun><circle cx="419" cy="2102" r="1500" stroke="url(#lit)" stroke-width="2.6"/><circle cx="419" cy="602" r="36" fill="url(#disc)"/><circle cx="419" cy="602" r="7" fill="#fff"/></g>
+  </svg>
+  <svg class="full" viewBox="0 0 838 740" id="ticks"></svg>
+  <div class="word">
+    <img src="word-streaks.webp" alt="Bello">
+    <svg viewBox="0 0 838 240"><defs><mask id="word" maskUnits="userSpaceOnUse" x="0" y="0" width="838" height="240"><image href="word-streaks.webp" width="838" height="240"/></mask>
+      <radialGradient id="warm"><stop offset=".60" stop-color="#ff9a4a"/><stop offset=".68" stop-color="#ffb268" stop-opacity=".95"/><stop offset=".78" stop-color="#ffce96" stop-opacity=".62"/><stop offset=".89" stop-color="#ffe2be" stop-opacity=".22"/><stop offset="1" stop-color="#fff0de" stop-opacity="0"/></radialGradient></defs>
+      <g mask="url(#word)"><g class="turn" data-sun><circle cx="419" cy="602" r="680" fill="url(#warm)"/></g></g></svg>
+  </div>
+  <div class="fly" id="fly"></div>
+  <h1><span>We claim you have no idea</span><span>what your model can do.</span></h1>
+  <p class="why">It suffers from an inefficient setup: it reads junk logs, waits on commands,<br>does jobs a cheaper model should do and works without a team.</p>
+  <p class="how">Bello runs your coding task on a team of models, each in its native harness,<br>each doing only the work worthy of it.</p>
+  <div class="over">Say it in Codex or Claude Code</div>
+  <div class="input">
+    <div class="who" id="who"></div>
+    <div class="say"><span id="typed"></span><span class="caret" id="caret"></span></div>
+    <div class="go"><svg width="16" height="16" viewBox="0 0 16 16"><path d="M8 13V3.5M3.8 7.6 8 3.4l4.2 4.2" fill="none" stroke="#0d1117" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+  </div>
+  <nav id="nav"></nav>
+</div>
+<script src="../feed/flow.js" data-card="hero" data-after="#ticks"></script>
+<script>
+const LOOP = 14, R = 1500, X = 419, Y = 2102;
+const NAMES = [[120, "Install"], [314, "How it works"], [511, "Watch a run"], [705, "Results"]];
+const PEACH = "255,194,133", AMBER = "255,122,23", ROSE = "214,84,120", LAVENDER = "196,181,253", COLOURS = ["255,226,192", PEACH, AMBER, ROSE, LAVENDER];
+// a ray of the sun: angle from straight up, where it begins and ends (px from the sun), its colour, strength and width
+const RAYS = [
+  [-85.3, 49, 121, 3, 0.13, 1.0], [-79.3, 26, 249, 1, 0.24, 1.2], [-77.9, 45, 112, 0, 0.11, 1.0], [-73.6, 47, 177, 0, 0.18, 1.8], [-70.9, 39, 168, 2, 0.2, 1.5], [-65.8, 39, 379, 2, 0.14, 0.8],
+  [-60.7, 35, 119, 4, 0.27, 1.5], [-57.2, 29, 152, 4, 0.14, 1.5], [-55.8, 41, 288, 4, 0.35, 1.3], [-51.8, 25, 204, 2, 0.12, 1.7], [-47.1, 41, 130, 0, 0.1, 1.1], [-44.1, 33, 162, 3, 0.37, 0.9],
+  [-39.9, 25, 256, 4, 0.16, 1.5], [-36.5, 20, 295, 1, 0.15, 1.2], [-33.0, 32, 183, 1, 0.28, 1.0], [-29.6, 23, 92, 2, 0.21, 1.6], [-24.7, 41, 421, 0, 0.11, 0.9], [-21.3, 37, 303, 1, 0.39, 0.7],
+  [-16.2, 26, 353, 0, 0.39, 1.5], [-12.0, 37, 118, 4, 0.23, 0.8], [-9.4, 35, 195, 0, 0.14, 1.3], [-6.1, 24, 172, 3, 0.31, 1.2], [-2.6, 31, 121, 0, 0.23, 0.8], [2.2, 41, 251, 0, 0.21, 1.2],
+  [4.0, 49, 320, 2, 0.31, 0.9], [8.2, 36, 301, 2, 0.1, 1.4], [13.9, 42, 395, 4, 0.17, 1.0], [16.6, 49, 176, 4, 0.36, 1.3], [20.6, 49, 332, 1, 0.35, 0.9], [23.5, 49, 362, 1, 0.19, 1.4],
+  [28.7, 41, 397, 3, 0.35, 1.4], [31.0, 33, 198, 2, 0.35, 1.0], [33.9, 42, 143, 1, 0.14, 1.6], [38.2, 29, 322, 2, 0.18, 1.7], [42.4, 31, 403, 3, 0.32, 1.0], [47.3, 38, 343, 1, 0.33, 1.6],
+  [49.8, 40, 322, 4, 0.38, 1.6], [52.8, 38, 278, 0, 0.24, 1.7], [58.8, 48, 115, 2, 0.36, 1.4], [60.8, 21, 370, 4, 0.3, 1.1], [66.0, 44, 302, 2, 0.2, 1.0], [68.4, 30, 206, 0, 0.32, 1.1],
+  [71.5, 28, 161, 1, 0.33, 0.8], [75.4, 29, 109, 3, 0.13, 0.8], [80.2, 42, 345, 2, 0.2, 1.7], [84.5, 34, 226, 4, 0.4, 1.7]];
+// a streak that flies through the word: y, length, colour, how many times a loop, where it is at t = 0
+const STREAKS = [
+  [66.0, 183, "226,218,253", 4, 0.6], [123.4, 101, "248,240,243", 5, 0.84], [70.1, 130, "220,212,254", 3, 0.47],
+  [152.1, 171, "255,213,167", 3, 0.15], [123.4, 238, "255,243,230", 3, 0.74], [127.5, 101, "255,237,217", 3, 0.59],
+  [74.2, 95, "205,202,250", 3, 0.47], [135.8, 239, "255,229,199", 3, 0.92], [90.6, 226, "230,222,251", 3, 0.94],
+  [160.3, 107, "255,160,88", 4, 0.22], [172.6, 164, "255,166,96", 3, 0.3], [107.0, 156, "246,239,244", 4, 0.59],
+  [115.2, 244, "253,246,241", 3, 0.93]];
+// what you can ask an agent that has the Bello plugin: its advisor picks the models, its delegate skill starts the run
+const ICON = {
+  codex:  '<span style="color:#fff"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor"><path d="M22.2819 9.8211a5.9847 5.9847 0 0 0-.5157-4.9108 6.0462 6.0462 0 0 0-6.5098-2.9A6.0651 6.0651 0 0 0 4.9807 4.1818a5.9847 5.9847 0 0 0-3.9977 2.9 6.0462 6.0462 0 0 0 .7427 7.0966 5.98 5.98 0 0 0 .511 4.9107 6.051 6.051 0 0 0 6.5146 2.9001A5.9847 5.9847 0 0 0 13.2599 24a6.0557 6.0557 0 0 0 5.7718-4.2058 5.9894 5.9894 0 0 0 3.9977-2.9001 6.0557 6.0557 0 0 0-.7475-7.0729zm-9.022 12.6081a4.4755 4.4755 0 0 1-2.8764-1.0408l.1419-.0804 4.7783-2.7582a.7948.7948 0 0 0 .3927-.6813v-6.7369l2.02 1.1686a.071.071 0 0 1 .038.052v5.5826a4.504 4.504 0 0 1-4.4945 4.4944zm-9.6607-4.1254a4.4708 4.4708 0 0 1-.5346-3.0137l.142.0852 4.783 2.7582a.7712.7712 0 0 0 .7806 0l5.8428-3.3685v2.3324a.0804.0804 0 0 1-.0332.0615L9.74 19.9502a4.4992 4.4992 0 0 1-6.1408-1.6464zM2.3408 7.8956a4.485 4.485 0 0 1 2.3655-1.9728V11.6a.7664.7664 0 0 0 .3879.6765l5.8144 3.3543-2.0201 1.1685a.0757.0757 0 0 1-.071 0l-4.8303-2.7865A4.504 4.504 0 0 1 2.3408 7.872zm16.5963 3.8558L13.1038 8.364 15.1192 7.2a.0757.0757 0 0 1 .071 0l4.8303 2.7913a4.4944 4.4944 0 0 1-.6765 8.1042v-5.6772a.79.79 0 0 0-.407-.667zm2.0107-3.0231l-.142-.0852-4.7735-2.7818a.7759.7759 0 0 0-.7854 0L9.409 9.2297V6.8974a.0662.0662 0 0 1 .0284-.0615l4.8303-2.7866a4.4992 4.4992 0 0 1 6.6802 4.66zM8.3065 12.863l-2.02-1.1638a.0804.0804 0 0 1-.038-.0567V6.0742a4.4992 4.4992 0 0 1 7.3757-3.4537l-.142.0805L8.704 5.459a.7948.7948 0 0 0-.3927.6813zm1.0976-2.3654l2.602-1.4998 2.6069 1.4998v2.9994l-2.5974 1.4997-2.6067-1.4997Z"/></svg></span>',
+  claude: '<span style="color:#d97757"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor"><path d="m4.7144 15.9555 4.7174-2.6471.079-.2307-.079-.1275h-.2307l-.7893-.0486-2.6956-.0729-2.3375-.0971-2.2646-.1214-.5707-.1215-.5343-.7042.0546-.3522.4797-.3218.686.0608 1.5179.1032 2.2767.1578 1.6514.0972 2.4468.255h.3886l.0546-.1579-.1336-.0971-.1032-.0972L6.973 9.8356l-2.55-1.6879-1.3356-.9714-.7225-.4918-.3643-.4614-.1578-1.0078.6557-.7225.8803.0607.2246.0607.8925.686 1.9064 1.4754 2.4893 1.8336.3643.3035.1457-.1032.0182-.0728-.164-.2733-1.3539-2.4467-1.445-2.4893-.6435-1.032-.17-.6194c-.0607-.255-.1032-.4674-.1032-.7285L6.287.1335 6.6997 0l.9957.1336.419.3642.6192 1.4147 1.0018 2.2282 1.5543 3.0296.4553.8985.2429.8318.091.255h.1579v-.1457l.1275-1.706.2368-2.0947.2307-2.6957.0789-.7589.3764-.9107.7468-.4918.5828.2793.4797.686-.0668.4433-.2853 1.8517-.5586 2.9021-.3643 1.9429h.2125l.2429-.2429.9835-1.3053 1.6514-2.0643.7286-.8196.85-.9046.5464-.4311h1.0321l.759 1.1293-.34 1.1657-1.0625 1.3478-.8804 1.1414-1.2628 1.7-.7893 1.36.0729.1093.1882-.0183 2.8535-.607 1.5421-.2794 1.8396-.3157.8318.3886.091.3946-.3278.8075-1.967.4857-2.3072.4614-3.4364.8136-.0425.0304.0486.0607 1.5482.1457.6618.0364h1.621l3.0175.2247.7892.522.4736.6376-.079.4857-1.2142.6193-1.6393-.3886-3.825-.9107-1.3113-.3279h-.1822v.1093l1.0929 1.0686 2.0035 1.8092 2.5075 2.3314.1275.5768-.3218.4554-.34-.0486-2.2039-1.6575-.85-.7468-1.9246-1.621h-.1275v.17l.4432.6496 2.3436 3.5214.1214 1.0807-.17.3521-.6071.2125-.6679-.1214-1.3721-1.9246L14.38 17.959l-1.1414-1.9428-.1397.079-.674 7.2552-.3156.3703-.7286.2793-.6071-.4614-.3218-.7468.3218-1.4753.3886-1.9246.3157-1.53.2853-1.9004.17-.6314-.0121-.0425-.1397.0182-1.4328 1.9672-2.1796 2.9446-1.7243 1.8456-.4128.164-.7164-.3704.0667-.6618.4008-.5889 2.386-3.0357 1.4389-1.882.929-1.0868-.0062-.1579h-.0546l-6.3385 4.1164-1.1293.1457-.4857-.4554.0608-.7467.2307-.2429 1.9064-1.3114Z"/></svg></span>',
+};
+const SAY = [
+  [0.4, 7, "codex", "Pick the best models for this task and run it with Bello"],
+  [7, 14, "claude", "Run this task with Bello, go for top quality"],
+];
+const TYPE = .036;   // seconds a character
+
+const $ = id => document.getElementById(id), NS = "http://www.w3.org/2000/svg";
+const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x)), seg = (t, a, b) => clamp((t - a) / (b - a));
+const make = (tag, attributes, into) => { const e = document.createElementNS(NS, tag); for (const k in attributes) e.setAttribute(k, attributes[k]); into.append(e); return e; };
+
+// ---- what stands still
+const glow = (rx, ry, x, y, rgb, a) => `radial-gradient(ellipse ${rx}px ${ry}px at ${x}px ${y}px, ${Array.from({ length: 11 }, (_, k) => `rgba(${rgb},${(a * (.5 + .5 * Math.cos(Math.PI * k / 10)) ** 1.2).toFixed(4)}) ${10 * k}%`).join(", ")})`;
+$("glow").style.background = [glow(330, 190, 150, 90, "102,110,240", .13), glow(400, 190, 640, 210, AMBER, .05), glow(420, 300, 640, 420, "124,58,237", .16)].join(", ");
+$("glow").style.webkitMaskImage = $("glow").style.maskImage = "linear-gradient(90deg, transparent 0, rgba(0,0,0,.5) 34px, #000 90px, #000 748px, rgba(0,0,0,.5) 804px, transparent 838px)";
+const rays = [make("g", {}, $("rays")), make("g", {}, $("rays"))];       // two halves that breathe in turn
+RAYS.forEach(([angle, from, to, colour, a, width], i) => {
+  const sin = Math.sin(angle * Math.PI / 180), cos = Math.cos(angle * Math.PI / 180), top = Y - R, rgb = COLOURS[colour];
+  const [x1, y1, x2, y2] = [X + from * sin, top - from * cos, X + to * sin, top - to * cos];
+  const g = make("linearGradient", { id: "ray" + i, gradientUnits: "userSpaceOnUse", x1, y1, x2, y2 }, rays[i % 2]);
+  for (const [offset, o] of [[0, 0], [.12, a], [1, 0]]) make("stop", { offset, "stop-color": `rgb(${rgb})`, "stop-opacity": o }, g);
+  make("path", { d: `M${x1} ${y1} Q${(x1 + x2) / 2} ${(y1 + y2) / 2 - Math.abs(to * .1 * sin)} ${x2} ${y2}`, stroke: `url(#ray${i})`, "stroke-width": width }, rays[i % 2]);
+});
+for (const [x] of NAMES) {
+  const th = Math.asin((x - X) / R), at = d => `${X + (R - d) * Math.sin(th)} ${Y - (R - d) * Math.cos(th)}`;
+  make("path", { d: `M${at(3)} L${at(10)}`, stroke: "rgba(255,255,255,.55)", "stroke-width": 1.2 }, $("ticks"));
+}
+const streaks = STREAKS.map(([y, w, rgb, times, phase]) => {
+  const e = document.createElement("i"); $("fly").append(e);
+  e.style.cssText = `top:${y}px;width:${w}px;background:linear-gradient(90deg, rgba(${rgb},0), rgba(${rgb},.85) 88%, #fff)`;
+  return [e, times, phase];
+});
+for (const [x, text] of NAMES) { const e = document.createElement("span"); e.textContent = text; e.style.left = x + "px"; $("nav").append(e); }
+
+// ---- what moves
+const TURN = NAMES.map(([x]) => Math.asin((x - X) / R) * 180 / Math.PI), FROM = .7, TO = 13.3;      // the sun is over the first name at FROM, over the last at TO
+window.renderAt = function (t) {
+  const turn = TURN[0] + (TURN[3] - TURN[0]) * seg(t, FROM, TO), there = Math.min(seg(t, 0, FROM), 1 - seg(t, TO, LOOP));
+  for (const e of document.querySelectorAll("[data-sun]")) { e.style.transform = `rotate(${turn}deg)`; e.style.opacity = there; }
+  const breath = .5 + .5 * Math.cos(2 * Math.PI * 3 * t / LOOP);
+  rays[0].style.opacity = .35 + .65 * breath; rays[1].style.opacity = 1 - .55 * breath;
+  for (const [e, times, phase] of streaks) e.style.transform = `translateX(${-260 + 1160 * ((times * t / LOOP + phase) % 1)}px)`;
+  const [a, b, agent, text] = SAY.find(x => t < x[1]) || SAY[SAY.length - 1], done = a + .35 + text.length * TYPE;
+  if ($("who").dataset.agent !== agent) { $("who").innerHTML = ICON[agent]; $("who").dataset.agent = agent; }
+  $("typed").textContent = t > b - .35 ? "" : text.slice(0, Math.round(text.length * seg(t, a + .35, done)));
+  $("caret").style.opacity = (t > a + .3 && t < done) || (t % 1) < .55 ? 1 : 0;
+  return new Promise(res => requestAnimationFrame(() => requestAnimationFrame(res)));
+};
+// for tools/sun_svg.py (capture.mjs --parts): the still parts, one at a time on a clear ground, and where the characters, the caret and the mark stand
+window.parts = async () => {
+  const box = id => { const b = $(id).getBoundingClientRect(); return [b.left, b.top, b.width, b.height]; }, ends = [];
+  for (const t of [5, 13]) {
+    await window.renderAt(t);
+    const n = $("typed").firstChild, r = document.createRange(), x = [box("typed")[0]];
+    for (let k = 0; k < n.length; k++) { r.setStart(n, k); r.setEnd(n, k + 1); x.push(r.getBoundingClientRect().right); }
+    ends.push(x);
+  }
+  return { parts: ["glow", "text", "say0", "say1"], ends, caret: box("caret"), who: box("who") };
+};
+window.showPart = name => {
+  let s = $("one-part");
+  if (!s) document.head.append(s = Object.assign(document.createElement("style"), { id: "one-part" }));
+  const shown = { glow: "#glow", text: ".s h1, .s h1 span, .s .why, .s .how, .s .over, .s .input, .s .go, .s .go *", say0: ".s #typed", say1: ".s #typed" }[name];
+  s.textContent = `html, body, .s { background: transparent !important } .s * { visibility: hidden !important } canvas { display: none !important } ${shown} { visibility: visible !important }`;
+  return window.renderAt(name === "say1" ? 13 : 5);
+};
+const q = new URLSearchParams(location.search);
+Promise.all([...document.images].map(i => i.decode().catch(() => {}))).then(() => document.fonts.ready).then(() => {
+  if (q.has("t") || !q.has("play")) return window.renderAt(q.has("t") ? +q.get("t") : 4.9);
+  const t0 = performance.now(), tick = () => { window.renderAt((performance.now() - t0) / 1000 % LOOP); requestAnimationFrame(tick); }; tick();   // ?play: the loop, live
+});
+</script>
+</body></html>

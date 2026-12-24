@@ -48,7 +48,7 @@ jobs:
       - name: Identify the separate exact macOS build recipe
         id: identity
         run: |
-          key=$(python scripts/build_native_codex_macos_candidate.py build-key --target darwin-arm64)
+          key=$(python bello/dev/scripts/build_native_codex_macos_candidate.py build-key --target darwin-arm64)
           [[ "$key" =~ ^[0-9a-f]{64}$ ]]
           echo "key=$key" >> "$GITHUB_OUTPUT"
           echo "artifact-name=native-codex-candidate-0177-darwin-arm64-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}" >> "$GITHUB_OUTPUT"
@@ -59,7 +59,7 @@ jobs:
           key: native-codex-candidate-0177-darwin-arm64-ready-v1-${{ steps.identity.outputs.key }}
       - name: Verify exact cached inventory hashes Mach-O and signatures before reuse
         if: steps.candidate.outputs.cache-hit == 'true'
-        run: python scripts/build_native_codex_macos_candidate.py verify-build --target darwin-arm64 --candidate native-candidate --restore-executable-modes
+        run: python bello/dev/scripts/build_native_codex_macos_candidate.py verify-build --target darwin-arm64 --candidate native-candidate --restore-executable-modes
       - name: Configure isolated build paths
         if: steps.candidate.outputs.cache-hit != 'true'
         run: |
@@ -90,7 +90,7 @@ jobs:
           restore-keys: native-codex-candidate-0177-darwin-arm64-cargo-v1-
       - name: Apply the exact current 0.177 candidate patch
         if: steps.candidate.outputs.cache-hit != 'true'
-        run: python scripts/prepare_native_codex_candidate.py prepare --source native-source
+        run: python bello/dev/scripts/prepare_native_codex_candidate.py prepare --source native-source
       - name: Download and verify pinned arm64 V8 v152.2 artifacts
         if: steps.candidate.outputs.cache-hit != 'true'
         run: |
@@ -101,7 +101,7 @@ jobs:
           for name in "$archive" "$binding"; do
             curl --fail --location --retry 3 "$base/$name" -o "$RUNNER_TEMP/bello-macos-candidate-0177-v8/$name"
           done
-          python scripts/build_native_codex_macos_candidate.py verify-v8 --directory "$RUNNER_TEMP/bello-macos-candidate-0177-v8"
+          python bello/dev/scripts/build_native_codex_macos_candidate.py verify-v8 --directory "$RUNNER_TEMP/bello-macos-candidate-0177-v8"
           echo "RUSTY_V8_ARCHIVE=$RUNNER_TEMP/bello-macos-candidate-0177-v8/$archive" >> "$GITHUB_ENV"
           echo "RUSTY_V8_SRC_BINDING_PATH=$RUNNER_TEMP/bello-macos-candidate-0177-v8/$binding" >> "$GITHUB_ENV"
       - name: Compile native Codex and code-mode host without post-link mutation
@@ -132,9 +132,9 @@ jobs:
           key: ${{ steps.cargo_cache.outputs.cache-primary-key }}
       - name: Capture signed Mach-O binaries licenses exact source and build receipt
         if: steps.candidate.outputs.cache-hit != 'true'
-        run: python scripts/build_native_codex_macos_candidate.py snapshot-build --target darwin-arm64 --source native-source --release "$CARGO_TARGET_DIR/aarch64-apple-darwin/release" --cargo-home "$CARGO_HOME" --output native-candidate
+        run: python bello/dev/scripts/build_native_codex_macos_candidate.py snapshot-build --target darwin-arm64 --source native-source --release "$CARGO_TARGET_DIR/aarch64-apple-darwin/release" --cargo-home "$CARGO_HOME" --output native-candidate
       - name: Verify every file exact identity and native signature
-        run: python scripts/build_native_codex_macos_candidate.py verify-build --target darwin-arm64 --candidate native-candidate
+        run: python bello/dev/scripts/build_native_codex_macos_candidate.py verify-build --target darwin-arm64 --candidate native-candidate
       - name: Preserve exact verified candidate cache
         if: steps.candidate.outputs.cache-hit != 'true'
         continue-on-error: true
@@ -175,17 +175,17 @@ jobs:
           name: ${{ needs.macos-build.outputs.artifact-name }}
           path: native-candidate
       - name: Verify every byte and native signature before executing candidate
-        run: python scripts/build_native_codex_macos_candidate.py verify-build --target darwin-arm64 --candidate native-candidate --restore-executable-modes
+        run: python bello/dev/scripts/build_native_codex_macos_candidate.py verify-build --target darwin-arm64 --candidate native-candidate --restore-executable-modes
       - name: Install CPU inference and local proof dependencies
-        run: python -m pip install -e '.[log-distiller,test]'
+        run: python -m pip install -e './bello[log-distiller,test]'
       - name: Validate separate macOS build, qualifier, packaging and branch routing contracts
-        run: python -m pytest -q tests/test_build_native_codex_macos_candidate.py tests/test_verify_native_codex_macos_candidate.py tests/test_verify_native_codex_context.py tests/test_native_context_release_binding.py tests/test_release_native_codex_candidate.py tests/test_native_codex_macos_candidate_workflow.py tests/test_native_codex_release_workflow.py tests/test_github_branch_workflow.py --junitxml=native-candidate-tests.xml
+        run: python -m pytest -q bello/dev/tests/test_build_native_codex_macos_candidate.py bello/dev/tests/test_verify_native_codex_macos_candidate.py bello/dev/tests/test_verify_native_codex_context.py bello/dev/tests/test_native_context_release_binding.py bello/dev/tests/test_release_native_codex_candidate.py bello/dev/tests/test_native_codex_macos_candidate_workflow.py bello/dev/tests/test_native_codex_release_workflow.py bello/dev/tests/test_github_branch_workflow.py --junitxml=native-candidate-tests.xml
       - name: Prove selection9 async15 history1 context8 and CPU inference4 plus bypass2
-        run: python scripts/verify_native_codex_macos_candidate.py --candidate native-candidate --target darwin-arm64 --output-dir candidate-proof --modernbert
+        run: python bello/dev/scripts/verify_native_codex_macos_candidate.py --candidate native-candidate --target darwin-arm64 --output-dir candidate-proof --modernbert
       - name: Package only the qualified exact candidate with all installable hashes
-        run: python scripts/release_native_codex_candidate.py package --target darwin-arm64 --candidate native-candidate --qualification candidate-proof --output "$RUNNER_TEMP/native-release"
+        run: python bello/dev/scripts/release_native_codex_candidate.py package --target darwin-arm64 --candidate native-candidate --qualification candidate-proof --output "$RUNNER_TEMP/native-release"
       - name: Prove the real fresh-cache installer and installed native CPU pipeline
-        run: python scripts/release_native_codex_candidate.py install-local --target darwin-arm64 --artifact "$RUNNER_TEMP/native-release" --runtime-root "$RUNNER_TEMP/bello-0177-release-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" --output "$RUNNER_TEMP/release-receipts/installed" --modernbert
+        run: python bello/dev/scripts/release_native_codex_candidate.py install-local --target darwin-arm64 --artifact "$RUNNER_TEMP/native-release" --runtime-root "$RUNNER_TEMP/bello-0177-release-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" --output "$RUNNER_TEMP/release-receipts/installed" --modernbert
       - name: Bind commit, binary, qualification, archive and installed proof together
         shell: python
         env:

@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8">
+<meta name="shot" content="838x128">
+<title>Strip 6: the current card's circles alone</title>
+<link rel="stylesheet" href="../feed.css">
+<style>
+  .s { height: 128px; }
+  .track { position: absolute; left: 0; right: 0; top: 0; height: 128px;
+    -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 110px, #000 728px, transparent 100%); mask-image: linear-gradient(90deg, transparent 0, #000 110px, #000 728px, transparent 100%); }
+  .row { position: absolute; left: 0; top: 14px; display: flex; will-change: transform; }
+  .it { width: 150px; text-align: center; }
+  .orb { width: 60px; height: 60px; margin: 0 auto; border-radius: 50%; display: grid; place-items: center; transform: scale(var(--k, .9));
+    background: color-mix(in srgb, var(--a) calc(11% + var(--on, 0) * 9%), #0d1117); border: 1px solid color-mix(in srgb, var(--a) calc(34% + var(--on, 0) * 46%), #0d1117); }
+  .nm { margin-top: 12px; font-size: 16px; line-height: 20px; letter-spacing: -.2px; color: color-mix(in srgb, #fff calc(var(--on, 0) * 100%), #8d9197); }
+</style></head>
+<body>
+<div class="s">
+  <div class="track"><div class="row" id="row"></div></div>
+</div>
+<script src="agents.js"></script>
+<script>
+const HOLD = 2, N = ITEMS.length, LOOP = N * HOLD, STEP = 150, row = $("row");
+for (let c = 0; c < 3; c++) for (const [k, n, a] of ITEMS) row.insertAdjacentHTML("beforeend", `<div class="it" style="--a:${a}"><div class="orb">${mark(k, 28)}</div><div class="nm">${n}</div></div>`);
+start(t => {
+  const k = Math.floor(t / HOLD), x = 344 - N * STEP - STEP * (k + inOut((t - k * HOLD) / .5));
+  row.style.transform = `translateX(${Math.round(x * 2) / 2}px)`;
+  [...row.children].forEach((el, i) => { const on = Math.max(0, 1 - Math.abs(x + i * STEP + STEP / 2 - 419) / STEP); el.style.setProperty("--on", on.toFixed(3)); el.style.setProperty("--k", (.9 + .12 * on).toFixed(3)); });
+});
+</script>
+</body></html>

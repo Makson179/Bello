@@ -8,7 +8,7 @@
   "plugins": [
     {
       "name": "bello",
-      "source": "./plugins/bello",
+      "source": "./bello/plugins/bello",
       "description": "Choose a Bello configuration, then launch and monitor a supervised coding task from Claude Code.",
       "category": "productivity",
       "tags": ["bello", "coding-agent", "supervisor"]

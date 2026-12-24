@@ -50,7 +50,7 @@ jobs:
           from packaging.version import Version
 
           tag = os.environ["RELEASE_TAG"]
-          with open("pyproject.toml", "rb") as handle:
+          with open("bello/pyproject.toml", "rb") as handle:
               version = tomllib.load(handle)["project"]["version"]
           expected = f"v{version}"
           if tag != expected:
@@ -84,7 +84,7 @@ jobs:
           print(f"Building {tag} from commit {source_sha}")
           PY
       - name: Build
-        run: python -m build
+        run: python -m build --outdir dist bello
       - name: Check metadata
         run: twine check dist/*
       - name: Verify prompt package data
@@ -127,7 +127,7 @@ jobs:
       - name: Install build tooling
         run: python -m pip install --upgrade build twine
       - name: Build platform wheel
-        run: python -m build --wheel
+        run: python -m build --wheel --outdir dist bello
       - name: Check metadata and mandatory native assets
         shell: pwsh
         run: |

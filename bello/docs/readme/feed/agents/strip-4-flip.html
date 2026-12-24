@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8">
+<meta name="shot" content="838x88">
+<title>Strip 4: four places, the names turn over</title>
+<link rel="stylesheet" href="../feed.css">
+<style>
+  .s { height: 88px; }
+  .slot { position: absolute; top: 0; height: 88px; overflow: hidden;
+    -webkit-mask-image: linear-gradient(180deg, transparent 4px, #000 26px, #000 62px, transparent 84px); mask-image: linear-gradient(180deg, transparent 4px, #000 26px, #000 62px, transparent 84px); }
+  .u { position: absolute; left: 0; right: 0; top: 0; height: 88px; display: flex; justify-content: center; align-items: center; gap: 12px; font-size: 24px; letter-spacing: -.7px; white-space: nowrap; }
+</style></head>
+<body>
+<div class="s">
+  <div id="slots"></div>
+</div>
+<script src="agents.js"></script>
+<script>
+// Four names at a time; every 3 s they roll over to the other four, one after another.
+const X = [[14, 172], [190, 222], [410, 198], [610, 214]];   // [left, width] of each place, by its longer name
+const LOOP = 6, H = 66, box = $("slots");
+for (let i = 0; i < 4; i++) box.insertAdjacentHTML("beforeend", `<div class="slot" style="left:${X[i][0]}px;width:${X[i][1]}px">${[i, i + 4].map(j => `<div class="u">${mark(ITEMS[j][0], 28)}<span>${ITEMS[j][1]}</span></div>`).join("")}</div>`);
+start(t => {
+  [...box.children].forEach((s, i) => {
+    const k = Math.floor(t / 3), p = inOut((t - k * 3 - 2 - i * .1) / .65), pos = k + p;
+    [...s.children].forEach((u, j) => { const d = mod(j - pos + 1, 2) - 1; u.style.transform = `translateY(${(d * H).toFixed(2)}px)`; u.style.opacity = clamp(1.25 - Math.abs(d) * 1.5).toFixed(3); });
+  });
+});
+</script>
+</body></html>

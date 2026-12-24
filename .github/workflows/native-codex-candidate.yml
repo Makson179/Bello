@@ -47,7 +47,7 @@ jobs:
       - name: Identify exact 0.177 candidate build inputs
         id: identity
         run: |
-          key=$(python scripts/build_native_codex_candidate.py build-key --target linux-x64)
+          key=$(python bello/dev/scripts/build_native_codex_candidate.py build-key --target linux-x64)
           [[ "$key" =~ ^[0-9a-f]{64}$ ]]
           echo "key=$key" >> "$GITHUB_OUTPUT"
           echo "artifact-name=native-codex-candidate-0177-linux-x64-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}" >> "$GITHUB_OUTPUT"
@@ -58,7 +58,7 @@ jobs:
           key: native-codex-candidate-0177-linux-x64-ready-v1-${{ steps.identity.outputs.key }}
       - name: Validate exact cached receipt and every binary before reuse
         if: steps.candidate.outputs.cache-hit == 'true'
-        run: python scripts/build_native_codex_candidate.py verify-build --target linux-x64 --candidate native-candidate
+        run: python bello/dev/scripts/build_native_codex_candidate.py verify-build --target linux-x64 --candidate native-candidate
       - name: Configure isolated native build paths
         if: steps.candidate.outputs.cache-hit != 'true'
         run: |
@@ -94,7 +94,7 @@ jobs:
           restore-keys: native-codex-candidate-0177-linux-x64-cargo-v1-
       - name: Apply only the pinned 0.177 candidate patch
         if: steps.candidate.outputs.cache-hit != 'true'
-        run: python scripts/prepare_native_codex_candidate.py prepare --source native-source
+        run: python bello/dev/scripts/prepare_native_codex_candidate.py prepare --source native-source
       - name: Download and verify pinned V8 v152.2 artifacts
         if: steps.candidate.outputs.cache-hit != 'true'
         run: |
@@ -105,7 +105,7 @@ jobs:
           for name in "$archive" "$binding"; do
             curl --fail --location --retry 3 "$base/$name" -o "$RUNNER_TEMP/bello-candidate-0177-v8/$name"
           done
-          python scripts/prepare_native_codex_candidate.py verify-v8 --target linux-x64 --directory "$RUNNER_TEMP/bello-candidate-0177-v8"
+          python bello/dev/scripts/prepare_native_codex_candidate.py verify-v8 --target linux-x64 --directory "$RUNNER_TEMP/bello-candidate-0177-v8"
           echo "RUSTY_V8_ARCHIVE=$RUNNER_TEMP/bello-candidate-0177-v8/$archive" >> "$GITHUB_ENV"
           echo "RUSTY_V8_SRC_BINDING_PATH=$RUNNER_TEMP/bello-candidate-0177-v8/$binding" >> "$GITHUB_ENV"
       - name: Finalize bwrap before compiling its digest into Codex
@@ -146,9 +146,9 @@ jobs:
           key: ${{ steps.cargo_cache.outputs.cache-primary-key }}
       - name: Snapshot all binaries and immutable build receipt independently of proof
         if: steps.candidate.outputs.cache-hit != 'true'
-        run: python scripts/build_native_codex_candidate.py snapshot-build --target linux-x64 --source native-source --release "$CARGO_TARGET_DIR/x86_64-unknown-linux-gnu/release" --cargo-home "$CARGO_HOME" --output native-candidate
+        run: python bello/dev/scripts/build_native_codex_candidate.py snapshot-build --target linux-x64 --source native-source --release "$CARGO_TARGET_DIR/x86_64-unknown-linux-gnu/release" --cargo-home "$CARGO_HOME" --output native-candidate
       - name: Verify every candidate file and exact build identity
-        run: python scripts/build_native_codex_candidate.py verify-build --target linux-x64 --candidate native-candidate
+        run: python bello/dev/scripts/build_native_codex_candidate.py verify-build --target linux-x64 --candidate native-candidate
       - name: Preserve exact verified candidate cache
         if: steps.candidate.outputs.cache-hit != 'true'
         continue-on-error: true
@@ -195,7 +195,7 @@ jobs:
       - name: Identify exact 0.177 candidate build inputs
         id: identity
         run: |
-          $key = python scripts/build_native_codex_candidate.py build-key --target windows-x64
+          $key = python bello/dev/scripts/build_native_codex_candidate.py build-key --target windows-x64
           if ($LASTEXITCODE -ne 0 -or $key -notmatch '^[0-9a-f]{64}$') { throw 'Invalid candidate build identity' }
           "key=$key" >> $env:GITHUB_OUTPUT
           "artifact-name=native-codex-candidate-0177-windows-x64-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}" >> $env:GITHUB_OUTPUT
@@ -206,7 +206,7 @@ jobs:
           key: native-codex-candidate-0177-windows-x64-ready-v1-${{ steps.identity.outputs.key }}
       - name: Validate exact cached receipt and every binary before reuse
         if: steps.candidate.outputs.cache-hit == 'true'
-        run: python scripts/build_native_codex_candidate.py verify-build --target windows-x64 --candidate native-candidate
+        run: python bello/dev/scripts/build_native_codex_candidate.py verify-build --target windows-x64 --candidate native-candidate
       - name: Configure isolated native build paths
         if: steps.candidate.outputs.cache-hit != 'true'
         run: |
@@ -242,7 +242,7 @@ jobs:
           restore-keys: native-codex-candidate-0177-windows-x64-cargo-v1-
       - name: Apply only the pinned 0.177 candidate patch
         if: steps.candidate.outputs.cache-hit != 'true'
-        run: python scripts/prepare_native_codex_candidate.py prepare --source native-source
+        run: python bello/dev/scripts/prepare_native_codex_candidate.py prepare --source native-source
       - name: Download and verify pinned V8 v152.2 artifacts
         if: steps.candidate.outputs.cache-hit != 'true'
         run: |
@@ -254,7 +254,7 @@ jobs:
           foreach ($name in @($archive, $binding)) {
             Invoke-WebRequest "$base/$name" -OutFile (Join-Path $v8 $name)
           }
-          python scripts/prepare_native_codex_candidate.py verify-v8 --target windows-x64 --directory $v8
+          python bello/dev/scripts/prepare_native_codex_candidate.py verify-v8 --target windows-x64 --directory $v8
           if ($LASTEXITCODE -ne 0) { throw 'Pinned V8 verification failed' }
           "RUSTY_V8_ARCHIVE=$(Join-Path $v8 $archive)" >> $env:GITHUB_ENV
           "RUSTY_V8_SRC_BINDING_PATH=$(Join-Path $v8 $binding)" >> $env:GITHUB_ENV
@@ -286,9 +286,9 @@ jobs:
           key: ${{ steps.cargo_cache.outputs.cache-primary-key }}
       - name: Snapshot all binaries and immutable build receipt independently of proof
         if: steps.candidate.outputs.cache-hit != 'true'
-        run: python scripts/build_native_codex_candidate.py snapshot-build --target windows-x64 --source native-source --release "$env:CARGO_TARGET_DIR/x86_64-pc-windows-msvc/release" --cargo-home "$env:CARGO_HOME" --output native-candidate
+        run: python bello/dev/scripts/build_native_codex_candidate.py snapshot-build --target windows-x64 --source native-source --release "$env:CARGO_TARGET_DIR/x86_64-pc-windows-msvc/release" --cargo-home "$env:CARGO_HOME" --output native-candidate
       - name: Verify every candidate file and exact build identity
-        run: python scripts/build_native_codex_candidate.py verify-build --target windows-x64 --candidate native-candidate
+        run: python bello/dev/scripts/build_native_codex_candidate.py verify-build --target windows-x64 --candidate native-candidate
       - name: Preserve exact verified candidate cache
         if: steps.candidate.outputs.cache-hit != 'true'
         continue-on-error: true
@@ -327,19 +327,19 @@ jobs:
           name: ${{ needs.linux-build.outputs.artifact-name }}
           path: native-candidate
       - name: Verify all receipt hashes before restoring executable modes
-        run: python scripts/build_native_codex_candidate.py verify-build --target linux-x64 --candidate native-candidate --restore-executable-modes
+        run: python bello/dev/scripts/build_native_codex_candidate.py verify-build --target linux-x64 --candidate native-candidate --restore-executable-modes
       - name: Install CPU inference and local proof dependencies
         run: |
           python -m pip install "torch>=2.15.0,<3" --index-url https://download.pytorch.org/whl/cpu
-          python -m pip install -e ".[log-distiller,test]"
+          python -m pip install -e "./bello[log-distiller,test]"
       - name: Validate build, qualifier, packaging and branch routing contracts
-        run: python -m pytest -q tests/test_native_codex_candidate.py tests/test_build_native_codex_candidate.py tests/test_verify_native_codex_candidate.py tests/test_verify_native_codex_context.py tests/test_native_context_release_binding.py tests/test_release_native_codex_candidate.py tests/test_native_codex_candidate_workflow.py tests/test_native_codex_release_workflow.py tests/test_github_branch_workflow.py --junitxml=native-candidate-tests.xml
+        run: python -m pytest -q bello/dev/tests/test_native_codex_candidate.py bello/dev/tests/test_build_native_codex_candidate.py bello/dev/tests/test_verify_native_codex_candidate.py bello/dev/tests/test_verify_native_codex_context.py bello/dev/tests/test_native_context_release_binding.py bello/dev/tests/test_release_native_codex_candidate.py bello/dev/tests/test_native_codex_candidate_workflow.py bello/dev/tests/test_native_codex_release_workflow.py bello/dev/tests/test_github_branch_workflow.py --junitxml=native-candidate-tests.xml
       - name: Qualify selection9 async15 history1 context8, Linux sandbox and six real CPU ModernBERT cases
-        run: python scripts/verify_native_codex_candidate.py --candidate native-candidate --target linux-x64 --output-dir candidate-proof --modernbert
+        run: python bello/dev/scripts/verify_native_codex_candidate.py --candidate native-candidate --target linux-x64 --output-dir candidate-proof --modernbert
       - name: Package only this job's qualified exact candidate
-        run: python scripts/release_native_codex_candidate.py package --target linux-x64 --candidate native-candidate --qualification candidate-proof --output "$RUNNER_TEMP/native-release"
+        run: python bello/dev/scripts/release_native_codex_candidate.py package --target linux-x64 --candidate native-candidate --qualification candidate-proof --output "$RUNNER_TEMP/native-release"
       - name: Cold-install that archive through the production private cache and repeat every proof
-        run: python scripts/release_native_codex_candidate.py install-local --target linux-x64 --artifact "$RUNNER_TEMP/native-release" --runtime-root "$RUNNER_TEMP/bello-0177-release-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" --output "$RUNNER_TEMP/release-receipts/installed" --modernbert
+        run: python bello/dev/scripts/release_native_codex_candidate.py install-local --target linux-x64 --artifact "$RUNNER_TEMP/native-release" --runtime-root "$RUNNER_TEMP/bello-0177-release-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" --output "$RUNNER_TEMP/release-receipts/installed" --modernbert
       - name: Bind commit, binary, qualification, archive and installed proof together
         shell: python
         env:
@@ -573,26 +573,26 @@ jobs:
           name: ${{ needs.windows-build.outputs.artifact-name }}
           path: native-candidate
       - name: Verify all receipt hashes before executing any candidate
-        run: python scripts/build_native_codex_candidate.py verify-build --target windows-x64 --candidate native-candidate
+        run: python bello/dev/scripts/build_native_codex_candidate.py verify-build --target windows-x64 --candidate native-candidate
       - name: Install CPU inference and local proof dependencies
         run: |
           python -m pip install "torch>=2.15.0,<3" --index-url https://download.pytorch.org/whl/cpu
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -m pip install -e ".[log-distiller,test]"
+          python -m pip install -e "./bello[log-distiller,test]"
           exit $LASTEXITCODE
       - name: Validate build, qualifier, packaging and branch routing contracts
-        run: python -m pytest -q tests/test_native_codex_candidate.py tests/test_build_native_codex_candidate.py tests/test_verify_native_codex_candidate.py tests/test_verify_native_codex_context.py tests/test_native_context_release_binding.py tests/test_release_native_codex_candidate.py tests/test_native_codex_candidate_workflow.py tests/test_native_codex_release_workflow.py tests/test_github_branch_workflow.py --junitxml=native-candidate-tests.xml
+        run: python -m pytest -q bello/dev/tests/test_native_codex_candidate.py bello/dev/tests/test_build_native_codex_candidate.py bello/dev/tests/test_verify_native_codex_candidate.py bello/dev/tests/test_verify_native_codex_context.py bello/dev/tests/test_native_context_release_binding.py bello/dev/tests/test_release_native_codex_candidate.py bello/dev/tests/test_native_codex_candidate_workflow.py bello/dev/tests/test_native_codex_release_workflow.py bello/dev/tests/test_github_branch_workflow.py --junitxml=native-candidate-tests.xml
       - name: Qualify selection9 async15 history1 context8 and six real CPU ModernBERT cases
-        run: python scripts/verify_native_codex_candidate.py --candidate native-candidate --target windows-x64 --output-dir candidate-proof --modernbert
+        run: python bello/dev/scripts/verify_native_codex_candidate.py --candidate native-candidate --target windows-x64 --output-dir candidate-proof --modernbert
       - name: Package only this job's qualified exact candidate
         run: |
-          python scripts/release_native_codex_candidate.py package --target windows-x64 --candidate native-candidate --qualification candidate-proof --output "$env:RUNNER_TEMP/native-release"
+          python bello/dev/scripts/release_native_codex_candidate.py package --target windows-x64 --candidate native-candidate --qualification candidate-proof --output "$env:RUNNER_TEMP/native-release"
           exit $LASTEXITCODE
       - name: Cold-install that archive on this OS through the production private cache and repeat every proof
         run: |
           # The private per-user anchor, not the shared runner temp, holds the native cache.
           $runtimeRoot = Join-Path $env:LOCALAPPDATA "bello-0177-release-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
-          python scripts/release_native_codex_candidate.py install-local --target windows-x64 --artifact "$env:RUNNER_TEMP/native-release" --runtime-root "$runtimeRoot" --output "$env:RUNNER_TEMP/release-receipts/installed" --modernbert
+          python bello/dev/scripts/release_native_codex_candidate.py install-local --target windows-x64 --artifact "$env:RUNNER_TEMP/native-release" --runtime-root "$runtimeRoot" --output "$env:RUNNER_TEMP/release-receipts/installed" --modernbert
           exit $LASTEXITCODE
       - name: Bind commit, binary, qualification, archive and installed proof together
         shell: python

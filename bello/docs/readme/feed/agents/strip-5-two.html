@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8">
+<meta name="shot" content="838x116">
+<title>Strip 5: companies one way, models the other</title>
+<link rel="stylesheet" href="../feed.css">
+<style>
+  .s { height: 116px; }
+  .track { position: absolute; left: 0; right: 0; height: 50px; overflow: hidden;
+    -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 110px, #000 728px, transparent 100%); mask-image: linear-gradient(90deg, transparent 0, #000 110px, #000 728px, transparent 100%); }
+  .row { position: absolute; left: 0; top: 0; height: 50px; display: flex; will-change: transform; }
+  .pat { width: 1240px; display: flex; justify-content: space-between; align-items: center; flex: none; }
+  .pat::after { content: ''; width: 0; }
+  .u { display: flex; align-items: center; gap: 10px; font-size: 20px; letter-spacing: -.5px; white-space: nowrap; }
+  .two .u { color: #8a9099; } .two .mk { opacity: .62; }
+</style></head>
+<body>
+<div class="s">
+  <div class="track" style="top:8px"><div class="row" id="a"></div></div>
+  <div class="track two" style="top:58px"><div class="row" id="b"></div></div>
+</div>
+<script src="agents.js"></script>
+<script>
+// 1240 px in 15.5 s at 20 frames a second is 8 device pixels a frame.
+const LOOP = 15.5, P = 1240;
+const pat = l => `<div class="pat">${l.map(([k, n]) => `<div class="u">${mark(k, 22)}<span>${n}</span></div>`).join("")}</div>`;
+$("a").innerHTML = pat(ITEMS).repeat(2); $("b").innerHTML = pat(MODELS).repeat(2);
+start(t => { const x = Math.round(mod(t / LOOP, 1) * P * 2) / 2; $("a").style.transform = `translateX(${-x}px)`; $("b").style.transform = `translateX(${x - P}px)`; });
+</script>
+</body></html>

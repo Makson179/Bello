@@ -21,7 +21,7 @@ jobs:
         with:
           node-version: "24"
           cache: npm
-          cache-dependency-path: supervisor/pi_worker/package-lock.json
+          cache-dependency-path: bello/supervisor/pi_worker/package-lock.json
       - uses: actions/setup-python@v7
         id: python
         with:
@@ -69,24 +69,24 @@ jobs:
             fi
           fi
       - name: Install pinned Pi runtime
-        working-directory: supervisor/pi_worker
+        working-directory: bello/supervisor/pi_worker
         run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Install Python package and optional SDK
-        run: python -m pip install -e ".[test,claude]" wheel
+        run: python -m pip install -e "./bello[test,claude]" wheel
       - name: Run Pi worker tests
-        working-directory: supervisor/pi_worker
+        working-directory: bello/supervisor/pi_worker
         env:
           BELLO_TEST_PYTHON: ${{ steps.python.outputs.python-path }}
         run: npm test
       - name: Run Python tests except the separately gated Pi integration
         env:
           BELLO_REQUIRE_NATIVE_SANDBOX: "1"
-        run: python -m pytest -q --ignore=tests/test_runtime_pi_integration.py
+        run: python -m pytest -q bello/dev/tests --ignore=bello/dev/tests/test_runtime_pi_integration.py
       - name: Run real offline Pi SDK and native sandbox integration
         env:
           BELLO_REQUIRE_NATIVE_SANDBOX: "1"
           BELLO_REQUIRE_PI_INTEGRATION: "1"
-        run: python -m pytest -q tests/test_runtime_pi_integration.py
+        run: python -m pytest -q bello/dev/tests/test_runtime_pi_integration.py
 
   native-platforms:
     name: ${{ matrix.name }} / Python ${{ matrix.python-version }}
@@ -112,7 +112,7 @@ jobs:
         with:
           node-version: "24"
           cache: npm
-          cache-dependency-path: supervisor/pi_worker/package-lock.json
+          cache-dependency-path: bello/supervisor/pi_worker/package-lock.json
       - uses: actions/setup-python@v7
         id: python
         with:
@@ -123,20 +123,20 @@ jobs:
         with:
           targets: x86_64-pc-windows-msvc
       - name: Install pinned Pi runtime
-        working-directory: supervisor/pi_worker
+        working-directory: bello/supervisor/pi_worker
         run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Install Python package and optional SDK
-        run: python -m pip install ".[test,claude]" wheel
+        run: python -m pip install "./bello[test,claude]" wheel
       - name: Stage and prepare the Windows native helper
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $helper = Resolve-Path "native/windows-sandbox/target/x86_64-pc-windows-msvc/release/bello-windows-sandbox.exe"
-          $sourceBin = Join-Path $PWD "supervisor/runtime/bin"
+          $helper = Resolve-Path "bello/dev/native/windows-sandbox/target/x86_64-pc-windows-msvc/release/bello-windows-sandbox.exe"
+          $sourceBin = Join-Path $PWD "bello/supervisor/runtime/bin"
           New-Item -ItemType Directory -Force -Path $sourceBin | Out-Null
           Copy-Item $helper (Join-Path $sourceBin "bello-windows-sandbox.exe")
-          Copy-Item "native/windows-sandbox/THIRD_PARTY_NOTICES.txt" (Join-Path $sourceBin "THIRD_PARTY_NOTICES.txt")
-          ./native/windows-sandbox/ci/verify_host_setup.ps1 `
+          Copy-Item "bello/dev/native/windows-sandbox/THIRD_PARTY_NOTICES.txt" (Join-Path $sourceBin "THIRD_PARTY_NOTICES.txt")
+          ./bello/dev/native/windows-sandbox/ci/verify_host_setup.ps1 `
             -Helper $helper -Phase Prepare `
             -SnapshotPath (Join-Path $env:RUNNER_TEMP "bello-host-setup-baseline.json") `
             -Report (Join-Path $env:RUNNER_TEMP "bello-host-setup-prepare.json")
@@ -144,7 +144,7 @@ jobs:
           $checkoutRoot = [IO.Path]::GetPathRoot((Get-Item -LiteralPath $env:GITHUB_WORKSPACE).FullName)
           if ($checkoutRoot -notmatch '^[A-Za-z]:\\$') { throw "checkout is not on a literal local drive" }
           if ($checkoutRoot -ine $setup.systemRoot) {
-            ./native/windows-sandbox/ci/verify_host_setup.ps1 `
+            ./bello/dev/native/windows-sandbox/ci/verify_host_setup.ps1 `
               -Helper $helper -Phase Prepare -Drive $checkoutRoot.Substring(0, 2) `
               -SnapshotPath (Join-Path $env:RUNNER_TEMP "bello-checkout-drive-baseline.json") `
               -Report (Join-Path $env:RUNNER_TEMP "bello-checkout-drive-prepare.json")
@@ -153,8 +153,8 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $helper = Resolve-Path "native/windows-sandbox/target/x86_64-pc-windows-msvc/release/bello-windows-sandbox.exe"
-          ./native/windows-sandbox/ci/verify_null_device.ps1 `
+          $helper = Resolve-Path "bello/dev/native/windows-sandbox/target/x86_64-pc-windows-msvc/release/bello-windows-sandbox.exe"
+          ./bello/dev/native/windows-sandbox/ci/verify_null_device.ps1 `
             -Helper $helper -Phase Prepare `
             -SnapshotPath (Join-Path $env:RUNNER_TEMP "bello-null-device-baseline.json") `
             -Report (Join-Path $env:RUNNER_TEMP "bello-null-device-prepare.json")
@@ -163,8 +163,8 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $helper = Resolve-Path "supervisor/runtime/bin/bello-windows-sandbox.exe"
-          ./native/windows-sandbox/ci/verify_network_setup.ps1 `
+          $helper = Resolve-Path "bello/supervisor/runtime/bin/bello-windows-sandbox.exe"
+          ./bello/dev/native/windows-sandbox/ci/verify_network_setup.ps1 `
             -Helper $helper -Phase Prepare `
             -SnapshotPath (Join-Path $env:RUNNER_TEMP "bello-network-baseline.json") `
             -Report (Join-Path $env:RUNNER_TEMP "bello-network-prepare.json")
@@ -173,22 +173,22 @@ jobs:
         continue-on-error: true
         shell: pwsh
         run: |
-          ./native/windows-sandbox/ci/collect_network_service_events.ps1 `
+          ./bello/dev/native/windows-sandbox/ci/collect_network_service_events.ps1 `
             -Report (Join-Path $env:RUNNER_TEMP "bello-network-service-events.json")
       - name: Run Pi worker tests
-        working-directory: supervisor/pi_worker
+        working-directory: bello/supervisor/pi_worker
         env:
           BELLO_TEST_PYTHON: ${{ steps.python.outputs.python-path }}
         run: npm test
       - name: Run full applicable Python suite except the separately gated Pi integration
         env:
           BELLO_REQUIRE_PI_INTEGRATION: "1"
-        run: python -m pytest -v -o faulthandler_timeout=120 --ignore=tests/test_runtime_pi_integration.py
+        run: python -m pytest -v -o faulthandler_timeout=120 bello/dev/tests --ignore=bello/dev/tests/test_runtime_pi_integration.py
       - name: Run real offline Pi SDK and native sandbox integration
         env:
           BELLO_REQUIRE_NATIVE_SANDBOX: "1"
           BELLO_REQUIRE_PI_INTEGRATION: "1"
-        run: python -m pytest -q tests/test_runtime_pi_integration.py
+        run: python -m pytest -q bello/dev/tests/test_runtime_pi_integration.py
       - name: Exercise installed CLI help
         run: bello --help
       - name: Report Windows runner image
@@ -197,15 +197,15 @@ jobs:
         run: Write-Output "$env:ImageOS $env:ImageVersion"
       - name: Verify doctor has no legacy executor dependency
         if: runner.os == 'Windows'
-        run: python -m pytest -q tests/test_doctor.py::test_doctor_does_not_start_the_removed_codex_executor
+        run: python -m pytest -q bello/dev/tests/test_doctor.py::test_doctor_does_not_start_the_removed_codex_executor
       - name: Restore and verify offline network setup
         if: always() && runner.os == 'Windows'
         shell: pwsh
         run: |
           $snapshot = Join-Path $env:RUNNER_TEMP "bello-network-baseline.json"
           if (Test-Path -LiteralPath $snapshot) {
-            $helper = Resolve-Path "supervisor/runtime/bin/bello-windows-sandbox.exe"
-            ./native/windows-sandbox/ci/verify_network_setup.ps1 `
+            $helper = Resolve-Path "bello/supervisor/runtime/bin/bello-windows-sandbox.exe"
+            ./bello/dev/native/windows-sandbox/ci/verify_network_setup.ps1 `
               -Helper $helper -Phase Restore -SnapshotPath $snapshot `
               -Report (Join-Path $env:RUNNER_TEMP "bello-network-restore.json")
           }
@@ -215,8 +215,8 @@ jobs:
         run: |
           $snapshot = Join-Path $env:RUNNER_TEMP "bello-null-device-baseline.json"
           if (Test-Path -LiteralPath $snapshot) {
-            $helper = Resolve-Path "native/windows-sandbox/target/x86_64-pc-windows-msvc/release/bello-windows-sandbox.exe"
-            ./native/windows-sandbox/ci/verify_null_device.ps1 `
+            $helper = Resolve-Path "bello/dev/native/windows-sandbox/target/x86_64-pc-windows-msvc/release/bello-windows-sandbox.exe"
+            ./bello/dev/native/windows-sandbox/ci/verify_null_device.ps1 `
               -Helper $helper -Phase Restore -SnapshotPath $snapshot `
               -Report (Join-Path $env:RUNNER_TEMP "bello-null-device-restore.json")
           }
@@ -227,8 +227,8 @@ jobs:
           $snapshot = Join-Path $env:RUNNER_TEMP "bello-checkout-drive-baseline.json"
           if (Test-Path -LiteralPath $snapshot) {
             $selection = Get-Content -LiteralPath $snapshot -Raw | ConvertFrom-Json
-            $helper = Resolve-Path "native/windows-sandbox/target/x86_64-pc-windows-msvc/release/bello-windows-sandbox.exe"
-            ./native/windows-sandbox/ci/verify_host_setup.ps1 `
+            $helper = Resolve-Path "bello/dev/native/windows-sandbox/target/x86_64-pc-windows-msvc/release/bello-windows-sandbox.exe"
+            ./bello/dev/native/windows-sandbox/ci/verify_host_setup.ps1 `
               -Helper $helper -Phase Restore -Drive $selection.selectedDrive -SnapshotPath $snapshot `
               -Report (Join-Path $env:RUNNER_TEMP "bello-checkout-drive-restore.json")
           }
@@ -238,8 +238,8 @@ jobs:
         run: |
           $snapshot = Join-Path $env:RUNNER_TEMP "bello-host-setup-baseline.json"
           if (Test-Path -LiteralPath $snapshot) {
-            $helper = Resolve-Path "native/windows-sandbox/target/x86_64-pc-windows-msvc/release/bello-windows-sandbox.exe"
-            ./native/windows-sandbox/ci/verify_host_setup.ps1 `
+            $helper = Resolve-Path "bello/dev/native/windows-sandbox/target/x86_64-pc-windows-msvc/release/bello-windows-sandbox.exe"
+            ./bello/dev/native/windows-sandbox/ci/verify_host_setup.ps1 `
               -Helper $helper -Phase Restore -SnapshotPath $snapshot `
               -Report (Join-Path $env:RUNNER_TEMP "bello-host-setup-restore.json")
           }

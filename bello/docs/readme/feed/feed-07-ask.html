@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8">
+<meta name="shot" content="838x728">
+<title>Feed 07: ask the run (GIF)</title>
+<link rel="stylesheet" href="feed.css">
+<style>
+  /* A GIF, 12 s loop, built from real screenshots of `bello ui` (1120x660, 2x, 2026-12-19, bello-big-demo):
+     the map; the Ask popover that opens when you click the mascot; the question as it was typed (ten captures of
+     the input, img/runmap/ask-typing.png); and the answer Bello gave to that question on 2026-12-18 (6 s, 10k tokens,
+     shown in the panel). Only the cursor is drawn here. The card shows the map from x 300 to its right edge. */
+  .s { height: 728px; }
+  .hd { position: absolute; left: 48px; top: 44px; }
+  .h2 { font-size: 36px; line-height: 42px; letter-spacing: -1.4px; }
+  .steps { position: absolute; left: 48px; top: 148px; display: flex; gap: 22px; font-size: 14px; color: #6e7378; }
+  .steps span { display: inline-flex; align-items: center; gap: 8px; transition: none; }
+  .steps i { font-style: normal; display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%;
+             border: 1px solid rgba(255,255,255,.22); font-family: "Geist Mono", monospace; font-size: 10.5px; color: #8d9197; }
+  .steps span.on { color: #fff; }
+  .steps span.on i { background: #fff; border-color: #fff; color: #0a0a0a; }
+  .panel { left: 48px; top: 190px; width: 820px; height: 600px; --hx: 100%; --hy: 40%; -webkit-mask-image: linear-gradient(180deg, #000 400px, transparent 537px), linear-gradient(90deg, #000 700px, transparent 789px); -webkit-mask-composite: source-in; mask-composite: intersect; }
+  .shot.ui { left: 72px; top: 218px; width: 766px; height: 520px; border-radius: 10px 0 0 0; border-right: 0; -webkit-mask-image: linear-gradient(180deg, #000 440px, transparent 509px), linear-gradient(90deg, #000 740px, transparent 766px); -webkit-mask-composite: source-in; mask-composite: intersect; }
+  .ui .stage { position: absolute; left: 0; top: 0; width: 1120px; height: 660px; transform-origin: 0 0; }
+  .ui .stage img.f { position: absolute; left: 0; top: 0; width: 1120px; height: 660px; opacity: 0; }
+  .ui .typed { position: absolute; left: 520px; top: 198px; width: 310px; height: 40px; opacity: 0;
+               background: url(../img/runmap/ask-typing.png) 0 0 / 310px 400px no-repeat; }
+  .cursor { position: absolute; left: 0; top: 0; width: 22px; height: 22px; opacity: 0; }
+  .ripple { position: absolute; width: 36px; height: 36px; margin: -18px 0 0 -18px; border-radius: 50%; border: 2px solid #fff; opacity: 0; }
+</style></head>
+<body>
+<div class="s" id="s">
+  <div class="hd"><h2 class="h2">Ask your agents what they did,<br>what they are doing and what they will do next.</h2></div>
+  <div class="steps" id="steps"><span><i>1</i>Click Bello</span><span><i>2</i>Ask a question</span><span><i>3</i>The answer points at the map</span></div>
+  <div class="panel" data-seed="31"><div class="sky"></div></div>
+  <div class="shot ui"><div class="stage" id="stage">
+    <img class="f" id="fMap" src="../img/runmap/ask-map.png" alt="">
+    <img class="f" id="fOpen" src="../img/runmap/ask-open.png" alt="">
+    <div class="typed" id="typed"></div>
+    <img class="f" id="fAns" src="../img/runmap/ask-answer.png" alt="">
+    <div class="ripple" id="ripple"></div>
+    <svg class="cursor" id="cursor" viewBox="0 0 22 22"><path d="M3 2 L3 18 L7.2 14.2 L10 20.5 L12.8 19.3 L10.1 13.1 L16 13.1 Z" fill="#fff" stroke="#0a0a0a" stroke-width="1.4" stroke-linejoin="round"/></svg>
+  </div></div>
+</div>
+<script src="flow.js" data-card="ask"></script>
+<script src="lit.js"></script>
+<script>
+const S = 766 / 820, X0 = 300;                       // the map's x 300..1120 fills the window
+const stage = document.getElementById("stage");
+stage.style.transform = `translate(${-X0 * S}px, 0) scale(${S})`;
+const $ = id => document.getElementById(id);
+// where things are on the map (CSS px of the 1120x660 page, from the capture's own element boxes)
+const MASCOT = [677, 399], SEND = [813, 221], START = [930, 600];
+const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+const seg = (t, a, b) => clamp((t - a) / (b - a));
+const ease = x => x < .5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
+const lerp = (a, b, p) => [a[0] + (b[0] - a[0]) * p, a[1] + (b[1] - a[1]) * p];
+const T = { in: 0.3, go1: [0.5, 1.5], click1: 1.55, open: [1.6, 1.85], type: [2.15, 4.15], go2: [4.15, 4.75], click2: 4.8, ans: [4.85, 5.2], back: [11.0, 11.5], LOOP: 12 };
+window.renderAt = function (t) {
+  // frames: the map, the popover (with the question typed into it), the answer, and back to the map
+  const open = seg(t, ...T.open), ans = seg(t, ...T.ans), back = seg(t, ...T.back);
+  $("fMap").style.opacity = 1;
+  $("fOpen").style.opacity = (open * (1 - ans)).toFixed(3);
+  $("fAns").style.opacity = (ans * (1 - back)).toFixed(3);
+  const k = Math.floor(seg(t, ...T.type) * 10 + 1e-6);   // 0..10 characters-chunks typed
+  const ty = $("typed");
+  ty.style.opacity = k > 0 && ans < 1 ? (1 - ans).toFixed(3) : 0;
+  ty.style.backgroundPosition = `0 ${-(Math.min(k, 10) - 1) * 40}px`;
+  // the cursor: in, to the mascot, click; hidden while typing; to the send button, click; out
+  let pos = START, vis = seg(t, T.in, T.in + 0.25);
+  if (t >= T.go1[0]) pos = lerp(START, MASCOT, ease(seg(t, ...T.go1)));
+  if (t >= T.click1 + 0.15) vis *= 1 - seg(t, T.click1 + 0.15, T.click1 + 0.45);
+  if (t >= T.type[1] - 0.2) { pos = lerp([MASCOT[0] + 40, MASCOT[1] - 40], SEND, ease(seg(t, ...T.go2))); vis = seg(t, T.type[1] - 0.2, T.type[1] + 0.1) * (1 - seg(t, T.click2 + 0.2, T.click2 + 0.6)); }
+  const c = $("cursor");
+  c.style.transform = `translate(${pos[0] - 3}px, ${pos[1] - 2}px)`;
+  c.style.opacity = vis.toFixed(3);
+  // a ring at each click
+  const r = $("ripple"), r1 = seg(t, T.click1, T.click1 + 0.45), r2 = seg(t, T.click2, T.click2 + 0.45);
+  const [rp, rx] = r1 > 0 && r1 < 1 ? [r1, MASCOT] : r2 > 0 && r2 < 1 ? [r2, SEND] : [0, MASCOT];
+  r.style.left = rx[0] + "px"; r.style.top = rx[1] + "px";
+  r.style.opacity = rp > 0 ? (0.9 * (1 - rp)).toFixed(3) : 0;
+  r.style.transform = `scale(${(0.4 + 0.9 * rp).toFixed(3)})`;
+  // which of the three steps is happening
+  const step = t < T.open[1] + 0.2 ? 0 : t < T.ans[0] ? 1 : t < T.back[0] ? 2 : 0;
+  [...$("steps").children].forEach((e, i) => e.classList.toggle("on", i === step));
+  return new Promise(res => requestAnimationFrame(() => requestAnimationFrame(res)));
+};
+const q = new URLSearchParams(location.search);
+Promise.all([...document.images].map(i => i.decode().catch(() => {}))).then(() => document.fonts.ready).then(() => window.renderAt(q.has("t") ? +q.get("t") : 8));
+</script>
+</body></html>
