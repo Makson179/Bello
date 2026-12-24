@@ -23,6 +23,7 @@ const TILE = 512;                   // px a tile is wide
 const AHEAD = 2;                    // tiles kept ready beside the ones in view
 const BRUSH = 92;                   // the trunk's last px while the run goes on: they are painted as its brush
 const BAND = [-54, 70];             // the trunk's tiles, from its middle
+const LEAD = 20;                    // px of the trunk before a piece that goes on from its tiles: the canvas cuts them off, for the wood's own end would lie over the strands of the tile as a thin line
 const FROM = 66;                    // px from the edge of the ground where they begin: up to there it is drawn with the roots
 const AWHILE = 7;                   // ms of a frame that go into the wood of the crown before it grows
 const JOIN = 24;                    // px over which the trunk goes over into the crown
@@ -620,7 +621,7 @@ export class Stage {
         ctx.drawImage(piece, Math.round((piece.at[0] - left) * o.dpr), Math.round((piece.at[1] - Math.round(top)) * o.dpr));
       }
       ctx.restore();
-    } else this.paint(ctx, Object.assign(dress(tipWood(at.bake - 4, tip, at.kind === 'fray' || T.stopped ? { fray: 112, dim: 0.34, spread: 1.15 } : {}), this.knots(T.knots, at.bake, tip, TRUNK_W, now)), { ends: !!at.grow }));
+    } else this.paint(ctx, Object.assign(dress(tipWood(at.bake - 4, tip, { lead: LEAD, ...(at.kind === 'fray' || T.stopped ? { fray: 112, dim: 0.34, spread: 1.15 } : null) }), this.knots(T.knots, at.bake, tip, TRUNK_W, now)), { ends: !!at.grow }));
     return on;
   }
 
@@ -630,8 +631,8 @@ export class Stage {
     const opens = T.knots.some((q) => q.x > at.bake - 60 && q.x < end + 60 && this.opening.has(q.id));
     if (!opens && c.sig === sig) return c;
     c.sig = opens ? '' : sig;
-    const left = Math.floor((at.bake - 8) * o.k), ctx = fit(c, left, Math.round(o.y0 - 90 * o.k), Math.ceil(end * o.k) - left, Math.ceil(180 * o.k), o);
-    this.paint(ctx, dress(trunkWood(at.bake - 2, end, { first: true, end }), this.knots(T.knots, at.bake, T.crown.x0, TRUNK_W, now)));
+    const left = Math.floor((at.bake - 4) * o.k), ctx = fit(c, left, Math.round(o.y0 - 90 * o.k), Math.ceil(end * o.k) - left, Math.ceil(180 * o.k), o);
+    this.paint(ctx, dress(trunkWood(at.bake - LEAD, end, { first: true, end }), this.knots(T.knots, at.bake, T.crown.x0, TRUNK_W, now)));
     this.soften(ctx, end - JOIN * 0.7, end);
     return c;
   }

@@ -292,3 +292,14 @@ def test_where_the_page_is_zoomed_the_pieces_of_the_trunk_overlap(browser: Brows
         page.wait_for("window.__belloMap.graph.stage.o.dpr > 1.05 && " + SETTLED, message="the tree at another zoom")
         zoomed = page.eval(joints)
         assert zoomed and all(more == 1 and wood > 250 for more, wood in zoomed), zoomed
+
+
+def test_the_trunks_last_piece_goes_on_from_its_pictures_without_a_line(browser: Browser, tmp_path: Path) -> None:  # noqa: F811
+    # (its wood begins before its canvas does, which cuts it on a whole px: an end of its own would lie over the strands there)
+    project, sample = _project("fanout", tmp_path)
+    first = """(() => { const c = document.querySelector('.tTip'), S = window.__belloMap.graph.stage; if (c.hidden) return null;
+        const row = Math.round((S.o.y0 - parseFloat(c.style.top)) * c.height / parseFloat(c.style.height)), d = c.getContext('2d').getImageData(0, row - 6, 1, 12).data;
+        return [parseFloat(c.style.left) < S.at.bake * S.o.k, Math.min(...Array.from({length: 12}, (_, i) => d[4 * i + 3]))]; })()"""
+    with serving(project, sample=sample, until=100) as url, tree(browser, url) as page:
+        page.wait_for(SETTLED, message="the run as far as it is")
+        assert page.eval(first) == [True, 255]

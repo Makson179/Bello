@@ -560,8 +560,9 @@ export function* crownWork(crown) {
 
 // The trunk's end while the run goes on, or where it broke off: from x0 on its strands run out to a brush that ends at
 // `end`. They are the trunk's own strands and lines, so the brush can move on without a line of it changing.
-// `fray`: how long the brush is; `spread`: how far it opens; `dim`: how much of their light the lines keep at its end.
-export function tipWood(x0, end, { fray = 74, dim = 1, spread = 0.5 } = {}) {
+// `fray`: how long the brush is; `spread`: how far it opens; `dim`: how much of their light the lines keep at its end;
+// `lead`: px of the trunk before x0 that are there too.
+export function tipWood(x0, end, { fray = 74, dim = 1, spread = 0.5, lead = 0 } = {}) {
   const parts = [];
   for (const s of coreStrands) {
     const stop = Math.max(x0 + 2 * STEP, end - (s.ends + 0.12 * (1 - Math.abs(s.z))) * fray);
@@ -570,7 +571,7 @@ export function tipWood(x0, end, { fray = 74, dim = 1, spread = 0.5 } = {}) {
       const thin = 1 - 0.9 * clamp((x - (stop - fray)) / fray, 0, 1) ** 1.3;
       return [mid + (p[0] - mid) * (1 + spread * f * f), p[1], Math.max(0.55, p[2] * thin), p[3], p[4]];
     };
-    parts.push({ color: 0, bodies: [straightBody(at, x0, stop)], lines: straightLines(at, s.slots, x0, stop, { whole: true, end: stop, dim: dim < 1 ? (x) => 1 - (1 - dim) * clamp((x - x0) / 60, 0, 1) : null }) });
+    parts.push({ color: 0, bodies: [straightBody(at, x0 - lead, stop)], lines: straightLines(at, s.slots, x0 - lead, stop, { whole: true, end: stop, dim: dim < 1 ? (x) => 1 - (1 - dim) * clamp((x - x0) / 60, 0, 1) : null }) });
   }
   return woodOf(parts, NO_LEAVES, []);
 }
