@@ -827,14 +827,14 @@ class ConfigInspectionTests(unittest.TestCase):
             "max_completion_returns_before_adversary": 0, "max_completion_returns_after_adversary": 0}),
             ("unlimited", "unlimited"))
 
-    def test_version_target_recognizes_090_development(self):
-        self.assertEqual(INSPECTOR.TARGET_VERSION, "0.9.0")
-        for value in ("0.9.0", "0.9.0.dev0", "0.9.0.dev12"):
+    def test_version_target_recognizes_091_development(self):
+        self.assertEqual(INSPECTOR.TARGET_VERSION, "0.9.1")
+        for value in ("0.9.1", "0.9.1.dev0", "0.9.1.dev12"):
             self.assertEqual(INSPECTOR._version_compatibility(value), "verified")
         # The 0.8 schema adds `goal` and defaults Smart Execution on; 0.8.1 adds the Goal checkpoint,
         # the Goal runtime switch and absolute context retention; 0.9.0 adds `describer`, `run_map`
-        # and `api_fallback`: older installs need an update.
-        for value in ("0.5.2", "0.7.0", "0.7.1", "0.7.2", "0.8.0", "0.8.1"):
+        # and `api_fallback`; 0.9.1 turns `run_map` off by default: older installs need an update.
+        for value in ("0.5.2", "0.7.0", "0.7.1", "0.7.2", "0.8.0", "0.8.1", "0.9.0"):
             self.assertEqual(INSPECTOR._version_compatibility(value), "update_required")
         self.assertEqual(INSPECTOR._version_compatibility("garbage"), "unverified")
 
