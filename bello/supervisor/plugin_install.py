@@ -10,13 +10,17 @@ Each agent installs it with its own commands, as its documentation gives them:
 An agent that is not on PATH is skipped; one that fails does not stop the others. The
 plugin step runs even when adding the marketplace fails, since the marketplace may be
 there already; the plugin step decides whether the agent got the plugin.
+
+``bello doctor`` offers the same for the agents that do not have the plugin yet.
 """
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Callable, Sequence
 
 # One step may clone a marketplace repository.
@@ -78,10 +82,22 @@ def _step(runner: Runner, argv: Sequence[str]) -> tuple[bool, str]:
     return result.returncode == 0, "" if result.returncode == 0 else _last_lines(result)
 
 
-def install_plugins(*, which: Callable[[str], str | None] = shutil.which, runner: Runner = _run,
-                    dry_run: bool = False) -> list[AgentResult]:
+def has_plugin(agent: Agent) -> bool:
+    """Whether the agent has the Bello plugin already, read from its configuration folder without starting it."""
+    from supervisor.runtime.bello_plugin import claude_code_has_bello_plugin, find_bello_plugin
+
+    if agent.command == "claude":
+        configured = os.environ.get("CLAUDE_CONFIG_DIR")
+        return claude_code_has_bello_plugin(Path(configured).expanduser() if configured else Path.home() / ".claude")
+    from supervisor.appserver import _codex_home_from_environment
+
+    return bool(find_bello_plugin(_codex_home_from_environment(os.environ)).ids)
+
+
+def install_plugins(*, agents: Sequence[Agent] = AGENTS, which: Callable[[str], str | None] = shutil.which,
+                    runner: Runner = _run, dry_run: bool = False) -> list[AgentResult]:
     results: list[AgentResult] = []
-    for agent in AGENTS:
+    for agent in agents:
         executable = which(agent.command)
         commands = [_shown(agent.command, agent.marketplace), _shown(agent.command, agent.plugin)]
         if executable is None:

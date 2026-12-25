@@ -11,6 +11,7 @@ from supervisor.runtime.bello_plugin import (
     BELLO_SKILL_IDS,
     BELLO_SKILL_NAMES,
     BelloPlugin,
+    claude_code_has_bello_plugin,
     find_bello_plugin,
     is_bello_plugin_id,
     is_bello_skill,
@@ -89,6 +90,28 @@ def test_detection_tolerates_missing_and_broken_files(tmp_path: Path, config: st
 
     assert find_bello_plugin(home) == BelloPlugin()
     assert find_bello_plugin(tmp_path / "missing-home") == BelloPlugin()
+
+
+@pytest.mark.parametrize(("installed", "cached", "expected"), [
+    ({"version": 2, "plugins": {"bello@bello-marketplace": [{"scope": "user"}]}}, False, True),
+    ({"version": 2, "plugins": {"bello@bello-marketplace": [{"scope": "project"}]}}, True, True),
+    ({"version": 1, "plugins": {"bello@bello-marketplace": {"version": "0.6.0"}}}, False, True),
+    # Uninstalled: Claude Code clears its cache later.
+    ({"version": 2, "plugins": {"other@bello-marketplace": [{"scope": "user"}]}}, True, False),
+    ({"version": 2, "plugins": {"bello@bello-marketplace": []}}, True, False),
+    # No list, or one that cannot be read: the cache answers.
+    (None, True, True), (None, False, False), ("{not json", True, True), ("[]", True, True), ("[]", False, False),
+    ({"plugins": ["bello@bello-marketplace"]}, False, False),
+])
+def test_claude_codes_own_list_decides_before_its_cache(tmp_path: Path, installed: object, cached: bool,
+                                                        expected: bool) -> None:
+    (tmp_path / "plugins").mkdir()
+    if installed is not None:
+        (tmp_path / "plugins" / "installed_plugins.json").write_text(
+            installed if isinstance(installed, str) else json.dumps(installed), encoding="utf-8")
+    if cached:
+        _cached_plugin(tmp_path, "bello-marketplace", "bello", json.dumps({"name": "bello"}), kind=".claude-plugin")
+    assert claude_code_has_bello_plugin(tmp_path) is expected
 
 
 @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs named pipes")

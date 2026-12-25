@@ -23,6 +23,8 @@ def _isolated_runtime_dependencies(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(doctor, "_runtime_dependency_results", lambda: [
         DoctorResult("ok", "Pinned Pi runtime installed"),
     ])
+    # No real coding agent is found, so none is offered the plugin (test_plugin_install.py covers that step).
+    monkeypatch.setattr(doctor, "_agent_executable", lambda _name: None)
     # No real CLI is asked for its sign-in; tests that look at the sign-in lines choose their own answers.
     detector_answers(SubscriptionStatus("openai-codex", "signed-in"), SubscriptionStatus("claude-code", "signed-in"),
                      monkeypatch=monkeypatch)
