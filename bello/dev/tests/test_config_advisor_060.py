@@ -8,6 +8,7 @@ import itertools
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -427,6 +428,13 @@ class AdvisorValidationTests(unittest.TestCase):
         current = INSPECTOR._normalize(candidate, config_exists=True)
         self.assertIn("run_map must be 'open', 'link' or 'off'",
                       INSPECTOR._source_config_errors(candidate, current, config_exists=True))
+
+    def test_describer_default_is_bellos_own(self):
+        from supervisor.project_config import DescriberConfig
+        default = DescriberConfig().to_json_data()
+        self.assertEqual(VALIDATOR.DESCRIBER_DEFAULT, default)
+        for saved in ({}, {"describer": {}}):
+            self.assertEqual(INSPECTOR._normalize(saved, config_exists=True)["describer"], default)
 
     def test_mixed_c_a_and_children_pass(self):
         candidate = config()
@@ -927,6 +935,44 @@ class ConfigInspectionTests(unittest.TestCase):
             mock.patch.object(INSPECTOR, "_read_process_cwd", return_value=root),
         ):
             self.assertEqual(INSPECTOR._pid_identity(123, root), "confirmed")
+
+
+class SkillTextTests(unittest.TestCase):
+    """What the advisor reads agrees with itself and with what Bello does."""
+
+    def text(self, name):
+        return (SKILL / name).read_text(encoding="utf-8")
+
+    def test_only_the_quality_priority_turns_distiller_and_nnc_off_for_their_score(self):
+        policy_text = self.text("references/SELECTION_POLICY.md")
+        switches = {name: policy_text.split(f"\n### {name}\n")[1].split("- **Switches:** ")[1].split("\n")[0]
+                    for name in ("Speed", "Cost", "Quality", "No stated priority")}
+        self.assertTrue(switches["Speed"].startswith("Smart Execution on; log distiller off"))
+        self.assertIn("NNC on", switches["Speed"])
+        for name in ("Cost", "No stated priority"):
+            self.assertTrue(switches[name].startswith("Smart Execution, log distiller and NNC on"), name)
+        self.assertTrue(switches["Quality"].startswith("Smart Execution on"))
+        self.assertIn("log distiller and NNC off", switches["Quality"])
+        for name in ("SKILL.md", "references/SELECTION_POLICY.md"):
+            self.assertIn("except under the quality priority, where only Smart Execution stays on", self.text(name))
+        contract = self.text("references/OUTPUT_CONTRACT.md")
+        for line in ("- Smart Execution: on; in Bello's tests its score was a little lower on one of the two tested models.",
+                     "- NNC: off; in Bello's tests the score was a little lower with it.",
+                     "- Log distiller: off; in Bello's tests the score was a little lower with it."):
+            self.assertIn(line + "\n", contract)
+
+    def test_the_run_map_is_described_decided_and_reported(self):
+        schema = self.text("references/CONFIG_SCHEMA.md").split("\n## Run map\n")[1].split("\n## ")[0]
+        for value in (*VALIDATOR.RUN_MAP_CHOICES, "describer", "bello ui"):
+            self.assertIn(value, schema)
+        self.assertIn("\n### Run map\n", self.text("references/SELECTION_POLICY.md"))
+        self.assertIn("\n- Run map: off; `bello ui` opens it at any time.\n", self.text("references/OUTPUT_CONTRACT.md"))
+
+    def test_harness_speed_names_the_codex_helper_bello_installs(self):
+        from supervisor.runtime.native_codex_install import BUNDLES
+        installed = {re.search(r"/native-codex-(\d+\.\d+\.\d+)-", bundle.url)[1] for bundle in BUNDLES.values()}
+        speed = self.text("references/HARNESS_SPEED.md")
+        self.assertEqual(set(re.findall(r"(?:native Codex|its pinned) (\d+\.\d+\.\d+)", speed)), installed)
 
 
 if __name__ == "__main__":

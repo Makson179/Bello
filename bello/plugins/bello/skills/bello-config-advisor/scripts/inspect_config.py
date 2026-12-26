@@ -187,7 +187,7 @@ def _normalize(payload: dict[str, Any], *, config_exists: bool) -> dict[str, Any
     describer = (
         {"enabled": raw_describer.get("enabled", True),
          "model": _stripped(raw_describer["model"]) if isinstance(raw_describer.get("model"), str) else raw_describer.get("model"),
-         "effort": _normalized_choice(raw_describer.get("effort", "low"))}
+         "effort": _normalized_choice(raw_describer.get("effort", "medium"))}
         if isinstance(raw_describer, dict) else copy.deepcopy(raw_describer)
     )
     raw_context = payload.get("no_need_for_context", {})

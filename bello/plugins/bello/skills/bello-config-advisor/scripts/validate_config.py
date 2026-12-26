@@ -62,8 +62,8 @@ OPTIONAL_BOOLEAN_DEFAULTS = {"async_tools": True, "windows_native_root_read": Fa
 OPTIONAL_OBJECT_KEYS = {"no_need_for_context", "describer", "api_fallback"}
 # Role -> explicit API provider/model, used only if the role's ACP subscription route fails.
 API_FALLBACK_ROLES = {"coder", "revision_coder", "runtime", "completion", "adversary", "describer"}
-# The run map's describer: on by default, the runtime model unless chosen. It never blocks a run.
-DESCRIBER_DEFAULT = {"enabled": True, "model": None, "effort": "low"}
+# The run map's describer: on by default, its model chosen by Bello unless set. It never blocks a run.
+DESCRIBER_DEFAULT = {"enabled": True, "model": None, "effort": "medium"}
 OPTIONAL_INTEGER_KEYS = {"goal_adversary_after_returns"}
 # The run map with each run: open, link (only print it) or off (default).
 RUN_MAP_CHOICES = ("open", "link", "off")
@@ -333,7 +333,7 @@ def validate(
                 if describer.get("enabled", True) is True and (
                         entry is None or entry.get("available") is False or entry.get("configured") is False):
                     errors.append(f"describer.model: {identity} is not available in the supplied catalog")
-        effort = describer.get("effort", "low")
+        effort = describer.get("effort", DESCRIBER_DEFAULT["effort"])
         if not isinstance(effort, str) or effort not in CONFIG_EFFORTS:
             errors.append(f"describer.effort: invalid project effort {effort!r}")
 
