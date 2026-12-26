@@ -773,15 +773,17 @@ def start(
         runner = subprocess.Popen(
             runner_command,
             cwd=project,
-            stdin=subprocess.DEVNULL,
+            stdin=subprocess.PIPE,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             close_fds=True,
             **_background_flags(),
         )
-        launching = _read_json(run_dir / STATE_NAME) or {}
-        launching["launcherPid"] = runner.pid
-        _atomic_json(run_dir / STATE_NAME, launching)
+        # The worker waits for the end of this pipe: whatever it records comes after its pid, never before.
+        with runner.stdin:
+            launching = _read_json(run_dir / STATE_NAME) or {}
+            launching["launcherPid"] = runner.pid
+            _atomic_json(run_dir / STATE_NAME, launching)
     except BaseException:
         _release_lock(lock_path, token)
         raise
@@ -866,6 +868,7 @@ def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     try:
         if args.command == "_run":
+            sys.stdin.read()  # Ends when start() has recorded this worker's pid, or is gone.
             return _run_worker(args.project, args.token)
         result = (
             start(args.project, task=args.task, task_text=args.task_text, plan=args.plan)

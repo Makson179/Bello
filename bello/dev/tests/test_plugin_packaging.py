@@ -663,6 +663,29 @@ def test_start_runs_pipx_bello_symlink_in_background_and_reports_durable_result(
     assert sys.executable not in observed["launcher"]["command"]
 
 
+def test_a_slow_write_of_the_worker_pid_never_replaces_the_exit_code(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    launcher = _load_launcher()
+    project = tmp_path / "project"
+    project.mkdir()
+    # Python without arguments and with an empty stdin ends at once, on Windows too.
+    monkeypatch.setattr(launcher, "_find_bello", lambda _project: Path(sys.executable).resolve())
+    write = launcher._atomic_json
+
+    def slow_pid_write(path: Path, value: dict) -> None:
+        if value.get("status") == "launching" and "launcherPid" in value:
+            time.sleep(1.5)
+        write(path, value)
+
+    monkeypatch.setattr(launcher, "_atomic_json", slow_pid_write)
+
+    observed = _start_and_wait(launcher, project)
+
+    assert observed["launcher"]["status"] == "exited"
+    assert observed["launcher"]["exitCode"] == 0
+
+
 @pytest.mark.skipif(os.name == "nt", reason="the test fixture uses a POSIX shebang")
 def test_start_in_a_git_repository_leaves_git_status_clean(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     import subprocess
