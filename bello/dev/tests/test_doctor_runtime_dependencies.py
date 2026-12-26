@@ -40,7 +40,7 @@ def isolated_dependencies(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Si
                         lambda: pytest.fail("doctor must never download the log-distiller model"))
 
     readiness = SimpleNamespace(
-        cli=claude_cli.OfficialCli(tmp_path / "verified-managed" / "claude", "managed-download", "2.1.347"),
+        cli=claude_cli.OfficialCli(tmp_path / "verified-managed" / "claude", "managed-download", "2.1.358"),
         error=None,
     )
 
@@ -202,7 +202,7 @@ def test_official_claude_is_detected_without_path(monkeypatch: pytest.MonkeyPatc
         assert "SDK bundle" in result.message
         assert "_bundled" in result.message
     else:
-        assert "CLI 2.1.347" in result.message
+        assert "CLI 2.1.358" in result.message
         assert "Bello-verified download" in result.message
         assert str(isolated_dependencies.cli.path) in result.message
     # Whether Claude Code is signed in is its own line, from the official CLI's answer.
@@ -214,12 +214,12 @@ def test_missing_sdk_is_fetched_automatically_on_first_use(monkeypatch: pytest.M
     monkeypatch.setattr(doctor, "_doctor_executable", lambda _name: "/standalone/claude")
     monkeypatch.setattr(dependency_install, "install_refusal", lambda _extra: None)
     monkeypatch.setattr(dependency_install, "claude_sdk_plan",
-                        lambda: "claude-agent-sdk 0.2.193 (source package 0.4 MB plus about 6 MB of dependencies)")
+                        lambda: "claude-agent-sdk 0.2.205 (source package 0.5 MB plus about 6 MB of dependencies)")
     isolated_dependencies.error = claude_cli.ClaudeCliError(
         "Claude Code support requires the pinned claude-agent-sdk package", kind="missing-sdk")
     result = claude_result()
     assert result.level == "ok"
-    assert result.message == ("Claude Code support (claude-agent-sdk 0.2.193 (source package 0.4 MB plus about 6 MB "
+    assert result.message == ("Claude Code support (claude-agent-sdk 0.2.205 (source package 0.5 MB plus about 6 MB "
                               "of dependencies)) will be fetched automatically on first use")
     assert "runtime login" not in result.message
 
@@ -228,7 +228,7 @@ def test_missing_sdk_this_python_cannot_install_names_the_command(monkeypatch: p
                                                                   isolated_dependencies) -> None:
     from supervisor.runtime import dependency_install
     monkeypatch.setattr(dependency_install, "install_refusal",
-                        lambda _extra: "claude-agent-sdk 0.2.193 for Claude Code is not installed, and Bello cannot "
+                        lambda _extra: "claude-agent-sdk 0.2.205 for Claude Code is not installed, and Bello cannot "
                                        "install it itself: its environment has neither pip nor uv. Run: "
                                        "uv tool install 'bello[claude]' --force")
     isolated_dependencies.error = claude_cli.ClaudeCliError(
@@ -252,7 +252,7 @@ def test_unprepared_official_cli_is_fetched_automatically_on_first_use(
         monkeypatch.setattr(claude_cli, "_zstd", lambda decoder=decoder: decoder)
         result = claude_result()
         assert result.level == "ok"
-        assert result.message == (f"Official Claude Code CLI 2.1.347 will be fetched automatically on first use "
+        assert result.message == (f"Official Claude Code CLI 2.1.358 will be fetched automatically on first use "
                                   f"(about {archive.size // 1_000_000} MB, {source})")
         assert f"{release.size // 1_000_000} MB" not in result.message
         assert "bello runtime install" not in result.detail and "runtime login" not in result.detail
@@ -292,7 +292,7 @@ def test_pi_failure_does_not_hide_sandbox_and_claude_results(
     results = doctor._runtime_dependency_results()
     assert any(result.level == "warn" and "Pi runtime" in result.message for result in results)
     assert any(result.level == "ok" and "OS sandbox" in result.message for result in results)
-    assert any(result.level == "ok" and "Claude Code CLI 2.1.347" in result.message
+    assert any(result.level == "ok" and "Claude Code CLI 2.1.358" in result.message
                and "Bello-verified download" in result.message for result in results)
 
 

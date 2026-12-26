@@ -50,6 +50,10 @@ from supervisor.schemas.models import fill_omitted_nullable, nullable_properties
 
 
 SUPPORTED_EFFORTS = ("low", "medium", "high", "xhigh", "max")
+# Next to the 5.6 models the CLI lists Sonnet 5.5 (Bello's default coder) and Opus 5.5 only when it already
+# knows the account's own model list; a fresh sign-in gets just the newest model of each family. The CLI's
+# documented `modelPicker` setting adds these two, and the CLI still leaves out what it cannot serve.
+_PREVIOUS_MODELS = ("claude-opus-5-5", "claude-sonnet-5-5")
 _MCP_SERVER = "bello"
 _STATE_VERSION = 1
 _SYSTEM_PROMPT = (
@@ -1974,7 +1978,8 @@ class ClaudeBackend:
             hooks=None,
             agents=None,
             settings=json.dumps(
-                {"autoMemoryEnabled": False, "disableAllHooks": True, "enabledPlugins": {}},
+                {"autoMemoryEnabled": False, "disableAllHooks": True, "enabledPlugins": {},
+                 "modelPicker": {"options": [{"model": model} for model in _PREVIOUS_MODELS]}},
                 separators=(",", ":"),
             ),
             env={

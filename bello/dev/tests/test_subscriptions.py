@@ -166,7 +166,7 @@ def test_claude_prefers_bello_managed_official_cli(clean_environment, monkeypatc
     _claude(clean_environment, json.dumps({"loggedIn": False}))
     managed = _claude(tmp_path / "managed", SIGNED_IN)
     monkeypatch.setattr(ClaudeBackend, "_official_cli",
-                        staticmethod(lambda **_kwargs: OfficialCli(managed, "managed-download", "2.1.347")))
+                        staticmethod(lambda **_kwargs: OfficialCli(managed, "managed-download", "2.1.358")))
 
     status = subscriptions.claude_code_status(timeout=5)
 

@@ -3,19 +3,21 @@
 Dollars per million tokens, from the providers' own price pages as of ``AS_OF``:
 https://platform.claude.com/docs/en/about-claude/pricing, https://developers.openai.com/api/docs/pricing and
 https://ai.google.dev/gemini-api/docs/pricing. A subscription is not billed by these prices: they only compare
-models with one another. A model that is not listed has no price, and nothing is guessed for it.
+models with one another. A model that is not listed has no price, and nothing is guessed for it. Google's page no
+longer names gemini-4-argon: its price here is the last one it gave.
 """
 from __future__ import annotations
 
 import re
 from typing import Any
 
-AS_OF = "2026-12-12"
+AS_OF = "2026-12-26"
 
 # model: (fresh input, cache read, cache write, output). The cache write is the short-lived one (Claude 5 minutes,
 # GPT 30 minutes); where a provider names no price for it, it is the price of fresh input.
 PRICES: dict[str, tuple[float, float, float, float]] = {
     "claude-fable-5-2": (8, 0.2, 10, 40), "claude-fable-5-1": (10, 0.25, 12.5, 50), "claude-fable-5": (10, 1, 12.5, 50),
+    "claude-opus-5-6": (4, 0.2, 5, 20), "claude-sonnet-5-6": (2, 0.1, 2.5, 10),
     "claude-opus-5-5": (4, 0.2, 5, 20), "claude-opus-5": (5, 0.5, 6.25, 25), "claude-opus-4-8": (5, 0.5, 6.25, 25),
     "claude-opus-4-7": (5, 0.5, 6.25, 25), "claude-opus-4-6": (5, 0.5, 6.25, 25),
     "claude-sonnet-5-5": (2, 0.1, 2.5, 10), "claude-sonnet-5": (2, 0.2, 2.5, 10), "claude-sonnet-4-6": (3, 0.3, 3.75, 15),

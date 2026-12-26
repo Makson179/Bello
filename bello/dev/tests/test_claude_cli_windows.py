@@ -680,30 +680,33 @@ def test_windows_verifier_accepts_explicit_pair_with_an_older_sdk_bundle(windows
 
     verifier = _verifier()
     # Historical fixture versions, with an explicit newer managed CLI.
-    release = replace(windows.release, cli_version="2.1.347", sdk_bundled_cli_version="2.1.284")
+    release = replace(windows.release, cli_version="2.1.358", sdk_bundled_cli_version="2.1.284")
     monkeypatch.setattr(claude_cli, "MANAGED_RELEASES", {("Windows", "x86_64"): release})
     (windows.package / "_bundled" / "claude.exe").write_bytes(b"older SDK bundle")
     verifier.check_sdk()
     output = capsys.readouterr().out
     assert "bundled executable present: True" in output
-    assert "explicitly paired managed CLI: 2.1.347" in output
+    assert "explicitly paired managed CLI: 2.1.358" in output
 
 
-@pytest.mark.parametrize("defect", [None, "missing-haiku", "wrong-alias", "wrong-efforts"])
-def test_windows_metadata_proof_requires_haiku55_and_sonnet55(tmp_path, monkeypatch, capsys, defect):
+@pytest.mark.parametrize("defect", [None, "missing-haiku", "missing-default-coder", "wrong-alias", "wrong-efforts"])
+def test_windows_metadata_proof_requires_the_56_models_haiku55_and_the_default_coder(tmp_path, monkeypatch, capsys,
+                                                                                    defect):
     verifier = _verifier()
     for name in (*_DIRECT_CREDENTIAL_ENV, *_PROVIDER_SWITCH_ENV):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "signed-out"))
-    entries = []
-    for family in ("sonnet", "haiku"):
-        identifier = f"claude-{family}-5-5"
+    entries = [{"id": "claude-sonnet-5-5", "supportedEfforts": ["low", "medium", "high", "xhigh", "max"]}]
+    for family, identifier in (("opus", "claude-opus-5-6"), ("sonnet", "claude-sonnet-5-6"),
+                               ("haiku", "claude-haiku-5-5")):
         entries.extend([
             {"id": identifier, "supportedEfforts": ["low", "medium", "high", "xhigh", "max"]},
             {"id": family, "resolvedModel": identifier},
         ])
     if defect == "missing-haiku":
-        entries = entries[:2]
+        entries = entries[:-2]
+    elif defect == "missing-default-coder":
+        entries = entries[1:]
     elif defect == "wrong-alias":
         entries[-1]["resolvedModel"] = "claude-haiku-4-5-20251001"
     elif defect == "wrong-efforts":
