@@ -1,4 +1,4 @@
-"""``bello plugin install``: add the Bello plugin to every coding agent found on PATH.
+"""``bello plugin install``: add the Bello plugin to every coding agent found on this computer.
 
 Each agent installs it with its own commands, as its documentation gives them:
 
@@ -7,7 +7,10 @@ Each agent installs it with its own commands, as its documentation gives them:
 * Claude Code: ``claude plugin marketplace add Makson179/Bello`` (this repository's
   ``.claude-plugin/marketplace.json``), then ``claude plugin install bello@bello-marketplace``.
 
-An agent that is not on PATH is skipped; one that fails does not stop the others. The
+An agent is found on PATH. On macOS, without a ``codex`` there, the one inside the ChatGPT
+desktop app, which brings Codex, does it: both use the same configuration folder.
+
+An agent that is not found is skipped; one that fails does not stop the others. The
 plugin step runs even when adding the marketplace fails, since the marketplace may be
 there already; the plugin step decides whether the agent got the plugin.
 
@@ -17,11 +20,15 @@ there already; the plugin step decides whether the agent got the plugin.
 from __future__ import annotations
 
 import os
+import shlex
 import shutil
 import subprocess
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Sequence
+
+from supervisor.executables import resolve_trusted_executable
 
 # One step may clone a marketplace repository.
 STEP_TIMEOUT_SECONDS = 300
@@ -34,12 +41,15 @@ class Agent:
     command: str
     marketplace: tuple[str, ...]
     plugin: tuple[str, ...]
+    # Its program inside its macOS desktop app, below the folder that holds the app.
+    app_program: str = ""
 
 
 AGENTS = (
     Agent("Codex", "codex",
           ("plugin", "marketplace", "add", "AlexeyKulaev/Bello-codex-marketplace", "--ref", "main"),
-          ("plugin", "add", "bello@bello-marketplace")),
+          ("plugin", "add", "bello@bello-marketplace"),
+          "ChatGPT.app/Contents/Resources/codex-cli/bin/codex"),
     Agent("Claude Code", "claude",
           ("plugin", "marketplace", "add", "Makson179/Bello"),
           ("plugin", "install", "bello@bello-marketplace")),
@@ -82,6 +92,19 @@ def _step(runner: Runner, argv: Sequence[str]) -> tuple[bool, str]:
     return result.returncode == 0, "" if result.returncode == 0 else _last_lines(result)
 
 
+def _app_folders() -> tuple[Path, ...]:
+    """Where desktop apps are installed. Only macOS: Bello knows no such place for Codex on Windows."""
+    return (Path("/Applications"), Path.home() / "Applications") if sys.platform == "darwin" else ()
+
+
+def app_executable(agent: Agent) -> str | None:
+    """The agent's program inside its desktop app, checked like a program on PATH."""
+    if not agent.app_program:
+        return None
+    programs = (resolve_trusted_executable(str(folder / agent.app_program)) for folder in _app_folders())
+    return next(filter(None, programs), None)
+
+
 def has_plugin(agent: Agent) -> bool:
     """Whether the agent has the Bello plugin already, read from its configuration folder without starting it."""
     from supervisor.runtime.bello_plugin import claude_code_has_bello_plugin, find_bello_plugin
@@ -98,8 +121,10 @@ def install_plugins(*, agents: Sequence[Agent] = AGENTS, which: Callable[[str], 
                     runner: Runner = _run, dry_run: bool = False) -> list[AgentResult]:
     results: list[AgentResult] = []
     for agent in agents:
-        executable = which(agent.command)
-        commands = [_shown(agent.command, agent.marketplace), _shown(agent.command, agent.plugin)]
+        command, executable = agent.command, which(agent.command)
+        if executable is None and (executable := app_executable(agent)):
+            command = shlex.quote(executable)  # the short name would not run in the user's terminal
+        commands = [_shown(command, agent.marketplace), _shown(command, agent.plugin)]
         if executable is None:
             results.append(AgentResult(agent.name, "skipped", f"`{agent.command}` is not on PATH"))
             continue

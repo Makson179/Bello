@@ -19,6 +19,7 @@ from supervisor import doctor, plugin_install
 from supervisor.main import cli
 
 ROOT = Path(__file__).resolve().parents[2]
+APP_FOLDERS = plugin_install._app_folders  # the real one: conftest.py replaces it for every test
 
 CODEX_STEPS = [["codex", "plugin", "marketplace", "add", "AlexeyKulaev/Bello-codex-marketplace", "--ref", "main"],
                ["codex", "plugin", "add", "bello@bello-marketplace"]]
@@ -36,9 +37,10 @@ sys.exit(code)
 '''
 
 
-def _fake_agent(bin_dir: Path, log: Path, name: str, codes: dict[str, int] | None = None) -> None:
+def _fake_agent(bin_dir: Path, log: Path, name: str, codes: dict[str, int] | None = None, *,
+                logged: str | None = None) -> None:
     script = bin_dir / f"{name}-fake.py"
-    script.write_text(FAKE.format(log=str(log), name=name, codes=codes or {}), encoding="utf-8")
+    script.write_text(FAKE.format(log=str(log), name=logged or name, codes=codes or {}), encoding="utf-8")
     if os.name == "nt":
         (bin_dir / f"{name}.cmd").write_text(f'@"{sys.executable}" "{script}" %*\r\n', encoding="utf-8")
     else:
@@ -61,6 +63,15 @@ def agents(tmp_path, monkeypatch):
     class Agents:
         def add(self, name: str, codes: dict[str, int] | None = None) -> None:
             _fake_agent(bin_dir, log, name, codes)
+
+        def add_app(self, folder: str = "Applications", codes: dict[str, int] | None = None) -> Path:
+            """The ChatGPT desktop app with its own codex, logged as "<folder>/codex"."""
+            program = tmp_path / folder / "ChatGPT.app" / "Contents" / "Resources" / "codex-cli" / "bin" / "codex"
+            program.parent.mkdir(parents=True)
+            _fake_agent(program.parent, log, "codex", codes, logged=f"{folder}/codex")
+            monkeypatch.setattr(plugin_install, "_app_folders",
+                                lambda: (tmp_path / "Applications", tmp_path / "home" / "Applications"))
+            return program
 
         def calls(self) -> list[list[str]]:
             if not log.exists():
@@ -165,6 +176,69 @@ def test_an_agent_that_cannot_run_or_hangs_is_a_failure_of_that_agent_only(error
 def test_plugin_is_a_command_not_a_task():
     result = CliRunner().invoke(cli, ["plugin", "install", "--help"])
     assert result.exit_code == 0 and "--dry-run" in result.output and "Codex" in result.output
+
+
+# --------------------------------------------------------------------------- the codex inside the desktop app
+macos_app = pytest.mark.skipif(os.name == "nt", reason="the desktop app is found on macOS only")
+
+
+def _app_steps(folder: str) -> list[list[str]]:
+    return [[f"{folder}/codex", *step[1:]] for step in CODEX_STEPS]
+
+
+@macos_app
+@pytest.mark.parametrize("folder", ["Applications", "home/Applications"])
+def test_without_codex_on_path_the_one_in_the_app_gets_the_plugin(agents, folder):
+    program = agents.add_app(folder)
+    result = agents.invoke()
+    assert result.exit_code == 0, result.output
+    assert agents.calls() == _app_steps(folder)
+    assert result.output.splitlines()[0] == (
+        f"Codex: installed the Bello plugin ({program} plugin marketplace add AlexeyKulaev/Bello-codex-marketplace "
+        f"--ref main; {program} plugin add bello@bello-marketplace)")
+    assert "Claude Code: skipped, `claude` is not on PATH" in result.output
+
+
+@macos_app
+def test_codex_on_path_wins_over_the_app_and_the_shared_app_over_the_users(agents):
+    agents.add_app("home/Applications")
+    agents.add_app("Applications")
+    agents.invoke()
+    assert agents.calls() == _app_steps("Applications")
+    agents.add("codex")
+    agents.invoke()
+    assert agents.calls()[2:] == CODEX_STEPS
+
+
+@macos_app
+def test_a_failing_codex_in_the_app_shows_a_command_that_can_be_run(agents):
+    program = agents.add_app("home/Applications", {"plugin add": 1})
+    result = agents.invoke()
+    assert result.exit_code == 1
+    assert f"Codex: failed, `{program} plugin add bello@bello-marketplace`: " in result.output
+
+
+@macos_app
+@pytest.mark.parametrize("broken", ["not executable", "a folder", "missing"])
+def test_an_app_without_a_usable_codex_counts_as_none(agents, broken):
+    program = agents.add_app()
+    if broken == "not executable":
+        program.chmod(0o644)
+    else:
+        program.unlink()
+        if broken == "a folder":
+            program.mkdir()
+    result = agents.invoke()
+    assert result.exit_code == 1 and agents.calls() == []
+    assert "Codex: skipped, `codex` is not on PATH" in result.output
+
+
+@pytest.mark.parametrize(("platform", "expected"), [
+    ("darwin", (Path("/Applications"), Path.home() / "Applications")), ("linux", ()), ("win32", ()),
+])
+def test_apps_are_looked_for_on_macos_only(monkeypatch, platform, expected):
+    monkeypatch.setattr(sys, "platform", platform)
+    assert APP_FOLDERS() == expected
 
 
 # --------------------------------------------------------------------------- the plugin step of bello doctor
@@ -313,6 +387,17 @@ def test_doctor_does_not_name_an_agent_that_is_not_there(agents, run_doctor, pre
     agents.add(present)
     assert run_doctor("y\n") == (0, CHECKS + QUESTION.format(named) + ADDING + done + NEW_SESSION)
     assert agents.calls() == steps
+
+
+@macos_app
+def test_doctor_offers_the_plugin_to_the_codex_in_the_app(agents, run_doctor):
+    program = agents.add_app()
+    done = CODEX_DONE.replace("codex plugin", f"{program} plugin")
+    assert run_doctor(stdout=Stream(tty=False)) == (0, CHECKS + CODEX_LINE)
+    assert run_doctor("\n") == (0, CHECKS + QUESTION.format("Codex") + ADDING + done + NEW_SESSION)
+    assert agents.calls() == _app_steps("Applications")
+    _installed_in("codex")
+    assert run_doctor() == (0, CHECKS + "[OK] Bello plugin: installed in Codex\n")
 
 
 @pytest.mark.parametrize("tty", [True, False])

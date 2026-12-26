@@ -5,8 +5,8 @@ The sign-in lines ask the official CLIs that are already installed for their own
 installs nothing for its checks (the update check reads only PyPI's version number), never signs in and
 never sends a model request.
 
-After the checks, in a terminal, it asks once whether to add the Bello plugin to the coding agents on PATH
-that do not have it (supervisor/plugin_install.py). Elsewhere it only names the command.
+After the checks, in a terminal, it asks once whether to add the Bello plugin to the coding agents found that
+do not have it (supervisor/plugin_install.py). Elsewhere it only names the command.
 """
 
 from __future__ import annotations
@@ -71,14 +71,14 @@ _PLUGIN_COMMAND = "bello plugin install"
 
 
 def _plugin_step() -> None:
-    """The Bello plugin of the coding agents on PATH: offered in a terminal, only reported elsewhere.
+    """The Bello plugin of the coding agents found: offered in a terminal, only reported elsewhere.
 
     The plugin is optional: whatever happens here, doctor goes on and keeps its exit code.
     """
-    from supervisor.plugin_install import AGENTS, has_plugin
+    from supervisor.plugin_install import AGENTS, app_executable, has_plugin
 
     try:
-        found = [agent for agent in AGENTS if _agent_executable(agent.command)]
+        found = [agent for agent in AGENTS if _agent_executable(agent.command) or app_executable(agent)]
         missing = [agent for agent in found if not has_plugin(agent)]
         if missing and _can_ask():
             _offer_plugin(missing)
