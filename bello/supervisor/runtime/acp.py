@@ -76,7 +76,7 @@ SHORT_ROLES = frozenset({"runtime", "describer", "asker", "asker_at_moment"})
 _USER_PROJECT_ROLES = frozenset({"asker", "asker_at_moment"})
 _TOOL_RE = re.compile(r"[a-z][a-z0-9_]{0,63}\Z")
 _MODEL_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@\-\[\]]{0,255}\Z")
-_CLIENT_INFO = {"name": "bello", "title": "Bello", "version": "0.9.1"}
+_CLIENT_INFO = {"name": "bello", "title": "Bello", "version": "0.9.2"}
 # Bello offers no client file system or terminal: every file and command goes through Bello's tools.
 _CLIENT_CAPABILITIES: dict[str, Any] = {"fs": {"readTextFile": False, "writeTextFile": False}, "terminal": False}
 # Per-thread harness processes kept while their threads are idle; older idle ones are closed (their next

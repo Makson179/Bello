@@ -39,6 +39,12 @@ def _sign_in_checks_read_unknown(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_desktop_app(monkeypatch):
+    """No test finds the Codex of a ChatGPT desktop app installed on this computer; a test adds a fake one itself."""
+    monkeypatch.setattr("supervisor.plugin_install._app_folders", lambda: ())
+
+
+@pytest.fixture(autouse=True)
 def no_dependency_install(monkeypatch):
     """Runs install a missing optional package on first use; a test must never start that installer."""
     from supervisor.runtime import dependency_install

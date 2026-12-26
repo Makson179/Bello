@@ -9,8 +9,9 @@
 // --start rotates the loop so the first frame (the one shown when autoplay is off) is moment --start.
 // --parts takes the page apart for an animated SVG (sun_svg.py, card_svg.py): window.parts() names the parts, window.showPart(name) leaves
 // one of them, and each is written as OUTDIR/<name>.png on a clear ground, what window.parts() said as OUTDIR/parts.json. SCRIPT.js is run
-// in the page first, for pages that do not have these two functions.
-// Uses the snap Chromium, whose profile must live where the snap can see it.
+// in the page first, for pages that do not have these two functions. When showPart(name) answers with a box, [x, y, width, height], only
+// that piece is written.
+// Uses the snap Chromium, whose profile must live where the snap can see it. Another one: CHROME=/its/path PROFILES=/a/folder node capture.mjs …
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -30,10 +31,10 @@ const [W, H] = m ? [+m[1], +m[2]] : [838, 472];
 fs.mkdirSync(outdir, { recursive: true });
 
 const chrome = process.env.CHROME || "/snap/bin/chromium";
-const prof = path.join(os.homedir(), "snap/chromium/common/readme-styles-render", "cdp-" + process.pid + "-" + Date.now());
+const prof = path.join(process.env.PROFILES || path.join(os.homedir(), "snap/chromium/common/readme-styles-render"), "cdp-" + process.pid + "-" + Date.now());
 fs.mkdirSync(prof, { recursive: true });
 const proc = spawn(chrome, ["--headless", "--remote-debugging-port=0", `--user-data-dir=${prof}`, "--no-first-run",
-  "--no-default-browser-check", "--hide-scrollbars", "--disable-gpu", "--mute-audio", `--window-size=${W},${H}`, "about:blank"],
+  "--no-default-browser-check", "--hide-scrollbars", "--disable-gpu", "--mute-audio", "--use-mock-keychain", "--password-store=basic", `--window-size=${W},${H}`, "about:blank"],
   { stdio: "ignore", detached: true });
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -81,8 +82,9 @@ async function shot(t, frame, file) {
   await cdp.send("Runtime.evaluate", { expression: `window.renderAt(${t}, ${frame})`, awaitPromise: true });
   await save(file);
 }
-async function save(file) {
-  const { data } = await cdp.send("Page.captureScreenshot", { format: "png", optimizeForSpeed: true });
+async function save(file, box) {
+  const clip = box && { x: box[0], y: box[1], width: box[2], height: box[3], scale: 1 };
+  const { data } = await cdp.send("Page.captureScreenshot", { format: "png", optimizeForSpeed: true, clip });
   fs.writeFileSync(path.join(outdir, file), Buffer.from(data, "base64"));
 }
 
@@ -98,7 +100,7 @@ try {
     await cdp.send("Emulation.setDefaultBackgroundColorOverride", { color: { r: 0, g: 0, b: 0, a: 0 } });
     await cdp.send("Emulation.setDeviceMetricsOverride", { width: W, height: H + 400, deviceScaleFactor: scale, mobile: false });   // room for a column that runs behind a small window
     const said = await run("window.parts()");
-    for (const name of said.parts) { await run(`(async () => { await window.showPart(${JSON.stringify(name)}); await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))); })()`); await save(name + ".png"); }
+    for (const name of said.parts) { await save(name + ".png", await run(`(async () => { const box = await window.showPart(${JSON.stringify(name)}); await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))); return box; })()`)); }
     fs.writeFileSync(path.join(outdir, "parts.json"), JSON.stringify(said));
   } else if (at) {
     for (const t of at.split(",").map(Number)) await shot(t, Math.round(t * fps), `t_${t}.png`);

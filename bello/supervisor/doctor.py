@@ -1,9 +1,12 @@
-"""`bello doctor`: what is ready, and which subscriptions are signed in.
+"""`bello doctor`: what is ready, which subscriptions are signed in, and the Bello plugin of the coding agents.
 
 The sign-in lines ask the official CLIs that are already installed for their own status
 (supervisor/runtime/subscriptions.py), side by side and each with a short timeout. Doctor downloads and
-installs nothing (the update check reads only PyPI's version number), never signs in and never sends a
-model request.
+installs nothing for its checks (the update check reads only PyPI's version number), never signs in and
+never sends a model request.
+
+After the checks, in a terminal, it asks once whether to add the Bello plugin to the coding agents found that
+do not have it (supervisor/plugin_install.py). Elsewhere it only names the command.
 """
 
 from __future__ import annotations
@@ -25,6 +28,7 @@ from supervisor.executables import resolve_trusted_executable
 from supervisor import update_check
 
 if TYPE_CHECKING:
+    from supervisor.plugin_install import Agent
     from supervisor.runtime.subscriptions import SubscriptionStatus
 
 
@@ -52,10 +56,91 @@ def run_doctor() -> int:
     print("Bello doctor")
     print()
     for result in results:
-        print(format_result(result))
-        if result.detail:
-            print(f"  {result.detail}")
+        _print_result(result)
+    _plugin_step()
     return 1 if any(result.level == "fail" for result in results) else 0
+
+
+def _print_result(result: DoctorResult) -> None:
+    print(format_result(result))
+    if result.detail:
+        print(f"  {result.detail}")
+
+
+_PLUGIN_COMMAND = "bello plugin install"
+
+
+def _plugin_step() -> None:
+    """The Bello plugin of the coding agents found: offered in a terminal, only reported elsewhere.
+
+    The plugin is optional: whatever happens here, doctor goes on and keeps its exit code.
+    """
+    from supervisor.plugin_install import AGENTS, app_executable, has_plugin
+
+    try:
+        found = [agent for agent in AGENTS if _agent_executable(agent.command) or app_executable(agent)]
+        missing = [agent for agent in found if not has_plugin(agent)]
+        if missing and _can_ask():
+            _offer_plugin(missing)
+            return
+        for agent in missing:
+            _print_result(DoctorResult("info", f"{agent.name}: Bello plugin not installed, install it with: "
+                                       f"{_PLUGIN_COMMAND}"))
+        if not found:
+            _print_result(DoctorResult("info", "Bello plugin: no codex or claude on PATH to add it to"))
+        elif not missing:
+            _print_result(DoctorResult("ok", f"Bello plugin: installed in {_names(found)}"))
+    except Exception as exc:  # noqa: BLE001 - an optional step never breaks doctor
+        _print_result(DoctorResult("warn", f"Bello plugin: status unknown ({type(exc).__name__})",
+                                   f"Add it with: {_PLUGIN_COMMAND}"))
+
+
+def _agent_executable(name: str) -> str | None:
+    """A coding agent on PATH, never one that only lies in the current folder.
+
+    Unlike `_doctor_executable` it may be below that folder: on Windows a new terminal opens in the user's
+    home, where npm and Claude Code install their programs.
+    """
+    return resolve_trusted_executable(name)
+
+
+def _can_ask() -> bool:
+    """Whether somebody can answer a question here. CI, and Codex for its own commands, may offer a terminal too."""
+    from supervisor.ui.cli import _truthy
+
+    if any(_truthy(os.environ.get(name)) for name in ("CI", "CODEX_CI")):
+        return False
+    try:
+        return sys.stdin.isatty() and sys.stdout.isatty()
+    except (AttributeError, OSError, ValueError):  # no stream at all, or a closed one
+        return False
+
+
+def _offer_plugin(agents: list[Agent]) -> None:
+    import click
+
+    from supervisor.plugin_install import install_plugins, report_lines
+
+    print()
+    try:
+        wanted = click.confirm(f"Add the Bello plugin to {_names(agents)}?", default=True, prompt_suffix=" ")
+    except click.Abort:  # Ctrl+C or the end of the input
+        print()
+        wanted = False
+    if not wanted:
+        print(f"Add it later with: {_PLUGIN_COMMAND}")
+        return
+    print("Adding the Bello plugin, this can take a minute...")
+    try:
+        lines = report_lines(install_plugins(agents=agents, which=_agent_executable))
+    except KeyboardInterrupt:
+        lines = ["", f"Stopped. Add it later with: {_PLUGIN_COMMAND}"]
+    for line in lines:
+        print(line)
+
+
+def _names(agents: list[Agent]) -> str:
+    return " and ".join(agent.name for agent in agents)
 
 
 def collect_doctor_results() -> list[DoctorResult]:

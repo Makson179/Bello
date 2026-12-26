@@ -2,10 +2,10 @@
 """A card whose motion is made of CSS animations as one animated SVG: smooth in every browser, and smaller than a film of it.
 
     python3 card_svg.py ../feed/feed-05-roles.html ../img/feed-05-roles.svg
-    python3 card_svg.py ../feed/feed-05-features.html ../img/feed-05-features.svg
 
 css_parts.js takes the page apart: the still picture, a picture of every moving element, and the moving lines, which stay a drawing.
 Here they are put together again, with the page's own keyframes written as SMIL animations. sun_svg.py says why an SVG and not a film.
+A page that moves by JavaScript goes through drawn_svg.py.
 """
 import base64, io, json, pathlib, re, subprocess, sys, tempfile
 from PIL import Image

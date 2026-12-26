@@ -14,14 +14,14 @@ import os, re, shutil, subprocess, sys, uuid, pathlib, time
 HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parent
 CHROME = os.environ.get("CHROME", "/snap/bin/chromium")
-SNAP_TMP = pathlib.Path.home() / "snap/chromium/common/readme-styles-render"
+SNAP_TMP = pathlib.Path(os.environ.get("PROFILES", pathlib.Path.home() / "snap/chromium/common/readme-styles-render"))
 
 
 def shoot(url, out, w, h, scale, transparent=True):
     SNAP_TMP.mkdir(parents=True, exist_ok=True)
     tmp_out = SNAP_TMP / (uuid.uuid4().hex + ".png")
     base = [CHROME, "--headless", "--disable-gpu", "--hide-scrollbars", "--no-first-run",
-            "--no-default-browser-check", "--disable-extensions", "--mute-audio",
+            "--no-default-browser-check", "--disable-extensions", "--mute-audio", "--use-mock-keychain", "--password-store=basic",
             f"--force-device-scale-factor={scale}",
             f"--window-size={w},{h}", "--virtual-time-budget=20000",
             "--run-all-compositor-stages-before-draw",

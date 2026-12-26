@@ -12,22 +12,13 @@ from pathlib import Path
 import pytest
 
 from supervisor import run_line_writer
-from supervisor.run_line import Cost, RunNumbers, Saver, duration, line, read, summary
+from supervisor.run_line import MOST_STRETCHES, RunNumbers, Saver, Step, Stretch, duration, line, read, said, summary
 from supervisor.run_line_writer import Writer, end_with_run, start_with_run
 from tests.support import activity_story
 
 DISTILLER = {"id": "distiller", "label": "Log distiller", "weighted": 79200.0, "pct": 0.09, "shown": True, "how": "bello --log-distiller",
              "quality": "In Bello's tests the score was 1.3–1.7 points lower with it on."}
 BY_REVIEW = {"by": "reviewer", "kind": "return", "n": 2, "outcome": "fixed", "t": 1600.0}
-
-
-def band(role: str, label: str, weighted: float, model: str = "") -> dict:
-    return {"id": role, "label": label, "weighted": weighted, "model": model}
-
-
-BANDS = [band("coder", "Coder", 310000.0, "claude-code/claude-sonnet-5-5"), band("reviewer", "Completion review", 144000.0, "claude-code/claude-opus-5-5"),
-         band("adversary", "Adversary", 102000.0, "claude-code/claude-opus-5-5"), band("supervisor", "Runtime supervisor", 30000.0),
-         band("triage", "Cheap triage", 4000.0)]
 
 
 def view(**changes) -> dict:
@@ -37,7 +28,7 @@ def view(**changes) -> dict:
         "recorded": True, "now": 47 * 60 + 20.0, "ended": True, "unit": 1e-5,
         "stages": [{"name": "Coding", "t": 0.0}, {"name": "Review", "t": 1500.0}, {"name": "Fixes", "t": 1700.0}, {"name": "Review 2", "t": 2400.0}],
         "saved": {"weighted": 290000.0, "pct": 0.3295, "baseline": 880000.0, "sources": [{"id": "models"}, {"id": "se"}, {"id": "rework"}]},
-        "spent": {"weighted": 590000.0}, "mix": {"ref": "claude-code/claude-opus-5-5", "rows": BANDS}, "bands": BANDS,
+        "spent": {"weighted": 590000.0}, "mix": {"ref": "claude-code/claude-opus-5-5"},
         "early": {"rows": [BY_REVIEW]},
         "perf": {"checked": True, "awake": True, "roles": [{"id": "coder"}, {"id": "reviewer", "decision": "accept"}]},
         "potential": [DISTILLER],
@@ -104,23 +95,23 @@ REVIEWED = {"id": "reviewer", "decision": "accept"}
 ATTACKED = {"id": "adversary", "done": True}
 
 
-@pytest.mark.parametrize(("early", "roles", "said", "short"), [
-    (rows(), [REVIEWED], " Review found nothing to fix.", "nothing to fix"),
-    (rows(), [REVIEWED, ATTACKED], " Review and the adversary found nothing to fix.", "nothing to fix"),
-    (rows(), [ATTACKED], " The adversary found nothing to fix.", "nothing to fix"),
-    (rows(), [], "", ""),
-    (rows(), [{"id": "reviewer", "decision": ""}], "", ""),
-    (rows(("reviewer", 1, "fixed")), [REVIEWED], " Review found 1 problem, fixed.", "1 problem found, fixed"),
-    (rows(("reviewer", 2, "fixed"), ("reviewer", 1, "fixed")), [REVIEWED], " Review found 3 problems, all fixed.", "3 problems found, all fixed"),
-    (rows(("reviewer", 2, "fixed"), ("reviewer", 1, "open")), [REVIEWED], " Review found 3 problems, 2 fixed.", "3 problems found, 2 fixed"),
-    (rows(("adversary", 1, "open")), [REVIEWED, ATTACKED], " The adversary found 1 problem, not fixed.", "the adversary found 1 problem, not fixed"),
+@pytest.mark.parametrize(("early", "roles", "said"), [
+    (rows(), [REVIEWED], " Review found nothing to fix."),
+    (rows(), [REVIEWED, ATTACKED], " Review and the adversary found nothing to fix."),
+    (rows(), [ATTACKED], " The adversary found nothing to fix."),
+    (rows(), [], ""),
+    (rows(), [{"id": "reviewer", "decision": ""}], ""),
+    (rows(("reviewer", 1, "fixed")), [REVIEWED], " Review found 1 problem, fixed."),
+    (rows(("reviewer", 2, "fixed"), ("reviewer", 1, "fixed")), [REVIEWED], " Review found 3 problems, all fixed."),
+    (rows(("reviewer", 2, "fixed"), ("reviewer", 1, "open")), [REVIEWED], " Review found 3 problems, 2 fixed."),
+    (rows(("adversary", 1, "open")), [REVIEWED, ATTACKED], " The adversary found 1 problem, not fixed."),
     (rows(("reviewer", 2, "fixed"), ("adversary", 1, "fixed")), [REVIEWED, ATTACKED],
-     " Review found 2 problems, both fixed. The adversary found 1 problem, fixed.", "3 problems found (1 by the adversary), all fixed"),
-    (rows(("supervisor", 2, "fixed")), [REVIEWED], " Review found nothing to fix.", "nothing to fix"),
+     " Review found 2 problems, both fixed. The adversary found 1 problem, fixed."),
+    (rows(("supervisor", 2, "fixed")), [REVIEWED], " Review found nothing to fix."),
 ])
-def test_what_the_checks_found_in_sentences_and_in_short(early: dict, roles: list, said: str, short: str) -> None:
+def test_what_the_checks_found(early: dict, roles: list, said: str) -> None:
     run = ended(early=early, perf={"checked": True, "awake": True, "roles": roles})
-    assert (summary(run)[0], run.checks) == (f"bello  done in 47 min.{said}", short)
+    assert summary(run)[0] == f"bello  done in 47 min.{said}"
 
 
 def test_a_claim_the_checker_rejected_is_not_a_problem() -> None:
@@ -163,28 +154,56 @@ def test_bars_shrink_and_then_go_in_a_narrow_terminal() -> None:
     assert summary(ended(), width=40)[3:5] == ["all on Opus 5.5  $8.80", "this run         $5.90  (API prices)"]
 
 
-# ---- what the card in Claude Code shows besides
+# ---- what the cards draw
 
 
-def test_the_cost_by_role_with_everything_else_as_the_rest() -> None:
-    assert ended().costs == (Cost("coder", "$3.10", 310 / 590), Cost("review", "$1.44", 144 / 590), Cost("adversary", "$1.02", 102 / 590),
-                             Cost("rest", "$0.34", 34 / 590))
-    free = [band("coder", "Coder", 0.0), band("subagents", "Coder's helpers", 6000.0), band("reviewer", "Completion review", 2000.0)]
-    assert ended(bands=free, unit=None).costs == (Cost("review", "2.0K", 0.25), Cost("rest", "6.0K", 0.75))
-    assert ended(bands=[]).costs == ()
+def steps(run: RunNumbers) -> list[tuple[str, str]]:
+    return [(step.name, step.amount) for step in run.steps]
 
 
-@pytest.mark.parametrize(("cents", "amount"), [(0.35, "<$0.01"), (0.99, "<$0.01"), (1, "$0.01"), (11.6, "$0.12"), (590, "$5.90"), (12345, "$123.45")])
-def test_the_cost_of_a_role_has_dollars_and_cents(cents: float, amount: str) -> None:
-    assert ended(bands=[band("coder", "Coder", cents * 1000)]).costs == (Cost("coder", amount, 1.0),)
+def costing(spent: float, *, baseline: float = 0.0, **changes) -> RunNumbers:
+    """A finished run that cost *spent* cents instead of *baseline*, and names a saver of 9 %."""
+
+    saved = {**view()["saved"], "baseline": baseline * 1000, "pct": 1 - spent / baseline if baseline else 0.0}
+    return ended(saved=saved, spent={"weighted": spent * 1000}, **changes)
 
 
-def test_the_models_that_wrote_and_checked() -> None:
-    assert (ended().wrote, ended().checked) == ("Sonnet 5.5", "Opus 5.5")
-    second = band("coder", "Coder", 1.0, "claude-code/claude-haiku-5-5")
-    assert ended(mix={"ref": "claude-code/claude-opus-5-5", "rows": [*BANDS, second]}).wrote == "Sonnet 5.5 and Haiku 5.5"
-    unpriced = ended(mix={"ref": "", "rows": []}, unit=None, saved={**view()["saved"], "sources": []})
-    assert (unpriced.wrote, unpriced.checked) == ("Sonnet 5.5", "Opus 5.5")
+def test_the_line_has_a_stretch_for_every_stage_that_was_there() -> None:
+    assert running().stretches == (Stretch("code", 0.0), Stretch("review", 1500.0), Stretch("fixes", 1700.0))
+    assert [stretch.name for stretch in ended().stretches] == ["code", "review", "fixes", "review 2"]
+    assert ended("failed").stretches == ended().stretches and running(stages=[]).stretches == ()
+    rounds = [{"name": f"Review {number}", "t": float(number)} for number in range(2, 90)]
+    assert len(running(stages=rounds).stretches) == MOST_STRETCHES and running(stages=rounds).stretches[-1] == Stretch("review 89", 89.0)
+
+
+def test_the_steps_are_the_prices_at_their_true_proportions() -> None:
+    assert ended().steps == (Step("without Bello", "$8.80", "API prices", 1.0), Step("this run", "$5.90", "API prices", 590 / 880),
+                             Step("next run", "$5.37", "API prices", 590 / 880 * 0.91))
+    assert steps(ended(potential=[])) == [("without Bello", "$8.80"), ("this run", "$5.90")]
+    assert running().steps == ended("failed").steps == ended("stopped").steps == ()
+
+
+def test_without_a_saving_the_run_itself_is_the_highest_step() -> None:
+    assert costing(35).steps == (Step("this run", "$0.35", "API prices", 1.0), Step("next run", "$0.32", "API prices", 0.91))
+    assert steps(costing(35, potential=[])) == [("this run", "$0.35")]
+    assert ended(recorded=False).steps == costing(0).steps == ()
+
+
+def test_steps_without_prices_count_tokens() -> None:
+    assert [(step.amount, step.unit) for step in ended(unit=None).steps] == [("880K", "tokens"), ("590K", "tokens"), ("537K", "tokens")]
+
+
+@pytest.mark.parametrize(("spent", "baseline", "amounts"), [
+    (35, 52, ["$0.52", "$0.35", "$0.32"]),
+    (34.8, 35.2, ["$0.352", "$0.348", "$0.317"]),      # cents alone would say the same twice
+    (0.4, 90, ["$0.900", "$0.0040", "$0.0036"]),       # a saving that is shown as 100 %
+    (0.35, 0.52, ["$0.0052", "$0.0035", "$0.0032"]),
+    (9.9, 12, ["$0.120", "$0.099", "$0.090"]),
+    (123456, 1234567, ["$12,346", "$1,235", "$1,123"]),
+    (9940, 10050, ["$101", "$99.40", "$90.45"]),
+])
+def test_prices_side_by_side_have_cents_or_as_many_digits_as_tell_them_apart(spent: float, baseline: float, amounts: list[str]) -> None:
+    assert [amount for _, amount in steps(costing(spent, baseline=baseline))] == amounts
 
 
 @pytest.mark.parametrize(("stages", "early", "doing"), [
@@ -250,6 +269,21 @@ def test_a_run_of_seconds_reads_as_a_sentence() -> None:
     assert summary(ended("stopped", now=17.0))[0] == "bello  stopped after less than a minute."
 
 
+@pytest.mark.parametrize(("run", "words"), [
+    (running, ("Bello is working", "for 34 min", "Fixing the 2 problems the review found.")),
+    (lambda: running(now=5.0, stages=[{"name": "Coding", "t": 0.0}]), ("Bello is working", "for under 1 min", "Writing the code.")),
+    (lambda: RunNumbers.from_view(view(ended=False), state="running", paused=True), ("Bello is paused", "after 47 min", "")),
+    (ended, ("Bello is done", "in 47 min", "Review found 2 problems, both fixed.")),
+    (lambda: ended(now=5.0), ("Bello is done", "in less than a minute", "Review found 2 problems, both fixed.")),
+    (lambda: ended("failed", reason="Stuck: the restart limit was reached"), ("Bello failed", "after 47 min", "Stuck: the restart limit was reached.")),
+    (lambda: ended("stopped"), ("Bello stopped", "after 47 min", "")),
+])
+def test_the_cards_words_for_how_a_run_is_going(run, words: tuple[str, str, str]) -> None:
+    head, time, sentence = words
+    assert said(run()) == words
+    assert run().as_json()["said"] == f"{head} {time}. {sentence}".rstrip()
+
+
 # ---- the file
 
 
@@ -261,8 +295,7 @@ def put(project: Path, data) -> Path:
 
 
 def test_the_file_gives_back_the_same_numbers_and_ready_texts(tmp_path: Path) -> None:
-    tested = RunNumbers.from_view(view(ended=False), state="running", tests="209 of 212 pass")
-    for run in (ended(), running(), tested, ended("failed", reason="Stuck"), ended("stopped", reason="Stopped by you (/quit)")):
+    for run in (ended(), running(), ended("failed", reason="Stuck"), ended("stopped", reason="Stopped by you (/quit)")):
         data = run.as_json()
         put(tmp_path, data)
         assert read(tmp_path) == run
@@ -273,20 +306,28 @@ def test_the_file_gives_back_the_same_numbers_and_ready_texts(tmp_path: Path) ->
 def test_a_broken_or_foreign_file_reads_as_no_run(tmp_path: Path) -> None:
     assert read(tmp_path) is None
     for content in ("", "{", "[]", {"version": 2}, {**running().as_json(), "seconds": "soon"}, {**running().as_json(), "stages": 3},
-                    {**running().as_json(), "costs": None}, {**ended().as_json(), "saver": "x"},
+                    {**running().as_json(), "stretches": None}, {**ended().as_json(), "steps": [{}]}, {**ended().as_json(), "saver": "x"},
                     {**ended().as_json(), "saver": {**ended().as_json()["saver"], "percent": 9.5}}):
         put(tmp_path, content)
         assert read(tmp_path) is None
 
 
+def test_a_run_of_an_earlier_bello_has_no_line_and_no_steps(tmp_path: Path) -> None:
+    put(tmp_path, {key: value for key, value in ended().as_json().items() if key not in {"stretches", "steps"}})
+    run = read(tmp_path)
+    assert run.stretches == run.steps == () and summary(run) == summary(ended())
+
+
 def test_the_file_cannot_drive_the_terminal(tmp_path: Path) -> None:
     data = ended("failed").as_json()
     evil = "\x1b[2J\x1b]0;title\x07bad\nnews‮"
-    put(tmp_path, {**data, **{key: evil for key in ("reason", "wrote", "checked", "doing", "tests", "checks")}, "found": [evil],
-                   "costs": [{"role": evil, "amount": evil, "share": 7}], "saver": {"name": evil, "percent": 9, "note": evil, "command": evil}})
+    put(tmp_path, {**data, "reason": evil, "doing": evil, "found": [evil], "stretches": [{"name": evil, "since": 1e300}] * 90,
+                   "steps": [{"name": evil, "amount": evil, "unit": evil, "share": 7}] * 9,
+                   "saver": {"name": evil, "percent": 9, "note": evil, "command": evil}})
     run = read(tmp_path)
-    texts = [*summary(run), run.wrote, run.checked, run.doing, run.tests, run.checks, run.costs[0].role, run.costs[0].amount, *map(str, vars(run.saver).values())]
-    assert "".join(texts).isprintable() and run.costs[0].share == 1.0
+    parts = [*run.stretches, *run.steps, run.saver]
+    assert "".join([*summary(run), run.doing, *(str(value) for part in parts for value in vars(part).values())]).isprintable()
+    assert (len(run.stretches), run.stretches[0].since, len(run.steps), run.steps[0].share) == (MOST_STRETCHES, run.seconds, 3, 1.0)
 
 
 # ---- the process beside the run
@@ -304,19 +345,10 @@ def test_the_writer_shows_the_maps_numbers(tmp_path: Path) -> None:
     assert numbers.state == "done" and numbers.seconds == stats["now"]
     assert numbers.saving.percent == round(stats["saved"]["pct"] * 100)
     assert [stage.name for stage in numbers.stages] == ["code", "review 2", "adversary", "fixes"]
+    assert [stretch.since for stretch in numbers.stretches] == [stage["t"] for stage in stats["stages"]]
+    assert [step.name for step in numbers.steps][:2] == ["without Bello", "this run"]
     assert numbers.updated == pytest.approx(time.time(), abs=60)
     assert [path.name for path in (tmp_path / ".supervisor").glob(".run_line*")] == []
-
-
-def test_the_newest_test_numbers_of_the_coder(tmp_path: Path) -> None:
-    activity_story.write_run(tmp_path)
-    run = writer(tmp_path)
-    assert run.numbers().tests == "" and run._tests() == "15 of 15 pass"  # only a run that goes on tells of them
-    steps = run.engine.builder
-    while run._tests() != "7 of 9 pass":  # a failing test run: "exit 1 · 7 of 9 pass"
-        steps.rows.pop()
-    steps.rows.clear()
-    assert run._tests() == ""
 
 
 def test_the_writer_waits_for_its_own_run(tmp_path: Path) -> None:

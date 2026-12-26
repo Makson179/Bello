@@ -1,4 +1,4 @@
-"""Bello's own plugin, as the user installed it for Codex: found, never changed.
+"""Bello's own plugin, as the user installed it for Codex or Claude Code: found, never changed.
 
 A Bello role that loaded this plugin would see the skills that launch Bello and
 could start Bello inside Bello, so every engine keeps it from Bello's roles.
@@ -56,6 +56,24 @@ def find_bello_plugin(codex_home: Path) -> BelloPlugin:
                 directories.append(plugin)
                 ids.add(f"{plugin.name}@{marketplace.name}")
     return BelloPlugin(tuple(sorted(ids)), tuple(directories))
+
+
+def claude_code_has_bello_plugin(config_dir: Path) -> bool:
+    """Whether Claude Code has Bello's plugin in ``config_dir``, in any scope.
+
+    Its own list, ``plugins/installed_plugins.json``, decides: the plugin cache keeps
+    an uninstalled plugin for days, and may not hold a listed one yet. Only when that
+    list is missing or unreadable does the cache answer.
+    """
+
+    path = config_dir / "plugins" / "installed_plugins.json"
+    try:
+        installed = json.loads(path.read_text(encoding="utf-8")).get("plugins") if path.is_file() else None
+    except (OSError, ValueError, RecursionError, AttributeError):
+        installed = None
+    if isinstance(installed, dict):
+        return any(entries and is_bello_plugin_id(plugin_id) for plugin_id, entries in installed.items())
+    return bool(find_bello_plugin(config_dir).directories)
 
 
 def _configured_plugins(config: Path) -> list[str]:

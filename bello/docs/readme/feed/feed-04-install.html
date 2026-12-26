@@ -71,13 +71,14 @@
 })();
 
 // ---- the recording ----
-// Output copied verbatim from the container's terminal (bold where pipx printed bold).
+// Output of Bello 0.9.2 for a new user of a container that has Codex and Claude Code (bold where pipx printed bold). The question at the
+// end of the check waits for Enter; what follows it is shortened to fit.
 const INSTALL_OUT = [
   "creating virtual environment...",
   "creating shared libraries...",
   "upgrading shared libraries...",
   "installing bello...",
-  "  installed package <b>bello</b> <b>0.9.0</b>, installed using Python 3.13.18",
+  "  installed package <b>bello</b> <b>0.9.2</b>, installed using Python 3.13.18",
   "  These apps are now available",
   "    - bello",
   "done! ✨ 🌟 ✨",
@@ -89,6 +90,7 @@ const DOCTOR_OUT = [
   "[OK] Platform: Linux 6.8.0-155-generic",
   "[OK] Git found: /usr/bin/git",
   "[OK] Codex executable: Bello's pinned helper will be fetched automatically on first use (about 107 MB, .tar.xz)",
+  "  Also found on PATH: /home/dev/.local/bin/codex",
   "[WARN] Pi runtime dependency check failed",
   "  trusted executable 'node' was not found on an absolute, non-workspace PATH entry. Required only for Pi providers; native Codex does not need Pi.",
   "[OK] OS sandbox executable found: /usr/bin/bwrap",
@@ -97,17 +99,20 @@ const DOCTOR_OUT = [
   "  A run that uses Claude Code, `bello runtime login claude-code` or `bello runtime install claude-code` installs it into Bello's environment. Optional subscription backend.",
   "[--] Log distiller (optional, off unless turned on): its Python packages (torch, transformers, safetensors and huggingface-hub (about 276 MB, of which torch's CPU build is about 220 MB)) will be fetched automatically on first use",
   "  The first run with the distiller on installs them into Bello's environment, then fetches its model (599 MB).",
-  "[OK] Run map: starts with every run and prints its link; no browser is opened here (no display)",
-  "[WARN] Codex: not installed, Bello fetches its pinned Codex helper automatically on first use; sign in with: bello runtime login openai-codex",
-  "[WARN] Claude Code: not installed, Bello fetches its official CLI automatically on first use; sign in with: bello runtime login claude-code",
+  "[--] Run map: off; `bello ui` opens a run's map, --ui turns it on for one run",
+  "[WARN] Codex: not signed in, sign in with: bello runtime login openai-codex",
+  "[WARN] Claude Code: not signed in, sign in with: bello runtime login claude-code",
   "  Bello needs Codex or Claude Code signed in to start a task; either one is enough.",
   "[--] Claude Agent (ACP): not installed, install it with: npm install -g @agentclientprotocol/claude-agent-acp",
   "[--] OpenCode (ACP): not installed, install it with: npm install -g opencode-ai  (or: curl -fsSL https://opencode.ai/install | bash)",
   "[--] Antigravity (ACP): not installed, install it with: curl -fsSL https://antigravity.google/cli/install.sh | bash",
-  "[OK] Bello package: bello 0.9.0",
+  "[OK] Bello package: bello 0.9.2",
   "[OK] Bello executable: /home/dev/.local/bin/bello",
   "[OK] Bello install mode: pipx",
   "[OK] Bello is up to date",
+  "Add the Bello plugin to Codex and Claude Code? [Y/n]",
+  "Codex: installed the Bello plugin",
+  "Claude Code: installed the Bello plugin",
 ];
 const PROMPT = '<span class="p">$</span> ';
 const CMD1 = "pipx install bello", CMD2 = "bello doctor";

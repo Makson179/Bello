@@ -15,19 +15,20 @@ import sys
 import tempfile
 import threading
 import time
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Any, BinaryIO, Callable
 
 from supervisor import __version__, run_line
 from supervisor.filesystem_safety import is_link_or_reparse
-from supervisor.run_line import DONE, FAILED, RUNNING, STOPPED, RunNumbers
+from supervisor.run_line import DONE, RUNNING, RunNumbers
 
 PAGE = Path(__file__).with_name("run_card.html")
 PAGE_TYPE = "text/html;profile=mcp-app"
 PAGE_ADDRESS = "ui://bello/run-card"
 PROTOCOLS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 LOST_SECONDS = 60.0   # a run writes its numbers every ten seconds: older ones belong to a run that is gone
+OWN_SECONDS = 120.0   # how long an end waits for a card of its own: the agent looks at a run only now and then
 SAVE_SECONDS = 180.0  # saving a setting looks at the live model catalog
 MAP_SECONDS = 15.0
 SETTINGS_LIMIT = 2 * 1024 * 1024
@@ -42,16 +43,13 @@ COMMANDS = {
 @dataclass(frozen=True)
 class Saver:
     label: str
+    does: str
     price: str    # in quality
     setting: str  # the section of the saved settings with its "enabled"
 
 
 # By the name a run gives them.
-SAVERS = {"log distiller": Saver("Log distiller", "score 1.3 to 1.7 points lower in our tests", "log_distiller")}
-
-HEADS = {RUNNING: "Bello is working", DONE: "Bello is done", FAILED: "Bello failed", STOPPED: "Bello stopped"}
-NOW = {"code": "Writing the code.", "review": "Checking the code.", "fixes": "Fixing what the checks found.",
-       "adversary": "Trying to break the result."}
+SAVERS = {"log distiller": Saver("Log distiller", "shorter test logs", "score 1.3 to 1.7 points lower in our tests", "log_distiller")}
 
 
 class Refused(Exception):
@@ -105,7 +103,8 @@ def is_on(project: Path, saver: Saver) -> bool:
 
 
 def card(project: Path) -> dict[str, Any]:
-    """The run's present numbers in the card's words. ``text`` is the same for clients that draw no cards."""
+    """The run's present numbers in the card's words. ``text`` is the same for clients that draw no cards, and what the
+    agent learns: how far the run is, or what it saved and what its checks found."""
 
     run = numbers_of(project)
     if run is None:
@@ -115,37 +114,25 @@ def card(project: Path) -> dict[str, Any]:
         said = "The run may have ended without a last word."
         return _card(project, "lost", f"{run_line.line(run)}\nNo news for {run_line.duration(silence)}. {said}",
                      "No news from Bello", f"for {run_line.duration(silence)}", said)
+    said, line = run_line.said(run), {"seconds": run.seconds, "stretches": [asdict(stretch) for stretch in run.stretches]}
     if run.state == RUNNING:
-        present = next((stage.name.split(" ")[0] for stage in run.stages if stage.now), "")
-        return _card(project, RUNNING, run_line.line(run), HEADS[RUNNING], f"for {run_line.duration(run.seconds)}",
-                     _sentence(run.doing) or NOW.get(present, "Getting started."), saving=run.saving,
-                     stages=[{"name": stage.name, "now": stage.now} for stage in run.stages])
-    text, took = "\n".join(run_line.summary(run)), run_line._took(run.seconds)
+        return _card(project, run.doing if run.doing == run_line.PAUSED else RUNNING, run_line.line(run), *said, **line)
+    text = "\n".join(run_line.summary(run))
     if run.state != DONE:
-        return _card(project, run.state, text, HEADS[run.state], f"after {took}", _sentence(run.reason))
-    named, saver = named_saver(run), None
-    if named:
+        return _card(project, run.state, text, *said, **line)
+    steps, named, saver = [asdict(step) for step in run.steps], named_saver(run), None
+    if named and any(step["name"] == "next run" for step in steps):
         on = is_on(project, named)
-        saver = {"text": f"{named.label}: about {run.saver.percent}% less next time", "price": named.price,
+        saver = {"text": f"{named.label}: about {run.saver.percent}% less next time", "does": named.does, "price": named.price,
                  "on": on, "note": f"{named.label} on from the next run." if on else ""}
-    return _card(project, DONE, text, HEADS[DONE], f"in {took}", " ".join(run.found), saving=run.saving, saver=saver)
+    else:
+        steps = [step for step in steps if step["name"] != "next run"]
+    return _card(project, DONE, text, *said, steps=steps, saver=saver, against=run.saving.against if run.saving else "", **line)
 
 
-def _sentence(words: str) -> str:
-    return words and words[0].upper() + words[1:].rstrip(".") + "."
-
-
-def _card(project: Path, state: str, text: str, head: str, time: str = "", sentence: str = "", *,
-          saving: run_line.Saving | None = None, stages: list[dict[str, Any]] | None = None,
-          saver: dict[str, Any] | None = None) -> dict[str, Any]:
-    bars: list[dict[str, Any]] = []
-    if saving:
-        unit = " tokens" if saving.unit == "tokens" else ""
-        bars = [{"name": "so far" if state == RUNNING else "this run", "share": saving.share, "amount": saving.spent + unit},
-                {"name": saving.against, "share": 1.0, "amount": saving.without + unit}]
+def _card(project: Path, state: str, text: str, head: str, time: str = "", sentence: str = "", **drawn: Any) -> dict[str, Any]:
     return {"project": str(project), "state": state, "text": text, "head": head, "time": time, "sentence": sentence,
-            "percent": saving.percent if saving else None, "unit": saving.unit if saving else "", "bars": bars,
-            "stages": stages or [], "saver": saver}
+            "seconds": 0.0, "stretches": [], "steps": [], "against": "", "saver": None, **drawn}
 
 
 # ---- what a press does
@@ -236,19 +223,33 @@ class Server:
         # Apps keep a page by its address, so a new page gets a new one. Cards of older conversations ask for theirs.
         self.page = f"{PAGE_ADDRESS}/{hashlib.sha256(_page().encode()).hexdigest()[:12]}.html"
         self.tools: dict[str, tuple[dict[str, Any], Callable[[Path, dict[str, Any]], dict[str, Any]]]] = {}
+        self._ends: set[tuple[Path, float]] = set()  # those with a card of their own
         maps = Maps()
         for tool, act in (
             (_tool("show_run", "Show the Bello run", "Show the card of a project's Bello run in the conversation: how far it "
-                   "is, what it saves, what its checks found. The card follows the run by itself. Call this tool directly, "
-                   "never from inside another tool or a script, or no card appears.", by="model", page=self.page),
-             lambda project, given: card(project)),
-            (_tool("run_numbers", "The run's present numbers", "For the card.", by="app"), lambda project, given: card(project)),
+                   "is, or what it saved and what its checks found. The card follows the run by itself. Call this tool once when "
+                   "the run goes on and once when it has ended, directly, never from inside another tool or a script, or no card "
+                   "appears.", by="model", page=self.page), lambda project, given: self._show(project)),
+            (_tool("run_numbers", "The run's present numbers", "For the card.", by="app"), lambda project, given: self._numbers(project)),
             (_tool("turn_saver", "Turn the named saver on or off from the next run", "For the card's switch, after a press.",
                    by="app", reads=False, more={"on": {"type": "boolean"}}), lambda project, given: turn_saver(project, given.get("on"))),
             (_tool("open_map", "Open the run map in the browser", "For the card's button, after a press.", by="app", reads=False),
              lambda project, given: maps.show(project)),
         ):
             self.tools[tool["name"]] = tool, act
+
+    def _show(self, project: Path) -> dict[str, Any]:
+        run = numbers_of(project)
+        if run and run.state != RUNNING:
+            self._ends.add((project, run.updated))
+        return card(project)
+
+    def _numbers(self, project: Path) -> dict[str, Any]:
+        """For a card that is there already: also whether the run's end has a card of its own, or can still get one."""
+
+        run = numbers_of(project)
+        ended = run is not None and run.state != RUNNING
+        return {**card(project), "told": ended and ((project, run.updated) in self._ends or time.time() - run.updated < OWN_SECONDS)}
 
     def take(self, line: bytes) -> None:
         """Answer one message; what a press starts takes its time in a thread of its own."""

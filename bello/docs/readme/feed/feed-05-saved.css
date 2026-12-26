@@ -1,0 +1,47 @@
+/* What the chat of feed-05-saved.html and of its page for phones is made of (chat.js). Where things are and how large, each page says itself. */
+@import url("https://fonts.googleapis.com/css2?family=Geist:wght@300;400;500&family=Inter:wght@400;500;600&display=block");
+
+body { margin: 0; background: #0d1117; }
+* { box-sizing: border-box; }
+.s { position: relative; overflow: hidden; background: #0d1117; font-family: Geist, Inter, sans-serif; font-weight: 400; color: #fff; }
+.s h2 { position: absolute; z-index: 1; margin: 0; text-align: center; font-weight: 400; background: linear-gradient(180deg, #fff 55%, rgba(255,255,255,.74)); -webkit-background-clip: text; background-clip: text; color: transparent; -webkit-font-smoothing: antialiased; }
+.light { position: absolute; inset: 0; pointer-events: none; }
+/* at the lower edge the ground lies over the shadow of the window again, so that the next picture goes on without a line */
+.floor { position: absolute; left: 0; right: 0; bottom: 0; overflow: hidden; background: #0d1117; -webkit-mask-image: linear-gradient(transparent, #000 92%); mask-image: linear-gradient(transparent, #000 92%); }
+.chat, .chat div, .chat i, .chat b, .chat u, .chat canvas, .chat .num, .chat .pointer { position: absolute; font-style: normal; text-decoration: none; }
+.chat svg { fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+[data-part="clip"], .slice { overflow: hidden; }
+
+/* the window of the Codex app, dark, measured on OpenAI's own films of it and enlarged */
+.chat { font-family: -apple-system, BlinkMacSystemFont, Inter, sans-serif; color: #ededed; white-space: nowrap; }
+.app { left: 0; right: 0; top: 0; border-radius: 16px; background: #181818; }
+/* its shadow: the upper end stands still in the ground, the rest goes up and down with the lower edge of the window */
+.shadow { height: 1200px; } .shadow::before, .shadow::after { content: ""; position: absolute; } .shadow::before { inset: 48px 12px -24px; border-radius: 4px; background: rgba(0,0,0,.72); filter: blur(40px); }
+.shadow::after { inset: 8px 0 -8px; border-radius: 16px; background: rgba(0,0,0,.35); filter: blur(12px); }
+.ring { left: -1px; right: -1px; top: -1px; border-radius: 17px; border: 1px solid rgba(255,255,255,.13); }
+.view { left: 0; right: 0; top: 0; }
+.bar { left: 0; right: 0; top: 0; border-bottom: 1px solid rgba(255,255,255,.08); }
+.bar i { border-radius: 50%; } .bar i:nth-child(1) { background: #ff5f57; } .bar i:nth-child(2) { background: #febc2e; } .bar i:nth-child(3) { background: #28c840; }
+.bar svg { position: absolute; color: #8f8f8f; }
+.name { font-weight: 600; } .project { position: absolute; color: #8f8f8f; }
+.me { background: #2b2b2b; }
+.took { color: #9a9a9a; white-space: pre; font-variant-numeric: tabular-nums; } .took > span { position: absolute; left: 0; top: 0; } .took svg { stroke-width: 2; }
+.rule { left: 0; right: 0; bottom: 0; height: 1px; background: rgba(255,255,255,.1); }
+.what { left: 0; right: 0; text-align: center; }
+.field { inset: 0; background: #242424; box-shadow: 0 0 0 1px rgba(255,255,255,.11), 0 6px 18px rgba(0,0,0,.25); color: #9a9a9a; } .field > * { position: absolute; }
+.hint { color: #7d7d7d; } .caret { background: #ededed; }
+.go { border-radius: 50%; background: #5a5a5a; color: #181818; } .go.on { background: #f3f3f3; }
+.go svg { position: absolute; stroke-width: 2.4; } .go em { position: absolute; border-radius: 2.5px; background: #181818; }
+.pointer { left: 0; top: 0; filter: drop-shadow(0 3px 5px rgba(0,0,0,.45)); }
+
+/* the cards of Bello in it: the dark colours of supervisor/run_card.html */
+.card { border: 1px solid transparent; font-family: Geist, Inter, sans-serif; color: #ececec; }
+.plate { inset: -1px; border: 1px solid #2d3235; border-radius: 16px; background: #0f1112; }
+.map { background: #ececec; color: #111; font-weight: 500; text-align: center; }
+.map svg { width: 1.05em; height: 1.05em; margin: 0 .5em 0 -.1em; vertical-align: -.17em; stroke-width: 1.8; stroke-linecap: butt; }
+.map.thin { background: none; color: #ececec; box-shadow: inset 0 0 0 1.5px #4a5a5e; }
+.inner { inset: 0; border-radius: 15px; }
+.step > i { inset: 0; background: #86e6ef; } .step > .calm { background: #5ac8d4; } .step.was > i { background: #2b3036; }
+.step b { font-weight: 400; } .step.now { color: #0a2328; }
+.num { font-weight: 300; letter-spacing: -.055em; color: #fff; }
+.knob { border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.3); }
