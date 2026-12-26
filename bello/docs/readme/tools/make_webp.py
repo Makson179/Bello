@@ -32,7 +32,7 @@ def avif(frames, out, crf=32, keys=9999, crop=None, count=None, scale=None, smal
     """frames/f%04d.png -> a looping AVIF, or its small version. Full-range BT.601: browsers decode it to the frames' own colours, so it
     meets the WebP cards beside it without a seam. crop: w:h:x:y in frame pixels; count: only the first frames; scale: w:h after the crop."""
     vf = [crop and f"crop={crop}", small and "fps=30,scale=iw*3/4:ih*3/4:flags=lanczos", scale and f"scale={scale}:flags=lanczos",
-          "scale=out_range=full:out_color_matrix=bt601", "format=yuv420p"]
+          "scale=out_range=full:out_color_matrix=bt601,setparams=color_primaries=bt709:color_trc=iec61966-2-1", "format=yuv420p"]
     if small:                                                        # libaom keeps to the key pictures asked for and codes them well
         codec = ["-c:v", "libaom-av1", "-cpu-used", "5", "-row-mt", "1", "-tiles", "2x1", "-threads", "6", "-keyint_min", str(keys)]
     else:

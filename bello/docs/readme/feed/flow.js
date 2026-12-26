@@ -2,10 +2,11 @@
 // glows, so the light of one section goes on in the next and no card ends in a line.
 //   <script src="flow.js" data-card="roles"></script>            the glows become the card's lowest layer
 //   ... data-after="#ground"                                     or the layer right above that element
+//   ... data-height="2002"                                       a page for phones, laid out anew: as wide as all, but as high as it says
 // A card's height is written here once: change it here and in the card's <meta name="shot">, then draw its neighbours again.
 (() => {
   const CARDS = [["hero", 740], ["sponsors", 322], ["agents", 234], ["stargazers", 438], ["install", 690], ["roles", 524],
-                 ["features", 1018], ["saved", 648], ["runmap", 604], ["ask", 728], ["sunrise", 576], ["table", 740]];
+                 ["features", 1086], ["saved", 934], ["runmap", 604], ["ask", 728], ["sunrise", 576], ["table", 740]];
   const VIOLET = "124,58,237", ROSE = "214,84,120", AMBER = "255,122,23", SKY = "102,148,253", TEAL = "52,213,154", SILVER = "150,165,220";
   // [the card above the seam, x, how far below the seam, half width, half height, colour, strength]
   const LIGHTS = [
@@ -23,6 +24,7 @@
     ["table", 419, -20, 420, 60, VIOLET, 0],
   ];
   const script = document.currentScript, me = script.dataset.card, top = {}, end = {}; let y = 0;
+  if (script.dataset.height) CARDS.find(([name]) => name === me)[1] = +script.dataset.height;
   for (const [name, h] of CARDS) { top[name] = y; y += h; end[name] = y; }
   const height = end[me] - top[me], N = 10;
   const shot = +document.querySelector('meta[name="shot"]').content.split("x")[1];
