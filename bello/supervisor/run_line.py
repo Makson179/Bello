@@ -14,8 +14,6 @@ from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 from typing import Any
 
-from supervisor.ui.stats import ROLE_LABELS
-
 FILE_NAME = "run_line.json"
 READ_LIMIT = 64 * 1024
 RUNNING, DONE, FAILED, STOPPED = "running", "done", "failed", "stopped"
@@ -27,8 +25,8 @@ SMALLEST_BAR = 8
 STAGES = {"Coding": "code", "Review": "review", "Adversary": "adversary", "Fixes": "fixes"}
 # What a run is doing in each stage; for the fixes see _doing.
 DOING = {"Coding": "writing the code", "Review": "reviewing the work", "Adversary": "trying to break the code"}
-# The roles whose cost has a part of its own, by their id in the ledger; everything else is the rest.
-ROLES = {"coder": "coder", "reviewer": "review", "adversary": "adversary"}
+PAUSED = "paused"
+MOST_STRETCHES = 40     # of a very long run the file keeps the newest ones
 
 GREEN, DIM, BOLD_GREEN = "32", "2", "1;32"
 MARKS = {"done": "✓", "now": "●", "bar": "█"}
@@ -42,6 +40,14 @@ class Stage:
 
 
 @dataclass(frozen=True)
+class Stretch:
+    """A stage as it came, each round of it: a branch of the line that the cards draw."""
+
+    name: str
+    since: float   # seconds after the run began
+
+
+@dataclass(frozen=True)
 class Saving:
     percent: int
     against: str   # what it is measured against: "all on Opus 5.5" or "without Bello"
@@ -52,10 +58,13 @@ class Saving:
 
 
 @dataclass(frozen=True)
-class Cost:
-    role: str      # a value of ROLES, or "rest"
+class Step:
+    """One of the prices that the cards draw as steps."""
+
+    name: str      # "without Bello", "this run", or "next run": an estimate, with the saver that was off
     amount: str
-    share: float   # of what the run cost
+    unit: str      # "API prices" or "tokens"
+    share: float   # of the dearest one
 
 
 @dataclass(frozen=True)
@@ -73,14 +82,11 @@ class RunNumbers:
     state: str = RUNNING
     seconds: float = 0.0
     stages: tuple[Stage, ...] = ()
+    stretches: tuple[Stretch, ...] = ()
     saving: Saving | None = None
-    costs: tuple[Cost, ...] = ()
-    wrote: str = ""              # the models that wrote the code
-    checked: str = ""            # the models of the review and the adversary
+    steps: tuple[Step, ...] = () # of a run that is done
     doing: str = ""              # what is going on now
-    tests: str = ""              # the last test numbers the map read, "209 of 212 pass"
     found: tuple[str, ...] = ()  # what the checks found, a sentence each
-    checks: str = ""             # the same in a few words, for all checks together
     reason: str = ""             # why the run ended before it was done
     saver: Saver | None = None
     updated: float = 0.0         # when the file was written
@@ -88,24 +94,24 @@ class RunNumbers:
     # ---- from the map's numbers
     @classmethod
     def from_view(cls, view: dict[str, Any], *, state: str, seconds: float | None = None, reason: str = "",
-                  tests: str = "", paused: bool = False) -> "RunNumbers":
+                  paused: bool = False) -> "RunNumbers":
         """``view`` is what the map serves as ``/api/stats``."""
 
         done, ended = state == DONE, state != RUNNING
-        problems = _problems(view) if done else []
+        saving, saver = _saving(view), _saver(view) if done else None
         return cls(state=state, seconds=max(0.0, float(view["now"] if seconds is None else seconds)),
-                   stages=_stages(view["stages"], ended), saving=_saving(view), costs=_costs(view),
-                   wrote=_models(view, "coder"), checked=_models(view, "reviewer", "adversary"),
-                   doing="" if ended else "paused" if paused else _doing(view), tests=tests,
-                   found=_found(problems), checks=_checks(problems), reason=reason if state in {FAILED, STOPPED} else "",
-                   saver=_saver(view) if done else None)
+                   stages=_stages(view["stages"], ended), saving=saving,
+                   stretches=tuple(Stretch(_stage(row["name"]), row["t"]) for row in view["stages"][-MOST_STRETCHES:]),
+                   steps=_steps(view, saving, saver) if done else (), doing="" if ended else PAUSED if paused else _doing(view),
+                   found=_found(_problems(view)) if done else (), reason=reason if state in {FAILED, STOPPED} else "", saver=saver)
 
     # ---- the file
     def as_json(self) -> dict[str, Any]:
         """The file's content: the numbers, and the same as ready text."""
 
+        head, time, sentence = said(self)
         return {"version": 1, **asdict(self), "time": duration(self.seconds), "line": line(self),
-                "summary": summary(self) if self.state != RUNNING else []}
+                "said": f"{head} {time}. {sentence}".rstrip(), "summary": summary(self) if self.state != RUNNING else []}
 
     @classmethod
     def from_json(cls, data: Any) -> "RunNumbers | None":
@@ -114,16 +120,18 @@ class RunNumbers:
         try:
             if data["version"] != 1 or data["state"] not in {RUNNING, DONE, FAILED, STOPPED}:
                 return None
-            saving, saver = data["saving"], data["saver"]
+            saving, saver, seconds = data["saving"], data["saver"], min(max(0.0, float(data["seconds"])), 1e9)
             return cls(
-                state=data["state"], seconds=min(max(0.0, float(data["seconds"])), 1e9), reason=_plain(data["reason"]),
+                state=data["state"], seconds=seconds, reason=_plain(data["reason"]), doing=_plain(data["doing"]),
                 stages=tuple(Stage(_plain(stage["name"], 20), bool(stage["now"])) for stage in data["stages"][:len(STAGES)]),
+                # (a run of an earlier Bello has neither of the next two)
+                stretches=tuple(Stretch(_plain(stretch["name"], 20), min(max(0.0, float(stretch["since"])), seconds))
+                                for stretch in data.get("stretches", [])[-MOST_STRETCHES:]),
+                steps=tuple(Step(*(_plain(step[key], 20) for key in ("name", "amount", "unit")), _share(step["share"]))
+                            for step in data.get("steps", [])[:3]),
                 saving=None if saving is None else Saving(
                     int(saving["percent"]), *(_plain(saving[key], 60) for key in ("against", "without", "spent", "unit")),
-                    share=min(max(0.0, float(saving["share"])), 1.0)),
-                costs=tuple(Cost(_plain(cost["role"], 20), _plain(cost["amount"], 20), min(max(0.0, float(cost["share"])), 1.0))
-                            for cost in data["costs"][:len(ROLES) + 1]),
-                **{key: _plain(data[key]) for key in ("wrote", "checked", "doing", "tests", "checks")},
+                    share=_share(saving["share"])),
                 found=tuple(_plain(text) for text in data["found"][:4]),
                 saver=None if saver is None else Saver(_plain(saver["name"], 60), operator.index(saver["percent"]),  # a whole number
                                                        _plain(saver["note"]), _plain(saver["command"])),
@@ -183,6 +191,21 @@ def summary(run: RunNumbers, *, width: int | None = None, colour: bool = False, 
     return lines + ["See the whole run: bello ui"]
 
 
+def said(run: RunNumbers) -> tuple[str, str, str]:
+    """The cards' words for how a run is going or how it ended: a head, the time, and a sentence more."""
+
+    took = _took(run.seconds)
+    if run.state == RUNNING:
+        return ("Bello is paused", f"after {took}", "") if run.doing == PAUSED else \
+            ("Bello is working", f"for {duration(run.seconds)}", _sentence(run.doing))
+    return ("Bello is done", f"in {took}", " ".join(run.found)) if run.state == DONE else \
+        (f"Bello {run.state}", f"after {took}", _sentence(run.reason))
+
+
+def _sentence(words: str) -> str:
+    return words and words[0].upper() + words[1:].rstrip(".") + "."
+
+
 def duration(seconds: float) -> str:
     minutes = int(seconds // 60)
     if minutes < 1:
@@ -219,7 +242,18 @@ def _plain(value: Any, limit: int = 200) -> str:
     return "".join(char for char in str(value)[:limit] if char.isprintable())
 
 
+def _share(value: Any) -> float:
+    return min(max(0.0, float(value)), 1.0)
+
+
 # ---- from the map's numbers to words -----------------------------------------------------------------------------
+
+
+def _stage(name: str) -> str:
+    """The line's name for a stage of the map: "Review 2" is "review 2"."""
+
+    stage, *number = name.split(" ")
+    return " ".join([STAGES.get(stage, stage.lower()), *number])
 
 
 def _stages(rows: list[dict[str, Any]], ended: bool) -> tuple[Stage, ...]:
@@ -227,7 +261,7 @@ def _stages(rows: list[dict[str, Any]], ended: bool) -> tuple[Stage, ...]:
 
     latest = {row["name"].split(" ")[0]: row["name"] for row in rows}
     present = "" if ended or not rows else rows[-1]["name"]
-    return tuple(Stage(latest[name].replace(name, word, 1), latest[name] == present) for name, word in STAGES.items() if name in latest)
+    return tuple(Stage(_stage(latest[name]), latest[name] == present) for name in STAGES if name in latest)
 
 
 def _saving(view: dict[str, Any]) -> Saving | None:
@@ -239,29 +273,22 @@ def _saving(view: dict[str, Any]) -> Saving | None:
     mixed = any(source["id"] == "models" for source in saved["sources"])
     spent, baseline, unit = view["spent"]["weighted"], saved["baseline"], view["unit"]
     return Saving(percent=int(_fixed(saved["pct"] * 100, 0)), against=f"all on {_model(view['mix']['ref'])}" if mixed else "without Bello",
-                  without=_amount(baseline, unit), spent=_amount(spent, unit), unit="API prices" if unit else "tokens",
+                  without=_amount(baseline, unit), spent=_amount(spent, unit), unit=_unit(unit),
                   share=spent / baseline if baseline else 1.0)
 
 
-def _costs(view: dict[str, Any]) -> tuple[Cost, ...]:
-    """What each role cost, in the order of ROLES; one that cost nothing is not listed."""
+def _steps(view: dict[str, Any], saving: Saving | None, saver: Saver | None) -> tuple[Step, ...]:
+    """What the run would have cost without Bello, what it cost, and about what the next one costs with *saver* on."""
 
-    spent: dict[str, float] = {}
-    for band in view["bands"]:
-        role = ROLES.get(band["id"], "rest")
-        spent[role] = spent.get(role, 0.0) + band["weighted"]
-    total = sum(spent.values())
-    return tuple(Cost(role, _short_amount(spent[role], view["unit"]), spent[role] / total)
-                 for role in (*ROLES.values(), "rest") if spent.get(role, 0.0) > 0)
-
-
-def _models(view: dict[str, Any], *roles: str) -> str:
-    """The names of the models these roles ran on."""
-
-    # (a band names its model only when it had just one; the mix lists them all, but only when every price is known)
-    rows = view["mix"]["rows"] or view["bands"]
-    names = [row["model"] for role in roles for row in rows if row["label"] == ROLE_LABELS[role] and row["model"]]
-    return " and ".join(dict.fromkeys(map(_model, names)))
+    spent, unit = view["spent"]["weighted"], view["unit"]
+    if not view["recorded"] or spent <= 0:
+        return ()
+    costs = {"without Bello": view["saved"]["baseline"]} if saving else {}
+    costs["this run"] = spent
+    if saver:
+        costs["next run"] = spent * (1 - saver.percent / 100)
+    prices, dearest = _prices([*costs.values()], unit), max(costs.values())
+    return tuple(Step(name, price, _unit(unit), cost / dearest) for (name, cost), price in zip(costs.items(), prices))
 
 
 def _doing(view: dict[str, Any]) -> str:
@@ -310,19 +337,6 @@ def _found(problems: list[tuple[str, int, int]]) -> tuple[str, ...]:
     return tuple(told)
 
 
-def _checks(problems: list[tuple[str, int, int]]) -> str:
-    """The same for all checks together, in a few words."""
-
-    found = [(by, count, fixed) for by, count, fixed in problems if count]
-    if not found:
-        return "nothing to fix" if problems else ""
-    count, fixed = sum(row[1] for row in found), sum(row[2] for row in found)
-    if [by for by, *_ in found] == ["adversary"]:
-        return f"the adversary found {_count(count)}, {_fixed_of(count, fixed)}"
-    late = f" ({found[1][1]} by the adversary)" if len(found) > 1 else ""
-    return f"{_count(count)} found{late}, {_fixed_of(count, fixed)}"
-
-
 def _saver(view: dict[str, Any]) -> Saver | None:
     """The best switched-off saver the map would name, with the command that turns it on."""
 
@@ -351,13 +365,18 @@ def _amount(weighted: float, unit: float | None) -> str:
     return _fixed(weighted, 0)
 
 
-def _short_amount(weighted: float, unit: float | None) -> str:
-    """The same for a row with little room: dollars and cents."""
+def _unit(unit: float | None) -> str:
+    return "API prices" if unit else "tokens"
 
-    if not unit:
-        return _amount(weighted, unit)
-    usd = weighted * unit
-    return "$" + _fixed(usd, 2) if usd >= 0.01 else "<$0.01"
+
+def _prices(costs: list[float], unit: float | None) -> list[str]:
+    """Amounts side by side: dollars and cents, or the map's digits where cents would not tell them apart."""
+
+    if unit and min(costs) * unit >= 0.1:
+        usd = [Decimal(_fixed(cost * unit, 0 if cost * unit >= 100 else 2)) for cost in costs]
+        if len(set(usd)) == len(usd):
+            return [f"${amount:,}" for amount in usd]
+    return [_amount(cost, unit) for cost in costs]
 
 
 def _model(name: str) -> str:

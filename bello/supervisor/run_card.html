@@ -8,247 +8,279 @@
 <style>
 :root {
   color-scheme: light dark;
-  --card: light-dark(#ffffff, #0f1112); --edge: light-dark(#dde1e3, #2d3235); --rule: light-dark(#e8ebec, #262b2e);
-  --head: light-dark(#101314, #ffffff); --text: light-dark(#1d2123, #ececec); --soft: light-dark(#5a6368, #9aa2a8); --dim: light-dark(#636c72, #8a9399);
-  --saved: light-dark(#3fb37b, #86ddae); --going: light-dark(#7fa590, #648c78); --other: light-dark(#c3cacd, #4a5157);
-  --track: light-dark(#c3cacd, #3a4045); --on: light-dark(#2f9d69, #3fb37b); --button: light-dark(#17191b, #ececec); --press: light-dark(#ffffff, #111111);
-  font: 15px/22px system-ui, -apple-system, "Segoe UI", sans-serif;
+  --card: light-dark(#ffffff, #0f1112); --edge: light-dark(#dde1e3, #2d3235); --head: light-dark(#101314, #ffffff); --text: light-dark(#1d2123, #ececec);
+  --quiet: light-dark(#636c72, #8a9399); --button: light-dark(#17191b, #ececec); --press: light-dark(#ffffff, #111111); --track: light-dark(#bfc7ca, #4a5a5e);
+  --was: light-dark(#e6eaec, #2b3036); --fill: #86e6ef; --calm: light-dark(#b4edf3, #5ac8d4); --ink: #0a2328; --lit: #0c6573;
+  --next: light-dark(rgba(62, 194, 210, .16), rgba(134, 230, 239, .16)); --saved: light-dark(#0b7684, #86e6ef);
+  --man: light-dark(#6fd9e4, #86e6ef); --limb: light-dark(#2fb0c1, #3ec2d2); --dim: light-dark(#a9dde3, #2a7f8c); --lid: light-dark(#8f9ba2, #8b969d); --base: light-dark(#66727a, #5b666d);
+  font: 15px/20px system-ui, -apple-system, "Segoe UI", sans-serif;
 }
 * { box-sizing: border-box; margin: 0; }
-[hidden] { display: none !important; }
+[hidden], p:empty { display: none !important; }
 html, body { background: transparent; }
 button { font: inherit; color: inherit; padding: 0; border: 0; background: none; cursor: pointer; flex: none; }
-button:disabled { cursor: default; opacity: .6; }
 button:focus-visible { outline: 2px solid var(--head); outline-offset: 3px; }
-.card { max-width: 680px; padding: 0 28px; border: 1px solid var(--edge); border-radius: 16px; background: var(--card); color: var(--text); overflow-wrap: anywhere; }
-.top { display: grid; grid-template-columns: 212px minmax(0, 1fr); column-gap: 28px; min-height: 180px; }
-canvas { display: block; align-self: end; }
-.words { padding-top: 26px; }
-.calm .top { min-height: 130px; }
-.calm .words { padding: 26px 0; align-self: center; }
+.card { position: relative; max-width: 768px; overflow: hidden; border: 1px solid var(--edge); border-radius: 16px; background: var(--card); color: var(--text); overflow-wrap: anywhere; }
+.map { width: 152px; height: 36px; border-radius: 18px; background: var(--button); color: var(--press); font-weight: 500; white-space: nowrap; }
+.map[aria-busy] { cursor: default; opacity: .6; }
+.map svg { width: 1.05em; height: 1.05em; margin: 0 .5em 0 -.1em; vertical-align: -.17em; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; }
+.line .map, .steps .map { position: absolute; right: 14px; top: 14px; }
+.foot { padding: 8px 16px 11px; font-size: 13px; line-height: 18px; color: var(--quiet); }
+.unseen, .line .words, .steps .words, li:not([hidden]) ~ li small { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* the mascot, on his feet or at his laptop; --u is a pixel of the picture */
+#man { display: block; flex: none; width: calc(9 * var(--u)); height: calc(7 * var(--u)); shape-rendering: crispEdges; }
+.b { fill: var(--man); } .l { fill: var(--limb); } .e { fill: var(--ink); } .t { fill: var(--lid); } .v { fill: var(--base); } .w { fill: #e8fcff; }
+#type0, #type1, .line #stand { display: none; }
+.line #type0 { display: inline; }
+
+/* words, where there is nothing to draw */
+.talk { display: flex; flex-wrap: wrap; align-items: center; gap: 0 16px; padding: 15px 14px 15px 18px; }
+.talk #man { order: -1; }
+.talk .words { flex: 1 1 0; }
+.talk .foot { order: 1; flex-basis: 100%; padding: 8px 0 0; }
 h1 { font-size: 15px; font-weight: 500; color: var(--head); }
-h1 span { font-weight: 400; color: var(--dim); }
-.bars { display: grid; grid-template-columns: fit-content(45%) minmax(40px, 1fr) fit-content(35%); gap: 10px 14px; align-items: center; margin-top: 20px; font-size: 14px; line-height: 20px; }
-.bars span, .bars b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.bars span { color: var(--soft); }
-.bars i { height: 8px; border-radius: 4px; background: var(--other); }
-.bars i:nth-of-type(1) { background: var(--saved); }
-.running .bars i:nth-of-type(1) { background: var(--going); }
-.bars b { font-weight: 400; text-align: right; }
-.words p { margin-top: 20px; }
-.calm .words p { margin-top: 6px; }
-.low { display: flex; align-items: center; gap: 14px; min-height: 76px; margin-top: 28px; padding: 14px 0; border-top: 1px solid var(--rule); }
-.calm .low { margin-top: 0; }
-.stages { display: flex; flex-wrap: wrap; gap: 4px 22px; padding: 0; list-style: none; font-size: 14px; line-height: 20px; color: var(--dim); }
-.stages [aria-current] { color: var(--head); }
-.saver { display: flex; align-items: center; gap: 14px; line-height: 21px; }
-.saver small { display: block; font-size: 13px; color: var(--dim); }
-.switch { position: relative; width: 40px; height: 24px; border-radius: 12px; background: var(--track); }
-.switch i { position: absolute; left: 3px; top: 3px; width: 18px; height: 18px; border-radius: 50%; background: #fff; transition: transform .16s; }
-.switch[aria-checked="true"] { background: var(--on); }
-.switch[aria-checked="true"] i { transform: translateX(16px); }
-.map { height: 34px; margin-left: auto; padding: 0 16px; border-radius: 17px; background: var(--button); color: var(--press); font-size: 14px; font-weight: 500; }
-.note { padding-bottom: 18px; font-size: 13px; line-height: 18px; color: var(--soft); }
-@media (max-width: 559px) {
-  .card { padding: 0 20px; }
-  .top { grid-template-columns: minmax(0, 1fr); }
-  .calm canvas { justify-self: center; }
-  .words, .calm .words { padding: 20px 0 0; }
-  .low, .calm .low { flex-wrap: wrap; margin-top: 20px; }
+#time { font-weight: 400; color: var(--quiet); }
+
+/* the line of a run that goes on, with the mascot at its end */
+#line, #stairs { display: none; }
+.line #line { display: block; shape-rendering: crispEdges; }
+#trunk { fill: var(--limb); } #branches { fill: var(--dim); } #nodes { fill: var(--man); }
+.line #man { position: absolute; }
+.line .map { top: calc(6.5 * var(--u) - 18px); }
+.over #line { opacity: .72; }
+.over .map { background: transparent; color: var(--text); box-shadow: inset 0 0 0 1.5px var(--track); }
+
+/* the steps of a run that is done: what it would have cost, what it cost, and what the next one can cost */
+.steps #stairs { display: block; position: relative; }
+ol, .steps:not(.low) #stairs { overflow: hidden; } /* the steps rise out of their ground line */
+ol { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 3px; align-items: end; padding: 12px 0 0; list-style: none; }
+li, .saver { --tall: calc(var(--high) * var(--share)); }
+.last { padding-top: 50px; } /* the button stands over it */
+b { display: block; width: max-content; padding: 0 0 5px 15px; font-size: var(--price); font-weight: 300; line-height: 1; letter-spacing: -.05em; color: var(--head); white-space: nowrap; }
+small { font-size: 14px; font-weight: 400; letter-spacing: 0; color: var(--quiet); }
+li div { height: max(3px, var(--tall)); padding: 10px 16px; background: var(--step); color: var(--word); font-size: 17px; line-height: 22px; transition: background .16s, color .16s; }
+.flat div { height: auto; padding: 0 16px 6px; border-bottom: max(3px, var(--tall)) solid var(--step); background: none; color: var(--text); }
+#was { --step: var(--was); --word: var(--text); }
+#now { --step: var(--fill); --word: var(--ink); }
+#next, .saver { --step: var(--next); --word: var(--saved); }
+.on #now { --step: var(--calm); }
+.on #next, .on .saver { --step: var(--fill); --word: var(--ink); }
+.saver { position: absolute; right: 0; bottom: 0; width: var(--column); display: flex; align-items: flex-end; justify-content: space-between; gap: 10px; padding: 0 16px 13px; color: var(--word); line-height: 18px; transition: color .16s; }
+.saver span { max-width: 5em; text-wrap: balance; }
+.switch { position: relative; width: 42px; height: 24px; border-radius: 12px; background: var(--track); transition: background .16s; }
+.switch:focus-visible { outline-color: currentColor; }
+.switch::after { content: ""; position: absolute; left: 3px; top: 3px; width: 18px; height: 18px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, .3); transition: transform .16s; }
+.on .switch { background: var(--lit); }
+.on .switch::after { transform: translateX(18px); }
+.steps #man { position: absolute; }
+.crowded #man { display: none; }
+.steps .foot { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0 16px; }
+#note:empty { position: absolute; }
+.trouble { color: var(--text); }
+.low .saver { position: static; margin-left: auto; padding: 12px 16px 0; align-items: center; color: var(--text); }
+.low .saver span { max-width: none; }
+
+/* a narrow card: the button gets a row of its own */
+.narrow .map { position: static; display: block; width: calc(100% - 28px); margin: 8px 14px 14px; }
+.talk.narrow { flex-direction: column; padding: 20px 14px 14px; text-align: center; text-wrap: balance; }
+.talk.narrow .words { flex: none; margin: 12px 0 16px; }
+.talk.narrow .map { width: 100%; margin: 0; }
+.narrow .last { padding-top: 0; }
+.narrow b { padding-left: 9px; }
+.narrow small { display: block; font-size: 12px; line-height: 14px; }
+.narrow li div { padding: 8px 10px; font-size: 13px; line-height: 16px; }
+.narrow .flat div { padding: 0 10px 4px; }
+.steps.narrow .saver { width: auto; padding: 14px 14px 0; }
+.steps.narrow .foot { justify-content: flex-start; padding: 6px 14px 8px; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .busy #type0, .busy #type1 { display: inline; animation: type .34s step-end infinite; }
+  .busy #type1 { animation-delay: -.17s; }
+  .steps li, .steps:not(.low) .saver { animation: rise .5s calc(var(--at) * .14s) both; }
+  .steps b { animation: appear .3s calc(var(--at) * .14s) both; }
+  .steps #man { animation: land .22s .75s steps(4) both; }
 }
-@media (prefers-reduced-motion: reduce) { .switch i { transition: none; } }
+@media (prefers-reduced-motion: reduce) { li div, .saver, .switch, .switch::after { transition: none; } }
+@keyframes type { 50% { visibility: hidden; } }
+@keyframes rise { from { transform: translateY(var(--tall)); } }
+@keyframes appear { from { opacity: 0; } }
+@keyframes land { from { transform: translateY(calc(-5 * var(--u))); opacity: 0; } }
 </style>
-<main class="card calm" id="card">
-  <div class="top">
-    <canvas id="pixels" role="img" aria-label="The Bello mascot"></canvas>
-    <div class="words">
-      <h1 id="head">Bello</h1>
-      <div class="bars" id="bars" hidden></div>
-      <p id="sentence" hidden></p>
+<main class="card line" id="card">
+  <div class="words">
+    <h1><span id="head">Bello</span> <span id="time"></span></h1>
+    <p id="sentence"></p>
+    <p class="unseen" id="stages"></p>
+  </div>
+  <svg id="line" aria-hidden="true"><path id="trunk"/><path id="branches"/><path id="nodes"/></svg>
+  <div id="stairs">
+    <ol id="steps">
+      <li id="was"><b><span></span> <small></small></b><div>without Bello</div></li>
+      <li id="now"><b><span></span> <small></small></b><div>this run</div></li>
+      <li id="next"><b><i class="unseen">about </i><span></span> <small></small></b><div>next run</div></li>
+    </ol>
+    <div class="saver" id="saver">
+      <span id="does"></span>
+      <button class="switch" id="switch" type="button" role="switch" aria-checked="false" aria-labelledby="does" aria-describedby="price"></button>
     </div>
   </div>
-  <div class="low">
-    <ul class="stages" id="stages" hidden></ul>
-    <div class="saver" id="saver" hidden>
-      <button class="switch" id="switch" type="button" role="switch" aria-checked="false" aria-labelledby="gain" aria-describedby="price"><i></i></button>
-      <div><span id="gain"></span><small id="price"></small></div>
-    </div>
-    <button class="map" id="map" type="button">Open the map</button>
-  </div>
-  <p class="note" id="note" role="status" hidden></p>
+  <svg id="man" viewBox="0 0 9 7" aria-hidden="true"><g id="stand"/><g id="type0"/><g id="type1"/></svg>
+  <p class="foot" id="foot"><span id="note" role="status"></span> <span id="price"></span></p>
+  <button class="map" id="map" type="button"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7 10h3M10 4.5v11M10 4.5h3M10 15.5h3"/><rect x="1.5" y="7.25" width="5.5" height="5.5" rx="1.2"/><rect x="13" y="1.75" width="5.5" height="5.5" rx="1.2"/><rect x="13" y="12.75" width="5.5" height="5.5" rx="1.2"/></svg>Open the map</button>
 </main>
 <script>
 'use strict';
 const $ = (id) => document.getElementById(id);
+const card = $('card'), man = $('man');
 
-// ---- the mascot of the README, pixel by pixel ----
-const HUES = {
-  dark: { a: '#D2FAFD', b: '#86E6EF', c: '#3EC2D2', e: '#0A2328', w: '#A9EEF4', l: '#CFF6FA', q: '#7A9197', z: '#9FDDE6', g: '#E8FDFF', t: '#93A0A8', s: '#5E6A72', v: '#3C454B' },
-  light: { a: '#A3E9F0', b: '#6FD9E4', c: '#2FB0C1', e: '#0A2328', w: '#7FDCE6', l: '#7FD6E0', q: '#7A9197', z: '#6CC3CF', g: '#B9E6EC', t: '#A3AFB6', s: '#6E7A82', v: '#4A545A' },
+// ---- the pixels, the same as in Claude Code (plugins/bello/claude-code/mascot.js) ----
+const MAN = {
+  stand: ['..bb.bb..', '.bbbbbbb.', '.beebeeb.', '.beebeeb.', 'lbbbbbbbl', '.bbbbbbb.', '..l...l..'],
+  type0: ['..bb.bb..', '.bbbbbbb.', '.beebeeb.', '.beebeeb.', '.ttttttt.', 'ltttwttt.', 'vvvvvvvvl'],
+  type1: ['..bb.bb..', '.bbbbbbb.', '.beebeeb.', '.beebeeb.', '.ttttttt.', '.tttwtttl', 'lvvvvvvvv'],
 };
-const MASK = ['...xxx.xxx...', '.xxxxx.xxxxx.', '.xxxxxxxxxxx.', 'xxxxxxxxxxxxx', 'xxxxxxxxxxxxx', 'xxxxxxxxxxxxx', 'xxxxxxxxxxxxx', 'xxxxxxxxxxxxx', 'xxxxxxxxxxxxx', '.xxxxxxxxxxx.'];
-const on = (y, x) => y >= 0 && y < 10 && MASK[y][x] === 'x';
-const rect = (x0, y0, w, h) => { const out = []; for (let y = y0; y < y0 + h; y++) for (let x = x0; x < x0 + w; x++) out.push([x, y]); return out; };
-const box = (x, y) => rect(x, y, 3, 3).filter(([i, j]) => i !== x + 1 || j !== y + 1);
-const flip = (list) => list.map(([x, y]) => [12 - x, y]);
-const EYES = { open: rect(2, 4, 3, 3).concat(rect(8, 4, 3, 3)), side: rect(3, 4, 3, 3).concat(rect(9, 4, 3, 3)), down: rect(2, 5, 3, 3).concat(rect(8, 5, 3, 3)), shut: rect(2, 6, 3, 1).concat(rect(8, 6, 3, 1)), joy: [[2, 6], [3, 5], [4, 6], [8, 6], [9, 5], [10, 6]] };
-const ARM = { down: [[-1, 5], [-2, 6], ...box(-4, 7)], up: [[-1, 3], [-2, 2], ...box(-4, -1)], rest: [[-1, 6], ...box(-3, 7)] };
-const put = (px, list, c, dy = 0) => { for (const [x, y] of list) px.push([x, y + dy, c]); };
-function trunk(px, dy, eyes) {
-  for (let y = 0; y < 10; y++) for (let x = 0; x < 13; x++) if (on(y, x)) px.push([x, y + dy, x === 6 && y <= 3 ? 'c' : !on(y - 1, x) || !on(y, x - 1) ? 'a' : !on(y + 1, x) || !on(y, x + 1) ? 'c' : 'b']);
-  put(px, eyes, 'e', dy);
+const LEAD = 4, LEAST = 6; // pixels before the first branch, and of each one
+const AHEAD = 600; // seconds of room before a run that goes on
+const REST = 4; // pixels between the last branch of a run that is over and the mascot
+/** The line of a run in `columns` x 13 pixels, as boxes [x, y, width, height]: the time from left to right, and a branch for
+ *  every stage it had, up for work and down for checks. The mascot stands at the `tip`. */
+function trackOf({ stretches, seconds, isOver }, columns) {
+  const room = columns - 9, spare = LEAD + (isOver ? REST : 0);
+  const seen = stretches.slice(-Math.max(1, Math.floor((room - spare) / LEAST))), least = spare + LEAST * seen.length;
+  const tip = Math.max(least, Math.round(isOver ? room : (room * seconds) / (seconds + AHEAD)));
+  const at = (i) => Math.round(LEAD + LEAST * i + (tip - least) * (i < seen.length ? seen[i].since / (seconds || 1) : 1));
+  const branches = [], nodes = [];
+  seen.forEach(({ name }, i) => {
+    const from = at(i), end = at(i + 1), down = /^(review|adversary)/.test(name) ? 1 : -1;
+    for (let step = 1; step < 5; step++) branches.push([from + step, 6 + down * step, 1, 1]);
+    branches.push([from + 5, 6 + down * 4, end - from - 5, 1]);
+    if (end < tip) nodes.push([end, down < 0 ? 1 : 10, 2, 2]);
+  });
+  return { tip, trunk: [[0, 6, tip, 1]], branches, nodes };
 }
-const arms = (px, how, dy = 0) => { put(px, ARM[how], 'w', dy); put(px, flip(ARM[how]), 'w', dy); };
-const legs = (px, left = 3, right = 3) => { put(px, rect(3, 10, 2, left), 'c'); put(px, rect(8, 10, 2, right), 'c'); };
-const desk = (px, k, eyes) => { trunk(px, 1, eyes); put(px, rect(1, 8, 11, 1), 't'); put(px, rect(1, 9, 11, 4), 's'); put(px, [[6, 10], [6, 11]], 'a'); put(px, rect(0, 13, 13, 1), 'v'); put(px, rect(-2, k ? 11 : 12, 2, 2), 'w'); put(px, rect(13, k ? 12 : 11, 2, 2), 'w'); };
-const POSE = {
-  type0: (p) => desk(p, 0, EYES.down), type1: (p) => desk(p, 1, EYES.down), typeb: (p) => desk(p, 0, EYES.shut),
-  perch0: (p) => { trunk(p, 0, EYES.open); legs(p, 3, 2); arms(p, 'rest'); }, perch1: (p) => { trunk(p, 0, EYES.open); legs(p, 2, 3); arms(p, 'rest'); }, perchb: (p) => { trunk(p, 0, EYES.shut); legs(p, 3, 2); arms(p, 'rest'); },
-  stand: (p) => { trunk(p, 0, EYES.open); legs(p); arms(p, 'down'); }, blink: (p) => { trunk(p, 0, EYES.shut); legs(p); arms(p, 'down'); },
-  look: (p) => { trunk(p, 2, EYES.side); put(p, rect(2, 12, 3, 1).concat(rect(8, 12, 3, 1)), 'c'); put(p, ARM.rest, 'w', 2); put(p, [[13, 6], [14, 5], [14, 4]], 'w', 2); put(p, [[15, 0], [16, 0], [14, 1], [17, 1], [14, 2], [17, 2], [15, 3], [16, 3]], 'g', 2); put(p, rect(15, 1, 2, 2), 'q', 2); },
-  happy: (p) => { trunk(p, 0, EYES.joy); legs(p); arms(p, 'up'); put(p, [[2, -4], [3, -3], [6, -5], [6, -4], [10, -4], [9, -3]], 'l'); },
-};
-const WORK = (t) => (t % 5.1 < .15 ? 'typeb' : 'type' + (Math.floor(t * 6) % 2));
-const PERCH = (t) => (t % 3.7 < .14 ? 'perchb' : t % 7 < 3 ? 'perch' + (Math.floor(t * 1.6) % 2) : 'perch0');
-const ZZ = [[13, -2], [14, -2], [15, -2], [16, -2], [17, -2], [16, -1], [15, 0], [14, 1], [13, 2], [14, 2], [15, 2], [16, 2], [17, 2]];
-const DRAWN = {};
-const pose = (name) => { if (!DRAWN[name]) POSE[name](DRAWN[name] = []); return DRAWN[name]; };
 
-// ---- the number in pixels, shaded by the same rule as the mascot ----
-const BIG = {
-  0: ['..#######..', '.#########.', '####...####', '###.....###', '###.....###', '###.....###', '###.....###', '###.....###', '###.....###', '###.....###', '###.....###', '####...####', '.#########.', '..#######..'],
-  1: ['....###....', '...####....', '..#####....', '..#####....', '....###....', '....###....', '....###....', '....###....', '....###....', '....###....', '....###....', '....###....', '..#######..', '..#######..'],
-  2: ['..#######..', '.#########.', '####...####', '###.....###', '........###', '.......####', '.....#####.', '...#####...', '..####.....', '.####......', '####.......', '###........', '###########', '###########'],
-  3: ['..#######..', '.#########.', '####...####', '###.....###', '........###', '.......####', '....######.', '....######.', '.......####', '........###', '###.....###', '####...####', '.#########.', '..#######..'],
-  4: ['......####.', '.....#####.', '....######.', '...###.###.', '..###..###.', '.###...###.', '###....###.', '###....###.', '###########', '###########', '.......###.', '.......###.', '.......###.', '.......###.'],
-  5: ['###########', '###########', '###........', '###........', '###........', '#########..', '##########.', '.......####', '........###', '........###', '###.....###', '####...####', '.#########.', '..#######..'],
-  6: ['..#######..', '.#########.', '####...####', '###.....###', '###........', '###........', '#########..', '##########.', '####...####', '###.....###', '###.....###', '####...####', '.#########.', '..#######..'],
-  7: ['###########', '###########', '........###', '.......####', '.......###.', '......####.', '......###..', '.....####..', '.....###...', '....####...', '....###....', '....###....', '....###....', '....###....'],
-  8: ['..#######..', '.#########.', '####...####', '###.....###', '###.....###', '####...####', '.#########.', '.#########.', '####...####', '###.....###', '###.....###', '####...####', '.#########.', '..#######..'],
-  9: ['..#######..', '.#########.', '####...####', '###.....###', '###.....###', '####...####', '.##########', '..#########', '........###', '........###', '###.....###', '####...####', '.#########.', '..#######..'],
-  '%': ['.####....###.', '######...###.', '##..##..###..', '##..##..###..', '######.###...', '.####..###...', '......###....', '....###......', '...###..####.', '...###.######', '..###..##..##', '..###..##..##', '.###...######', '.###....####.'],
-};
-const TONES = {
-  dark: { done: ['#C4F2D6', '#86DDAE', '#4DBB86'], running: ['#9DB9AA', '#648C78', '#43685A'] },
-  light: { done: ['#74D3A2', '#3FB37B', '#238A58'], running: ['#A9C2B4', '#7FA590', '#5A7D6A'] },
-};
-const pen = $('pixels').getContext('2d');
-let size = 5; // of one pixel
-const dot = (x, y, c) => { pen.fillStyle = c; pen.fillRect(x * size, y * size, size, size); };
-const man = (name, x, y, hues) => { for (const [px, py, c] of pose(name)) dot(x + px, y + py, hues[c]); };
-function number(text, x, y, tone) {
-  for (const char of text) {
-    const map = BIG[char], at = (j, i) => map[j]?.[i] === '#';
-    for (let j = 0; j < 14; j++) for (let i = 0; i < map[0].length; i++) if (at(j, i)) dot(x + i, y + j, !at(j - 1, i) || !at(j, i - 1) ? tone[0] : !at(j + 1, i) || !at(j, i + 1) ? tone[2] : tone[1]);
-    x += map[0].length + 2;
+const outline = (boxes) => boxes.map(([x, y, width, height]) => `M${x} ${y}h${width}v${height}h${-width}z`).join('');
+for (const [pose, rows] of Object.entries(MAN)) {
+  for (const kind of 'bletvw') {
+    const path = document.createElementNS(man.namespaceURI, 'path');
+    path.setAttribute('class', kind);
+    path.setAttribute('d', outline(rows.flatMap((row, y) => [...row].flatMap((is, x) => (is === kind ? [[x, y, 1, 1]] : [])))));
+    $(pose).append(path);
   }
-}
-
-/** The mascot `dt` seconds into this state: at work, happy about an end, asleep on the number, or just standing. */
-function scene(run, t, dt) {
-  const [cols, rows] = canvas, hues = HUES[theme], jump = dt % .55 < .2 ? 2 : 0;
-  pen.clearRect(0, 0, cols * size, rows * size);
-  if (run.percent) {
-    const y = rows - 15; // where the number begins, and the mascot sits
-    number(`${run.percent}%`, 1, y, TONES[theme][run.state]);
-    if (run.state === 'running') return t % 14 < 10 ? man(WORK(t), 6, y - 14, hues) : man('look', 6, y - 13, hues);
-    if (dt < 1.7) return man('happy', 6, y - 13 - jump, hues);
-    const rest = (dt - 1.7) % 28;
-    man(rest < 17 ? PERCH(t) : 'perchb', 6, y - 10, hues);
-    if (rest >= 17 && rest % 1.6 < 1) for (const [x, z] of ZZ) dot(7 + x, y - 10 + z, hues.z);
-    return undefined;
-  }
-  const x = Math.round((cols - 13) / 2), y = rows - 13; // its feet on the rule
-  if (run.state === 'running') return man(WORK(t), x, y - 1, hues);
-  if (run.state === 'done' && dt < 1.7) return man('happy', x, y - jump, hues);
-  return man(t % 4.3 < .15 ? 'blink' : 'stand', x, y, hues);
-}
-
-// ---- the clock of the mascot: it runs only while someone can see it ----
-let canvas = [42, 26], theme = 'dark', time = 0, since = 0, last = 0, frame = 0;
-const calm = matchMedia('(prefers-reduced-motion: reduce)'), night = matchMedia('(prefers-color-scheme: dark)');
-let hostTheme = '', onScreen = true;
-const visible = () => !document.hidden && onScreen;
-function tick(now) {
-  frame = requestAnimationFrame(tick);
-  if (now - last < 78) return;
-  time += Math.min(.2, (now - last) / 1000); last = now;
-  scene(shown, time, time - since);
-}
-function move() {
-  cancelAnimationFrame(frame); frame = 0;
-  if (!visible()) return;
-  if (calm.matches) scene(shown, 3, 3);
-  else { last = performance.now(); scene(shown, time, time - since); frame = requestAnimationFrame(tick); }
-}
-function dress() {
-  document.documentElement.style.colorScheme = hostTheme || 'light dark';
-  theme = hostTheme || (night.matches ? 'dark' : 'light');
-  move();
 }
 
 // ---- what the card shows ----
-const EMPTY = { project: '', state: 'none', head: 'Bello', time: '', sentence: '', percent: null, unit: '', bars: [], stages: [], saver: null };
-let shown = EMPTY, busy = false, presses = 0, trouble = '';
+const EMPTY = { project: '', state: 'none', head: 'Bello', time: '', sentence: '', seconds: 0, stretches: [], steps: [], against: '', saver: null, told: false };
+const STEPS = new Map([['without Bello', 'was'], ['this run', 'now'], ['next run', 'next']]); // their elements
+let shown = EMPTY, view = 'line', followed = false, isOn = false, busy = false, presses = 0, trouble = '';
 const words = (value, most = 400) => (typeof value === 'string' ? value.slice(0, most) : '');
 const list = (value, most) => (Array.isArray(value) ? value.slice(0, most).filter((item) => item && typeof item === 'object') : []);
+const within = (value, most, least = 0) => Math.min(most, Math.max(least, Number(value) || 0));
 
 /** The numbers as this page expects them, whatever came. */
 function clean(given) {
   if (!given || typeof given !== 'object' || !words(given.state)) return null;
-  const percent = Number.isInteger(given.percent) && given.percent >= 1 && given.percent <= 100 && /^(running|done)$/.test(given.state) ? given.percent : null;
+  const seconds = within(given.seconds, 1e9), saver = given.saver;
+  const steps = list(given.steps, 3).map((step) => ({ id: STEPS.get(step.name), amount: words(step.amount, 20), unit: words(step.unit, 20), share: within(step.share, 1) }));
+  let since = 0;
   return {
-    project: words(given.project, 4096), state: words(given.state), head: words(given.head) || 'Bello', time: words(given.time), sentence: words(given.sentence), percent, unit: words(given.unit),
-    bars: percent ? list(given.bars, 2).map((bar) => ({ name: words(bar.name, 80), share: Math.min(1, Math.max(0, Number(bar.share) || 0)), amount: words(bar.amount, 80) })) : [],
-    stages: given.state === 'running' ? list(given.stages, 8).map((stage) => ({ name: words(stage.name, 40), now: stage.now === true })) : [],
-    saver: given.state === 'done' && given.saver && words(given.saver.text) ? { text: words(given.saver.text), price: words(given.saver.price), on: given.saver.on === true, note: words(given.saver.note) } : null,
+    project: words(given.project, 4096), state: words(given.state), head: words(given.head) || 'Bello', time: words(given.time), sentence: words(given.sentence), seconds,
+    stretches: list(given.stretches, 40).map((stretch) => ({ name: words(stretch.name, 20), since: (since = within(stretch.since, seconds, since)) })),
+    steps: steps.some((step) => step.id === 'now') ? steps.filter((step) => step.id && step.amount) : [], against: words(given.against, 60), told: given.told === true,
+    saver: steps.at(-1)?.id === 'next' && words(saver?.does) ? { text: words(saver.text), does: words(saver.does), price: words(saver.price), on: saver.on === true, note: words(saver.note) } : null,
   };
 }
-function element(name, text, more = {}) {
-  const made = document.createElement(name);
-  made.textContent = text;
-  for (const [key, value] of Object.entries(more)) made.setAttribute(key, value);
-  return made;
+function say(id, text) { if ($(id).textContent !== text) $(id).textContent = text; }
+function size(at, sizes) { for (const [name, value] of Object.entries(sizes)) at.style.setProperty(name, value); }
+
+const BUTTON = 180, ROOM = 92; // what the button takes of a card's width, and the switch of its step's height
+let u = 5, spot = [0, 0]; // a pixel of the picture, and where the mascot is
+const stand = (...at) => { spot = at.map(Math.round); size(man, { left: `${spot[0]}px`, top: `${spot[1]}px` }); };
+/** Draws the picture for the card's width. */
+function fit() {
+  const width = card.clientWidth, count = shown.steps.length, isNarrow = width < BUTTON * (view === 'steps' && count > 1 ? count : 2.4);
+  u = isNarrow ? { line: 4, steps: 3, talk: 6 }[view] : 5;
+  card.classList.toggle('narrow', isNarrow);
+  size(card, { '--u': `${u}px` });
+  if (view === 'line') grow(isNarrow ? width - 14 : width - BUTTON, isNarrow ? 1 : 0);
+  if (view === 'steps') climb(width, isNarrow);
 }
-function say(id, text) { if ($(id).textContent !== text) $(id).textContent = text; $(id).hidden = !text; }
-/** The switch as it is saved, and beneath it what went wrong with a press, or what the setting does. */
+/** The line, and the mascot at its end; `above` is the room over them in pixels of the picture. */
+function grow(width, above) {
+  const columns = Math.floor(width / u), { tip, ...parts } = trackOf(shown, columns);
+  $('line').setAttribute('viewBox', `0 ${-above} ${columns} ${13 + above}`);
+  size($('line'), { width: `${columns * u}px`, height: `${(13 + above) * u}px` });
+  for (const [id, boxes] of Object.entries(parts)) $(id).setAttribute('d', outline(boxes));
+  stand(tip * u, (3 + above) * u);
+}
+/** The steps at their true heights, and the mascot on the one that counts. */
+function climb(width, isNarrow) {
+  const { steps, saver } = shown, count = steps.length, last = steps[count - 1].share, column = (width - 3 * (count - 1)) / count;
+  const isInside = saver && !isNarrow && ROOM / last <= 240; // the switch in its step; otherwise it is beneath the steps
+  const high = count === 1 ? 56 : isNarrow ? 130 : isInside ? Math.max(150, ROOM / last) : 150;
+  // The prices are as large as fits beside the mascot. Where that is too small he stays away.
+  const prices = steps.map(({ id }) => $(id).querySelector('b')), side = isNarrow ? 10 : 16, beside = isNarrow ? 9 * u + 11 : 9 * u + 24;
+  size(card, { '--price': '40px' });
+  const long = Math.max(...prices.map((price) => price.querySelector('span').offsetWidth)) / 40;
+  const most = (column - side - beside) / long, isCrowded = most < 20;
+  card.classList.toggle('low', !isInside);
+  card.classList.toggle('crowded', isCrowded);
+  size(card, { '--high': `${high}px`, '--column': `${column}px`, '--price': `${Math.min(isNarrow ? 28 : 40, isCrowded ? (column - 2 * side) / long : most)}px` });
+  steps.forEach(({ id, share }, i) => {
+    $(id).className = `${high * share < 38 ? 'flat' : ''} ${i && i === count - 1 ? 'last' : ''}`;
+    for (const at of [$(id), $('saver')]) size(at, { '--at': i, '--share': share }); // the saver keeps those of the last one
+  });
+  const at = isOn ? count - 1 : steps.findIndex((step) => step.id === 'now');
+  stand(count === 1 && !isNarrow ? prices[0].offsetWidth + 14 : (column + 3) * at + column - beside + (isNarrow ? 5 : 8),
+    $('steps').offsetHeight - Math.max(3, high * steps[at].share) - 7 * u);
+}
+/** From where he stood the mascot jumps to where he stands now, pixel by pixel. */
+function jump([left, top]) {
+  const [x, y] = [left - spot[0], top - spot[1]], grid = (length) => `${u * Math.round(length / u)}px`;
+  man.animate(Array.from({ length: 13 }, (_, i) => {
+    const part = 1 - i / 12;
+    return { translate: `${grid(x * part)} ${grid(y * part - 4 * u * Math.sin(part * Math.PI))}`, easing: 'step-end' };
+  }), { duration: 500, delay: 150, fill: 'backwards' }); // after the switch
+}
+/** The switch as it is saved and the mascot on the step that counts; beneath them what went wrong with a press, or what the setting does. */
 function settle(on = shown.saver?.on === true) {
+  const stood = spot, jumps = view === 'steps' && on !== isOn && !calm.matches;
+  isOn = on;
+  card.classList.toggle('on', on);
   $('switch').setAttribute('aria-checked', String(on));
   say('note', busy ? 'Saving…' : trouble || shown.saver?.note || '');
+  $('note').className = trouble && !busy ? 'trouble' : '';
+  $('price').hidden = on || busy; // who turns it on has read it
+  $('foot').hidden = !$('foot').textContent.trim();
+  fit();
+  if (jumps) jump(stood);
 }
 
 function show(run) {
-  if (run.state !== shown.state) since = time;
+  const goes = /^(running|paused)$/.test(run.state), before = view;
   if (run.state !== shown.state || run.saver?.on !== shown.saver?.on) trouble = '';
-  shown = run;
-  $('card').className = `card ${run.state === 'running' ? 'running' : ''} ${run.percent ? '' : 'calm'}`;
-  $('head').replaceChildren(run.head, ' ', element('span', run.time));
-  say('sentence', run.sentence);
-  $('bars').hidden = !run.bars.length;
-  $('bars').title = run.unit === 'tokens' ? '' : run.unit;
-  $('bars').replaceChildren(...run.bars.flatMap((bar) => {
-    const length = element('i', '');
-    length.style.width = `${Math.max(2, bar.share * 100)}%`;
-    return [element('span', bar.name), length, element('b', bar.amount)];
-  }));
-  $('stages').hidden = !run.stages.length;
-  $('stages').replaceChildren(...run.stages.map((stage) => element('li', `${stage.name} ${stage.now ? '●' : '✓'}`, stage.now ? { 'aria-current': 'step' } : {})));
-  $('saver').hidden = !run.saver;
-  say('gain', run.saver ? run.saver.text : '');
-  say('price', run.saver ? run.saver.price : '');
-  if (!busy) settle();
-  $('map').hidden = run.state === 'error';
-  $('pixels').setAttribute('aria-label', run.percent ? `Saved ${run.percent}%` : 'The Bello mascot');
-  const wide = run.percent === 100 ? 53 : 42;
-  size = run.percent === 100 ? 4 : 5;
-  const high = run.percent ? 180 / size : 26;
-  if (canvas[0] !== wide || canvas[1] !== high || !$('pixels').style.width) {
-    canvas = [wide, high];
-    Object.assign($('pixels'), { width: wide * size * 2, height: high * size * 2 });
-    Object.assign($('pixels').style, { width: `${wide * size}px`, height: `${high * size}px` });
-    pen.scale(2, 2);
+  followed = goes || (followed && run.told); // a card that saw the run going on keeps its line when the end has a card of its own
+  view = followed ? 'line' : run.steps.length ? 'steps' : 'talk';
+  shown = { ...run, isOver: !goes, saver: view === 'steps' ? run.saver : null };
+  if (view !== before) isOn = shown.saver?.on === true;
+  card.classList.replace(before, view);
+  card.classList.toggle('over', view === 'line' && !goes);
+  const stages = view === 'line' && run.stretches.length ? `Stages: ${run.stretches.map((stretch) => stretch.name).join(', ')}.` : '';
+  for (const [id, text] of Object.entries({ head: run.head, time: run.time, sentence: run.sentence, stages, does: shown.saver?.does ?? '', price: shown.saver?.price ?? '' })) say(id, text);
+  card.title = view === 'talk' ? '' : [`${run.head} ${run.time}`.trim() + '.', run.sentence, stages].filter(Boolean).join(' ');
+  for (const id of STEPS.values()) {
+    const step = run.steps.find((one) => one.id === id), [amount, unit] = $(id).querySelectorAll('span, small');
+    $(id).hidden = !step;
+    if (!step) continue;
+    amount.textContent = step.amount;
+    unit.textContent = step.unit === 'tokens' ? step.unit : '';
+    $(id).title = id === 'next' ? run.saver.text : [id === 'was' && run.against, step.unit].filter((part) => part && !/^(without Bello|tokens)$/.test(part)).join(', ');
   }
+  $('saver').hidden = !shown.saver;
+  $('map').hidden = run.state === 'error';
   move();
+  if (busy) fit(); else settle();
   follow();
 }
 
@@ -269,9 +301,12 @@ async function call(name, given, patience) {
 }
 
 // ---- following a run while it goes on, and then its saver's switch, as long as someone can see the card ----
-const PACE = { running: 3000, lost: 30000, none: 30000 }, SWITCH = 5000; // the setting can be saved elsewhere too
-const pace = () => (shown.saver ? SWITCH : PACE[shown.state]);
-let project = '', timer = 0, looking = false;
+const PACE = { running: 3000, paused: 3000, lost: 30000, none: 30000 }, SWITCH = 5000; // the setting can be saved elsewhere too
+const pace = () => PACE[shown.state] ?? (shown.saver || followed ? SWITCH : undefined);
+const calm = matchMedia('(prefers-reduced-motion: reduce)');
+let project = '', timer = 0, looking = false, onScreen = true;
+const visible = () => !document.hidden && onScreen;
+const move = () => card.classList.toggle('busy', shown.state === 'running' && visible()); // the mascot types only while someone can see it
 function follow(at = pace()) {
   clearTimeout(timer);
   if (at !== undefined && project && visible()) timer = setTimeout(look, at);
@@ -298,15 +333,15 @@ $('switch').addEventListener('click', async (event) => {
   if (!run) look();
 });
 $('map').addEventListener('click', async (event) => {
-  if (!event.isTrusted) return;
-  $('map').disabled = true;
+  if (!event.isTrusted || $('map').hasAttribute('aria-busy')) return;
+  $('map').setAttribute('aria-busy', 'true');
   try { await call('open_map', {}, 40000); trouble = ''; } catch (error) { trouble = error.message; }
   if (!busy) settle();
-  $('map').disabled = false;
+  $('map').removeAttribute('aria-busy');
 });
 
 function context(given) {
-  if (given && (given.theme === 'light' || given.theme === 'dark')) { hostTheme = given.theme; dress(); }
+  if (given && (given.theme === 'light' || given.theme === 'dark')) document.documentElement.style.colorScheme = given.theme;
 }
 function result(given) {
   const run = given && !given.isError && clean(given.structuredContent);
@@ -323,29 +358,27 @@ window.addEventListener('message', (event) => {
   if (event.source !== window.parent || !message || message.jsonrpc !== '2.0') return;
   if (typeof message.method !== 'string') { const done = waiting.get(message.id); waiting.delete(message.id); done?.(message); return; }
   if (message.id === undefined) { HEARD[message.method]?.(message.params); return; }
-  if (message.method === 'ui/resource-teardown') { clearTimeout(timer); cancelAnimationFrame(frame); }
+  if (message.method === 'ui/resource-teardown') clearTimeout(timer);
   if (message.method === 'ui/resource-teardown' || message.method === 'ping') post({ id: message.id, result: {} });
   else post({ id: message.id, error: { code: -32601, message: 'no such method' } });
 });
 
 function wake() { move(); if (visible() && pace() && project) look(); else clearTimeout(timer); }
 document.addEventListener('visibilitychange', wake);
-new IntersectionObserver((seen) => { const is = seen[seen.length - 1].isIntersecting; if (is !== onScreen) { onScreen = is; wake(); } }).observe($('card'));
-calm.addEventListener('change', move);
-night.addEventListener('change', dress);
+new IntersectionObserver((seen) => { const is = seen[seen.length - 1].isIntersecting; if (is !== onScreen) { onScreen = is; wake(); } }).observe(card);
 
-dress();
-show(EMPTY);
+settle();
+new ResizeObserver(fit).observe(card);
 (async () => {
   const app = await ask('ui/initialize', { protocolVersion: '2026-01-26', appInfo: { name: 'bello-run-card', version: '1' }, appCapabilities: { availableDisplayModes: ['inline'] } });
   context(app.hostContext);
   post({ method: 'ui/notifications/initialized', params: {} });
   let sent = '';
   const measure = () => {
-    const now = { width: Math.ceil(window.innerWidth), height: Math.ceil($('card').getBoundingClientRect().height) };
+    const now = { width: Math.ceil(window.innerWidth), height: Math.ceil(card.getBoundingClientRect().height) };
     if (sent !== (sent = JSON.stringify(now))) post({ method: 'ui/notifications/size-changed', params: now });
   };
-  new ResizeObserver(measure).observe($('card'));
+  new ResizeObserver(measure).observe(card);
 })().catch(() => {});
 </script>
 </html>

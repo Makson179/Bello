@@ -7,7 +7,7 @@ import re
 import subprocess
 import sys
 import time
-from dataclasses import replace
+from dataclasses import asdict, replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -19,7 +19,8 @@ from supervisor.run_card import COMMANDS, PAGE, PAGE_ADDRESS, PAGE_TYPE, Refused
 from supervisor.run_line import RunNumbers
 from supervisor.tui import print_run_summary
 from supervisor.ui.stats import QUALITY
-from tests.test_run_line import DISTILLER, ended, running, view
+from tests.test_config_validation_ux import claude_only  # (here, since what it imports needs the real subprocess.Popen)
+from tests.test_run_line import DISTILLER, costing, ended, running, view
 
 
 def keep(project: Path, run: RunNumbers | dict | str, age: float = 0.0) -> Path:
@@ -90,7 +91,7 @@ def test_the_hidden_command_answers_over_stdio_and_ends_with_its_pipe(tmp_path: 
 
     assert done.returncode == 0
     assert (first["id"], first["result"]["protocolVersion"], first["result"]["serverInfo"]["name"]) == (1, "2025-06-18", "bello")
-    assert second["result"]["structuredContent"]["percent"] == 33
+    assert second["result"]["structuredContent"]["head"] == "Bello is done"
 
 
 def test_the_command_is_hidden() -> None:
@@ -202,44 +203,87 @@ def test_an_ended_run_has_the_terminals_numbers(name: str, tmp_path: Path, capsy
     first = printed.splitlines()[0].removeprefix("bello  ")
     assert f"{shown['head'].removeprefix('Bello is ').removeprefix('Bello ')} {shown['time']}." in first
     assert shown["sentence"] in first
-    said = re.search(r"^saved (\d+)%$", printed, re.M)
-    assert shown["percent"] == (int(said[1]) if said else None)
-    assert len(shown["bars"]) == (2 if said else 0) and shown["stages"] == []
-    for bar in shown["bars"]:
-        amount = bar["amount"].removesuffix(" tokens")
-        assert re.search(rf"^{re.escape(bar['name'])} +\S+ +{re.escape(amount)}\b", printed, re.M)
+    amounts = {step["name"]: step["amount"] for step in shown["steps"]}
+    assert ("without Bello" in amounts) == bool(shown["against"]) == ("saved" in printed)
+    if shown["against"]:
+        for row, step in ((shown["against"], "without Bello"), ("this run", "this run")):
+            assert re.search(rf"^{re.escape(row)} +\S+ +{re.escape(amounts[step])}\b", printed, re.M)
 
 
-def test_a_run_that_goes_on_has_the_live_lines_numbers(tmp_path: Path) -> None:
+def test_the_agent_learns_what_the_checks_found_and_that_it_is_fixed(tmp_path: Path) -> None:
+    found = [{"by": by, "kind": "defect", "n": count, "outcome": "fixed", "t": 1600.0} for by, count in (("reviewer", 2), ("adversary", 1))]
+    result = call("show_run", keep(tmp_path, ended(early={"rows": found})))
+    said = "Review found 2 problems, both fixed. The adversary found 1 problem, fixed."
+
+    # An agent is given the structured content alone where a result has one, so its text is in there too.
+    assert said in result["content"][0]["text"] and said in result["structuredContent"]["text"]
+    assert result["structuredContent"]["sentence"] == said
+
+
+def test_a_run_that_goes_on_has_a_branch_for_each_of_its_stages(tmp_path: Path) -> None:
     run = running()
     shown = call("run_numbers", keep(tmp_path, run))["structuredContent"]
 
     assert shown["text"] == run_line.line(run) == "bello  code ✓  review ✓  fixes ●  34 min  saved 33%"
-    assert (shown["state"], shown["head"], shown["time"], shown["percent"]) == ("running", "Bello is working", "for 34 min", 33)
-    assert [(stage["name"], stage["now"]) for stage in shown["stages"]] == [("code", False), ("review", False), ("fixes", True)]
-    assert shown["sentence"] == "Fixing the 2 problems the review found." and shown["bars"][0]["name"] == "so far" and shown["saver"] is None
+    assert (shown["state"], shown["head"], shown["time"]) == ("running", "Bello is working", "for 34 min")
+    assert shown["sentence"] == "Fixing the 2 problems the review found."
+    assert (shown["seconds"], shown["stretches"]) == (2045.0, [
+        {"name": "code", "since": 0.0}, {"name": "review", "since": 1500.0}, {"name": "fixes", "since": 1700.0}])
+    assert (shown["steps"], shown["saver"], shown["told"]) == ([], None, False)
 
 
-def test_a_file_that_does_not_say_what_is_going_on_gets_a_sentence_for_the_stage(tmp_path: Path) -> None:
-    data = {**running().as_json(), "updated": time.time(), "doing": ""}
-    assert card(keep(tmp_path, data))["sentence"] == "Fixing what the checks found."
-    assert card(keep(tmp_path, {**data, "stages": []}))["sentence"] == "Getting started."
-
-
-def test_before_there_is_a_saving_the_card_has_the_stages_alone(tmp_path: Path) -> None:
-    shown = card(keep(tmp_path, running(now=200.0, stages=[{"name": "Coding", "t": 0.0}], perf={})))
-    assert (shown["percent"], shown["bars"], shown["stages"]) == (None, [], [{"name": "code", "now": True}])
+def test_a_paused_run_says_so(tmp_path: Path) -> None:
+    shown = card(keep(tmp_path, RunNumbers.from_view(view(ended=False, now=1300.0), state="running", paused=True)))
+    assert (shown["state"], shown["head"], shown["time"], shown["sentence"]) == ("paused", "Bello is paused", "after 21 min", "")
 
 
 @pytest.mark.parametrize("state", ["failed", "stopped"])
-def test_a_run_without_success_shows_no_saving_and_no_switch(state: str, tmp_path: Path) -> None:
-    shown = card(keep(tmp_path, ended(state)))
-    assert (shown["state"], shown["head"], shown["percent"], shown["bars"], shown["saver"]) == (state, f"Bello {state}", None, [], None)
+def test_a_run_without_success_shows_no_prices_and_no_switch(state: str, tmp_path: Path) -> None:
+    shown = card(keep(tmp_path, ended(state, reason="Stuck: the restart limit was reached")))
+    assert (shown["state"], shown["head"], shown["sentence"]) == (state, f"Bello {state}", "Stuck: the restart limit was reached.")
+    assert (shown["steps"], shown["saver"], len(shown["stretches"])) == ([], None, 4)
 
 
 def test_a_run_that_went_silent_is_not_shown_as_going_on(tmp_path: Path) -> None:
     shown = card(keep(tmp_path, running(), age=300))
-    assert (shown["state"], shown["head"], shown["time"], shown["percent"]) == ("lost", "No news from Bello", "for 5 min", None)
+    assert (shown["state"], shown["head"], shown["time"]) == ("lost", "No news from Bello", "for 5 min")
+    assert (shown["stretches"], shown["steps"]) == ([], [])
+
+
+@pytest.mark.parametrize(("run", "steps"), [
+    (lambda: costing(35, baseline=52), [("without Bello", "$0.52"), ("this run", "$0.35"), ("next run", "$0.32")]),
+    (lambda: costing(35, baseline=52, potential=[]), [("without Bello", "$0.52"), ("this run", "$0.35")]),
+    (lambda: costing(35, baseline=52, potential=[{**DISTILLER, "label": "Other saver"}]), [("without Bello", "$0.52"), ("this run", "$0.35")]),
+    (lambda: costing(35), [("this run", "$0.35"), ("next run", "$0.32")]),
+    (lambda: costing(35, potential=[]), [("this run", "$0.35")]),
+    (lambda: costing(35, recorded=False), []),
+])
+def test_only_the_prices_that_are_known_are_shown_and_a_next_one_only_with_its_switch(run, steps: list, tmp_path: Path) -> None:
+    shown = card(keep(tmp_path, run()))
+    assert [(step["name"], step["amount"]) for step in shown["steps"]] == steps
+    assert bool(shown["saver"]) == ("next run" in dict(steps))
+
+
+def test_a_run_of_an_earlier_bello_is_told_in_words(tmp_path: Path) -> None:
+    data = {**ended().as_json(), "updated": time.time()}
+    for new in ("stretches", "steps", "said"):
+        del data[new]
+    shown = card(keep(tmp_path, data))
+    assert (shown["head"], shown["sentence"], shown["steps"], shown["saver"]) == ("Bello is done", "Review found 2 problems, both fixed.", [], None)
+
+
+def test_a_card_that_followed_the_run_hears_whether_its_end_has_a_card_of_its_own(tmp_path: Path) -> None:
+    server = Server(io.BytesIO())
+    project = keep(tmp_path, running())
+    follow = lambda: server._numbers(project)["told"]
+    server._show(project)
+    assert not follow()
+    keep(project, ended())
+    assert follow()  # the agent has not looked yet
+    keep(project, ended(), age=run_card.OWN_SECONDS + 1)
+    assert not follow()  # it never will: the card shows the prices itself
+    server._show(project)
+    assert follow() and not Server(io.BytesIO())._numbers(project)["told"]
 
 
 def test_the_saver_and_its_price_are_the_ones_the_run_names(tmp_path: Path) -> None:
@@ -252,7 +296,8 @@ def test_the_saver_and_its_price_are_the_ones_the_run_names(tmp_path: Path) -> N
 # ---- the switch is the saved setting
 
 
-OFF = {"text": "Log distiller: about 9% less next time", "price": "score 1.3 to 1.7 points lower in our tests", "on": False, "note": ""}
+OFF = {"text": "Log distiller: about 9% less next time", "does": "shorter test logs", "price": "score 1.3 to 1.7 points lower in our tests",
+       "on": False, "note": ""}
 ON = {**OFF, "on": True, "note": "Log distiller on from the next run."}
 
 
@@ -337,16 +382,19 @@ def test_the_command_in_the_file_is_never_the_one_that_runs(tmp_path: Path, star
 def test_an_impossible_saving_is_no_saving(percent: int, tmp_path: Path) -> None:
     data = {**ended().as_json(), "updated": time.time()}
     shown = card(keep(tmp_path, {**data, "saving": {**data["saving"], "percent": percent}}))
-    assert (shown["percent"], shown["bars"]) == (None, [])
+    assert shown["against"] == "" and "saved" not in shown["text"]
 
 
 @pytest.mark.parametrize("wrong", [float("nan"), float("inf"), float("-inf")])
-@pytest.mark.parametrize("key", ["seconds", "updated", "share"])
+@pytest.mark.parametrize("key", ["seconds", "updated", "saving share", "steps share", "stretches since"])
 @pytest.mark.parametrize("run", [running, ended])
 def test_an_answer_is_always_strict_json(run, key: str, wrong: float, tmp_path: Path) -> None:
     said = io.BytesIO()
-    data = {**run().as_json(), "updated": time.time()}
-    project = keep(tmp_path, {**data, "saving": {**data["saving"], key: wrong}} if key == "share" else {**data, key: wrong})
+    data = {**json.loads(json.dumps(run().as_json())), "updated": time.time()}
+    place, _, inside = key.partition(" ")
+    for at in [data] if not inside else data[place] if isinstance(data[place], list) else [data[place]]:
+        at[inside or place] = wrong
+    project = keep(tmp_path, data)
     serve(io.BytesIO(json.dumps(request("tools/call", name="show_run", arguments={"project": str(project)})).encode()), said)
     json.loads(said.getvalue(), parse_constant=lambda name: pytest.fail(f"{name} is not JSON"))
 
@@ -373,7 +421,6 @@ def test_after_a_press_the_saved_file_decides(saved: bool, tmp_path: Path, monke
 
 def test_bello_config_takes_the_switchs_setting(tmp_path: Path, started: list) -> None:
     from supervisor.config_apply import merged_config, read_input
-    from tests.test_config_validation_ux import claude_only
 
     before = claude_only()
     run_card.turn_saver(keep(tmp_path, ended()), True)
@@ -381,19 +428,30 @@ def test_bello_config_takes_the_switchs_setting(tmp_path: Path, started: list) -
     assert (before.log_distiller.enabled, after.log_distiller.enabled) == (False, True)
 
 
-def test_the_card_in_claude_code_presses_the_same_savers() -> None:
-    script = Path(__file__).resolve().parents[2] / "plugins" / "bello" / "claude-code" / "run.js"
-    [savers] = re.findall(r"^const SAVERS = new Map\((.*)\)$", script.read_text(encoding="utf-8"), re.M)
-    assert dict(re.findall(r"\['([^']+)', '([^']+)'\]", savers)) == {name: saver.setting for name, saver in run_card.SAVERS.items()}
+THEIRS = Path(__file__).resolve().parents[2] / "plugins" / "bello" / "claude-code"
+
+
+def test_the_card_in_claude_code_presses_the_same_savers_and_says_the_same_of_them() -> None:
+    script = (THEIRS / "run.js").read_text(encoding="utf-8")
+    [savers] = re.findall(r"^const SAVERS = new Map\(\[\n(.*?)^\]\)$", script, re.M | re.S)
+    assert {name: dict(re.findall(r"(\w+): '([^']+)'", about)) for name, about in re.findall(r"^  \['([^']+)', \{ (.*) \}\],$", savers, re.M)} == {
+        name: asdict(saver) for name, saver in run_card.SAVERS.items()}
 
 
 def test_both_cards_say_it_in_the_same_words() -> None:
-    folder = Path(__file__).resolve().parents[2] / "plugins" / "bello" / "claude-code"
-    theirs = "".join((folder / name).read_text(encoding="utf-8") for name in ("run.js", "run-line.jsx", "card.jsx"))
+    theirs = "".join((THEIRS / name).read_text(encoding="utf-8") for name in ("run.js", "run-line.jsx", "card.jsx"))
     ours = Path(run_card.__file__).read_text(encoding="utf-8") + PAGE.read_text(encoding="utf-8")
-    for words in (" on from the next run", ": about ", "% less", "ot saved: ", "bello did not answer", "bello config gave an error", "Open the map",
-                  "No Bello run to show in this project", "The map did not start. In the project's folder: bello ui"):
+    for words in ("without Bello", "this run", "next run", "about ", "tokens", " on from the next run", "ot saved: ", "bello did not answer",
+                  "bello config gave an error", "Open the map", "No Bello run to show in this project",
+                  "The map did not start. In the project's folder: bello ui"):
         assert words in theirs and words in ours, words
+    assert "run.said" in theirs and "run_line.said(run)" in ours  # how the run is going: from the run itself
+
+
+def test_both_cards_have_the_same_mascot_and_the_same_line() -> None:
+    page, script = PAGE.read_text(encoding="utf-8"), (THEIRS / "mascot.js").read_text(encoding="utf-8")
+    ours, theirs = (re.sub(r";|\bexport ", "", re.search(r"^const MAN = .*?^  return \{ tip.*?^\}", text, re.M | re.S)[0]) for text in (page, script))
+    assert ours == theirs
 
 
 @pytest.mark.parametrize("on", [None, 1, "true", {"command": "id"}])
@@ -484,10 +542,3 @@ def test_the_page_calls_only_tools_that_are_for_it() -> None:
     called = set(re.findall(r"\bcall\('(\w+)'", PAGE.read_text(encoding="utf-8")))
     [answer] = talk(request("tools/list"))
     assert called == {tool["name"] for tool in answer["result"]["tools"] if tool["_meta"]["ui"]["visibility"] == ["app"]}
-
-
-def test_the_page_can_draw_every_number() -> None:
-    drawn = re.search(r"const BIG = \{(.*?)\n\};", PAGE.read_text(encoding="utf-8"), re.S)[1]
-    digits = {name.strip("'"): re.findall(r"'([.#]+)'", rows) for name, rows in re.findall(r"^  ('%'|\d): \[(.*)\],$", drawn, re.M)}
-    assert set(digits) == set("0123456789%")
-    assert all(len(rows) == 14 and len({len(row) for row in rows}) == 1 for rows in digits.values())

