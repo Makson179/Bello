@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="shot" content="838x2026">
+<title>See what you saved. And what you could. For phones</title>
+<!-- feed-05-saved.html laid out anew for a narrow screen: the same chat with fewer things beside each other, the prices stand in the steps. The
+     page is as wide as all the others, so that the light goes on in its neighbours, which a phone shows smaller; what is to be read is laid
+     out 360 px wide and enlarged. -->
+<link rel="stylesheet" href="feed-05-saved.css">
+<style>
+.s { width: 838px; height: 2026px; }
+.light { background: radial-gradient(ellipse 400px 420px at 170px 1330px, rgba(52,213,154,.13), rgba(52,213,154,.05) 55%, rgba(52,213,154,0) 100%), radial-gradient(ellipse 440px 420px at 660px 1260px, rgba(102,148,253,.10), rgba(102,148,253,.04) 55%, rgba(102,148,253,0) 100%); }
+.phone { position: absolute; left: 0; top: 0; width: 360px; height: 870px; zoom: 2.327778; }
+h2 { left: 0; top: 28px; width: 360px; font-size: 31px; line-height: 35px; letter-spacing: -1.3px; }
+.chat { left: 10px; top: 116px; width: 340px; height: 722px; }
+.chat > .slice { left: -10px; top: -100px; width: 360px; height: 230px; } .shadow { left: 10px; top: 100px; width: 340px; }
+.under { left: -10px; top: 130px; width: 360px; height: 700px; } .shade, .shade .slice { left: 0; top: -324px; width: 360px; height: 1024px; } .shade .slice { top: 0; } .shade .shadow { top: -284px; }
+.bar { height: 42px; } .bar i { top: 15px; width: 11px; height: 11px; } .bar i:nth-child(1) { left: 14px; } .bar i:nth-child(2) { left: 32px; } .bar i:nth-child(3) { left: 50px; } .bar svg { display: none; }
+.name, .project { top: 0; font-size: 16px; line-height: 41px; letter-spacing: -.2px; } .name { left: 76px; } .project { left: 212px; }
+.me { right: 16px; top: 56px; border-radius: 17px; padding: 10px 16px; font-size: 17px; line-height: 23px; letter-spacing: -.2px; }
+.took { left: 16px; right: 16px; top: 112px; height: 33px; font-size: 16px; line-height: 22px; letter-spacing: -.2px; } .took svg { width: 8px; height: 12px; margin-left: 9px; }
+.says { left: 16px; top: 294px; font-size: 17px; line-height: 24px; letter-spacing: -.2px; }
+.what { top: 86px; font-size: 26px; line-height: 34px; letter-spacing: -.45px; }
+.ask { left: 14px; right: 14px; bottom: 14px; height: 88px; font-size: 17px; line-height: 23px; letter-spacing: -.2px; } .field { border-radius: 22px; }
+.hint, .typed { left: 17px; top: 14px; } .typed { height: 23px; } .caret { left: 18px; top: 16px; width: 2px; height: 19px; }
+.field { font-size: 15.5px; line-height: 22px; letter-spacing: -.1px; } .field span { right: 101px; bottom: 14px; } .field svg { width: 19px; height: 19px; } .field .plus { left: 15px; bottom: 15px; } .field .down { right: 82px; bottom: 18px; width: 12px; height: 12px; } .field .mic { right: 52px; bottom: 15px; }
+.go { right: 9px; bottom: 9px; width: 34px; height: 34px; } .go svg { left: 7.5px; top: 7.5px; width: 19px; height: 19px; } .go em { left: 11px; top: 11px; width: 12px; height: 12px; }
+.pointer { width: 27px; height: 32px; }
+.floor { height: 72px; }
+.first { left: 16px; top: 158px; width: 308px; height: 124px; } .tree { left: 0; top: 8px; width: 264px; height: 52px; } .man { width: 36px; height: 28px; } .first .man { left: 256px; top: 19px; }
+.map { right: 13px; top: 68px; height: 42px; padding: 0 19px; border-radius: 21px; font-size: 17px; line-height: 42px; letter-spacing: -.2px; }
+.last { left: 16px; top: 328px; width: 308px; height: 278px; } .last .map { top: 13px; } .last .man { left: 160px; top: 80px; }
+.step { bottom: 0; width: 101px; } .was { left: 0; height: 250px; } .now { left: 102.5px; height: 168px; } .next { left: 205px; height: 154px; }
+.step b { left: 9px; top: 47px; font-size: 15px; line-height: 19px; letter-spacing: -.3px; } .step .num { left: 8px; top: 10px; font-size: 35px; line-height: 35px; } .now .num, .next .num { color: inherit; }
+.step .saver { top: 74px; line-height: 18px; } .switch { left: 9px; bottom: 12px; width: 42px; height: 24px; border-radius: 12px; } .knob { left: 30px; bottom: 15px; width: 18px; height: 18px; }
+</style>
+</head><body>
+<main class="s">
+<div class="light" aria-hidden="true"></div>
+<div class="phone">
+<h2>See what you saved.<br>And what you could.</h2>
+<div class="chat"></div>
+</div>
+<div class="floor" data-part="pic" data-soft="4" aria-hidden="true"></div>
+</main>
+<script src="flow.js" data-card="saved" data-height="2026"></script>
+<script src="chat.js"></script>
+<script>
+const talk = chat(document.querySelector(".chat"), { low: 398, high: 722, lift: 58, unit: 4, dots: 14, steps: [250, 168, 154], hop: [102, 14], hand: [[185, 700], [249, 586], [219, 700]] });
+for (const light of document.querySelectorAll("#flow, .light")) { const copy = light.cloneNode(), s = document.querySelector(".s"); copy.style.cssText += `;top:auto;bottom:0;height:${s.offsetHeight}px`; s.querySelector(".floor").append(copy); }
+window.LOOP = 9;
+let clock = 0;
+const draw = t => talk(t % LOOP), start = performance.now(), step = () => { clock = requestAnimationFrame(step); draw((performance.now() - start) / 1000); };
+window.renderAt = t => { cancelAnimationFrame(clock); draw(t); return new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))); };
+draw(0); if (!matchMedia("(prefers-reduced-motion: reduce)").matches) step();
+</script>
+</body></html>

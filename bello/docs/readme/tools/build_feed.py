@@ -9,17 +9,19 @@ on in the next. Their heights are listed in flow.js; after a change there draw t
     still:  python3 make_webp.py ../feed/feed-NN-name.html ../img/feed-NN-name.webp --quality 94
             (01-sponsors, 08-sunrise, 09-table)
     moving: python3 make_webp.py ../feed/feed-NN-name.html ../img/feed-NN-name.webp --dur SECONDS [--start 5] --avif
-            (03-stargazers 10; 05-saved 18 --start 8.9 --crf 30; 05-roles 6 and 05-features 12 without --avif, because they have an SVG:)
-            python3 card_svg.py ../feed/feed-NN-name.html ../img/feed-NN-name.svg
+            (03-stargazers 10; 05-roles 6 without --avif, because it has an SVG:)
+            python3 card_svg.py ../feed/feed-05-roles.html ../img/feed-05-roles.svg
+            python3 drawn_svg.py ../feed/feed-NN-name.html ../img/feed-NN-name.svg --still ../img/feed-NN-name.webp
+            python3 drawn_svg.py ../feed/feed-NN-name-phone.html ../img/feed-NN-name-phone.svg --scale 1.5      (05-features, 05-saved)
 feed-02-agents-light is feed/agents/block-3-light.html (6, --keys 60). The first picture and its links: build_hero.py.
 The install window: feed/install-window (gen_live2.py ../feed, capture.mjs --fps 60 --dur 18 --start 16.6, mux.py).
 Every moving card must run smoothly in every browser: an SVG where there is one, otherwise a film at 60 pictures a second and a small
 one for Safari and phones; the WebP at 20 a second is the last resort. picture() below puts them in order, make_webp.py says why.
-feed-05-roles, feed-05-features, feed-08-sunrise and feed-09-table came from the design canvases through from_board.py; the Smart
-Execution panel of feed-05-features is the canvas board Smart7, on its 12 s loop.
-feed-05-saved shows the line and the two cards of the plugin, with their words and their mascot. 33% and the two problems are those of
-bello-big-demo; $0.35 and $0.52 follow from its 33% and $0.172. The cost of each role, the saving in the middle of the run and the log
-distiller's "about 9%" are examples, not measured in that run.
+feed-05-roles, feed-08-sunrise and feed-09-table came from the design canvases through from_board.py.
+feed-05-features is made of the canvas boards LogB2 and ExecB4, feed-05-saved of SavedB2. They draw their moments themselves, 8 and 9
+seconds long, and begin with the one that says it all. On a phone the README shows them laid out anew for a narrow screen (-phone).
+The two problems in feed-05-saved are those of bello-big-demo; $0.35 and $0.52 follow from its 33% and $0.172. The task, the time and
+the $0.32 of a next run with shorter test logs (about 9% less) are examples, and so are the names in the log of feed-05-features.
 feed-06-runmap and feed-07-ask are films of the run map drawn as a tree. The run in them was put together from the pictures of
 bello-big-demo: its main steps, times and words are that run's own, the small steps between them are filled in. They are filmed at 60
 pictures a second (make_webp.films, keys=24; crf 40 and 42 for 06, 34 and 46 for 07); their WebP files are stills of the first frame.
@@ -35,13 +37,15 @@ IMG = "../bello/docs/readme/img"
 
 def picture(name, img):
     """The WebP in `img`, and before it the smoother forms of the same animation that there are. A browser takes the first it can show.
-    The small film is for phones and for Safari. Safari is told apart by type="video/mp4", which no other browser accepts in a <picture>
-    (the file is an AVIF all the same: the type only decides who asks for it), and by a media query in the form that it knows since 16.4,
-    the first version that plays an AVIF."""
+    A card that is laid out anew for phones has an SVG of its own for them. The small film is for phones and for Safari. Safari is told
+    apart by type="video/mp4", which no other browser accepts in a <picture> (the file is an AVIF all the same: the type only decides who
+    asks for it), and by a media query in the form that it knows since 16.4, the first version that plays an AVIF."""
     base = pathlib.Path(name).with_suffix("")
     there = lambda path: (ROOT / "img" / path).exists()
     if there(f"{base}.svg"):
         sources = f'<source type="image/svg+xml" srcset="{IMG}/{base}.svg">'
+        if there(f"{base}-phone.svg"):
+            sources = f'<source media="(max-width: 600px)" type="image/svg+xml" srcset="{IMG}/{base}-phone.svg">' + sources
     elif there(f"{base}.avif"):
         small = f'srcset="{IMG}/{base.parent / "small" / base.name}.avif">'
         sources = (f'<source media="(max-width: 600px)" type="image/avif" {small}<source media="(width > 0px)" type="video/mp4" {small}'
@@ -90,15 +94,16 @@ PARTS = [
     card("feed-05-roles.webp", "53.5% to 67.7%. Same model. Only by organizing an efficient team around it: the coder writes the code in a "
                               "copy of your project, the supervisor stops risky commands while it codes, the reviewer checks the result "
                               "against the task, the adversary tries to break whatever passed.", "how-it-works"),
-    card("feed-05-features.webp", "Reads less. Waits less. Log distiller: 40 KB of log in, 4 KB out, nothing rewritten, 22% cheaper. Smart "
-                                 "Execution: your tests and your build run at the same time. "
-                                 "30% cheaper, up to 2× faster. In the example an ordinary agent runs tests, types and "
-                                 "build one by one in 2:00 and calls the model 13 times, 9 of them only to ask whether a command is "
-                                 "ready; Smart Execution runs them side by side in 1:00 and calls the model 4 times, only when there "
-                                 "is news."),
-    card("feed-05-saved.webp", "See what you saved. And what you could. One line while Bello works. One card when it is done, in Codex and in "
-                              "Claude Code: this run cost $0.35, without Bello $0.52, 33% saved. A switch in the card turns the log "
-                              "distiller on: about 9% less next time."),
+    card("feed-05-features.webp", "Reads less. Waits less. A window with a test log closes down to the two lines of the one test that failed, "
+                                 "and the lines that passed rise out of it and fade: 40 KB of log in, 4 KB out. Nothing rewritten. 22% "
+                                 "cheaper. Smart Execution: your tests and your build run at the same time. Three grey washing machines "
+                                 "called build, tests and types run one after another, and a grey mascot on top keeps asking. Three "
+                                 "turquoise ones run all at once, and their mascot sits on top with its eyes shut. 30% cheaper, up to 2× "
+                                 "faster."),
+    card("feed-05-saved.webp", "See what you saved. And what you could. A chat with one task: Add rate limiting. Run it with Bello. Bello works "
+                              "for 2m 14s while a small map grows, then it says: Done. 2 problems found and fixed. Its card compares three "
+                              "prices: $0.52 without Bello, $0.35 for this run and $0.32 for the next run, when the switch for shorter "
+                              "test logs is on."),
     card("feed-06-runmap.webp", "The run map of a real run. Saved $0.172: 33% of what this run would have cost without Bello.", "watch-a-run"),
     card("feed-07-ask.webp", "Ask your agents what they did, what they are doing and what they will do next: click Bello on the map, ask a "
                             "question, and the answer points at the steps it used."),

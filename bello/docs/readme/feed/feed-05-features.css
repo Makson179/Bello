@@ -1,0 +1,40 @@
+/* What feed-05-features.html and its page for phones are made of. Where things are and how large, each page says itself. */
+@import url("https://fonts.googleapis.com/css2?family=Geist:wght@300;400;500&family=Geist+Mono:wght@400;500&display=block");
+
+body { margin: 0; background: #0d1117; }
+* { box-sizing: border-box; }
+.s { position: relative; overflow: hidden; background: #0d1117; font-family: Geist, Inter, sans-serif; font-weight: 400; color: #fff; }
+.s div, .s i, .s canvas, .s h2, .s h3 { position: absolute; margin: 0; font-style: normal; }
+.s h2 { text-align: center; font-weight: 400; background: linear-gradient(180deg, #fff 55%, rgba(255,255,255,.74)); -webkit-background-clip: text; background-clip: text; color: transparent; -webkit-font-smoothing: antialiased; }
+[data-part="clip"], .slice { overflow: hidden; }
+
+/* the ground: a violet light on the left, and round the lower panel the strands and their beam, which come out of the dark over it */
+.violet, .strands { --sides: linear-gradient(90deg, transparent 0, #000 46px, #000 790px, transparent 838px); left: 0; width: 838px; pointer-events: none; -webkit-mask-image: var(--from-to), var(--sides); mask-image: var(--from-to), var(--sides); -webkit-mask-composite: source-in; mask-composite: intersect; }
+.violet { --from-to: linear-gradient(180deg, #000 calc(100% - 70px), transparent 100%); top: 0; background: radial-gradient(ellipse 330px 275px at -4% var(--at), rgba(120,120,205,.27), rgba(110,110,200,.09) 58%, rgba(110,110,200,0) 100%); }
+.strands { --from-to: linear-gradient(180deg, transparent 0, #000 70px, #000 calc(100% - 100px), transparent 100%); background: radial-gradient(ellipse 330px 34px at 100% 99px, rgba(255,255,255,.85), rgba(222,230,255,.5) 30%, rgba(190,202,245,.16) 65%, rgba(170,185,235,0) 100%), radial-gradient(ellipse 200px 190px at 103% 99px, rgba(190,200,245,.42), rgba(160,172,232,.2) 35%, rgba(140,150,220,.06) 70%, rgba(140,150,220,0) 100%), radial-gradient(ellipse 420px 330px at 0% 82px, rgba(120,120,200,.26), rgba(110,110,200,.08) 60%, rgba(110,110,200,0) 100%); }
+.strands::after { content: ""; position: absolute; left: 0; top: 0; width: 838px; height: 472px; background: url("feed-05-strands.svg"); }
+
+/* the log distiller: a real terminal window, lit upper edge, its own shadow, coloured lights */
+.log { inset: 0; -webkit-font-smoothing: antialiased; }
+.win { border-radius: 12px; background: #0c1016; box-shadow: 0 0 0 1px rgba(255,255,255,.5), 0 14px 30px -6px rgba(0,0,0,.6); }
+.win::after { content: ""; position: absolute; inset: 0; border-radius: 12px; box-shadow: inset 0 1px 0 rgba(255,255,255,.22); }
+.top { left: 0; right: 0; top: 0; border-radius: 12px 12px 0 0; background: linear-gradient(180deg, #272d38, #1b2029); border-bottom: 1px solid #07090d; }
+.top i { border-radius: 50%; box-shadow: inset 0 0 0 .5px rgba(0,0,0,.25), inset 0 1px 1px rgba(255,255,255,.3); }
+.top i:nth-child(1) { background: #ff5f57; } .top i:nth-child(2) { background: #febc2e; } .top i:nth-child(3) { background: #28c840; }
+.top b { position: absolute; left: 0; right: 0; text-align: center; font-weight: 500; color: #b6bdc8; letter-spacing: -.1px; }
+.r { left: 0; right: 0; font-family: "Geist Mono", monospace; font-weight: 400; white-space: pre; color: #c4cbd5; }
+.r u { text-decoration: none; color: #3f4754; } .r .ok { color: #4cc26a; } .r .no { color: #ff7b72; font-weight: 500; } .r.k { color: #fff; font-weight: 500; }
+.r.f { padding: 0; } .f u { color: #66718c; }
+.halo { background: radial-gradient(closest-side, rgba(146,162,240,.4) 0%, rgba(146,162,240,.36) 18%, rgba(146,162,240,.264) 36%, rgba(146,162,240,.16) 52%, rgba(146,162,240,.084) 66%, rgba(146,162,240,.032) 80%, rgba(146,162,240,.008) 91%, rgba(146,162,240,0) 100%); }
+.ghost { border: 1px solid rgba(255,255,255,.34); border-bottom: 0; border-radius: 12px 12px 0 0; -webkit-mask-image: linear-gradient(0deg, #000, rgba(0,0,0,.5)); mask-image: linear-gradient(0deg, #000, rgba(0,0,0,.5)); }
+.ghost::before { content: ""; position: absolute; left: 0; right: 0; top: 0; border-bottom: 1px solid rgba(255,255,255,.2); }
+.mark i { background: rgba(255,255,255,.62); }
+.big { white-space: nowrap; } .big span { color: #d0d6e0; } .was, .was span { color: #9aa3b1; }
+.end { color: #d0d6e0; white-space: nowrap; }
+
+/* Smart Execution: a panel */
+.card { border-radius: 10px; } .plate { background: #12161d; } .rim { inset: 0; border: 1px solid rgba(255,255,255,.16); border-radius: 10px; }
+.aura { background: radial-gradient(ellipse 50% 50% at 50% 50%, rgba(120,226,240,.2), rgba(120,226,240,.07) 55%, rgba(120,226,240,0) 100%); }
+.card h3 { font-weight: 400; white-space: nowrap; }
+.kind { color: #a3a8b1; white-space: nowrap; } .gain { font-weight: 500; white-space: nowrap; }
+.tag { text-align: center; font-weight: 500; }
