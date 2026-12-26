@@ -113,24 +113,26 @@ def _codex_launcher(config: ProjectConfig) -> str:
 def _model_choices_for_config(config: ProjectConfig, model_choices: tuple[str, ...] | None) -> tuple[str, ...]:
     from supervisor import config_editor as _editor
 
+    multi_agent_settings = tuple(getattr(config, field) for field in _editor.MULTI_AGENT_CONFIG_FIELDS)
+    saved = (
+        config.coder_mod,
+        config.revision_coder_mod,
+        config.runtime_mod,
+        config.completion_mod,
+        config.adversary_mod,
+        *((config.describer.model,) if config.describer.model else ()),
+        *(settings.default.model for settings in multi_agent_settings),
+        *(model for settings in multi_agent_settings for model in settings.allowed),
+    )
     if model_choices is not None:
-        return _editor._normalize_model_choices(model_choices)
+        # A model its engine hides is a choice only where this project already uses it.
+        catalog = getattr(model_choices, "catalog", None)
+        entries = {model: catalog.get(model) for model in saved} if catalog is not None else {}
+        return _editor._normalize_model_choices(
+            [*model_choices, *(model for model, entry in entries.items() if entry is not None and entry.hidden)])
     # Offline previews may omit discovery; the interactive editor always passes
     # an explicit tuple, including an empty one when no provider is connected.
-    multi_agent_settings = tuple(getattr(config, field) for field in _editor.MULTI_AGENT_CONFIG_FIELDS)
-    return _editor._normalize_model_choices(
-        [
-            *(model_choices if model_choices is not None else _editor.SUPPORTED_MODEL_CHOICES),
-            config.coder_mod,
-            config.revision_coder_mod,
-            config.runtime_mod,
-            config.completion_mod,
-            config.adversary_mod,
-            *((config.describer.model,) if config.describer.model else ()),
-            *(settings.default.model for settings in multi_agent_settings),
-            *(model for settings in multi_agent_settings for model in settings.allowed),
-        ]
-    )
+    return _editor._normalize_model_choices([*_editor.SUPPORTED_MODEL_CHOICES, *saved])
 
 
 def _normalize_model_choices(models: Any) -> tuple[str, ...]:
@@ -210,7 +212,7 @@ def _available_models_from_app_server(project_root: Path, state_dir: Path | None
                 # An empty list is recorded too: "advertises no effort" is not
                 # the same as a model whose capabilities are unknown.
                 if isinstance(efforts, list) and all(isinstance(item, str) for item in efforts):
-                    for model in _editor._extract_model_ids(descriptor):
+                    for model in _editor._extract_model_ids(descriptor, hidden=True):
                         _editor._model_effort_catalog[model] = tuple(dict.fromkeys(efforts))
             return tuple(_editor._extract_model_ids(response))
         finally:
@@ -224,12 +226,13 @@ def _available_models_from_app_server(project_root: Path, state_dir: Path | None
         return ()
 
 
-def _extract_model_ids(value: Any) -> set[str]:
+def _extract_model_ids(value: Any, *, hidden: bool = False) -> set[str]:
+    """The ids to offer; ``hidden`` adds the models an engine keeps out of its own list."""
     from supervisor import config_editor as _editor
 
     ids: set[str] = set()
     if isinstance(value, dict):
-        if (value.get("hidden") is True or value.get("visibility") == "hidden"
+        if ((not hidden and (value.get("hidden") is True or value.get("visibility") == "hidden"))
                 or value.get("configured") is False or value.get("available") is False):
             return ids
         qualified = value.get("qualifiedId")
@@ -245,8 +248,8 @@ def _extract_model_ids(value: Any) -> set[str]:
         for key in ("data", "models", "items"):
             nested = value.get(key)
             if nested is not None:
-                ids.update(_editor._extract_model_ids(nested))
+                ids.update(_editor._extract_model_ids(nested, hidden=hidden))
     elif isinstance(value, list | tuple):
         for item in value:
-            ids.update(_editor._extract_model_ids(item))
+            ids.update(_editor._extract_model_ids(item, hidden=hidden))
     return ids

@@ -93,7 +93,7 @@ Complete recommendations include the shown root fields and both `log_distiller` 
 
 ## Providers, models, and effort
 
-The JSON shape above is an illustration, not a preset. Choose models from the current `scripts/inspect_models.py` output. Pass the same catalog to `scripts/validate_config.py --catalog CATALOG` to check active role and child profiles.
+The JSON shape above is an illustration, not a preset. Choose models from the current `scripts/inspect_models.py` output. Pass the same catalog to `scripts/validate_config.py --catalog CATALOG` to check active role and child profiles. Its `hiddenModels` (rows with `hidden: true`, which Codex keeps out of its own model list) are never candidates; they are there so that a configuration that already uses one still validates and runs.
 
 Use exact qualified identifiers:
 

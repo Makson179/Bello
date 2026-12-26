@@ -93,6 +93,22 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual(MODELS.summarize_catalog({"data": []}), [])
         self.assertTrue(validate(config(), catalog={"models": []}))
 
+    def test_a_hidden_model_is_no_candidate_but_a_saved_selection_validates(self):
+        reserve = entry("openai-codex/gpt-reserve", ["high"], hidden=True)
+        rows = [{**CATALOG["models"][0], "hidden": False}, *CATALOG["models"][1:], reserve]
+        payload = {"data": [*rows, *({**row, "id": row["qualifiedId"]} for row in rows)]}
+        with mock.patch.object(MODELS.subprocess, "run", return_value=subprocess.CompletedProcess(
+                [], 0, json.dumps(payload), "")):
+            result = MODELS.load_catalog(timeout_seconds=5)
+        self.assertEqual([row["qualifiedId"] for row in result["models"]], [SOL, CLAUDE, QWEN])
+        self.assertEqual(result["hiddenModels"], [reserve])
+        saved = config()
+        saved["coder_mod"] = reserve["qualifiedId"]
+        self.assertEqual(validate(saved, catalog=result), [])
+        self.assertTrue(validate(saved, catalog={**result, "hiddenModels": []}))
+        with self.assertRaises(ValueError):
+            MODELS.summarize_catalog({"data": [{**reserve, "hidden": "yes"}]})
+
     def test_conflicting_catalog_capabilities_are_rejected(self):
         first = CATALOG["models"][0]
         with self.assertRaises(ValueError):

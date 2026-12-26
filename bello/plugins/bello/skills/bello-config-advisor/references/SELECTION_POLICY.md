@@ -171,7 +171,7 @@ All final-review schedules allow runtime on or off. Completion-off zeros only it
 
 ## Model and effort choices
 
-Before comparing profiles, run `scripts/inspect_models.py`. It reads Bello's available multi-provider catalog, not the frontend host's model list. Choose exact qualified identifiers and supported effort values. Preserve the route: a subscription model and an API model with a similar name are not interchangeable.
+Before comparing profiles, run `scripts/inspect_models.py`. It reads Bello's available multi-provider catalog, not the frontend host's model list. Choose exact qualified identifiers from its `models` and supported effort values; never recommend one of its `hiddenModels`. Preserve the route: a subscription model and an API model with a similar name are not interchangeable.
 
 Read [MODEL_ECONOMICS.md](MODEL_ECONOMICS.md) and [HARNESS_SPEED.md](HARNESS_SPEED.md), and refresh the relevant official documentation. Use published prices, model positioning, numerical comparisons where available, and reasonable approximate internal judgments where not. Exact comparative measurements are not a prerequisite for recommending a setup. Do not replace current information with a fixed Sol/Terra/Luna ranking or invented cross-provider multipliers.
 

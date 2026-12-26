@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
 
 from supervisor import config_editor
@@ -129,8 +131,6 @@ def test_empty_or_failed_live_catalog_does_not_offer_cached_or_default_models(
 @pytest.mark.parametrize("unavailable", [
     {"configured": False},
     {"available": False},
-    {"hidden": True},
-    {"visibility": "hidden"},
 ])
 def test_unavailable_descriptors_cannot_supply_choices_or_efforts(tmp_path, runtime_catalog, unavailable):
     disconnected = {
@@ -144,6 +144,35 @@ def test_unavailable_descriptors_cannot_supply_choices_or_efforts(tmp_path, runt
     assert config_editor.available_model_choices(tmp_path) == ("claude-code/sonnet",)
     assert "gpt-6.2-sol" not in config_editor._model_effort_catalog
     assert "openai-codex/gpt-6.2-sol" not in config_editor._model_effort_catalog
+
+
+@pytest.mark.parametrize("mark", [{"hidden": True}, {"visibility": "hidden"}])
+def test_a_hidden_model_is_never_offered_but_a_saved_selection_stays_valid(tmp_path, runtime_catalog, mark):
+    reserve, luna = "openai-codex/gpt-reserve", "openai-codex/gpt-6-luna"
+    rows = [{"id": model.split("/")[1], "qualifiedId": model, "provider": "openai-codex",
+             "supportedEfforts": ["low", "high"], **extra} for model, extra in ((reserve, mark), (luna, {}))]
+    runtime_catalog(rows)
+
+    choices = config_editor.available_model_choices(tmp_path)
+
+    entry = choices.catalog.get(reserve)
+    assert entry.hidden and entry.efforts == ("low", "high") and not choices.catalog.get(luna).hidden
+    assert reserve not in choices and luna in choices
+    config = ProjectConfig(coder_mod=luna, coder_intelligence="high", runtime_mod=luna, runtime_intelligence="low",
+                           completion_review=False, adversary=False, cheap_runtime=False)
+
+    def offered(setup):
+        return {row.key: row for row in config_editor.parameter_defs(setup, choices)}
+
+    assert all(option.value != reserve for row in offered(config).values() for option in row.options)
+    saved = replace(config, coder_mod=reserve)
+    coder = offered(saved)["coder_mod"]
+    assert config_editor.editor_report(saved, choices).errors == ()
+    assert coder.value == reserve and "hides it from its own model list" in coder.help_text
+    assert [option.value for option in offered(saved)["coder_intelligence"].options] == ["low", "high"]
+    # Its efforts are known, so a wrong one is still found before a run.
+    wrong = config_editor.editor_report(replace(saved, coder_intelligence="xhigh"), choices)
+    assert [issue.title for issue in wrong.errors] == ["Effort not advertised"]
 
 
 @pytest.mark.parametrize("connected", [
