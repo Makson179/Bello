@@ -1,8 +1,7 @@
 // This project's Bello run in Claude Code: its line under the prompt, and a card that /bello opens and closes. It reads the
 // small file a run keeps (supervisor/run_line.py) and, when a finished run names a saver, whether the saved settings have
 // it on. It asks no model, and starts something only when a button of the card is pressed. card.jsx does the drawing.
-import { card, lineButton, lineOf, lineRow, linesOf } from './card.jsx'
-import { cellsOf, PACE, poseAt } from './mascot.js'
+import { card, lineButton, lineOf, lineRow, linesOf, typing } from './card.jsx'
 import { refusalOf, runOf } from './run.js'
 
 const NUMBERS = { name: 'run_line.json', limit: 64 * 1024 }
@@ -10,6 +9,7 @@ const SETTINGS = { name: 'config.json', limit: 2 * 1024 * 1024 }
 const LOOK_MS = 2000
 const STALE_MS = 60000 // a run writes every ten seconds: older numbers belong to one that is gone
 const SAVE_MS = 180000 // saving a setting looks at the live model catalog
+const TYPE_MS = 170 // between two pictures of the mascot at his laptop
 const BAND = 'above-prompt' // what Claude Code calls the place of the card
 
 let project = ''
@@ -25,10 +25,10 @@ let status // the text there instead
 
 let isOpen = false
 let timer // moves the mascot
-let tick = 0
-let pose = ''
-let mascotRows = 0 // how much of the mascot is on screen
+let pose = 'type0'
+let isTyping = false // he is on screen, at his laptop
 let isStill = false // the person asked for less motion
+let isRead = false // a screen reader reads the card aloud
 let map // the map's server, once it was opened here
 let isOn = false // the run's saver, in the saved settings
 let pressed = {} // what a press on its button does: isSaving, or the refusal
@@ -61,10 +61,8 @@ async function look($) {
   } catch {
     // being replaced just now: the next look reads it
   }
-  const state = run?.state
   run = latest && (latest.state !== 'running' || now - latest.updated * 1000 < STALE_MS) ? latest : undefined
   hasLine = Boolean(run) && (run.state === 'running' || run.updated * 1000 >= since)
-  if (run?.state !== state) tick = 0
   if (run?.state === 'running') pressed = {} // it will name its own saver
   if (!pressed.isSaving) {
     const is = await readSwitch($)
@@ -85,6 +83,7 @@ async function readSettings($) {
     const settings = Object.fromEntries((await $.config.list()).map(row => [row.key, row.value]))
     background = /^(dark|light)/.exec(settings.theme)?.[1] ?? 'unknown'
     isStill ||= settings.reduceMotion === true
+    isRead = (await $.session.info()).isScreenReader === true
   } catch {
     // an older Claude Code: colours for any background
   }
@@ -92,20 +91,18 @@ async function readSettings($) {
 
 function toggle($) {
   isOpen = !isOpen
-  tick = 0
-  mascotRows = 0
+  isTyping = false
   timer?.cancel()
-  timer = isOpen ? $.clock.every(1000 / PACE, () => move($)) : undefined
+  timer = isOpen ? $.clock.every(TYPE_MS, () => move($)) : undefined
   $.ui.invalidate('ui.render')
 }
 
-/** The next picture of the mascot, when it is another one. */
+/** The next picture of the mascot, while his run goes on. */
 async function move($) {
-  tick += 1
-  if (!run || !mascotRows || poseAt(run.state, tick, isStill) === pose) return
-  pose = poseAt(run.state, tick, isStill)
+  if (!isTyping || isStill) return
+  pose = pose === 'type0' ? 'type1' : 'type0'
   try {
-    await $.ui.blit({ requestId: BAND, key: 'mascot', cells: cellsOf(pose, background, mascotRows) })
+    await $.ui.blit({ requestId: BAND, key: 'mascot', cells: typing(pose, background) })
   } catch {
     // the card has gone from the screen
   }
@@ -212,11 +209,10 @@ export function register(on) {
     const line = canPress ? lineButton(run, columns, background, elements, () => toggle($)) : undefined
     if (!isOpen) return <Box flexDirection="column">{await next(e)}{line}</Box>
 
-    if (run) pose = poseAt(run.state, tick, isStill || !isTerminal)
-    const space = { columns, width: e.viewport?.columns ?? columns, rows: maxRows, isTerminal }
+    const space = { columns, rows: maxRows, hasCells: isTerminal, isRead }
     const act = { toggle: () => toggle($), openMap: () => void openMap($), turnSaver: enabled => void turnSaver($, enabled) }
     const drawn = card(run?.saver ? { ...run, saver: { ...run.saver, isOn, ...pressed } } : run, space, isTerminal ? background : 'unknown', pose, elements, act)
-    mascotRows = isTerminal ? drawn.mascot : 0
+    isTyping = isTerminal && drawn.isTyping === true
     return (
       <Box flexDirection="column">
         {await next(e)}

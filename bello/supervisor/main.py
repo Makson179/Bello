@@ -808,9 +808,10 @@ def plugin_group() -> None:
 
 
 @plugin_group.command("install")
-@click.option("--dry-run", is_flag=True, help="Only show the commands each agent found on PATH would run.")
+@click.option("--dry-run", is_flag=True, help="Only show the commands each agent found would run.")
 def plugin_install_command(dry_run: bool) -> None:
-    """Install the Bello plugin into every coding agent found on PATH.
+    """Install the Bello plugin into every coding agent found on PATH, or into Codex
+    through the ChatGPT desktop app on macOS when no codex is on PATH.
 
     Codex: codex plugin marketplace add AlexeyKulaev/Bello-codex-marketplace --ref main,
     then codex plugin add bello@bello-marketplace. Claude Code: claude plugin marketplace
