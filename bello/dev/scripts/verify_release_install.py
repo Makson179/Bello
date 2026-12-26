@@ -28,7 +28,7 @@ from email.parser import BytesParser
 from zipfile import ZipFile
 
 
-VERSION = "0.9.1"
+VERSION = "0.9.2"
 PROBE_MODULES = (
     "supervisor", "supervisor.main", "supervisor.controller", "supervisor.project_config",
     "supervisor.prompts.supervisor", "supervisor.runtime.client", "supervisor.runtime.codex",
