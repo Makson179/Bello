@@ -81,7 +81,8 @@ bello doctor
 ```
 
 <div>{picture("install/i-bottom.webp", f'<img align="top" src="{IMG}/install/i-bottom.webp" width="100%" alt="The output of pipx install \
-bello, then of bello doctor, in a clean container.">')}</div>"""
+bello, then of bello doctor, in a clean container. At the end doctor asks: Add the Bello plugin to Codex and Claude Code? After Enter \
+it is installed in both.">')}</div>"""
 
 PARTS = [
     hero(IMG),

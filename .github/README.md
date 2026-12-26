@@ -19,7 +19,7 @@ pipx install bello
 bello doctor
 ```
 
-<div><picture><source media="(max-width: 600px)" type="image/avif" srcset="../bello/docs/readme/img/install/small/i-bottom.avif"><source media="(width > 0px)" type="video/mp4" srcset="../bello/docs/readme/img/install/small/i-bottom.avif"><source type="image/avif" srcset="../bello/docs/readme/img/install/i-bottom.avif"><img align="top" src="../bello/docs/readme/img/install/i-bottom.webp" width="100%" alt="The output of pipx install bello, then of bello doctor, in a clean container."></picture></div>
+<div><picture><source media="(max-width: 600px)" type="image/avif" srcset="../bello/docs/readme/img/install/small/i-bottom.avif"><source media="(width > 0px)" type="video/mp4" srcset="../bello/docs/readme/img/install/small/i-bottom.avif"><source type="image/avif" srcset="../bello/docs/readme/img/install/i-bottom.avif"><img align="top" src="../bello/docs/readme/img/install/i-bottom.webp" width="100%" alt="The output of pipx install bello, then of bello doctor, in a clean container. At the end doctor asks: Add the Bello plugin to Codex and Claude Code? After Enter it is installed in both."></picture></div>
 
 <div id="how-it-works"><picture><source type="image/svg+xml" srcset="../bello/docs/readme/img/feed-05-roles.svg"><img align="top" src="../bello/docs/readme/img/feed-05-roles.webp" width="100%" alt="53.5% to 67.7%. Same model. Only by organizing an efficient team around it: the coder writes the code in a copy of your project, the supervisor stops risky commands while it codes, the reviewer checks the result against the task, the adversary tries to break whatever passed."></picture></div>
 

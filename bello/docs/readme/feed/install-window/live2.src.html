@@ -14,7 +14,7 @@
 #bg .grain { opacity:.42; mix-blend-mode:overlay; }
 .hd { position:absolute; }
 .h2lit { position:absolute; left:0; top:0; white-space:nowrap; }
-.log { position:absolute; font-family:'Geist Mono',monospace; font-size:13.6px; line-height:19.72px; color:#9198a1; white-space:pre-wrap; word-break:break-all; }
+.log { position:absolute; -webkit-font-smoothing:antialiased; font-family:'Geist Mono',monospace; font-size:13.6px; line-height:19.72px; color:#9198a1; white-space:pre-wrap; word-break:break-all; }
 .log b { font-weight:400; color:#f0f6fc; } .log .p { color:#ffc285; } .cmd { border-radius:2px; }
 #body { position:absolute; left:80px; top:192px; width:678px; height:436px; background:#0d1117; border-radius:12px; box-shadow:0 0 0 1px rgba(255,255,255,.15),0 10px 46px rgba(0,0,0,.5); }
 </style></head><body><div class="s">
@@ -50,6 +50,7 @@ const esc = s => s.replace(/&(?!amp;|lt;|gt;)/g, "&amp;").replace(/<(?!\/?b>)/g,
 const log = document.getElementById("log"), clip = document.getElementById("clip"), lit = document.getElementById("lit");
 const prompt = cmd => `<span class="p">$</span> <b class="cmd">${cmd}</b>`;
 const all = [prompt("pipx install bello"), ...INSTALL_OUT, prompt("bello doctor"), ...DOCTOR_OUT.map(esc), prompt("")];
+const ASK = all.findIndex(l => l.endsWith("[Y/n]")), WAIT = 1; all[ASK] += ' <b class="cmd"></b>';     // the question waits a second for Enter, with the caret behind it
 log.innerHTML = all.map(l => `<div style="min-height:${ROW}px">${l}</div>`).join("") + '<i id="caret" style="position:absolute;width:8px;height:16px;background:#f0f6fc"></i>';
 const rows = [...log.querySelectorAll("div")], caret = document.getElementById("caret"), DONE = 8;
 let at, bottom, paste, END, trails;
@@ -59,7 +60,7 @@ const trail = (zone, t0, x0, y0, x1, dy, bend, dur, tau, w, a, col, period) => (
 function plan() {
   bottom = rows.map(r => r.offsetTop + r.offsetHeight);
   at = [0.3, 1.5, 2.1, 2.6, 3.1, 4.6, 4.74, 4.88, 5.02, 5.3]; paste = { 0: 1.0, 9: 5.9 };
-  let t = 6.4; for (let i = at.length; i < rows.length; i++) { at[i] = t; t += .185 * Math.max(1, Math.round(rows[i].offsetHeight / ROW)); } END = at[rows.length - 1]; window.END = END;
+  let t = 6.4; for (let i = at.length; i < rows.length; i++) { at[i] = t; t += .185 * Math.max(1, Math.round(rows[i].offsetHeight / ROW)) + (i === ASK ? WAIT : 0); } END = at[rows.length - 1]; window.END = END;
   trails = []; seed = 4242;
   // ambient light, one set per piece; periods divide the piece's own loop (9 s above, 18 s below)
   const amb = (z, n, ya, yb, aMul) => { for (let i = 0; i < n; i++) { const right = rnd() < .8, P = pick([4.5, 9]);
@@ -69,14 +70,16 @@ function plan() {
   // the light under the heading; the letters catch it as it passes (lit)
   trails.push(trail(0, 1.2, -60, 138, 900, -10, -6, 2.1, .5, 1.7, .95, COLS[0], 9));
   // every printed line throws light out of the window, to both sides, at its own height
-  rows.forEach((r, i) => { if (i === 0 || i === 9) return; const s = scrollAt(at[i] + .14), y = 336 + bottom[i] - s - ROW / 2, txt = r.textContent;
-    const col = i === rows.length - 1 ? COLS[0] : /^\[WARN/.test(txt) ? COLS[1] : /^\[OK/.test(txt) ? COLS[4] : pick([COLS[0], COLS[2], COLS[3]]);
+  const glow = (from, to) => rows.forEach((r, i) => { if (i < from || i >= to || i === 0 || i === 9) return; const s = scrollAt(at[i] + .14), y = 336 + bottom[i] - s - ROW / 2, txt = r.textContent;
+    const col = i === ASK || i === rows.length - 1 ? COLS[0] : /^\[WARN/.test(txt) ? COLS[1] : /^\[OK/.test(txt) ? COLS[4] : pick([COLS[0], COLS[2], COLS[3]]);
     trails.push(trail(2, at[i], 728, y, 910, -6 - rnd() * 18, -4, .42, .5, 1.5 + rnd() * .8, .95, col));
     trails.push(trail(2, at[i] + .03, 110, y, -50, -4 - rnd() * 12, -3, .36, .45, 1.2 + rnd() * .6, .7, col)); });
+  glow(0, ASK + 1);
   // pasting a command, "done!" and the end of the check: a whole sheaf at once
-  for (const [t0, n, a] of [[paste[0], 5, .7], [paste[9], 5, .7], [at[DONE], 11, .95], [END, 15, 1]]) for (let k = 0; k < n; k++) { const y = 356 + (k + rnd()) / n * 280, c = pick(COLS);
+  for (const [t0, n, a] of [[paste[0], 5, .7], [paste[9], 5, .7], [at[DONE], 11, .95], [at[ASK], 15, 1]]) for (let k = 0; k < n; k++) { const y = 356 + (k + rnd()) / n * 280, c = pick(COLS);
     trails.push(trail(2, t0 + rnd() * .22, 716, y, 930, -8 - rnd() * 30, -6, .5 + rnd() * .4, .75, 1.3 + rnd() * 1.5, a, c));
     trails.push(trail(2, t0 + rnd() * .22, 120, y, -70, -6 - rnd() * 18, -4, .45 + rnd() * .3, .7, 1.1 + rnd(), a * .8, c)); }
+  glow(ASK + 1, rows.length);
 }
 const cx = document.getElementById("cv").getContext("2d");
 // light dies before it reaches a cut between two pieces
@@ -100,7 +103,7 @@ const mix = (a, b, k) => a.map((v, i) => Math.round(v + (b[i] - v) * k)).join(",
 window.renderAt = function (t) {
   plan();
   cx.setTransform(2, 0, 0, 2, 0, 0); cx.clearRect(0, 0, 838, H); cx.globalCompositeOperation = "lighter"; cx.lineCap = "butt";
-  flare(t, at[DONE], .26, 768, 500, 172, COLS[0]); flare(t, END, .36, 768, 500, 172, COLS[0]); flare(t, END, .26, 70, 510, 180, COLS[3]);
+  flare(t, at[DONE], .26, 768, 500, 172, COLS[0]); flare(t, at[ASK], .36, 768, 500, 172, COLS[0]); flare(t, at[ASK], .26, 70, 510, 180, COLS[3]);
   for (const q of trails) drawTrail(q, t);
   // the heading catches the passing light
   const lh = ((t - 1.2) % 9 + 9) % 9 / 2.1, hx = -60 + 960 * lh - 80, la = lh < 1.25 ? 1 : 0;
@@ -112,10 +115,10 @@ window.renderAt = function (t) {
     if (i in paste) { const c = r.querySelector(".cmd"), pk = t - paste[i]; c.style.opacity = pk >= 0 ? 1 : 0; c.style.background = pk >= 0 && pk < .7 ? `rgba(255,194,133,${(.42 * (1 - ease(pk / .7))).toFixed(3)})` : "none"; } });
   log.style.transform = `translateY(${-Math.round((y + 16 * out * out) * 2) / 2}px)`; log.style.opacity = 1 - out;
   const m = Math.min(1, y / ROW) * 30; clip.style.maskImage = m ? `linear-gradient(180deg, transparent ${m * .3}px, #000 ${m + 4}px)` : "none";
-  const done = last === rows.length - 1, atPrompt = done || last in paste, cmd = atPrompt ? rows[last].querySelector(".cmd") : null, put = last in paste && t >= paste[last];
+  const done = last === rows.length - 1, asks = last === ASK, atPrompt = done || asks || last in paste, cmd = atPrompt ? rows[last].querySelector(".cmd") : null, put = last in paste && t >= paste[last];
   caret.style.left = atPrompt ? (cmd.offsetLeft + (put ? cmd.offsetWidth + 1 : 0)) + "px" : "0";
   caret.style.top = (last < 0 ? 2 : atPrompt ? bottom[last] - ROW + 2 : bottom[last] + 2) + "px";
-  caret.style.opacity = done ? ((t - END) % 1 < .55 ? 1 : 0) : (last >= 0 && !atPrompt && bottom[last] >= VIEW ? 0 : 1);
+  caret.style.opacity = done || asks ? ((t - at[ASK]) % 1 < .55 ? 1 : 0) : (last >= 0 && !atPrompt && bottom[last] >= VIEW ? 0 : 1);
   return new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
 };
 document.fonts.load('13.6px "Geist Mono"').then(() => document.fonts.ready).then(() => { window.renderAt(16.6); document.title = "END " + window.END; });
