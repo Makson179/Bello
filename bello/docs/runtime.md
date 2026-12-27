@@ -137,8 +137,8 @@ bello doctor
 ```
 
 The Claude extra pins the official Agent SDK. It can be omitted when no role
-uses `claude-code`. This source tree pairs `claude-agent-sdk==0.2.193` (whose
-bundled CLI is 2.1.346) with the official Claude Code **2.1.347** release.
+uses `claude-code`. This source tree pairs `claude-agent-sdk==0.2.205` (whose
+bundled CLI is 2.1.358) with the official Claude Code **2.1.358** release.
 `bello runtime install claude-code` (also run by `bello update`
 and before a Claude run) downloads that exact build from `downloads.claude.ai`
 on supported macOS, Linux (glibc) and Windows platforms, checks the platform's pinned

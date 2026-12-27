@@ -61,9 +61,9 @@ refuse to start if their network blocking rules cannot be established.
 
 ### Claude Code subscription on native Windows
 
-This source tree pins `claude-agent-sdk==0.2.193` and pairs it with the official
-Claude Code **2.1.347** release. The SDK's wheel bundles CLI 2.1.346; Bello uses
-its verified 2.1.347 download instead, including when that older bundled
+This source tree pins `claude-agent-sdk==0.2.205` and pairs it with the official
+Claude Code **2.1.358** release. The SDK's wheel bundles CLI 2.1.358; Bello uses
+its verified 2.1.358 download instead, including when that older bundled
 executable exists. Both the SDK version and its
 declared bundled-CLI version are checked against the explicit pairing:
 
@@ -75,7 +75,7 @@ bello doctor
 ```
 
 `bello runtime install claude-code` downloads `claude.exe` once from
-`https://downloads.claude.ai/claude-code-releases/2.1.347/win32-x64/`, checks the
+`https://downloads.claude.ai/claude-code-releases/2.1.358/win32-x64/`, checks the
 exact size and SHA-256 pinned in Bello, and keeps it in a private,
 ACL-checked cache under `%USERPROFILE%\.bello\runtime\claude-code` (or
 `BELLO_RUNTIME_DIR`, which must be private to you, SYSTEM and Administrators
