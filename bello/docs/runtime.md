@@ -143,7 +143,7 @@ bundled CLI is 2.1.358) with the official Claude Code **2.1.358** release.
 and before a Claude run) downloads that exact build from `downloads.claude.ai`
 on supported macOS, Linux (glibc) and Windows platforms, checks the platform's pinned
 size and SHA-256, and keeps it in Bello's private runtime cache. It takes
-precedence over the SDK's older bundle; both the installed SDK version and its
+precedence over the SDK's bundle; both the installed SDK version and its
 declared bundled-CLI version must match the explicit pairing. No arbitrary
 CLI path or automatic fallback is accepted. See
 [Windows](windows.md#claude-code-subscription-on-native-windows). ACP harnesses

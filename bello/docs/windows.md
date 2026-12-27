@@ -63,7 +63,7 @@ refuse to start if their network blocking rules cannot be established.
 
 This source tree pins `claude-agent-sdk==0.2.205` and pairs it with the official
 Claude Code **2.1.358** release. The SDK's wheel bundles CLI 2.1.358; Bello uses
-its verified 2.1.358 download instead, including when that older bundled
+its verified 2.1.358 download instead, including when that bundled
 executable exists. Both the SDK version and its
 declared bundled-CLI version are checked against the explicit pairing:
 
