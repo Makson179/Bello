@@ -1,13 +1,13 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
-<meta name="shot" content="838x1086">
-<title>Reads less. Waits less. A log shrinks to its two lines, and three washing machines run at once</title>
-<!-- Two boards of the design canvas under one heading: LogB2 (the log distiller, distiller.js) and ExecB4 (Smart Execution, laundry.js). Both
-     are loops of 8 seconds and open on the moment that says it all. feed-05-features.css is their look, tools/drawn_svg.py makes one animated
-     SVG of the page; the phone has a page of its own, feed-05-features-phone.html. The names in the log are made up. -->
+<meta name="shot" content="838x1190">
+<title>Reads less. Waits less. A log shrinks to its two lines, and two creatures wait for the same build</title>
+<!-- Two boards of the design canvas under one heading: LogB2 (the log distiller, distiller.js, a loop of 8 seconds) and ExecG1 (Smart Execution,
+     knock.js, a loop of 16 seconds: the distiller runs twice in it). Both open on the moment that says it all. feed-05-features.css is their look,
+     tools/drawn_svg.py makes one animated SVG of the page; the phone has a page of its own, feed-05-features-phone.html. The names in the log are made up. -->
 <link rel="stylesheet" href="feed-05-features.css">
 <style>
-.s { width: 838px; height: 1086px; }
+.s { width: 838px; height: 1190px; }
 .s h2 { left: 0; top: 42px; width: 838px; font-size: 46px; line-height: 50px; letter-spacing: -1.9px; }
 .violet { --at: 392px; height: 654px; } .strands { top: 584px; height: 472px; }
 
@@ -20,43 +20,35 @@
 .was { right: 648px; top: 308px; width: 140px; height: 76px; } .was i, .was span { right: 0; } .out { left: 648px; top: 462px; }
 .end { top: 582px; font-size: 25px; line-height: 32px; letter-spacing: -.85px; }
 
-.card { left: 48px; top: 694px; width: 742px; height: 352px; }
-.aura { left: 270px; top: 40px; width: 562px; height: 360px; }
-.card h3 { left: 32px; top: 50px; font-size: 31px; line-height: 38px; letter-spacing: -1.15px; }
-.kind { left: 32px; top: 24px; font-size: 19px; line-height: 26px; letter-spacing: -.4px; } .gain { right: 32px; top: 24px; font-size: 22px; line-height: 26px; letter-spacing: -.7px; }
-.tag { width: 108px; margin-left: -54px !important; font-size: 20px; line-height: 26px; letter-spacing: -.5px; }
+.kind { left: 48px; top: 732px; font-size: 19px; line-height: 26px; letter-spacing: -.4px; } .s h3 { left: 47px; top: 755px; font-size: 34px; line-height: 42px; letter-spacing: -1.29px; }
+.knock { left: 0; top: 654px; }
 </style>
 </head><body>
 <main class="s">
 <div class="violet" aria-hidden="true"></div>
 <div class="strands" aria-hidden="true"></div>
 <h2>Reads less. Waits less.</h2>
-<div class="log">
+<div class="log" data-loop="8">
 <div class="halo" data-part="glow" data-k="halo" aria-hidden="true"></div>
 <div class="span" data-part="pic"></div>
 <div class="big was" data-part="pic"><i>40 KB</i><span>of log in.</span></div>
 <div class="end" data-part="pic" style="left:236px">Nothing rewritten.</div><div class="end" data-part="pic" style="right:236px">22% cheaper.</div>
 </div>
-<div class="card plate"></div>
-<div class="card" data-part="clip"><div class="aura" data-part="glow" aria-hidden="true"></div></div>
-<div class="card laundry"></div>
-<div class="card">
-<div class="kind" data-part="pic">Smart Execution</div><div class="gain" data-part="pic">30% cheaper, up to 2× faster.</div>
-<h3 data-part="pic">Your tests and your build run at the same time.</h3>
-<div class="rim" data-part="box"></div>
-</div>
+<div class="kind">Smart Execution</div>
+<h3>Your tests and your build run at the same time.</h3>
+<div class="place"></div><div class="place"></div>
 </main>
 <script src="flow.js" data-card="features"></script>
 <script src="distiller.js"></script>
-<script src="laundry.js"></script>
+<script src="knock.js"></script>
 <script>
 const log = document.querySelector(".log");
 const shrink = distiller(log, { left: 236, width: 366, foot: 556, bar: 38, row: 22, pad: 14, step: 30, rail: 624 });
 log.insertAdjacentHTML("beforeend", `<div class="big out" data-part="group" data-k="out"><i data-part="pic" data-k="n">4 KB</i><span data-part="pic">out.</span></div>`);
-const wash = laundry(document.querySelector(".laundry"), { unit: 6, sides: [[32, 154], [392, 154]], names: 141, dots: 12 });
-window.LOOP = 8;
+const act = knock(document.querySelectorAll(".place"), { sharp: 2 });
+window.LOOP = 16;
 let clock = 0;
-const draw = t => { shrink(t % LOOP); wash(t % LOOP); }, start = performance.now(), step = () => { clock = requestAnimationFrame(step); draw((performance.now() - start) / 1000); };
+const draw = t => { shrink(t % 8); act(t % LOOP); }, start = performance.now(), step = () => { clock = requestAnimationFrame(step); draw((performance.now() - start) / 1000); };
 window.renderAt = t => { cancelAnimationFrame(clock); draw(t); return new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))); };
 draw(0); if (!matchMedia("(prefers-reduced-motion: reduce)").matches) step();
 </script>
