@@ -25,18 +25,18 @@ ZSTD_URL = f"{RAW_URL}.zst"
 NPM_URL = (f"https://registry.npmjs.org/@anthropic-ai/claude-code-{PLATFORM}/-/"
            f"claude-code-{PLATFORM}-{VERSION}.tgz")
 
-# The 2.1.347 sources, checked 2026-12-17: each archive unpacks to exactly the pinned executable.
+# The 2.1.358 sources, checked 2026-12-26: each archive unpacks to exactly the pinned executable.
 PINNED_SOURCES = {
-    "darwin-arm64": ((115_292_218, "c4ec190a8a0307c0c5424f43b307c87c73b557823bfc115c98791170ca160fa1"),
-                     (153_496_396, "4924c4953c24585622a43c3c6d006771ab4f1da42fbb8c51dc3d4aee3a25af12")),
-    "darwin-x64": ((119_686_965, "1d1d78bc9aeb73894ff3b5bdad62881d50e134db4ccc09a72b446fecad036ee7"),
-                   (152_616_565, "0e71b83411e003eccfa00f7123159464ae5140cba23d03316af541f34c97d2b0")),
-    "linux-arm64": ((124_392_335, "a7792592f3c407095f8cc9688b03d409557550914275e3634b29977086727a4a"),
-                    (163_155_359, "33260fe1dac7dbb5d3263058a1a24c0220e80af321f7b49853a55d1bb3b57d8a")),
-    "linux-x64": ((125_582_780, "48a3a2dc5d2e38468a07bbde2590b043c185aa99a8168c808eb84373208d533e"),
-                  (158_973_891, "bda2246c5f3cac5305da0163f5dd22f04e8dcff23d02c27c151a18e218affa4d")),
-    "win32-x64": ((127_577_164, "e269f208bade5db17d0f6aa5d4e48db6b1ebba296c8a83904975c56f81911af2"),
-                  (161_215_281, "ceb1dae4ce5bd89cc31519cac15fba40e8e328d7d995628f7c1fdfcd50cc5351")),
+    "darwin-arm64": ((120_507_149, "10d701d71c8f1905ae74e59ce61f726a2a2e728f4759c0d3d8e700e15ea6d817"),
+                     (160_566_728, "bb345530426aaeb2bf1b40647c33735f4f14af0ba16f0ff03e4e618aa07310ee")),
+    "darwin-x64": ((125_083_756, "44833f3324092a27d7f2b4fe5a3f1103b10dbeaf51fb44650162fefec99537a3"),
+                   (159_668_837, "de1fdfaff0585d512ec90570e3e7f8a29f625d16bcf113faf6ce862fbf2f6bb3")),
+    "linux-arm64": ((129_634_243, "06b31a022bdd171be6f45e47456ef284a6f0219c697a7ca806373a8c97e5d3fa"),
+                    (170_289_348, "481284aeba50821b2ba3dbd10a9e94e348f85ccc3133b9b8b50ac80123693844")),
+    "linux-x64": ((130_767_065, "b6c7bb2d1f4e027908d26d995486368c4e28b394a9f2534d3dadfbc1660b3612"),
+                  (165_747_343, "2da49c7c61ec87f27789f9f2e0cbd40b39a1dffa156f10df74c3e674cd83368a")),
+    "win32-x64": ((133_278_016, "30b9c0b19dc4a4854024b87e50fe206ac40378034c7a3ad314ca9ecabd76183b"),
+                  (168_640_030, "d1c090f2df26b29a0c4995e74ebaf5b69296809abbe0eafcc6fd5e0e2cdbba22")),
 }
 
 

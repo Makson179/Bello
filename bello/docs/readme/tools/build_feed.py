@@ -18,8 +18,9 @@ The install window: feed/install-window (gen_live2.py ../feed, capture.mjs --fps
 Every moving card must run smoothly in every browser: an SVG where there is one, otherwise a film at 60 pictures a second and a small
 one for Safari and phones; the WebP at 20 a second is the last resort. picture() below puts them in order, make_webp.py says why.
 feed-05-roles, feed-08-sunrise and feed-09-table came from the design canvases through from_board.py.
-feed-05-features is made of the canvas boards LogB2 and ExecB4, feed-05-saved of SavedB2. They draw their moments themselves, 8 and 9
-seconds long, and begin with the one that says it all. On a phone the README shows them laid out anew for a narrow screen (-phone).
+feed-05-features is made of the canvas boards LogB2 and ExecG1, feed-05-saved of SavedB2. They draw their moments themselves, 16 (the
+distiller twice 8) and 9 seconds long, and begin with the one that says it all. On a phone the README shows them laid out anew for a narrow
+screen (-phone).
 The two problems in feed-05-saved are those of bello-big-demo; $0.35 and $0.52 follow from its 33% and $0.172. The task, the time and
 the $0.32 of a next run with shorter test logs (about 9% less) are examples, and so are the names in the log of feed-05-features.
 feed-06-runmap and feed-07-ask are films of the run map drawn as a tree. The run in them was put together from the pictures of
@@ -97,10 +98,11 @@ PARTS = [
                               "against the task, the adversary tries to break whatever passed.", "how-it-works"),
     card("feed-05-features.webp", "Reads less. Waits less. A window with a test log closes down to the two lines of the one test that failed, "
                                  "and the lines that passed rise out of it and fade: 40 KB of log in, 4 KB out. Nothing rewritten. 22% "
-                                 "cheaper. Smart Execution: your tests and your build run at the same time. Three grey washing machines "
-                                 "called build, tests and types run one after another, and a grey mascot on top keeps asking. Three "
-                                 "turquoise ones run all at once, and their mascot sits on top with its eyes shut. 30% cheaper, up to 2× "
-                                 "faster."),
+                                 "cheaper. Smart Execution: your tests and your build run at the same time. On the left, without Bello, a grey "
+                                 "creature knocks on a computer and keeps asking whether the types, the tests and the build are done. The screen "
+                                 "says: Not yet. Every knock costs money, and when it says: Done, the creature is worn out: 42:26 min, $5.45. On "
+                                 "the right, with Bello, a turquoise creature says: Do all three. Wake me after. It sleeps next to its computer, "
+                                 "and the screen says: All done. 21:13 min, $3.81. 30% cheaper, up to 2× faster."),
     card("feed-05-saved.webp", "See what you saved. And what you could. A chat with one task: Add rate limiting. Run it with Bello. Bello works "
                               "for 2m 14s while a small map grows, then it says: Done. 2 problems found and fixed. Its card compares three "
                               "prices: $0.52 without Bello, $0.35 for this run and $0.32 for the next run, when the switch for shorter "

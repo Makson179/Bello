@@ -130,7 +130,7 @@ def test_the_advisor_scripts_know_the_describer():
         assert any("describer" in error for error in validate({**candidate, "describer": {**candidate["describer"], **bad}}))
     del candidate["describer"]
     assert validate(candidate) == []
-    assert INSPECTOR._normalize({}, config_exists=True)["describer"] == {"enabled": True, "model": None, "effort": "low"}
+    assert INSPECTOR._normalize({}, config_exists=True)["describer"] == {"enabled": True, "model": None, "effort": "medium"}
 
 
 def test_a_describer_section_bello_cannot_use_never_keeps_a_run_or_bello_config_from_starting(tmp_path):

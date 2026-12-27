@@ -105,77 +105,77 @@ class OfficialCliRelease:
         return f"{OFFICIAL_RELEASE_BASE}{self.cli_version}/{self.platform}/{self.binary}"
 
 
-# The explicit SDK 0.2.193 / CLI 2.1.347 pair accepts only the SDK's 2.1.346
-# bundled-CLI metadata, while always executing the managed 2.1.347 build.
-# Sizes and SHA-256 values come from Anthropic's 2.1.347 release manifest
+# The explicit SDK 0.2.205 / CLI 2.1.358 pair accepts only the SDK's 2.1.358
+# bundled-CLI metadata, while always executing the managed 2.1.358 build.
+# Sizes and SHA-256 values come from Anthropic's 2.1.358 release manifest
 # (<version>/manifest.json on the host above). Its detached PGP signature is
 # not checked here: these source-pinned hashes are the trust anchor. Windows
 # CI additionally checks the downloaded executable's Authenticode signature.
 # The zstd and npm pins are the files' own sizes and SHA-256 values (checked
-# 2026-12-17); on all five platforms each unpacks to exactly the executable
+# 2026-12-26); on all five platforms each unpacks to exactly the executable
 # pinned beside it.
 # The Linux artifacts below target glibc, not musl/Alpine. Windows on ARM is
 # not a supported Bello platform.
 MANAGED_RELEASES: dict[tuple[str, str], OfficialCliRelease] = {
     ("Darwin", "arm64"): OfficialCliRelease(
-        cli_version="2.1.347", sdk_version="0.2.193", sdk_bundled_cli_version="2.1.346",
-        platform="darwin-arm64", binary="claude", size=325_017_088,
-        sha256="5dc9dac5dede526b8c9fc7b8cceebc3c8b731f0bf705ba59b569897412894e57",
+        cli_version="2.1.358", sdk_version="0.2.205", sdk_bundled_cli_version="2.1.358",
+        platform="darwin-arm64", binary="claude", size=339_743_312,
+        sha256="82c0947e258f28cc8531d6d37fb367f06f2731c9bc06368a54038250c34b8d89",
         zstd=PinnedArchive(
-            url="https://downloads.claude.ai/claude-code-releases/2.1.347/darwin-arm64/claude.zst",
-            size=115_292_218, sha256="c4ec190a8a0307c0c5424f43b307c87c73b557823bfc115c98791170ca160fa1"),
+            url="https://downloads.claude.ai/claude-code-releases/2.1.358/darwin-arm64/claude.zst",
+            size=120_507_149, sha256="10d701d71c8f1905ae74e59ce61f726a2a2e728f4759c0d3d8e700e15ea6d817"),
         npm=PinnedArchive(
             url=("https://registry.npmjs.org/@anthropic-ai/claude-code-darwin-arm64/-/"
-                 "claude-code-darwin-arm64-2.1.347.tgz"),
-            size=153_496_396, sha256="4924c4953c24585622a43c3c6d006771ab4f1da42fbb8c51dc3d4aee3a25af12"),
+                 "claude-code-darwin-arm64-2.1.358.tgz"),
+            size=160_566_728, sha256="bb345530426aaeb2bf1b40647c33735f4f14af0ba16f0ff03e4e618aa07310ee"),
     ),
     ("Darwin", "x86_64"): OfficialCliRelease(
-        cli_version="2.1.347", sdk_version="0.2.193", sdk_bundled_cli_version="2.1.346",
-        platform="darwin-x64", binary="claude", size=305_036_640,
-        sha256="39cf563e114bd99f1fddda6e12cd0732e2ca608aceafbe345ecfd48449dbea48",
+        cli_version="2.1.358", sdk_version="0.2.205", sdk_bundled_cli_version="2.1.358",
+        platform="darwin-x64", binary="claude", size=318_247_952,
+        sha256="eecc86ad5372e942031159798bd6a37d2652a57fc750fabde95469ee72310870",
         zstd=PinnedArchive(
-            url="https://downloads.claude.ai/claude-code-releases/2.1.347/darwin-x64/claude.zst",
-            size=119_686_965, sha256="1d1d78bc9aeb73894ff3b5bdad62881d50e134db4ccc09a72b446fecad036ee7"),
+            url="https://downloads.claude.ai/claude-code-releases/2.1.358/darwin-x64/claude.zst",
+            size=125_083_756, sha256="44833f3324092a27d7f2b4fe5a3f1103b10dbeaf51fb44650162fefec99537a3"),
         npm=PinnedArchive(
             url=("https://registry.npmjs.org/@anthropic-ai/claude-code-darwin-x64/-/"
-                 "claude-code-darwin-x64-2.1.347.tgz"),
-            size=152_616_565, sha256="0e71b83411e003eccfa00f7123159464ae5140cba23d03316af541f34c97d2b0"),
+                 "claude-code-darwin-x64-2.1.358.tgz"),
+            size=159_668_837, sha256="de1fdfaff0585d512ec90570e3e7f8a29f625d16bcf113faf6ce862fbf2f6bb3"),
     ),
     ("Linux", "arm64"): OfficialCliRelease(
-        cli_version="2.1.347", sdk_version="0.2.193", sdk_bundled_cli_version="2.1.346",
-        platform="linux-arm64", binary="claude", size=335_341_208,
-        sha256="de4bc35db98b4fe09ebfb22ef405aa2f713b6fb51789540b82af90d765c34874",
+        cli_version="2.1.358", sdk_version="0.2.205", sdk_bundled_cli_version="2.1.358",
+        platform="linux-arm64", binary="claude", size=350_676_552,
+        sha256="8e28298e689f84b8fbe66f09ecf9acade601a50383a2bf4631bb33dd1c21c401",
         zstd=PinnedArchive(
-            url="https://downloads.claude.ai/claude-code-releases/2.1.347/linux-arm64/claude.zst",
-            size=124_392_335, sha256="a7792592f3c407095f8cc9688b03d409557550914275e3634b29977086727a4a"),
+            url="https://downloads.claude.ai/claude-code-releases/2.1.358/linux-arm64/claude.zst",
+            size=129_634_243, sha256="06b31a022bdd171be6f45e47456ef284a6f0219c697a7ca806373a8c97e5d3fa"),
         npm=PinnedArchive(
             url=("https://registry.npmjs.org/@anthropic-ai/claude-code-linux-arm64/-/"
-                 "claude-code-linux-arm64-2.1.347.tgz"),
-            size=163_155_359, sha256="33260fe1dac7dbb5d3263058a1a24c0220e80af321f7b49853a55d1bb3b57d8a"),
+                 "claude-code-linux-arm64-2.1.358.tgz"),
+            size=170_289_348, sha256="481284aeba50821b2ba3dbd10a9e94e348f85ccc3133b9b8b50ac80123693844"),
     ),
     ("Linux", "x86_64"): OfficialCliRelease(
-        cli_version="2.1.347", sdk_version="0.2.193", sdk_bundled_cli_version="2.1.346",
-        platform="linux-x64", binary="claude", size=313_025_280,
-        sha256="4e4eea994ca6eb684ac161b897e1871aa286d900b57cd7a0a813c96cdc394fb9",
+        cli_version="2.1.358", sdk_version="0.2.205", sdk_bundled_cli_version="2.1.358",
+        platform="linux-x64", binary="claude", size=326_460_080,
+        sha256="b4867406bbf4053e627d466a46dde08b509962e4f0cd240deefc08ed440617d5",
         zstd=PinnedArchive(
-            url="https://downloads.claude.ai/claude-code-releases/2.1.347/linux-x64/claude.zst",
-            size=125_582_780, sha256="48a3a2dc5d2e38468a07bbde2590b043c185aa99a8168c808eb84373208d533e"),
+            url="https://downloads.claude.ai/claude-code-releases/2.1.358/linux-x64/claude.zst",
+            size=130_767_065, sha256="b6c7bb2d1f4e027908d26d995486368c4e28b394a9f2534d3dadfbc1660b3612"),
         npm=PinnedArchive(
             url=("https://registry.npmjs.org/@anthropic-ai/claude-code-linux-x64/-/"
-                 "claude-code-linux-x64-2.1.347.tgz"),
-            size=158_973_891, sha256="bda2246c5f3cac5305da0163f5dd22f04e8dcff23d02c27c151a18e218affa4d"),
+                 "claude-code-linux-x64-2.1.358.tgz"),
+            size=165_747_343, sha256="2da49c7c61ec87f27789f9f2e0cbd40b39a1dffa156f10df74c3e674cd83368a"),
     ),
     ("Windows", "x86_64"): OfficialCliRelease(
-        cli_version="2.1.347", sdk_version="0.2.193", sdk_bundled_cli_version="2.1.346",
-        platform="win32-x64", binary="claude.exe", size=315_126_432,
-        sha256="b5a0a64845ce97f00069a31c10278ac5eb66dab56f186e53cd33a12ff66ea7d6",
+        cli_version="2.1.358", sdk_version="0.2.205", sdk_bundled_cli_version="2.1.358",
+        platform="win32-x64", binary="claude.exe", size=328_540_832,
+        sha256="3aa9da6362ba934b2fd096415918aab8281aa8c9d0fd03341477de9fbfaf5454",
         zstd=PinnedArchive(
-            url="https://downloads.claude.ai/claude-code-releases/2.1.347/win32-x64/claude.exe.zst",
-            size=127_577_164, sha256="e269f208bade5db17d0f6aa5d4e48db6b1ebba296c8a83904975c56f81911af2"),
+            url="https://downloads.claude.ai/claude-code-releases/2.1.358/win32-x64/claude.exe.zst",
+            size=133_278_016, sha256="30b9c0b19dc4a4854024b87e50fe206ac40378034c7a3ad314ca9ecabd76183b"),
         npm=PinnedArchive(
             url=("https://registry.npmjs.org/@anthropic-ai/claude-code-win32-x64/-/"
-                 "claude-code-win32-x64-2.1.347.tgz"),
-            size=161_215_281, sha256="ceb1dae4ce5bd89cc31519cac15fba40e8e328d7d995628f7c1fdfcd50cc5351"),
+                 "claude-code-win32-x64-2.1.358.tgz"),
+            size=168_640_030, sha256="d1c090f2df26b29a0c4995e74ebaf5b69296809abbe0eafcc6fd5e0e2cdbba22"),
     ),
 }
 _MAX_REDIRECTED_URL = 4096

@@ -38,7 +38,7 @@ from supervisor.runtime.engine_status import classify_engine_failure
 
 
 PROJECT = Path(__file__).resolve().parents[2] / "pyproject.toml"
-PIN = "0.2.193"
+PIN = "0.2.205"
 PYTHON = "/envs/bello/bin/python"
 CLAUDE = "claude-code/claude-sonnet-5-5"
 # What the installed release's metadata declares, including the test extra's copy of the pin.
@@ -138,7 +138,7 @@ def test_pip_installs_the_pinned_source_package_after_saying_what_and_how_big(en
     assert kwargs["capture_output"] is True and kwargs["cwd"] == tempfile.gettempdir()
     assert env.messages == [
         f"Installing claude-agent-sdk {PIN} for Claude Code into Bello's environment "
-        "(source package 0.4 MB plus about 6 MB of dependencies; once)...",
+        "(source package 0.5 MB plus about 6 MB of dependencies; once)...",
         f"Installed claude-agent-sdk {PIN}.",
     ]
     assert env.events == ["echo", "installer", "echo"]
@@ -202,7 +202,7 @@ def test_the_source_package_is_used_only_where_bello_runs_its_managed_cli(env, m
     assert ("--no-binary" in command) is managed
     assert command[-1] == f"claude-agent-sdk=={PIN}"
     assert env.messages[0].endswith(
-        "(source package 0.4 MB plus about 6 MB of dependencies; once)..." if managed else "(once)...")
+        "(source package 0.5 MB plus about 6 MB of dependencies; once)..." if managed else "(once)...")
 
 
 def test_installer_failure_shows_the_tail_of_its_output(env):
@@ -259,13 +259,13 @@ def test_a_second_bello_that_waited_for_the_lock_does_not_install_again(env, mon
 
 
 @pytest.mark.parametrize("platform,size", [
-    (("Darwin", "arm64"), 6), (("Darwin", "x86_64"), 10), (("Linux", "arm64"), 6),
-    (("Linux", "x86_64"), 6), (("Windows", "x86_64"), 12),
+    (("Darwin", "arm64"), 6), (("Darwin", "x86_64"), 10), (("Linux", "arm64"), 7),
+    (("Linux", "x86_64"), 7), (("Windows", "x86_64"), 12),
 ])
 def test_the_plan_names_the_package_version_and_size_for_doctor(env, platform, size):
     env.platform = platform
     assert dependency_install.claude_sdk_plan() == (
-        f"claude-agent-sdk {PIN} (source package 0.4 MB plus about {size} MB of dependencies)")
+        f"claude-agent-sdk {PIN} (source package 0.5 MB plus about {size} MB of dependencies)")
     env.managed = False
     assert dependency_install.claude_sdk_plan() == f"claude-agent-sdk {PIN}"
 
@@ -550,7 +550,7 @@ def setup_commands(monkeypatch, tmp_path):
 
     def official_cli(*, prepare=False):
         events.append(("cli", prepare))
-        return OfficialCli(tmp_path / "claude", "managed-download", "2.1.347")
+        return OfficialCli(tmp_path / "claude", "managed-download", "2.1.358")
 
     monkeypatch.setattr("supervisor.runtime.claude.ClaudeBackend._official_cli", staticmethod(official_cli))
     monkeypatch.setattr("subprocess.run", lambda command, **kw: events.append(command) or SimpleNamespace(returncode=0))

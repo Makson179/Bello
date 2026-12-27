@@ -154,6 +154,7 @@ class CatalogModel:
     description: str | None = None
     resolved_model: str | None = None
     alias: bool = False
+    hidden: bool = False  # the engine keeps it out of its own list: usable, never offered as a new choice
 
 
 @dataclass(frozen=True)
@@ -198,8 +199,7 @@ def _string_tuple(value: Any) -> tuple[str, ...] | None:
 
 def catalog_entry(descriptor: Mapping[str, Any]) -> CatalogModel | None:
     """Normalize one model/list descriptor; unavailable descriptors are ignored."""
-    if (descriptor.get("hidden") is True or descriptor.get("visibility") == "hidden"
-            or descriptor.get("configured") is False or descriptor.get("available") is False):
+    if descriptor.get("configured") is False or descriptor.get("available") is False:
         return None
     qualified = descriptor.get("qualifiedId")
     if not isinstance(qualified, str):
@@ -225,6 +225,7 @@ def catalog_entry(descriptor: Mapping[str, Any]) -> CatalogModel | None:
             selection.engine == "claude-code" and isinstance(resolved, str) and bool(resolved)
             and resolved != selection.model
         ),
+        hidden=descriptor.get("hidden") is True or descriptor.get("visibility") == "hidden",
     )
 
 
@@ -317,6 +318,8 @@ def model_detail(model: str, catalog: ModelCatalog | None) -> str:
                          "a future CLI may resolve it to a newer model. Choose the exact id to pin it.")
     if entry is not None and entry.description:
         parts.append(f"Catalog note: {entry.description}.")
+    if entry is not None and entry.hidden:
+        parts.append("Its engine hides it from its own model list; Bello lists it because this project uses it.")
     if entry is not None and entry.efforts == ():
         parts.append(f"It advertises no effort setting; use effort '{NO_EFFORT}' (Bello sends none).")
     return " ".join(parts)

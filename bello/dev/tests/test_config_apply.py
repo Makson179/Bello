@@ -259,6 +259,29 @@ def test_invalid_model_or_effort_for_the_live_catalog_is_refused(project, discov
     assert project_config_path(project).read_text(encoding="utf-8") == before
 
 
+def test_a_saved_model_that_codex_hides_stays_valid(project, monkeypatch, tmp_path):
+    class Codex:
+        async def request(self, method, params, timeout=30):
+            return {"data": [{"id": name, "provider": "openai-codex", "qualifiedId": f"openai-codex/{name}", "hidden": hidden,
+                              "supportedEfforts": ["low", "high"]} for name, hidden in (("gpt-6-luna", False), ("gpt-reserve", True))]}
+
+        async def stop(self):
+            pass
+
+    away = Unavailable("not connected")
+    monkeypatch.setattr(config_editor, "RuntimeClient", lambda *, cwd, **kwargs: RuntimeClient(
+        cwd=cwd, backends={"codex": Codex(), "pi": away, "acp": away, "claude-code": away}, **kwargs))
+    reserve, luna = "openai-codex/gpt-reserve", "openai-codex/gpt-6-luna"
+    saved(project, claude_only(coder_mod=reserve, coder_intelligence="high", runtime_mod=luna, runtime_intelligence="low"))
+
+    # Another setting is saved beside it, and an effort it does not list is still refused.
+    result = apply(tmp_path, {"runtime_intelligence": "high"})
+    assert result.exit_code == 0, result.output
+    assert raw(project)["coder_mod"] == reserve and raw(project)["runtime_intelligence"] == "high"
+    refused = apply(tmp_path, {"coder_intelligence": "xhigh"})
+    assert refused.exit_code == 1 and "Effort not advertised" in refused.output
+
+
 def test_failed_discovery_refuses_to_save(project, monkeypatch, tmp_path):
     before = saved(project)
 

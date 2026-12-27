@@ -44,14 +44,14 @@ CPU_TORCH_INDEX = "https://download.pytorch.org/whl/cpu"
 _OUTPUT_TAIL_LINES = 20
 
 # Download sizes in MB, measured on PyPI for this release's pin (cp311-cp314). The SDK's wheels
-# (141-151 MB) bundle a Claude Code CLI that Bello never runs where it pairs the SDK with its own
-# managed CLI (claude_cli.MANAGED_RELEASES), so there it builds the 0.4 MB source package: pure
+# (152-161 MB) bundle a Claude Code CLI that Bello never runs where it pairs the SDK with its own
+# managed CLI (claude_cli.MANAGED_RELEASES), so there it builds the 0.5 MB source package: pure
 # Python, no compiler. Dependencies are those a base Bello environment lacks (mcp and its HTTP
 # stack, cryptography; pywin32 on Windows).
-_SDK_MEASURED_VERSION = "0.2.193"
-_SDK_SOURCE_MB = 0.4
-_SDK_DEPENDENCIES_MB = {("Darwin", "arm64"): 6, ("Darwin", "x86_64"): 10, ("Linux", "arm64"): 6,
-                        ("Linux", "x86_64"): 6, ("Windows", "x86_64"): 12}
+_SDK_MEASURED_VERSION = "0.2.205"
+_SDK_SOURCE_MB = 0.5
+_SDK_DEPENDENCIES_MB = {("Darwin", "arm64"): 6, ("Darwin", "x86_64"): 10, ("Linux", "arm64"): 7,
+                        ("Linux", "x86_64"): 7, ("Windows", "x86_64"): 12}
 # torch 2.15 and 2.16 (on Linux their CPU builds; PyPI has no build for Intel Macs), then everything
 # else the distiller needs: transformers, tokenizers, safetensors, huggingface-hub, numpy and
 # torch's own dependencies.

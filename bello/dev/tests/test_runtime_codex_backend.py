@@ -772,6 +772,30 @@ async def test_account_and_catalog_discard_private_identity(tmp_path):
         await backend.stop()
 
 
+async def test_a_model_codex_hides_keeps_its_mark_and_a_run_can_use_it(tmp_path):
+    from supervisor.controller import _readable_available_models, _selected_model_availability
+
+    def factory(**options):
+        client = FakeNative(**options)
+        client.models = [{"id": name, "model": name, "hidden": hidden, "supportedReasoningEfforts": ["low", "high"]}
+                         for name, hidden in (("gpt-6-luna", False), ("gpt-reserve", True))]
+        return client
+
+    backend = CodexBackend(state_dir=tmp_path / "state", emit=AsyncMock(), client_factory=factory)
+    try:
+        catalog = await backend.request("model/list")
+        assert {row["qualifiedId"]: row["hidden"] for row in catalog["data"]} == {
+            "openai-codex/gpt-6-luna": False, "openai-codex/gpt-reserve": True}
+        listed = {"data": [{**row, "id": row["qualifiedId"]} for row in catalog["data"]]}
+        assert _selected_model_availability(listed, coder_model="openai-codex/gpt-reserve", runtime_model=None,
+                                            completion_model=None).ok
+        assert _readable_available_models(listed) == ("openai-codex/gpt-6-luna",)
+        answer = await backend.request("model/validate", {"model": "gpt-reserve", "effort": "high"})
+        assert answer["valid"] is True
+    finally:
+        await backend.stop()
+
+
 @pytest.mark.parametrize("overrides,match", [({"effort": "ultra"}, "effort"), ({"model": "unknown"}, "advertise"),
     ({"provider": "openai"}, "billing route"), ({"serviceTier": "flex"}, "service tier")])
 async def test_exact_model_validation_no_fallback(tmp_path, overrides, match):

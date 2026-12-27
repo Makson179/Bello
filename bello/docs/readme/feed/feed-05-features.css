@@ -8,10 +8,10 @@ body { margin: 0; background: #0d1117; }
 .s h2 { text-align: center; font-weight: 400; background: linear-gradient(180deg, #fff 55%, rgba(255,255,255,.74)); -webkit-background-clip: text; background-clip: text; color: transparent; -webkit-font-smoothing: antialiased; }
 [data-part="clip"], .slice { overflow: hidden; }
 
-/* the ground: a violet light on the left, and round the lower panel the strands and their beam, which come out of the dark over it */
+/* the ground: a violet light on the left, and over the lower half the strands and their beam, which come out of the dark and go into it again */
 .violet, .strands { --sides: linear-gradient(90deg, transparent 0, #000 46px, #000 790px, transparent 838px); left: 0; width: 838px; pointer-events: none; -webkit-mask-image: var(--from-to), var(--sides); mask-image: var(--from-to), var(--sides); -webkit-mask-composite: source-in; mask-composite: intersect; }
 .violet { --from-to: linear-gradient(180deg, #000 calc(100% - 70px), transparent 100%); top: 0; background: radial-gradient(ellipse 330px 275px at -4% var(--at), rgba(120,120,205,.27), rgba(110,110,200,.09) 58%, rgba(110,110,200,0) 100%); }
-.strands { --from-to: linear-gradient(180deg, transparent 0, #000 70px, #000 calc(100% - 100px), transparent 100%); background: radial-gradient(ellipse 330px 34px at 100% 99px, rgba(255,255,255,.85), rgba(222,230,255,.5) 30%, rgba(190,202,245,.16) 65%, rgba(170,185,235,0) 100%), radial-gradient(ellipse 200px 190px at 103% 99px, rgba(190,200,245,.42), rgba(160,172,232,.2) 35%, rgba(140,150,220,.06) 70%, rgba(140,150,220,0) 100%), radial-gradient(ellipse 420px 330px at 0% 82px, rgba(120,120,200,.26), rgba(110,110,200,.08) 60%, rgba(110,110,200,0) 100%); }
+.strands { --from-to: linear-gradient(180deg, transparent 0, #000 70px, #000 100px, transparent 166px); background: radial-gradient(ellipse 330px 34px at 100% 99px, rgba(255,255,255,.85), rgba(222,230,255,.5) 30%, rgba(190,202,245,.16) 65%, rgba(170,185,235,0) 100%), radial-gradient(ellipse 200px 190px at 103% 99px, rgba(190,200,245,.42), rgba(160,172,232,.2) 35%, rgba(140,150,220,.06) 70%, rgba(140,150,220,0) 100%), radial-gradient(ellipse 420px 330px at 0% 82px, rgba(120,120,200,.26), rgba(110,110,200,.08) 60%, rgba(110,110,200,0) 100%); }
 .strands::after { content: ""; position: absolute; left: 0; top: 0; width: 838px; height: 472px; background: url("feed-05-strands.svg"); }
 
 /* the log distiller: a real terminal window, lit upper edge, its own shadow, coloured lights */
@@ -32,9 +32,18 @@ body { margin: 0; background: #0d1117; }
 .big { white-space: nowrap; } .big span { color: #d0d6e0; } .was, .was span { color: #9aa3b1; }
 .end { color: #d0d6e0; white-space: nowrap; }
 
-/* Smart Execution: a panel */
-.card { border-radius: 10px; } .plate { background: #12161d; } .rim { inset: 0; border: 1px solid rgba(255,255,255,.16); border-radius: 10px; }
-.aura { background: radial-gradient(ellipse 50% 50% at 50% 50%, rgba(120,226,240,.2), rgba(120,226,240,.07) 55%, rgba(120,226,240,0) 100%); }
-.card h3 { font-weight: 400; white-space: nowrap; }
-.kind { color: #a3a8b1; white-space: nowrap; } .gain { font-weight: 500; white-space: nowrap; }
-.tag { text-align: center; font-weight: 500; }
+/* Smart Execution: two places on the ground, in the numbers of its board (knock.js) */
+.kind { color: #a3a8b1; white-space: nowrap; -webkit-font-smoothing: antialiased; } .s h3 { font-weight: 400; white-space: nowrap; -webkit-font-smoothing: antialiased; }
+.knock { width: 838px; height: 536px; -webkit-font-smoothing: antialiased; } .knock svg { position: absolute; left: 0; top: 0; overflow: visible; }
+.knock .bub { white-space: nowrap; font-size: 24px; line-height: 30px; letter-spacing: -.65px; }
+.knock .a { left: 48px; bottom: 329px; padding: 5px 16px 7px; color: #e3e7f2; background: #2a303d; border-radius: 17px; transform-origin: 70px 100%; }
+.knock .b { left: 602px; top: 171px; width: 188px; height: 72px; color: #07222a; font-weight: 500; transform-origin: 108px 100%; } .b span { position: absolute; left: 16px; top: 5px; } .b span:last-child { top: 35px; }
+.paper { left: 0; bottom: 0; width: 188px; background: #b4f1f7; border-radius: 17px; }
+.a::after, .tail::after { content: ""; position: absolute; left: 64px; bottom: -6.5px; width: 11px; height: 11px; border-radius: 0 0 3px 0; background: #2a303d; transform: rotate(45deg); }
+.tail { left: 102px; bottom: -6.5px; width: 11px; height: 11px; } .tail::after { left: 0; bottom: 0; background: #b4f1f7; }
+.scr { width: 142px; height: 108px; top: 255px; transform-origin: 71px 137px; } .scr div { white-space: nowrap; }
+.scr .w { left: 0; right: 0; top: 36px; text-align: center; font-size: 27px; line-height: 34px; font-weight: 500; letter-spacing: -.9px; } .scr .j { left: 13px; font-size: 21px; line-height: 26px; letter-spacing: -.5px; color: #f3dfd0; }
+.num { white-space: nowrap; font-weight: 300; font-variant-numeric: tabular-nums; } .num .p { position: absolute; top: 0; transform-origin: 0 80%; } .num .c { display: inline-block; }
+.old2 { left: 46px; top: 416px; font-size: 44px; line-height: 50px; letter-spacing: -2.1px; color: #c6cee8; } .new2 { left: 439px; top: 408px; font-size: 54px; line-height: 60px; letter-spacing: -2.7px; }
+.num small { font-size: 21px; font-weight: 400; letter-spacing: -.4px; margin-left: 6px; color: #9aa1ae; }
+.cap { top: 472px; white-space: nowrap; font-size: 21px; line-height: 28px; letter-spacing: -.45px; color: #9aa1b3; }

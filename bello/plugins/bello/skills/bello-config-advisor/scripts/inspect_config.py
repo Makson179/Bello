@@ -20,7 +20,7 @@ from typing import Any
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from inspect_models import qualified_model
 
-TARGET_VERSION = "0.9.2"
+TARGET_VERSION = "0.9.3"
 # The bello-delegate helper's state (pid: Bello, launcherPid: the helper's worker), then earlier helpers' location.
 LAUNCHER_STATES = (Path(".supervisor/controller/launcher/state.json"), Path(".codex/bello-run/state.json"))
 ACTIVE_STATUSES = {"starting", "running", "paused", "restarting"}
@@ -187,7 +187,7 @@ def _normalize(payload: dict[str, Any], *, config_exists: bool) -> dict[str, Any
     describer = (
         {"enabled": raw_describer.get("enabled", True),
          "model": _stripped(raw_describer["model"]) if isinstance(raw_describer.get("model"), str) else raw_describer.get("model"),
-         "effort": _normalized_choice(raw_describer.get("effort", "low"))}
+         "effort": _normalized_choice(raw_describer.get("effort", "medium"))}
         if isinstance(raw_describer, dict) else copy.deepcopy(raw_describer)
     )
     raw_context = payload.get("no_need_for_context", {})

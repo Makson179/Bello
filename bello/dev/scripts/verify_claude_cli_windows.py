@@ -4,8 +4,8 @@
 Phases (run in order on a fresh runner with BELLO_RUNTIME_DIR unset, so the
 proof covers the default per-user runtime directory %USERPROFILE%\\.bello\\runtime):
 
-* ``sdk``     - claude-agent-sdk is the pinned release 0.2.193, importable and
-                declaring bundled CLI 2.1.346 (wheel or sdist installation).
+* ``sdk``     - claude-agent-sdk is the pinned release 0.2.205, importable and
+                declaring bundled CLI 2.1.358 (wheel or sdist installation).
 * ``before``  - readiness fails closed with the setup command; doctor says the first use fetches it.
                 Nothing is downloaded.
 * ``runner-temp`` - informational and read-only: whether Bello's containing-
@@ -15,11 +15,12 @@ proof covers the default per-user runtime directory %USERPROFILE%\\.bello\\runti
                 in the default directory is used, its SHA-256 matches the pin,
                 real Windows ACLs are private from ``.bello`` down to claude.exe,
                 Windows reports a valid Authenticode signature by Anthropic, and
-                ``claude.exe --version`` reports 2.1.347, not the older SDK bundle.
+                ``claude.exe --version`` reports 2.1.358.
 * ``metadata``- a signed-out metadata handshake through Bello's own backend
                 (SDK initialize/get_server_info in an isolated CLAUDE_CONFIG_DIR)
-                lists claude-sonnet-5-5 and claude-haiku-5-5. No login, no prompt,
-                and no model request; any credential variable aborts the check.
+                lists claude-opus-5-6, claude-sonnet-5-6 and claude-haiku-5-5, and
+                claude-sonnet-5-5, Bello's default coder. No login, no prompt, and
+                no model request; any credential variable aborts the check.
 
 Exit status is non-zero on the first failed check. Output contains no
 environment values and no provider payloads.
@@ -203,19 +204,19 @@ def check_metadata() -> None:
 
     entries = asyncio.run(read())
     by_id = {entry["id"]: entry for entry in entries}
-    for family in ("sonnet", "haiku"):
-        identifier = f"claude-{family}-5-5"
+    # The last one has no alias of its own: the pinned CLI's `sonnet` is a newer model.
+    for family, identifier in (("opus", "claude-opus-5-6"), ("sonnet", "claude-sonnet-5-6"),
+                               ("haiku", "claude-haiku-5-5"), (None, "claude-sonnet-5-5")):
         model = by_id.get(identifier)
         if model is None:
             fail(f"the pinned Windows CLI did not advertise {identifier}: " + ", ".join(sorted(by_id)))
         efforts = model["supportedEfforts"]
         if efforts != ["low", "medium", "high", "xhigh", "max"]:
             fail(f"unexpected {identifier} efforts {efforts}")
-        alias = by_id.get(family, {})
-        if alias.get("resolvedModel") != identifier:
+        if family is not None and by_id.get(family, {}).get("resolvedModel") != identifier:
             fail(f"the {family} alias did not resolve to {identifier}")
         ok(f"signed-out metadata lists {identifier} with efforts " + ", ".join(efforts)
-           + f"; alias {family} -> {identifier}")
+           + (f"; alias {family} -> {identifier}" if family else ""))
 
 
 def main() -> int:

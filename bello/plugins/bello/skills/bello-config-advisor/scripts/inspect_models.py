@@ -33,18 +33,19 @@ CATALOG_FIELDS = {
     "name", "displayName", "description", "resolvedModel", "api", "reasoning",
     "inputModalities", "defaultEffort", "supportedEfforts", "supportedServiceTiers",
     "supportsServiceTier", "effortCapabilitySources", "effortRoutes", "available",
-    "configured", "billingRoute", "contextWindow", "maxTokens", "cost", "pricing", "alias",
+    "configured", "billingRoute", "contextWindow", "maxTokens", "cost", "pricing", "alias", "hidden",
 }
 
 
 def summarize_catalog(payload: Any) -> list[dict[str, Any]]:
+    """Every listed model, hidden ones with their mark; also reads this script's own output."""
     if not isinstance(payload, dict):
         raise ValueError("model catalog must be an object")
-    rows = payload.get("data", payload.get("models"))
-    if not isinstance(rows, list):
+    rows, hidden = payload.get("data", payload.get("models")), payload.get("hiddenModels", [])
+    if not isinstance(rows, list) or not isinstance(hidden, list):
         raise ValueError("model catalog must contain a data or models array")
     result: dict[str, dict[str, Any]] = {}
-    for item in rows:
+    for item in [*rows, *hidden]:
         if not isinstance(item, dict):
             raise ValueError("invalid model catalog entry")
         identity = qualified_model(item.get("qualifiedId"))
@@ -60,7 +61,7 @@ def summarize_catalog(payload: Any) -> list[dict[str, Any]]:
         tiers = entry.get("supportedServiceTiers")
         if "supportedServiceTiers" in entry and (not isinstance(tiers, list) or any(not isinstance(value, str) for value in tiers)):
             raise ValueError(f"{identity} has an invalid supportedServiceTiers array")
-        for field in ("available", "configured", "supportsServiceTier", "alias"):
+        for field in ("available", "configured", "supportsServiceTier", "alias", "hidden"):
             if field in entry and not isinstance(entry[field], bool):
                 raise ValueError(f"{identity} has an invalid {field} flag")
         if identity in result and result[identity] != entry:
@@ -88,7 +89,9 @@ def load_catalog(*, timeout_seconds: float, file: Path | None = None) -> dict[st
     names = unavailable.keys() if isinstance(unavailable, dict) else unavailable if isinstance(unavailable, list) else []
     return {
         "source": source,
-        "models": models,
+        "models": [entry for entry in models if not entry.get("hidden")],
+        # Never candidates: an engine keeps them out of its own list. A saved selection still validates.
+        "hiddenModels": [entry for entry in models if entry.get("hidden")],
         "unavailableEngines": [name for name in names if name in {"codex", "pi", "claude-code", "acp"}],
     }
 

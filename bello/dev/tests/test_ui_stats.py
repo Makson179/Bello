@@ -591,6 +591,11 @@ def test_a_model_s_price_is_found_under_every_spelling_of_its_name() -> None:
     million = {"fresh": 10_000, "read": 20_000, "write": 30_000, "out": 1_000, "input": 60_000}
     assert request_cost("claude-sonnet-5-5", million) == pytest.approx((10_000 * 2 + 20_000 * 0.1 + 30_000 * 2.5 + 1_000 * 10) / 1e6)
     assert request_cost("some-model", million) is None and request_cost("", million) is None
+    # Anthropic's price page, 2026-12-26: the 5.6 models cost what 5.5 costs, for a prompt of any length.
+    long = {"fresh": 300_000, "read": 0, "write": 0, "out": 1_000, "input": 300_000}
+    assert request_cost("claude-code/claude-sonnet-5-6", million) == request_cost("claude-sonnet-5-5", million)
+    assert request_cost("claude-code/claude-opus-5-6[1m]", million) == pytest.approx((10_000 * 4 + 20_000 * 0.2 + 30_000 * 5 + 1_000 * 20) / 1e6)
+    assert request_cost("claude-opus-5-6", long) == pytest.approx((300_000 * 4 + 1_000 * 20) / 1e6)
 
 
 def test_a_long_prompt_costs_more_but_a_whole_turn_is_not_one_prompt() -> None:

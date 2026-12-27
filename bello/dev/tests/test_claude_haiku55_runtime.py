@@ -1,4 +1,4 @@
-"""Offline checks for the explicit SDK 0.2.193 / Claude CLI 2.1.347 pair.
+"""Offline checks for the explicit SDK 0.2.205 / Claude CLI 2.1.358 pair.
 
 These tests use fixture bytes and SDK metadata, never execute a CLI or make a
 model request. Historical bundle-first 0.2.161 / 2.1.284 fallback coverage stays
@@ -16,28 +16,28 @@ import pytest
 from supervisor.runtime import claude_cli, native_codex_install
 
 
-# Anthropic's official 2.1.347 manifest, checked 2026-12-15. Pin the full
+# Anthropic's official 2.1.358 manifest, checked 2026-12-26. Pin the full
 # platform/size/hash tuple so changing only a version cannot pass this test.
 OFFICIAL_PLATFORM_PINS = {
     ("Darwin", "arm64"): (
-        "darwin-arm64", "claude", 325_017_088,
-        "5dc9dac5dede526b8c9fc7b8cceebc3c8b731f0bf705ba59b569897412894e57",
+        "darwin-arm64", "claude", 339_743_312,
+        "82c0947e258f28cc8531d6d37fb367f06f2731c9bc06368a54038250c34b8d89",
     ),
     ("Darwin", "x86_64"): (
-        "darwin-x64", "claude", 305_036_640,
-        "39cf563e114bd99f1fddda6e12cd0732e2ca608aceafbe345ecfd48449dbea48",
+        "darwin-x64", "claude", 318_247_952,
+        "eecc86ad5372e942031159798bd6a37d2652a57fc750fabde95469ee72310870",
     ),
     ("Linux", "arm64"): (
-        "linux-arm64", "claude", 335_341_208,
-        "de4bc35db98b4fe09ebfb22ef405aa2f713b6fb51789540b82af90d765c34874",
+        "linux-arm64", "claude", 350_676_552,
+        "8e28298e689f84b8fbe66f09ecf9acade601a50383a2bf4631bb33dd1c21c401",
     ),
     ("Linux", "x86_64"): (
-        "linux-x64", "claude", 313_025_280,
-        "4e4eea994ca6eb684ac161b897e1871aa286d900b57cd7a0a813c96cdc394fb9",
+        "linux-x64", "claude", 326_460_080,
+        "b4867406bbf4053e627d466a46dde08b509962e4f0cd240deefc08ed440617d5",
     ),
     ("Windows", "x86_64"): (
-        "win32-x64", "claude.exe", 315_126_432,
-        "b5a0a64845ce97f00069a31c10278ac5eb66dab56f186e53cd33a12ff66ea7d6",
+        "win32-x64", "claude.exe", 328_540_832,
+        "3aa9da6362ba934b2fd096415918aab8281aa8c9d0fd03341477de9fbfaf5454",
     ),
 }
 PAYLOAD = b"official managed Claude CLI fixture, not executable code\n"
@@ -51,9 +51,9 @@ def test_explicit_pair_matches_every_official_platform_manifest_entry(key, expec
     assert release is not None
     assert (release.platform, release.binary, release.size, release.sha256) == expected
     assert (release.sdk_version, release.sdk_bundled_cli_version, release.cli_version) == (
-        "0.2.193", "2.1.346", "2.1.347")
+        "0.2.205", "2.1.358", "2.1.358")
     assert release.url == (
-        f"https://downloads.claude.ai/claude-code-releases/2.1.347/{expected[0]}/{expected[1]}")
+        f"https://downloads.claude.ai/claude-code-releases/2.1.358/{expected[0]}/{expected[1]}")
 
 
 def test_explicit_pair_has_no_unpinned_platform_or_windows_arm_release(monkeypatch):
@@ -71,13 +71,13 @@ def paired(request, tmp_path, monkeypatch):
     monkeypatch.setenv("BELLO_RUNTIME_DIR", str(tmp_path / "runtime"))
     monkeypatch.setattr(claude_cli, "managed_release", lambda: release)
     declared = ModuleType("claude_agent_sdk._cli_version")
-    declared.__cli_version__ = "2.1.346"
+    declared.__cli_version__ = "2.1.358"
     monkeypatch.setitem(sys.modules, "claude_agent_sdk._cli_version", declared)
-    versions = {claude_cli.SDK_DISTRIBUTION: "0.2.193"}
+    versions = {claude_cli.SDK_DISTRIBUTION: "0.2.205"}
     monkeypatch.setattr(claude_cli.metadata, "version", lambda name: versions[name])
     bundle = tmp_path / "sdk-bundle" / release.binary
     bundle.parent.mkdir()
-    bundle.write_bytes(b"SDK bundle 2.1.346 must not be selected")
+    bundle.write_bytes(b"SDK bundle 2.1.358 must not be selected")
     bundle_calls = []
 
     def bundled():
@@ -100,19 +100,19 @@ def paired(request, tmp_path, monkeypatch):
 def test_override_prefers_managed_cli_even_when_sdk_bundle_exists(paired):
     selected = claude_cli.resolve_official_cli(prepare=True, bundled=paired.bundled)
     assert selected.source == "managed-download"
-    assert selected.cli_version == "2.1.347"
+    assert selected.cli_version == "2.1.358"
     assert selected.path == paired.root / "claude-code" / paired.release.sha256 / paired.release.binary
     assert selected.path.read_bytes() == PAYLOAD
     assert selected.path != paired.bundle and paired.bundle.exists()
     assert len(paired.downloads) == 1 and paired.bundle_calls == []
-    assert paired.declared.__cli_version__ == "2.1.346"
+    assert paired.declared.__cli_version__ == "2.1.358"
 
 
 def test_readiness_is_offline_and_requires_managed_preparation_despite_bundle(paired):
     with pytest.raises(claude_cli.ClaudeCliError) as caught:
         claude_cli.resolve_official_cli(bundled=paired.bundled)
     assert caught.value.kind == "not-prepared"
-    assert "2.1.347" in str(caught.value)
+    assert "2.1.358" in str(caught.value)
     assert claude_cli.INSTALL_COMMAND in str(caught.value)
     assert not paired.root.exists()
     assert paired.downloads == paired.bundle_calls == []
@@ -127,9 +127,9 @@ def test_prepared_cli_is_verified_offline_and_reused_without_download(paired, mo
 
 
 @pytest.mark.parametrize("installed,declared", [
-    ("0.2.192", "2.1.346"), ("0.2.194", "2.1.346"),
-    ("0.2.193", "2.1.345"), ("0.2.193", "2.1.347"),
-    ("0.2.193", None), ("0.2.193", ""), ("0.2.193", 292),
+    ("0.2.204", "2.1.358"), ("0.2.206", "2.1.358"),
+    ("0.2.205", "2.1.357"), ("0.2.205", "2.1.359"),
+    ("0.2.205", None), ("0.2.205", ""), ("0.2.205", 292),
 ])
 def test_mismatched_or_unknown_sdk_metadata_fails_before_cache_or_bundle(paired, installed, declared):
     paired.versions[claude_cli.SDK_DISTRIBUTION] = installed
@@ -166,7 +166,7 @@ def test_missing_sdk_distribution_fails_closed_even_when_bundle_exists(paired, m
 
 def test_sdk_drift_is_rejected_even_after_managed_cli_is_prepared(paired):
     first = claude_cli.resolve_official_cli(prepare=True, bundled=paired.bundled)
-    paired.declared.__cli_version__ = "2.1.347"
+    paired.declared.__cli_version__ = "2.1.359"
     for prepare in (False, True):
         with pytest.raises(claude_cli.ClaudeCliError) as caught:
             claude_cli.resolve_official_cli(prepare=prepare, bundled=paired.bundled)

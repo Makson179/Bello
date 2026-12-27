@@ -50,6 +50,10 @@ from supervisor.schemas.models import fill_omitted_nullable, nullable_properties
 
 
 SUPPORTED_EFFORTS = ("low", "medium", "high", "xhigh", "max")
+# Next to the 5.6 models the CLI lists Sonnet 5.5 (Bello's default coder) and Opus 5.5 only when it already
+# knows the account's own model list; a fresh sign-in gets just the newest model of each family. The CLI's
+# documented `modelPicker` setting adds these two, and the CLI still leaves out what it cannot serve.
+_PREVIOUS_MODELS = ("claude-opus-5-5", "claude-sonnet-5-5")
 _MCP_SERVER = "bello"
 _STATE_VERSION = 1
 _SYSTEM_PROMPT = (
@@ -1926,7 +1930,7 @@ class ClaudeBackend:
             ),
             "env": {
                 "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1",
-                "CLAUDE_AGENT_SDK_CLIENT_APP": "bello/0.9.2",
+                "CLAUDE_AGENT_SDK_CLIENT_APP": "bello/0.9.3",
             },
             "extra_args": {"disable-slash-commands": None, "no-chrome": None},
             "effort": params.get("effort"),
@@ -1974,12 +1978,13 @@ class ClaudeBackend:
             hooks=None,
             agents=None,
             settings=json.dumps(
-                {"autoMemoryEnabled": False, "disableAllHooks": True, "enabledPlugins": {}},
+                {"autoMemoryEnabled": False, "disableAllHooks": True, "enabledPlugins": {},
+                 "modelPicker": {"options": [{"model": model} for model in _PREVIOUS_MODELS]}},
                 separators=(",", ":"),
             ),
             env={
                 "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1",
-                "CLAUDE_AGENT_SDK_CLIENT_APP": "bello/0.9.2",
+                "CLAUDE_AGENT_SDK_CLIENT_APP": "bello/0.9.3",
             },
             extra_args={"disable-slash-commands": None, "no-chrome": None},
         )
@@ -2097,7 +2102,7 @@ class ClaudeBackend:
         server_ref: dict[str, Any] = {}
         config = create_sdk_mcp_server(
             _MCP_SERVER,
-            version="0.9.2",
+            version="0.9.3",
             tools=self._sdk_tools(record, server_ref),
         )
         server = config["instance"]

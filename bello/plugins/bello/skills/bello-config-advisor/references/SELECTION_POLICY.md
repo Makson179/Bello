@@ -43,7 +43,7 @@ Then apply that priority's rules to every decision. Wherever the user's connecti
 
 ### Quality
 
-- **Harness:** the harness that gives each role the strongest suitable model on the user's connections and supports all three switches for its engine and platform; harness speed is secondary.
+- **Harness:** the harness that gives each role the strongest suitable model on the user's connections and supports Smart Execution for its engine and platform; harness speed is secondary.
 - **Coder:** the strongest suitable model at `high`, or `xhigh` when the catalog offers it and the central reasoning needs it.
 - **Revision coder:** off, or the coder's own profile when several correction cycles are likely.
 - **Runtime:** on, a capable model at `medium`, without cheap triage so that every runtime check uses the full profile.
@@ -52,7 +52,7 @@ Then apply that priority's rules to every decision. Wherever the user's connecti
 - **Planning:** a separate plan when the task has cross-subsystem constraints that can be resolved before editing.
 - **Sub-agents:** completion children for independent requirement groups and adversary children for distinct attack surfaces, up to three each, with a mid-tier child at `medium` or `high`; coder children for investigation or a requirement audit in a large repository.
 - **Speed tier:** `usual`.
-- **Switches:** Smart Execution, log distiller and NNC on, NNC with the quality threshold below.
+- **Switches:** Smart Execution on, with the short note on its score; log distiller and NNC off with the measured score named as their blocker.
 
 ### No stated priority
 
@@ -74,7 +74,7 @@ Weigh how fast each harness is, not only each model. [HARNESS_SPEED.md](HARNESS_
 - Every engine that any role or child pool uses is checked before the coder starts; native Codex or ACP Claude Agent anywhere in the setup delayed the coder's start by several seconds. Count that once per run, and more when runtime is on, because the runtime self-test runs on the runtime's model.
 - Native Codex and ACP OpenCode with the same model, and Claude Code and ACP Claude Agent with the same model family, showed no measured difference in small-task time; they differed in start-up and in single review stages. Choose between them by start-up, billing route, and the switches each supports for the user's platform.
 - Review stages, report normalization, and returns run one after another around the coder. Add their measured per-pass time on the chosen harness and model to the run, not only the coder's time.
-- Where the reference lists a comparison as not fair (its last section: Pi, ACP Antigravity, the exact Claude model pairing, the default native Codex build, higher efforts and longer tasks, the Fast tier, the distiller alone, NNC compaction time), do not infer a harness speed difference; decide from model information, billing, and the other rules.
+- Where the reference lists a comparison as not fair (its last section: Pi, ACP Antigravity, the exact Claude model pairing, higher efforts and longer tasks, the Fast tier, the distiller alone, NNC compaction time), do not infer a harness speed difference; decide from model information, billing, and the other rules.
 
 ## Decision evidence
 
@@ -120,16 +120,17 @@ Decide runtime supervision, completion review, adversary, and log distiller inde
 
 ### Smart Execution, log distiller and NNC
 
-Recommend all three on. Bello's own defaults are unchanged by this: Smart Execution is on for new configurations (a saved explicit off is kept), while the log distiller and NNC stay off until a configuration enables them. Turn one of the three off only for a concrete blocker, and name the blocker in that switch's line of the recommendation:
+Recommend all three on, except under the quality priority, where only Smart Execution stays on. Bello's own defaults are unchanged by this: Smart Execution is on for new configurations (a saved explicit off is kept), while the log distiller and NNC stay off until a configuration enables them. Turn one of the three off only for a concrete blocker, and name the blocker in that switch's line of the recommendation:
 
 - **No compatible build.** Native Codex needs Bello's pinned helper builds for Smart Execution, the distiller's selection hook, and NNC compaction; Bello publishes them for Linux x86_64 with glibc 2.35 or newer, macOS arm64, and Windows x86_64 and prepares them automatically there, without replacing global Codex. On another platform a native Codex role needs an explicitly configured compatible build; without one, the switch it lacks is off. Claude Code, Pi, and ACP harnesses use Bello's own tool host and need no extra build.
 - **The user asks for it off.** An explicit request to turn a switch off is a blocker; name it as the user's choice.
 - **Distiller download, packages, or machine.** The user does not want the distiller's one-time model download (about 599 MB) or its optional `log-distiller` packages (PyTorch and Transformers, installed as `bello[log-distiller]`) in Bello's environment, or the machine cannot run the local CPU selector. When the packages are only missing, keep the distiller on and name installing them as a setup step before the run.
 - **Distiller with ACP Claude Agent.** Bello asks every coder for a short focus on each text read; with a coder on ACP Claude Agent, Bello's own tests saw whole source files come back cut, which the coder then read or rewrote again. That is the distiller's known extra cost there, so turn it off when the coder, the revision coder, or a coder child runs on ACP Claude Agent.
 - **Distiller under the speed priority.** On Bello's measured short tasks, with up to three runs sharing the machine, the distiller lengthened the coder's time to its first readiness claim by about 1.7 to 1.9 times ([HARNESS_SPEED.md](HARNESS_SPEED.md)). Under the speed priority, turn it off and name this blocker briefly, without numbers.
+- **Distiller and NNC under the quality priority.** In Bello's own tests the score was a little lower with them: with the distiller 62.22% → 60.57% (Astra) and 56.75% → 55.45% (Luna), with NNC 58.88% → 55.97% (Astra). Three to six runs per setup are a hint and no proof, but this priority does not take that risk to save cost. Turn both off and name this blocker briefly, without numbers; only the user's explicit request turns one of them on here. Smart Execution stays on, and its line says in a few words that its score was a little lower on one of the two tested models (Sonnet 5, 43.98% → 42.37%; on Astra 58.88% → 58.44%).
 - **NNC cannot fit.** No threshold meets the limits below for the selected models.
 
-Nothing else turns one of them off: not the size of the task, not an unproven saving, and not the advisor's own preference for fewer features. With the distiller on, Bello's pinned default model downloads once on the first approved enabled run; a user-supplied compatible local bundle is an optional override. Advice remains read-only: do not inspect previous runs, fetch weights, or install dependencies, and report unmet setup requirements instead. The local CPU selector can omit useful context (a file read again in the same thread comes back whole); its 300-second request budget includes queue time, and unusable output or failure retains the ordinary bounded result. Do not promise token savings, equivalent context fidelity, or faster completion. Distiller is not a chat-model profile and does not require a provider-catalog entry.
+Nothing else turns one of them off: not the size of the task, not an unproven saving, not these scores under another priority, and not the advisor's own preference for fewer features. With the distiller on, Bello's pinned default model downloads once on the first approved enabled run; a user-supplied compatible local bundle is an optional override. Advice remains read-only: do not inspect previous runs, fetch weights, or install dependencies, and report unmet setup requirements instead. The local CPU selector can omit useful context (a file read again in the same thread comes back whole); its 300-second request budget includes queue time, and unusable output or failure retains the ordinary bounded result. Do not promise token savings, equivalent context fidelity, or faster completion. Distiller is not a chat-model profile and does not require a provider-catalog entry.
 
 #### NNC threshold and tail
 
@@ -143,7 +144,7 @@ Choose `threshold_tokens` and `retain_tokens` for the models actually selected:
    - Claude Code: the window Claude Code serves for that exact model id, minus the larger of 8,192 and 5% of it, which Bello refuses to exceed at the session start;
    - ACP harnesses: 60% of the window, because Bello has no capacity check of its own there and the harness's prompt and the summary call need room;
    - a compacting model whose window cannot be found: twice the floor, which also passes step 6 for a 200,000-token Claude window.
-4. **Threshold by priority,** starting from Bello's default of 244,800: no stated priority and speed, 244,800; cost, half of it, 122,400; quality, twice it, 489,600. When the ceiling is lower, use the ceiling rounded down to a multiple of 5,000; never go below the floor. A lower threshold compacts earlier and keeps later requests smaller; a higher one keeps more of the original history.
+4. **Threshold by priority,** starting from Bello's default of 244,800: no stated priority and speed, 244,800; cost, half of it, 122,400; quality, where only the user's request turns NNC on, twice it, 489,600. When the ceiling is lower, use the ceiling rounded down to a multiple of 5,000; never go below the floor. A lower threshold compacts earlier and keeps later requests smaller; a higher one keeps more of the original history.
 5. **Recent tail:** `retain_tokens` 24,800 (Bello's default), or half the threshold when that is smaller; under the quality priority, a quarter of the threshold when that is larger. Recompute it whenever the threshold changes.
 6. **Claude Code summaries:** when a compacting role runs on Claude Code, a summary request must fit as well: (threshold − retain_tokens) × 1.25 + 92,192 must stay below that model's window (a 64,000-token summary allowance, an 8,192-token margin, and about 20,000 assumed for the summarizer's own session). Lower the threshold in steps of 5,000, recomputing the tail, until it does.
 7. If no threshold at or above the floor meets these limits, recommend NNC off and name that blocker. Otherwise report both numbers; whole turns can make the actual tail larger.
@@ -153,6 +154,10 @@ Choose `threshold_tokens` and `retain_tokens` for the models actually selected:
 Goal is off by default. Recommend it when the task needs persistence toward a checkable objective that the task itself states: long, iterative work that has to continue until a target that can be checked is met, such as making a large failing test suite pass, reaching a stated score, or clearing every error that a named checker reports. Take the objective from the task text, not from inspecting the project's tests. Recommend it under any priority, whether or not the user asked for Goal by name. Keep it off for a bounded change that one completion review can judge, and for open-ended work without a checkable target. A hard budget or deadline the user states wins: then keep Goal off and use the priority's bounded schedule, because Bello cannot stop a Goal run at a limit.
 
 With Goal on, completion review is mandatory, and runtime supervision is mandatory unless Goal runtime is off; completion-review returns are unlimited before and after any adversary pass. The reviewer returns work only for a concrete unmet requirement of the original task, and the coder keeps `GOAL_MAP.md` of approaches tried. The number of review-and-repair cycles, and with it the run's cost and time, is therefore not bounded by a return budget, and Bello enforces no dollar or token cap: the run continues until the reviewer accepts or the user stops it. Keep Goal runtime on unless the user asks for Goal without runtime supervision and accepts its reduced protection. The priority still decides the reviewer and runtime profiles; under the quality priority an adversary checkpoint (`goal_adversary_after_returns`) can follow a few returns. See [CONFIG_SCHEMA.md](CONFIG_SCHEMA.md) for the fields.
+
+### Run map
+
+The live map of a run is off by default. Recommend it only when the user wants to watch or follow the run: `open` shows it in the browser once the run has started, `link` only prints its address, for example for a user on SSH. Otherwise keep it off under every priority; `bello ui` opens the map of a running or finished run at any time. The map itself calls no model. Its describer does, only while the map is on, so name the describer's model in the map's line. See [CONFIG_SCHEMA.md](CONFIG_SCHEMA.md) for the fields.
 
 ### Review schedules
 
@@ -171,7 +176,7 @@ All final-review schedules allow runtime on or off. Completion-off zeros only it
 
 ## Model and effort choices
 
-Before comparing profiles, run `scripts/inspect_models.py`. It reads Bello's available multi-provider catalog, not the frontend host's model list. Choose exact qualified identifiers and supported effort values. Preserve the route: a subscription model and an API model with a similar name are not interchangeable.
+Before comparing profiles, run `scripts/inspect_models.py`. It reads Bello's available multi-provider catalog, not the frontend host's model list. Choose exact qualified identifiers from its `models` and supported effort values; never recommend one of its `hiddenModels`. Preserve the route: a subscription model and an API model with a similar name are not interchangeable.
 
 Read [MODEL_ECONOMICS.md](MODEL_ECONOMICS.md) and [HARNESS_SPEED.md](HARNESS_SPEED.md), and refresh the relevant official documentation. Use published prices, model positioning, numerical comparisons where available, and reasonable approximate internal judgments where not. Exact comparative measurements are not a prerequisite for recommending a setup. Do not replace current information with a fixed Sol/Terra/Luna ranking or invented cross-provider multipliers.
 
@@ -216,7 +221,7 @@ Reject a candidate when it is unlikely to form the central solution, leaves a na
 
 Compare the whole trajectory, not only model prices. Include an optional planning pass, runtime escalation, completion calls, adversary calls, adversary-report normalization, reviewer returns, revision-thread switching, repeated validation, and sub-agent work. Review stages are mostly serial around the coder and can dominate elapsed time even if their models are cheap; [HARNESS_SPEED.md](HARNESS_SPEED.md) gives their measured per-pass time on each harness. Use `speed: usual` unless the speed priority applies, the user accepts the associated cost, and every affected active profile and allowed child supports Bello's requested Fast service tier.
 
-Use only the four allowed inputs: the resolved task, production repository, current model/effort information, and user preferences, together with the maintained harness information in [HARNESS_SPEED.md](HARNESS_SPEED.md). Do not consult or transfer conclusions from project tests, CI, Bello benchmarks, previous runs, telemetry, or saved configuration. Compare the complete proposed trajectory using current model documentation and approximate role-fit judgments. Treat any quality ordering as an internal estimate rather than a guarantee.
+Use only the four allowed inputs: the resolved task, production repository, current model/effort information, and user preferences, together with the information maintained in this skill: [HARNESS_SPEED.md](HARNESS_SPEED.md) and the measured scores named for the three switches. Do not otherwise consult or transfer conclusions from project tests, CI, Bello benchmarks, previous runs, telemetry, or saved configuration. Compare the complete proposed trajectory using current model documentation and approximate role-fit judgments. Treat any quality ordering as an internal estimate rather than a guarantee.
 
 ## Guardrails
 
